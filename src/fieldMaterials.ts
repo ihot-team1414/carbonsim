@@ -116,8 +116,8 @@ class FieldMaterial extends T.MeshStandardMaterial {
         `
         #include <roughnessmap_fragment>
         vec4 grain = texture2D(normalMap, vNormalMapUv);
-        roughnessFactor *= 1. + .58 * (grain.a - .5);
-        diffuseColor.rgb *= 1. + .23 * (grain.b - .5);
+        roughnessFactor *= 1. + .72 * (grain.a - .5);
+        diffuseColor.rgb *= 1. + .32 * (grain.b - .5);
       `,
       )
       .replace(
@@ -156,9 +156,9 @@ class FieldMaterial extends T.MeshStandardMaterial {
 
 // Surface colour, metalness, roughness, grain, slope strength, optional opacity.
 const finishes = {
-  rail: [0x808c9e, 0.76, 0.32, 'brushed', 0.095],
+  rail: [0x808c9e, 0.76, 0.37, 'brushed', 0.105],
   pole: [0x484e55, 0.63, 0.37, 'brushed', 0.08],
-  steel: [0xd5d6d7, 0.8, 0.26, 'brushed', 0.07],
+  steel: [0xd5d6d7, 0.8, 0.31, 'brushed', 0.08],
   plate: [0x89939c, 0.65, 0.41, 'brushed', 0.12],
   glass: [0xb3c9dc, 0, 0.125, 'clear', 0.024, 0.075],
   deck: [0xc2d0e5, 0, 0.19, 'clear', 0.075, 0.18],

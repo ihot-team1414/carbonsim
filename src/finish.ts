@@ -1,45 +1,38 @@
 import * as T from 'three'
-import { FIELD_CENTER_X, FIELD_CENTER_Z } from './fieldLayout'
 
-// Integrate a Gaussian volume along the visible length of a camera ray.
-// The light banks favour a slight diagonal. Shearing the ray into the
-// space of the beam reduces the integral to two smooth endpoint samples.
-const shafts = /* glsl */ `
+// Opposing depth slopes cancel on a plane, including the tilted station.
+// Restrict the search to nearby geometry so the arm cannot draw a dark
+// silhouette on the carpet beneath it. No neighbouring colour is sampled.
+const contacts = /* glsl */ `
   uniform sampler2D sceneDepth;
-  uniform mat4 clipToView,eyeToWorld;
-  uniform vec3 arenaCenter;
-  float scatter(vec3 origin,vec3 delta) {
-    vec3 scale=vec3(.89,.38,.78);
-    vec3 o=origin*scale;
-    vec3 d=delta*scale;
-    float len=max(.0001,length(d));
-    d/=len;
-    float t=-dot(o,d);
-    vec3 radius=o+t*d;
-    // Approximate erf at the entry and exit of the segment.
-    vec2 s=vec2(t,len-t);
-    vec2 integral=s*inversesqrt(1.+1.273*s*s);
-    return exp(-dot(radius,radius))*(integral.x+integral.y);
+  uniform vec2 depthScale, pixelScale;
+  float distanceAt(vec2 uv) {
+    return depthScale.x / (depthScale.y - texture2D(sceneDepth,uv).r);
   }
-  vec3 inScattering(){
-    float depth=texture2D(sceneDepth,coord).x;
-    vec4 view=clipToView*vec4(coord*2.-1.,depth*2.-1.,1.);
-    vec3 delta=mat3(eyeToWorld)*(view.xyz/view.w);
-    vec3 origin=eyeToWorld[3].xyz-arenaCenter;
-    // Keep the field map clear when looking straight down.
-    float side=1.-smoothstep(.62,.96,abs(eyeToWorld[2].y));
-    origin.xz+=origin.y*vec2(.26,-.19);
-    delta.xz+=delta.y*vec2(.26,-.19);
-    origin.y-=2.25;
-    float mist=scatter(origin,delta)
-      +scatter(origin-vec3(6.,0.,0.),delta)
-      +scatter(origin+vec3(6.,0.,0.),delta);
-    return vec3(.003,.004,.006)*side*mist;
+  float crease(vec2 offset, float depth, float radius) {
+    vec2 dz = depth - vec2(distanceAt(coord+offset),distanceAt(coord-offset));
+    float extent = max(abs(dz.x),abs(dz.y));
+    vec2 slope = dz * inversesqrt(dz*dz + radius*radius);
+    return max(0.,slope.x+slope.y-.09)*(1.-smoothstep(.045,.115,extent));
+  }
+  float contactLight() {
+    float depth = distanceAt(coord);
+    if(depth > 13.) return 1.;
+    // Separate a short contact core from the softer surrounding shadow.
+    // Cap screen reach at close range to avoid projecting the pattern
+    // of individual depth taps onto the intake rollers.
+    vec2 uv = pixelScale/max(depth,2.5);
+    float narrow = crease(vec2(.008*uv.x,0.),depth,.008)
+                 + crease(vec2(0.,.008*uv.y),depth,.008);
+    float wide = crease(.016*uv,depth,.02263)
+               + crease(.016*uv*vec2(1.,-1.),depth,.02263);
+    float blocked = min(.44,.145*narrow+.10*wide);
+    return 1.-blocked*(1.-smoothstep(8.,13.,depth));
   }
 `
 
 // One geometry pass. Keep the depth resolve optional on lower-end hardware.
-export function createFinish(renderer: T.WebGLRenderer, atmosphere: boolean) {
+export function createFinish(renderer: T.WebGLRenderer, contactsEnabled: boolean) {
   const gl = renderer.getContext() as WebGL2RenderingContext
   const samples: Int32Array | null = renderer.extensions.has('EXT_color_buffer_float')
     ? gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA16F, gl.SAMPLES)
@@ -50,16 +43,15 @@ export function createFinish(renderer: T.WebGLRenderer, atmosphere: boolean) {
   const frame = new T.WebGLRenderTarget(1, 1, {
     type: T.HalfFloatType,
     samples: Math.min(4, samples[0]),
-    resolveDepthBuffer: atmosphere,
-    depthTexture: atmosphere ? new T.DepthTexture(1, 1) : null,
+    resolveDepthBuffer: contactsEnabled,
+    depthTexture: contactsEnabled ? new T.DepthTexture(1, 1) : null,
   })
   const size = new T.Vector2()
   const uniforms = {
     beauty: { value: frame.texture },
     sceneDepth: { value: frame.depthTexture },
-    clipToView: { value: new T.Matrix4() },
-    eyeToWorld: { value: new T.Matrix4() },
-    arenaCenter: { value: new T.Vector3(FIELD_CENTER_X, 0, FIELD_CENTER_Z) },
+    depthScale: { value: new T.Vector2() },
+    pixelScale: { value: new T.Vector2() },
     center: { value: new T.Vector2(0.5, 0.5) },
   }
   const vertexShader = `
@@ -71,20 +63,24 @@ export function createFinish(renderer: T.WebGLRenderer, atmosphere: boolean) {
   // Resolve MSAA in linear light, then tone-map each pixel independently.
   // Sampling adjacent highlights here creates halos on thin CAD edges.
   const finish = new T.ShaderMaterial({
-    vertexShader,uniforms,toneMapped:true,depthTest:false,depthWrite:false,
+    vertexShader,
+    uniforms,
+    toneMapped: true,
+    depthTest: false,
+    depthWrite: false,
     fragmentShader: `
       varying vec2 coord;
       uniform sampler2D beauty;
       uniform vec2 center;
-      ${atmosphere ? shafts : ''}
+      ${contactsEnabled ? contacts : ''}
       void main(){
       vec3 c=texture2D(beauty,coord).rgb;
-      ${atmosphere ? 'c+=inScattering();' : ''}
+      ${contactsEnabled ? 'c*=contactLight();' : ''}
       vec2 p=(coord-center)*vec2(.91,1.);
       float edge=smoothstep(.12,.8,length(p));
-      c*=1.-.4*edge;
+      c*=1.-.32*edge;
       // Preserve detail in dark carbon and avoid dyeing the white tape.
-      c=c*vec3(1.008,1.004,1.)+vec3(.002,.0022,.0026);
+      c=c*vec3(1.008,1.004,1.)+vec3(.001,.0012,.0015);
       gl_FragColor=vec4(c,1.);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
@@ -106,8 +102,9 @@ export function createFinish(renderer: T.WebGLRenderer, atmosphere: boolean) {
     uniforms.center.value.set(0.5 - 0.5 * proj[8], 0.5 - 0.5 * proj[9])
     renderer.setRenderTarget(frame)
     renderer.render(scene, camera)
-    uniforms.clipToView.value.copy(camera.projectionMatrixInverse)
-    uniforms.eyeToWorld.value.copy(camera.matrixWorld)
+    const { near, far } = camera
+    uniforms.depthScale.value.set((near * far) / (far - near), far / (far - near))
+    uniforms.pixelScale.value.set(0.5 * proj[0], 0.5 * proj[5])
     renderer.setRenderTarget(null)
     renderer.render(quad, lens)
   }

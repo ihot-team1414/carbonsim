@@ -154,9 +154,13 @@ const lighting = /* glsl */ `
     // chassis in its own frame. The penumbra widens up on a tilted bridge.
     vec3 local = (toBase*vec4(posWS,1.)).xyz;
     float clearance = max(.04,.062-local.y);
-    float edgeDist = length(max(abs(local.xz)-.405,vec2(0.)));
+    // Integrate a soft edge on both sides of the bumper footprint. The
+    // narrower wheel contacts are supplied by the four module decals.
+    vec2 edge = abs(local.xz)-.42;
+    float edgeDist = length(max(edge,vec2(0.))) + min(max(edge.x,edge.y),0.);
     float reach = edgeDist/clearance;
-    visibleSky -= .82/(1.+reach*reach+3.*clearance*clearance);
+    float coverage = .5-.5*reach*inversesqrt(1.+reach*reach);
+    visibleSky -= .79*coverage/(1.+4.*clearance*clearance);
     float proximity = 1.-smoothstep(5.,8.,dot(local,local));
   #else
     const float proximity = 1.;

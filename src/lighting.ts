@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { createVenue, floorY, frontRow } from './venue'
 import { createFinish } from './finish'
 import { bindRayLighting, type RobotLights } from './rayLighting'
-import { FIELD_CENTER_X as cx, FIELD_CENTER_Z as cz } from './fieldLayout'
+import { FIELD_CENTER_X as cx, FIELD_CENTER_Z as cz, FIELD_MAX_X, FIELD_MAX_Z } from './fieldLayout'
 
 const width = 22.5552
 const depth = 9.144
@@ -72,7 +72,7 @@ function floorTexture(surface: 'carpet' | 'concrete') {
       const previous = (i + flecks.length - size) % flecks.length
       const tuft = flecks[i] + 0.64 * flecks[previous]
       const heather = flecks[(y >> 2) * (size >> 2) + (x >> 2)]
-      let shade = 189 + 48 * tuft + 26 * heather
+      let shade = 189 + 61 * tuft + 34 * heather
       if (surface === 'concrete') {
         // Saw-cut expansion joints and exposed aggregate in the service aisle.
         const patch = flecks[(y >> 5) * (size >> 5) + (x >> 5)]
@@ -97,9 +97,9 @@ function floorTexture(surface: 'carpet' | 'concrete') {
 }
 
 // The default shadow kernel rotates with the screen pixel. Under close-up
-// cameras that reads as moving grit on the carpet. Use a separable 5x5
-// tent fixed to light-space texels, combining each pair with hardware PCF.
-// The center sample has weight 4 and its neighbors have weights 3 and 1.
+// cameras that reads as moving grit on the carpet. Combine pairs of texels
+// with hardware PCF. The 20.4 x 12.9 m frustum needs a wider filter in Y
+// to match the physical width in X. Weights are [1,3,4,3,1] and [1,2,3,4,3,2,1].
 const carpetShadows = THREE.ShaderChunk.shadowmap_pars_fragment.replace(
   /\/\/ Hardware PCF[\s\S]*?\) \* 0\.2;/,
   `
@@ -107,15 +107,16 @@ const carpetShadows = THREE.ShaderChunk.shadowmap_pars_fragment.replace(
     vec2 anchor = floor(texel);
     vec2 s = texel - anchor;
     vec3 wx = vec3(4.-3.*s.x,7.,1.+3.*s.x);
-    vec3 wy = vec3(4.-3.*s.y,7.,1.+3.*s.y);
+    vec4 wy = vec4(3.-2.*s.y,7.-2.*s.y,5.+2.*s.y,1.+2.*s.y);
     vec3 ux = vec3((3.-2.*s.x)/wx.x-2.,(3.+s.x)/7.,s.x/wx.z+2.);
-    vec3 uy = vec3((3.-2.*s.y)/wy.x-2.,(3.+s.y)/7.,s.y/wy.z+2.);
+    vec4 uy = vec4((2.-s.y)/wy.x-3.,(4.-s.y)/wy.y-1.,
+                   (2.+s.y)/wy.z+1.,s.y/wy.w+3.);
     shadow = 0.;
-    for(int j=0;j<3;j++) for(int i=0;i<3;i++) {
+    for(int j=0;j<4;j++) for(int i=0;i<3;i++) {
       vec2 uv=(anchor-.5+vec2(ux[i],uy[j]))/shadowMapSize;
       shadow += wx[i]*wy[j]*texture(shadowMap,vec3(uv,shadowCoord.z));
     }
-    shadow /= 144.;
+    shadow /= 192.;
   `,
 )
 
@@ -139,7 +140,7 @@ function floor(scene: THREE.Scene) {
         #include <map_fragment>
         // A second, oblique sample at the scale of compressed carpet pile.
         vec2 nap = mat2(.138, .019, -.019, .138) * vMapUv;
-        diffuseColor.rgb *= .65 + .47 * texture2D(map, nap).r;
+        diffuseColor.rgb *= .60 + .54 * texture2D(map, nap).r;
       `,
       )
       .replace(
@@ -152,7 +153,11 @@ function floor(scene: THREE.Scene) {
       vec2 beam=vec2(p.x-6.4*clamp(floor(p.x/6.4+.5),-1.,1.),p.y-.28);
       float pool=exp(-dot(beam,beam)*.245);
       float perimeter=1.-.56*smoothstep(.65,1.12,max(d.x/8.3,d.y/4.07));
-      outgoingLight*=perimeter*(.51+.60*pool);
+      // The perimeter rail and end walls block low-angle arena fill.
+      vec2 gap = d - vec2(${FIELD_MAX_X - cx},${FIELD_MAX_Z - cz});
+      float contact = abs(max(gap.x,gap.y));
+      float shade = .32/(1.+190.*contact*contact);
+      outgoingLight*=perimeter*(.54+.55*pool)*(1.-shade);
       outgoingLight+=.008*bounce*facing*perimeter;
       #include <opaque_fragment>
     `,
@@ -211,7 +216,7 @@ export function createLighting(scene: THREE.Scene, renderer: THREE.WebGLRenderer
 
   // One fixed shadow frustum for the entire field. Align the long edge with
   // field X to keep texel density high and prevent swimming while tracking.
-  const key = new THREE.DirectionalLight(0xfff4e6, 4.35)
+  const key = new THREE.DirectionalLight(0xfff5e9, 4.55)
   key.target.position.set(cx, 0, cz)
   key.position.set(cx - 5.8, 12, cz + 5.8)
   key.castShadow = true
@@ -225,7 +230,7 @@ export function createLighting(scene: THREE.Scene, renderer: THREE.WebGLRenderer
   shadow.updateProjectionMatrix()
   scene.add(key, key.target)
 
-  const rim = new THREE.DirectionalLight(0xc5e0ff, 2.58)
+  const rim = new THREE.DirectionalLight(0xc5e0ff, 2.34)
   rim.position.set(2.2, 1.25, -5)
   scene.add(rim, new THREE.HemisphereLight(0xf0f4ff, 0x868693, 0.19))
   for (const offset of [-6, 0, 6]) {
