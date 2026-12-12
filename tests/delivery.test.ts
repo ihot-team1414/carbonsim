@@ -1,3 +1,4 @@
+import { contactReplay } from '../src/contacts'
 import { expect, test } from 'bun:test'
 import { throwFor } from '../src/cubeThrow'
 import { nextDelivery, offset } from '../src/variation'
@@ -114,3 +115,28 @@ test('a blocked chute window can switch to a tossed cube before departure', () =
   expect(m.scores.has(idOf(p.c))).toBe(false)
   expect(pathGap(p, tr.replay.at, tr.now).min).toBeGreaterThan(0.015)
 }, 15000)
+
+test('when only cone nodes remain, Auto can recover a blocked chute run at the other station', () => {
+  const tr = new Traffic(
+    true,
+    zebraMatches.find((m) => m.match === '2023cmptx_sf5m1')!,
+  )
+  tr.now = 352.0059498808481
+  const m = new Match()
+  for (let id = 0; id < 27; id++)
+    if (id !== 9 && id !== 11) m.scores.set(id, { ...defaults, ...nodeInfo(id) })
+  const base = { x: 1.1100302325216624, z: laneZ(-1, 0), yaw: 0 }
+  const req = {
+    ...defaults,
+    ...nodeInfo(9),
+    gap: 0.010615449408713718,
+    seed: 2202777209,
+    toss: true,
+  }
+  const p = tr.start(plan(req, { mode: 'cycle', ...base }), 0, m)
+  expect(m.scores.has(idOf(p.c))).toBe(false)
+  expect(p.c.piece).toBe('cone')
+  expect(p.c.source).toBe('high')
+  expect(nextDelivery(p.c).source).toBe('low')
+  expect(contactReplay(p, tr.predict)?.aligned).not.toBe(false)
+}, 20000)

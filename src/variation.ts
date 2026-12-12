@@ -11,6 +11,7 @@ export function draw(seed: number, channel: number) {
 }
 
 export function nextDelivery(c: Config): Config {
+  if (c.resumeChute) c = { ...c, source: 'low', resumeChute: undefined }
   if (!c.seed) return c
   // Xorshift32 cycles through all nonzero states, even after a grid reset.
   let x = c.seed

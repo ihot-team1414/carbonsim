@@ -15,6 +15,7 @@ export type Config = {
   ballast: number
   seed?: number
   toss?: boolean
+  resumeChute?: boolean
   feedError?: number
   loose?: {
     x: number

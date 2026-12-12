@@ -1,3 +1,4 @@
+import { contactReplay } from './contacts'
 import { trafficRisk, routeTraffic, type Forecast, type Robot } from './avoidance'
 import { FIELD_CENTER_X } from './fieldLayout'
 import { idOf, type Match } from './match'
@@ -403,6 +404,45 @@ export class Traffic {
               continue
             }
           if (gap.min >= 0.015) break
+        }
+      }
+      // If every ordinary route overlaps a recording, check the actual
+      // impact response. A grazing pass can leave the rollers aligned.
+      // For a blocked chute, the double shelf is a second cone supply.
+      // Commit only before launch, and restore the driver's preference
+      // after the score. A requested pickup or active throw is never swapped.
+      if (choose && gap.min < 0 && contactReplay(next, predict)?.aligned === false) {
+        const alternatives = targets()
+          .filter((o) => o.config.piece === 'cone')
+          .slice(0, 3)
+        let best = Infinity
+        search: for (const lane of [3, 4, 2]) {
+          for (const delay of [0, 3.5, 0.36, 1.65]) {
+            for (const { config } of alternatives) {
+              if (config.source !== 'low') continue
+              try {
+                const alternate = plan(
+                  { ...config, source: 'high', resumeChute: true },
+                  {
+                    ...p.req,
+                    predict,
+                    lanes: { 'To pickup': lane },
+                    coordinate: routeTraffic(predict, 0, delay),
+                  },
+                )
+                const response = contactReplay(alternate, predict)
+                if (response && (!response.aligned || response.maxOffset > 0.75)) continue
+                const price = finish(response?.plan ?? alternate) + 2 * (response?.maxOffset ?? 0)
+                if (price < best) {
+                  next = alternate
+                  best = price
+                }
+                if (!response || response.maxOffset < 0.35) break search
+              } catch {
+                /* Keep searching for a reachable shelf approach. */
+              }
+            }
+          }
         }
       }
     }

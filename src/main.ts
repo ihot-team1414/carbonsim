@@ -545,10 +545,13 @@ function resolveBumpers() {
   }
   checked = cycle
 }
+// Let a displaced chassis finish folding at its actual position before
+// handing off. Plan the next drive in the worker during that recovery.
+const handoffTime = () => (impacts ? cycle.total : cycle.settled)
 function canPrefetch() {
   return (
     assist &&
-    !impacts &&
+    (!impacts || impacts.aligned) &&
     queuedFeed === undefined &&
     !pending &&
     !live &&
@@ -808,7 +811,7 @@ function finish(overshoot: number) {
       return
     }
     if (pending || (!live && loop)) {
-      if (canPrefetch() && t === cycle.settled) {
+      if (canPrefetch() && t === handoffTime()) {
         const ready = ahead.take(cycle, traffic, match)
         if (ready) {
           scene?.resetTracks()
@@ -852,6 +855,7 @@ function requestChange(patch: Partial<Config>, pickup = false) {
     !(cycle.incoming && sameSource(cycle.c, next))
   )
     next.feedError = queuedFeed
+  if (patch.source) next.resumeChute = undefined
   if (next.piece !== intent.piece) next.distance = minReach(next.piece)
   const target = match.next(next) ?? next
   if (manual()) {
@@ -2152,7 +2156,7 @@ function frame(now: number) {
   }
   if (playing) {
     if (tab === 'sim' && canPrefetch() && traffic.enabled && t < cycle.settled)
-      ahead.prefetch(cycle, traffic, match)
+      ahead.prefetch(cycle, traffic, match, handoffTime())
     const dt = last ? Math.min(0.1, (now - last) / 1000) : 0
     if (tab === 'sim' && !live && !reducedMotion.matches) scene?.advanceOrbit(dt)
     simStep = dt * speed
