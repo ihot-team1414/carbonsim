@@ -13,6 +13,7 @@ import {
   RAD,
   ROLLER_HALF_SPACING,
   ROLLER_RADIUS,
+  thrown,
   type Config,
   type Pose,
 } from './kinematics'
@@ -144,7 +145,7 @@ export function createCapture(c: Config, sample: Sample, grab: number, offset: n
   const leave = tipFirst ? crossing(sample, stop, 1 - CHUTE_OVERHANG / FEED) : start
   const source = (t: number) => ({ ...shift(sample(clamp(t, 0, leave)), offset), insertion: 0 })
   const initial = source(leave)
-  if (c.source === 'floor')
+  if (c.source === 'floor' || thrown(c))
     return { caught: false, drop: grab, impact: grab, settled: grab, at: source }
 
   // The double station's sliding tray continues to the 0.901 m lip.

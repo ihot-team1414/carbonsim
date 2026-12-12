@@ -142,7 +142,7 @@
           <div id="sources">
             <button data-source="rear"><i data-icon="ArrowLeft"></i>Rear floor</button
             ><button data-source="front"><i data-icon="ArrowRight"></i>Front floor</button>
-            <button data-source="low"><i data-icon="CaretDoubleDown"></i>Low chute</button
+            <button data-source="low"><i data-icon="CaretDoubleDown"></i><span id="lowSource">Low chute</span></button
             ><button data-source="high"><i data-icon="CaretDoubleUp"></i>Double shelf</button>
           </div>
           <button class="inlineAction" id="findPiece" hidden>Recover a dropped piece <kbd>8</kbd></button>
@@ -169,6 +169,10 @@
             <button id="trafficToggle" aria-label="Enable match traffic" aria-pressed="false" aria-controls="trafficNote"><span class="switch"></span></button>
           </div>
           <div id="trafficNote" hidden>
+            <div class="heading trafficHeading">
+              <h3>Passing assist <kbd>9</kbd></h3>
+              <button id="assist" aria-label="Passing assist" aria-pressed="true"><span class="switch"></span></button>
+            </div>
             <div class="replaySelects">
               <label>Replay<select id="matchSelect" aria-label="Replay match"></select><i data-icon="CaretDown"></i></label>
               <label>Replace<select id="teamSelect" aria-label="Robot to replace"></select><i data-icon="CaretDown"></i></label>
@@ -179,7 +183,11 @@
           </div>
           <details id="intakeLab">
             <summary>Feed alignment <kbd>7</kbd><span id="feedState"></span><i data-icon="CaretDown"></i></summary>
+            <div class="heading"><h3>Throw cubes downfield</h3>
+              <button id="cubeFeed" aria-label="Throw cubes downfield instead of sliding them down the low chute" aria-pressed="true"><span class="switch"></span></button>
+            </div>
             <div id="feedControls"></div>
+            <div class="row note"><a id="repeatRun" title="Restart with this seed"></a><a id="shuffleRun">Shuffle run</a></div>
             <div class="row"><button class="inlineAction" id="offCenter">Test a miss</button>
               <button class="inlineAction" id="centerFeed">Center feed</button></div>
             <p class="note">Offset one feed across the rollers. Auto tracks and retrieves a miss. In Live, press Space to collect it.</p>

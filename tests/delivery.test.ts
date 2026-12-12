@@ -1,0 +1,116 @@
+import { expect, test } from 'bun:test'
+import { throwFor } from '../src/cubeThrow'
+import { nextDelivery, offset } from '../src/variation'
+import { defaults, plan, sourcePoint, laneZ, GRID, BUMPER, type Config } from '../src/motion'
+import { endBase, redirect, Match, departure, nodeInfo, idOf } from '../src/match'
+import { recoverPiece } from '../src/recovery'
+import { Traffic, pathGap } from '../src/traffic'
+import { zebraMatches } from '../src/zebra'
+import { solve } from '../src/trafficWorker'
+
+const c: Config = { ...defaults, piece: 'cube', seed: 1414, toss: true, section: 1, col: 1 }
+const start = { mode: 'cycle', x: GRID - BUMPER, z: laneZ(1, 2), yaw: 0 } as const
+
+test('the planner waits for the throw even when the wrist starts deployed', () => {
+  for (const req of [
+    start,
+    { mode: 'cycle', roundTrip: true } as const,
+    { mode: 'pickup' } as const,
+  ]) {
+    const p = plan(c, req)
+    expect(p.missed).toBe(false)
+    expect(p.intakeStart - p.feedStart).toBeGreaterThan(p.incoming!.duration)
+    expect(p.sample(p.grab - 0.00001).held).toBe(false)
+    const before = p.sample(p.grab - 0.000001),
+      after = p.sample(p.grab)
+    expect(after.held).toBe(true)
+    for (let i = 0; i < 3; i++) expect(after.cargo[i]).toBeCloseTo(before.cargo[i], 4)
+    expect(Math.cos(before.cargoYaw - after.cargoYaw)).toBeCloseTo(1, 7)
+  }
+})
+test('new throws vary, a replan preserves the active one and a measured miss is recoverable', () => {
+  let config = c
+  const landings = new Set<string>()
+  for (let i = 0; i < 12; i++) {
+    const p = plan(config, start)
+    const { landing } = throwFor(config.seed)
+    expect(sourcePoint(config)).toEqual([landing.x, 0, landing.z])
+    landings.add(landing.x.toFixed(3))
+    const t = p.feedStart + 0.17
+    const changed = redirect(p, t, { ...config, row: 1 }, 'cycle')!
+    expect(changed.sample(0).cargo).toEqual(p.sample(t).cargo)
+    expect(changed.sample(0.28).cargo[0]).toBeCloseTo(p.sample(t + 0.28).cargo[0], 8)
+    expect(changed.missed).toBe(false)
+    expect(redirect(p, t, { ...config, source: 'high' }, 'cycle')).toBeNull()
+    const miss = plan({ ...config, feedError: i % 2 ? 0.32 : -0.32 }, start)
+    expect(miss.missed).toBe(true)
+    const pickup = plan(recoverPiece(miss), { mode: 'cycle', ...endBase(miss) })
+    expect(pickup.incoming).toBeUndefined()
+    expect(pickup.sample(0).cargo).toEqual(miss.sample(miss.total).cargo)
+    expect(pickup.missed).toBe(false)
+    expect(pickup.flight.scored).toBe(true)
+    config = nextDelivery(config)
+  }
+  expect(landings.size).toBeGreaterThan(10)
+  expect(nextDelivery({ ...c, seed: 0 }).seed).toBe(0)
+  expect(offset({ ...c, feedError: 0 })).toBe(0)
+})
+test('the next worker solve and the synchronous path use the same delivery', () => {
+  const match = new Match(),
+    traffic = new Traffic(true)
+  const p = traffic.start(
+    match.auto(
+      { ...defaults, toss: true, seed: 1414 },
+      { x: -11.2781, z: 4.4102, yaw: Math.PI / 2 },
+    )!,
+    0,
+    match,
+  )
+  match.record(p)
+  traffic.sample(p.settled)
+  const base = endBase(p),
+    brake = departure(p, p.settled)
+  const job = solve({
+    id: 1,
+    config: p.c,
+    base,
+    retract: brake?.phase.end,
+    scores: match.scores,
+    recording: traffic.replay.match.match,
+    replace: traffic.replay.replace,
+    epoch: traffic.now,
+  })!
+  const direct = traffic.start(match.auto(nextDelivery(p.c), base, brake)!, 0, match)
+  expect(job.config).toEqual(direct.c)
+  expect(job.settled).toBe(direct.settled)
+  expect(job.config.seed).not.toBe(p.c.seed)
+})
+test('a blocked chute window can switch to a tossed cube before departure', () => {
+  const tr = new Traffic(
+    true,
+    zebraMatches.find((m) => m.match === '2023cmptx_sf5m1')!,
+  )
+  tr.now = 268.7837781458991
+  const m = new Match()
+  for (const id of [8, 7, 6, 4, 16, 25, 26, 24, 1, 13, 23, 22, 21, 3, 5, 14, 15, 2, 17])
+    m.scores.set(id, { ...defaults, ...nodeInfo(id) })
+  const base = { x: 1.111065779672655, z: laneZ(1, 2), yaw: 0 }
+  const previous = plan(
+    { ...defaults, ...nodeInfo(17), gap: GRID - BUMPER - base.x },
+    { mode: 'score', ...base },
+  )
+  const req = {
+    ...defaults,
+    ...nodeInfo(0),
+    gap: 0.005527897005429988,
+    seed: 1758722961,
+    toss: true,
+  }
+  const p = tr.start(
+    plan(req, { mode: 'cycle', ...base, brake: departure(previous, previous.settled) }),
+    0,
+    m,
+  )
+  expect(m.scores.has(idOf(p.c))).toBe(false)
+  expect(pathGap(p, tr.replay.at, tr.now).min).toBeGreaterThan(0.015)
+}, 15000)

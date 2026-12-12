@@ -1,13 +1,17 @@
 import { CHUTE_OVERHANG, createCapture } from './capture'
+import { throwFor } from './cubeThrow'
+import { draw, offset } from './variation'
 import { cubePickup, releaseMotion } from './pieceMotion'
 import { joinDrive } from './handoff'
 import { approachPhase, BUMPER_EXIT_SPEED } from './approach'
 export { BUMPER_EXIT_SPEED, EXTEND_SPEED } from './approach'
 import {
+  thrown,
   type Config,
   type Pose,
   type Piece,
-  H, HAND,
+  H,
+  HAND,
   BUMPER,
   STEP,
   RAD,
@@ -176,10 +180,10 @@ export function blocked(
   const low = c.source === 'low' && abs(base - LOW_X) < 0.42 && q[4] > CHUTE_Z - 0.6
   // A dropped piece in front of the double station sits below its shelf.
   // The recovery approach is solved in the floor plane, facing the wall.
-  if (c.loose && c.source==='floor' && base<STATION_X+.9 && q[4]>2.84) {
-    if(inside(q,p,loaded))return ''
-    if(base-(max(wx,mx)-base)-.068 < HIGH_X-.28)return 'Station wall'
-    if(base-(max(wx,mx)-base)<HIGH_X+.12 && max(wy,my)>.86)return 'Shelf edge'
+  if (c.loose && c.source === 'floor' && base < STATION_X + 0.9 && q[4] > 2.84) {
+    if (inside(q, p, loaded)) return ''
+    if (base - (max(wx, mx) - base) - 0.068 < HIGH_X - 0.28) return 'Station wall'
+    if (base - (max(wx, mx) - base) < HIGH_X + 0.12 && max(wy, my) > 0.86) return 'Shelf edge'
     return ''
   }
   if (low || (base < STATION_X + 0.9 && q[4] > 2.84)) {
@@ -489,7 +493,7 @@ function fitDrive(a: Pose, b: Pose, c: Config, loaded: boolean, straight = false
 export type Phase = {
   approach?: { distance: number; stop: number }
   detour?: import('./avoidance').Detour
-  avoidance?: {bend:number;delay:number;fromRest?:boolean}
+  avoidance?: { bend: number; delay: number; fromRest?: boolean }
   name: string
   start: number
   end: number
@@ -500,7 +504,11 @@ export type Phase = {
   loaded: boolean
 }
 export function sourcePoint(c: Config) {
-  if(c.source==='floor' && c.loose) return [c.loose.x,c.loose.y,c.loose.z]
+  if (thrown(c)) {
+    const { x, z } = throwFor(c.seed).landing
+    return [x, 0, z]
+  }
+  if (c.source === 'floor' && c.loose) return [c.loose.x, c.loose.y, c.loose.z]
   if (c.source === 'high') return [STATION_X - 1.095, 0.948, c.piece === 'cone' ? CONE_Z : CUBE_Z]
   if (tipFirst(c)) {
     // The 106.4 mm beveled rim clears the rounded blue trim by 1.4 mm.
@@ -529,6 +537,10 @@ function slideLeft(remaining: number) {
   return u * u * ((3 - 2 * u) * CHUTE_OVERHANG + (u - 1) * seatTime * lipSpeed)
 }
 export function feedPoint(c: Config, remaining: number) {
+  if (thrown(c)) {
+    const flight = throwFor(c.seed)
+    return flight.at(flight.duration - remaining).cargo
+  }
   const [x, y, z] = sourcePoint(c)
   if (tipFirst(c)) {
     const d = slideLeft(remaining)
@@ -537,10 +549,22 @@ export function feedPoint(c: Config, remaining: number) {
   const feed = c.source === 'low' ? smooth(clamp(remaining / 0.61, 0, 1)) : 0
   return [x, y + 0.195 * feed, z + 0.29 * feed]
 }
-export const waitingRoll = (c: Config) => c.loose?.roll ?? (tipFirst(c) ? objectRoll('cone', CHUTE_PITCH) : 0)
+export const waitingRoll = (c: Config) =>
+  c.loose?.roll ?? (tipFirst(c) ? objectRoll('cone', CHUTE_PITCH) : 0)
 export const startingYaw = (c: Config) =>
-  c.loose?.yaw ?? (c.source === 'low' ? Math.PI / 2 : c.source === 'floor' && c.side === 1 ? 0 : Math.PI)
+  c.loose?.yaw ??
+  (thrown(c)
+    ? Math.PI
+    : c.source === 'low'
+      ? Math.PI / 2
+      : c.source === 'floor' && c.side === 1
+        ? 0
+        : Math.PI)
 export function startingBase(c: Config) {
+  if (thrown(c)) {
+    const [x, , z] = sourcePoint(c)
+    return { x: x + 0.85, z, yaw: Math.PI }
+  }
   if (c.source === 'floor') return { x: FLOOR_X, z: 0, yaw: startingYaw(c) }
   return c.source === 'low'
     ? { x: LOW_X, z: tipFirst(c) ? CONE_STOP_Z : CHUTE_Z, yaw: Math.PI / 2 }
@@ -553,24 +577,26 @@ export function floorApproach(c: Config, x: number, z: number, yaw: number) {
   const radial = hypot(px - x, pz - z) < 1e-8 ? yaw : atan2(pz - z, px - x)
   // Line up with the tip of a tipped cone. Approach station drops from
   // inside the field, so the lateral correction won't drive into the rail.
-  const angle = c.loose && (c.loose.origin!=='floor'||tipped(c))? c.loose.yaw : radial
+  const angle = c.loose && (c.loose.origin !== 'floor' || tipped(c)) ? c.loose.yaw : radial
   const r = max(minReach(c.piece), c.distance)
   // The landing may be closer to a divider than the robot's half width.
   // Search adjacent approaches, charging translation and steering time.
-  if(c.loose && !tipped(c)){
-    let cost=Infinity, choice
-    for(let i=0;i<180;i++){
-      const yawAt=angle+2*Math.PI*i/180
-      const bx=px-r*cos(yawAt),bz=pz-r*sin(yawAt)
-      if(!fieldClear(bx,bz,extent(yawAt)+.005))continue
-      const rotation=abs(atan2(sin(yawAt-yaw),cos(yawAt-yaw)))
-      const effort=hypot(bx-x,bz-z)+.36*rotation
-      if(effort<cost) {
-        cost=effort
-        choice={x:bx,z:bz,yaw:yawAt}
+  if (c.loose && !tipped(c)) {
+    let cost = Infinity,
+      choice
+    for (let i = 0; i < 180; i++) {
+      const yawAt = angle + (2 * Math.PI * i) / 180
+      const bx = px - r * cos(yawAt),
+        bz = pz - r * sin(yawAt)
+      if (!fieldClear(bx, bz, extent(yawAt) + 0.005)) continue
+      const rotation = abs(atan2(sin(yawAt - yaw), cos(yawAt - yaw)))
+      const effort = hypot(bx - x, bz - z) + 0.36 * rotation
+      if (effort < cost) {
+        cost = effort
+        choice = { x: bx, z: bz, yaw: yawAt }
       }
     }
-    if(choice)return choice
+    if (choice) return choice
   }
   return { x: px - r * cos(angle), z: pz - r * sin(angle), yaw: angle }
 }
@@ -584,12 +610,19 @@ export function floorClear(c: Config, x: number, z: number, yaw: number) {
     (c.piece === 'cone' ? 0.148 : 0.172) - 1e-7
   )
 }
-const tipped=(c:Config)=>c.piece==='cone'&&c.source==='floor'&&!!c.loose&&Math.abs(c.loose.roll)>.6
+const tipped = (c: Config) =>
+  c.piece === 'cone' && c.source === 'floor' && !!c.loose && Math.abs(c.loose.roll) > 0.6
 function pickup(c: Config, from: Pose = folded(FLOOR_X), yaw = startingYaw(c)) {
   const p = c.piece,
-    floor = c.source === 'floor'
+    floor = c.source === 'floor' || thrown(c)
   const [fieldX, y, fieldZ] = sourcePoint(c)
-  const site = floor ? floorApproach(c, from[3], from[4], yaw) : startingBase(c)
+  const site = thrown(c)
+    ? from[3] < fieldX
+      ? { x: fieldX - 0.85, z: fieldZ, yaw: 0 }
+      : startingBase(c)
+    : floor
+      ? floorApproach(c, from[3], from[4], yaw)
+      : startingBase(c)
   const { x: bx, z } = site
   const x = bx + hypot(fieldX - bx, fieldZ - z),
     h = y + grip(p)
@@ -608,17 +641,25 @@ function pickup(c: Config, from: Pose = folded(FLOOR_X), yaw = startingYaw(c)) {
       yaw: site.yaw,
     }
   }
-  if(tipped(c)){
+  if (tipped(c)) {
     // The bottom roller brushes the tip just above the carpet. The pair
     // lifts the tip while rolling toward the rim, then lifts the whole cone.
-    const pitch=-8
-    const lip=.074
-    const above=ik(x-.326-HAND*cos(pitch*RAD)+CONE_REACH*cos(pitch*RAD),lip+(CONE_REACH-HAND)*sin(pitch*RAD),pitch,-1,p,bx,z)
-    const pick=ik(x,.112,pitch,-1,p,bx,z)
-    const lift=ik(x,.31,pitch,-1,p,bx,z)
-    if(!above||!pick||!lift||!clear(above,pick,c,false)||!clear(pick,lift,c,true))
+    const pitch = -8
+    const lip = 0.074
+    const above = ik(
+      x - 0.326 - HAND * cos(pitch * RAD) + CONE_REACH * cos(pitch * RAD),
+      lip + (CONE_REACH - HAND) * sin(pitch * RAD),
+      pitch,
+      -1,
+      p,
+      bx,
+      z,
+    )
+    const pick = ik(x, 0.112, pitch, -1, p, bx, z)
+    const lift = ik(x, 0.31, pitch, -1, p, bx, z)
+    if (!above || !pick || !lift || !clear(above, pick, c, false) || !clear(pick, lift, c, true))
       throw Error('No clear pickup along the fallen cone axis.')
-    return {pick,above,lift,initial,yaw:site.yaw,tests:1,feasible:1}
+    return { pick, above, lift, initial, yaw: site.yaw, tests: 1, feasible: 1 }
   }
   if (p === 'cone') {
     // Guide the tip between the front rollers, then draw it to the rear pair.
@@ -733,12 +774,21 @@ function jointCost(a: Pose, b: Pose) {
   const travel = abs(a[0] - b[0]) + abs(a[1] - b[1]) + abs(a[2] - b[2])
   return 1.41 * jointTime(a, b) + 0.0008 * travel
 }
-function score(c: Config, bx: number, aimBack = 0): {place:Pose;pre:Pose;withdraw:Pose;flight:ReturnType<typeof releaseMotion>;tests:number;feasible:number} {
+function score(
+  c: Config,
+  bx: number,
+  aimBack = 0,
+): {
+  place: Pose
+  pre: Pose
+  withdraw: Pose
+  flight: ReturnType<typeof releaseMotion>
+  tests: number
+  feasible: number
+} {
   const g = target(c),
     p = c.piece
-  let place: Pose | undefined,
-    pre: Pose | undefined,
-    withdraw: Pose | undefined
+  let place: Pose | undefined, pre: Pose | undefined, withdraw: Pose | undefined
   let feasible = 0,
     tests = 0,
     best = Infinity
@@ -778,7 +828,6 @@ function score(c: Config, bx: number, aimBack = 0): {place:Pose;pre:Pose;withdra
       place = q
       pre = u
       withdraw = v
-
     }
   }
   if (!place || !pre || !withdraw)
@@ -786,9 +835,9 @@ function score(c: Config, bx: number, aimBack = 0): {place:Pose;pre:Pose;withdra
   // Test the launch, not just the arm pose. For shallow high-node shots the
   // leading edge can sail across the cap. Pull the aim back in 15 mm steps
   // and solve IK again before asking the driver to change position.
-  const flight = releaseMotion(p,c.row,g,fk(place,p))
-  if(!flight.scored) {
-    if(cone && c.row===0 && aimBack<.045)return score(c,bx,aimBack+.015)
+  const flight = releaseMotion(p, c.row, g, fk(place, p))
+  if (!flight.scored) {
+    if (cone && c.row === 0 && aimBack < 0.045) return score(c, bx, aimBack + 0.015)
     throw Error('This release misses the selected node.')
   }
   return { place, pre, withdraw, flight, tests, feasible }
@@ -850,13 +899,19 @@ export function brakeTail(
 }
 export type Request = {
   predict?: (t: number) => import('./physics').Base[]
-  lanes?:Record<string,number>
-  coordinate?: (phase:Phase,c:Config,clear:(q:Pose,yaw:number)=>boolean,rest?:Phase)=>Phase
+  lanes?: Record<string, number>
+  coordinate?: (
+    phase: Phase,
+    c: Config,
+    clear: (q: Pose, yaw: number) => boolean,
+    rest?: Phase,
+  ) => Phase
   brake?: ReturnType<typeof brakeTail>
   mode: 'cycle' | 'pickup' | 'score'
   x?: number
   z?: number
   roundTrip?: boolean
+  throwElapsed?: number
   // Dynamics lab only. Change the launch without changing the IK solution.
   exitSpeed?: number
   yaw?: number
@@ -893,7 +948,10 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }) {
   }
   const dock = folded(bx, goal.z)
   const { place, pre, withdraw, tests, feasible } = result
-  const flight=req.exitSpeed===undefined ? result.flight : releaseMotion(p,c.row,goal,fk(place,p),req.exitSpeed)
+  const flight =
+    req.exitSpeed === undefined
+      ? result.flight
+      : releaseMotion(p, c.row, goal, fk(place, p), req.exitSpeed)
   const phases: Phase[] = []
   let total = 0
   if (req.brake) {
@@ -1023,7 +1081,7 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }) {
       }
       if (!valid) continue
       schedule(name, loaded, path.interpolate, seconds, path.speed, delta, turn)
-      const rest=phases.at(-1)!
+      const rest = phases.at(-1)!
       const prior = phases.at(-2)
       if (prior) {
         const joined = joinDrive(
@@ -1041,12 +1099,18 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }) {
           total -= joined.overlap
         }
       }
-      if(req.coordinate){
-        const leg=phases.at(-1)!
-        const safer=req.coordinate(leg,c,(q,yaw)=>fieldClear(q[3],q[4],extent(yaw)) && (!avoidPiece||floorClear(c,q[3],q[4],yaw)),rest)
-        if(prior&&safer.avoidance?.fromRest)phases[phases.length-2]=prior
-        phases[phases.length-1]=safer
-        total=safer.end
+      if (req.coordinate) {
+        const leg = phases.at(-1)!
+        const safer = req.coordinate(
+          leg,
+          c,
+          (q, yaw) =>
+            fieldClear(q[3], q[4], extent(yaw)) && (!avoidPiece || floorClear(c, q[3], q[4], yaw)),
+          rest,
+        )
+        if (prior && safer.avoidance?.fromRest) phases[phases.length - 2] = prior
+        phases[phases.length - 1] = safer
+        total = safer.end
       }
       return true
     }
@@ -1057,7 +1121,11 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }) {
       reach = phases.at(-1)!
     if (!drive || !['Drive', 'Strafe', 'To pickup', 'Return', 'Brake'].includes(drive.name)) return
     const combined = approachPhase(
-      c, drive, reach, (q) => !blocked(q, c, reach.loaded, true, 0.002), req.predict,
+      c,
+      drive,
+      reach,
+      (q) => !blocked(q, c, reach.loaded, true, 0.002),
+      req.predict,
     )
     if (!combined) return
     phases.splice(-2, 2, { ...drive, end: combined.start }, combined)
@@ -1108,7 +1176,7 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }) {
     )
   }
   function goToPickup(name: string) {
-    const floor = c.source === 'floor'
+    const floor = c.source === 'floor' || thrown(c)
     if (travel(name, approach.initial, false, pickupYaw, floor)) return
     if (floor) {
       // A robot already next to the piece can clip it with a corner if it
@@ -1142,45 +1210,74 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }) {
   // With a low height ceiling the shelf cone is partly between the leading
   // wheels at the end of Approach. Spin the rollers up over that final
   // approach instead of introducing a step in angle at Intake.
-  const preFeed = c.source==='high' && p==='cone' ? clamp(FEED - (fk(above,p).y-sourcePoint(c)[1]),0,FEED) : 0
-  let grab = 0, intakeStart=0, drop=Infinity, free=Infinity
-  let intake:ReturnType<typeof cubePickup>|undefined
-  let capture:ReturnType<typeof createCapture>|undefined
+  const preFeed =
+    c.source === 'high' && p === 'cone'
+      ? clamp(FEED - (fk(above, p).y - sourcePoint(c)[1]), 0, FEED)
+      : 0
+  const incoming = thrown(c) && req.mode !== 'score' ? throwFor(c.seed) : undefined
+  const error = offset(c)
+  let throwStart = 0
+  let grab = 0,
+    intakeStart = 0,
+    drop = Infinity,
+    free = Infinity
+  let intake: ReturnType<typeof cubePickup> | undefined
+  let capture: ReturnType<typeof createCapture> | undefined
   if (req.mode !== 'score') {
-    if (!roundTrip) {
-      goToPickup('To pickup')
-      arm('Approach', above, false)
+    if (!roundTrip) goToPickup('To pickup')
+    if (incoming) {
+      // The player releases while we are driving. Replanning after release
+      // must preserve the original flight clock, even when already at rest.
+      const lead = incoming.duration + (c.seed ? 0.05 + 0.42 * draw(c.seed, 3) : 0.12)
+      throwStart = req.throwElapsed === undefined ? max(0, total - lead) : -req.throwElapsed
+      if (total < throwStart + lead) {
+        const stop = last()
+        schedule('Tracking', false, () => stop, throwStart + lead - total)
+      }
     }
+    if (!roundTrip) arm('Approach', above, false)
     const moves = contactMoves(c, approach)
-    intakeStart=total
+    intakeStart = total
     // A round trip can start already deployed. In that case the entire
     // gravity run must fit after t = 0, including roller spin-up.
     if (tipFirst(c)) schedule('Intake', false, () => pick, max(slideTime, feedTime - intakeStart))
     else append('Intake', [above, pick], false, moves.intake)
     grab = total
-    if(p==='cube')intake=cubePickup(grab-intakeStart,weights(c,true)[4])
-    capture=createCapture(c,commanded,grab,c.feedError??0)
-    if(capture.caught){
+    if (p === 'cube') intake = cubePickup(grab - intakeStart, weights(c, true)[4])
+    capture = createCapture(c, commanded, grab, error)
+    if (capture.caught) {
       append('Grip', [pick, pick], true, moves.grip)
       if (!tipFirst(c)) append('Lift', moves.lifting, true, moves.liftTime)
       arm('Tuck', approach.initial, true)
-    }else{
+    } else {
       // The intake sensor never closed. Retract empty, with the original
       // chassis pose, while the independent body finishes its fall.
-      arm('Tuck',approach.initial,false)
-      if(total<capture.settled){
-        const pose=last(),yaw=bearing
-        phases.push({name:'Locate',start:total,end:capture.settled,loaded:false,peak:0,at:()=>pose,yaw:()=>yaw,speed:()=>0})
-        total=capture.settled
+      arm('Tuck', approach.initial, false)
+      if (total < capture.settled) {
+        const pose = last(),
+          yaw = bearing
+        phases.push({
+          name: 'Locate',
+          start: total,
+          end: capture.settled,
+          loaded: false,
+          peak: 0,
+          at: () => pose,
+          yaw: () => yaw,
+          speed: () => 0,
+        })
+        total = capture.settled
       }
     }
   }
   // The chute is already in motion before the hand has finished aiming.
-  const feedStart = max(0, tipFirst(c) ? grab-feedTime : c.source==='low' ? intakeStart-.61 : intakeStart)
+  const feedStart = thrown(c)
+    ? throwStart
+    : max(0, tipFirst(c) ? grab - feedTime : c.source === 'low' ? intakeStart - 0.61 : intakeStart)
   const driveStart = total
   let route: Pose[] = [dock, pre],
     deploy = Infinity
-  const missed=capture?.caught===false
+  const missed = capture?.caught === false
   if (!missed && req.mode !== 'pickup') {
     const liveNear = req.mode === 'score' && abs(last()[3] - bx) < 0.005
     const landing = folded(bx, liveNear ? last()[4] : goal.z + c.lateral)
@@ -1199,10 +1296,19 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }) {
     arm('Stow', dock, false)
   }
   const stowed = total
-  const settled=free+flight.duration
-  if(Number.isFinite(settled) && settled>total) {
-    phases.push({name:'Settle',start:total,end:settled,loaded:false,at:()=>dock,yaw:()=>0,peak:0,speed:()=>0})
-    total=settled
+  const settled = free + flight.duration
+  if (Number.isFinite(settled) && settled > total) {
+    phases.push({
+      name: 'Settle',
+      start: total,
+      end: settled,
+      loaded: false,
+      at: () => dock,
+      yaw: () => 0,
+      peak: 0,
+      speed: () => 0,
+    })
+    total = settled
   }
   if (roundTrip && !missed) {
     goToPickup('Return')
@@ -1215,26 +1321,32 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }) {
   function commanded(t: number) {
     t = clamp(t, 0, total)
     const phase = phases.find((s) => t < s.end) ?? phases.at(-1)!
-    const q = phase.at(t), f = fk(q, p),yaw=phase.yaw(t)
-    const held=t>=grab && t<drop
-    let cargo:number[],roll:number,insertion:number
-    const draw=intake?.(t-intakeStart)
-    let rollerAngle=(draw?.travel??feedLength(p))/ROLLER_RADIUS
-    if(t<grab) {
-      cargo=feedPoint(c, (tipFirst(c) ? grab : intakeStart) - t)
-      if(draw && phase.name==='Intake') cargo[1]+=clamp(draw.lift,0,max(0,f.y-cargo[1]-h))
-      roll=waitingRoll(c)
-      const remaining=tipFirst(c)?slideLeft(grab-t):f.y-cargo[1]-h
-      insertion=phase.name==='Intake'?clamp(1-remaining/feedLength(p),0,1):0
-      if(tipped(c)&&phase.name==='Intake'){
-        const u=smooth(clamp((t-intakeStart)/(grab-intakeStart),0,1))
-        insertion=u
-        roll+=(objectRoll(p,f.pitch)-roll)*u
-        cargo[1]+=(.112-cargo[1])*u
+    const q = phase.at(t),
+      f = fk(q, p),
+      yaw = phase.yaw(t)
+    const held = t >= grab && t < drop
+    let cargo: number[], roll: number, insertion: number
+    const draw = intake?.(t - intakeStart)
+    let rollerAngle = (draw?.travel ?? feedLength(p)) / ROLLER_RADIUS
+    const flightIn = t < grab ? incoming?.at(t - throwStart) : undefined
+    if (t < grab) {
+      cargo = flightIn ? [...flightIn.cargo] : feedPoint(c, (tipFirst(c) ? grab : intakeStart) - t)
+      if (draw && phase.name === 'Intake')
+        cargo[1] += clamp(draw.lift, 0, max(0, f.y - cargo[1] - h))
+      // The opposite pair of cube faces can enter the same roller pocket.
+      // Flip the spin axis with the frame, without yawing during insertion.
+      roll = flightIn ? (pickupYaw === 0 ? -flightIn.roll : flightIn.roll) : waitingRoll(c)
+      const remaining = tipFirst(c) ? slideLeft(grab - t) : f.y - cargo[1] - h
+      insertion = phase.name === 'Intake' ? clamp(1 - remaining / feedLength(p), 0, 1) : 0
+      if (tipped(c) && phase.name === 'Intake') {
+        const u = smooth(clamp((t - intakeStart) / (grab - intakeStart), 0, 1))
+        insertion = u
+        roll += (objectRoll(p, f.pitch) - roll) * u
+        cargo[1] += (0.112 - cargo[1]) * u
       }
-      if(preFeed>1e-6 && t<intakeStart){
-        const progress=smooth(clamp((t-intakeStart+.14)/.14,0,1))
-        insertion=preFeed*progress/FEED
+      if (preFeed > 1e-6 && t < intakeStart) {
+        const progress = smooth(clamp((t - intakeStart + 0.14) / 0.14, 0, 1))
+        insertion = (preFeed * progress) / FEED
       }
       if (!draw) {
         if (tipFirst(c) && remaining > frontContact) {
@@ -1245,23 +1357,24 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }) {
           rollerAngle = (lead * u * u) / ROLLER_RADIUS
         } else rollerAngle = (FEED * insertion) / ROLLER_RADIUS
       }
-    } else if(held){
-      cargo=[q[3]+cos(yaw)*(f.x-q[3]),f.y-h,q[4]+sin(yaw)*(f.x-q[3])]
-      roll=objectRoll(p,f.pitch)
-      insertion=1
+    } else if (held) {
+      cargo = [q[3] + cos(yaw) * (f.x - q[3]), f.y - h, q[4] + sin(yaw) * (f.x - q[3])]
+      roll = objectRoll(p, f.pitch)
+      insertion = 1
     } else {
-      const body=flight.eject(t-drop,free-drop)
-      cargo=[body.x,body.y-h,goal.z]
-      roll=body.roll
-      insertion=body.insertion
-      rollerAngle-=body.angle
+      const body = flight.eject(t - drop, free - drop)
+      cargo = [body.x, body.y - h, goal.z]
+      roll = body.roll
+      insertion = body.insertion
+      rollerAngle -= body.angle
     }
     let cargoYaw = t < grab ? pickupYaw : t < drop ? yaw : 0
-    if(t<grab && c.loose){
+    if (flightIn) cargoYaw += flightIn.cargoYaw - Math.PI
+    if (t < grab && c.loose) {
       // Preserve the landing orientation during the entire approach.
       // The roller pocket squares the face during actual insertion.
-      const d=pickupYaw-c.loose.yaw
-      cargoYaw=c.loose.yaw+atan2(sin(d),cos(d))*smooth(insertion)
+      const d = pickupYaw - c.loose.yaw
+      cargoYaw = c.loose.yaw + atan2(sin(d), cos(d)) * smooth(insertion)
     }
     const speed = phase.speed(t)
     return {
@@ -1276,16 +1389,21 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }) {
       insertion,
       rollerAngle,
       held,
-      drawForce: t<grab ? (draw?.force??0) : 0,
+      drawForce: t < grab ? (draw?.force ?? 0) : 0,
     }
   }
-  function sample(t:number) {
-    const command=commanded(t)
-    if(!capture|| (capture.caught && (t>=grab||!c.feedError)))return command
-    return {...command,...capture.at(t),held:false,drawForce:capture.caught?command.drawForce:0}
+  function sample(t: number) {
+    const command = commanded(t)
+    if (!capture || (capture.caught && (t >= grab || !error))) return command
+    return {
+      ...command,
+      ...capture.at(t),
+      held: false,
+      drawForce: capture.caught ? command.drawForce : 0,
+    }
   }
   function forces(t: number) {
-    const { q, held, yaw, rollerAngle,drawForce } = sample(t),
+    const { q, held, yaw, rollerAngle, drawForce } = sample(t),
       dt = 0.01
     const before = sample(t - dt),
       after = sample(t + dt)
@@ -1297,7 +1415,14 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }) {
       before.q = lerp(start.q, probe.q, (t - dt) / 0.001)
       before.yaw = start.yaw + (t - dt) * req.brake.omega
     }
-    const roller = rollerMotor(before.rollerAngle, rollerAngle, after.rollerAngle, dt, c.piece,t>=free?0:intake&&t<grab?drawForce:undefined)
+    const roller = rollerMotor(
+      before.rollerAngle,
+      rollerAngle,
+      after.rollerAngle,
+      dt,
+      c.piece,
+      t >= free ? 0 : intake && t < grab ? drawForce : undefined,
+    )
     const forces = dynamics(
       c,
       held,
@@ -1313,7 +1438,9 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }) {
   }
   return {
     c,
-    capture,missed,
+    incoming,
+    capture,
+    missed,
     phases,
     total,
     driveStart,

@@ -1,6 +1,6 @@
 // Predict the clearance of two oriented square bumpers on all four separating
 // axes. A negative value means overlap. Distances are in metres.
-import { BUMPER, clamp, extent, smooth, type Pose } from './kinematics'
+import { BUMPER, clamp, extent, smooth, thrown, type Pose } from './kinematics'
 import { type Base, dynamics, type Twist } from './physics'
 import { detours } from './trafficSpline'
 import { fieldClear } from './navigation'
@@ -78,7 +78,7 @@ type Adjustment = { from: number; until: number; amount: number; ox: number; oz:
 type Curve =
   | { kind: 'bend'; delay: number; bend: number; offset: number }
   | { kind: 'launch'; delay: number; bend: number }
-  | { kind: 'spline'; delay: number; bias: number }
+  | { kind: 'spline'; delay: number; bias: number; wait?: number }
 export type Detour = { curve?: Curve; adjustment?: Adjustment; peak: number }
 
 function launchCurve(leg: Phase, rest: Phase, delay: number, bend: number) {
@@ -91,6 +91,23 @@ function launchCurve(leg: Phase, rest: Phase, delay: number, bend: number) {
   }
   const p = deformation(base, rest.start + delay, 0, bend, 0)
   return { ...p, avoidance: { bend, delay: base.end - leg.end, fromRest: true } }
+}
+// Build against the actual departure epoch. Keep the waiting time
+// separate from spline travel so worker replay reconstructs the same
+// folded hold, moving start and obstacle samples.
+function delayedDetour(leg: Phase, rest: Phase, wait: number, delay: number, predict: Forecast) {
+  const build = detours(rest, rest.start, delay, (t) => predict(t + wait), otherHalf)
+  return (bias: number) => {
+    const p = build(bias)
+    return {
+      ...p,
+      end: p.end + wait,
+      at: (t: number) => p.at(t - wait),
+      speed: (t: number) => p.speed(t - wait),
+      yaw: (t: number) => p.yaw(t - wait),
+      avoidance: { bend: p.avoidance.bend, delay: p.end + wait - leg.end, fromRest: true },
+    }
+  }
 }
 function adjust(leg: Phase, initial: Phase, { from, until, amount, ox, oz }: Adjustment) {
   const at = (t: number): Pose => {
@@ -126,7 +143,10 @@ export function replayDetours(
     if (curve?.kind === 'bend')
       p = deformation(leg, leg.start, curve.delay, curve.bend, curve.offset)
     if (curve?.kind === 'spline')
-      p = detours(leg, leg.start, curve.delay, predict, otherHalf)(curve.bias)
+      p =
+        curve.wait === undefined
+          ? detours(leg, leg.start, curve.delay, predict, otherHalf)(curve.bias)
+          : delayedDetour(leg, rest!, curve.wait, curve.delay, predict)(curve.bias)
     if (curve?.kind === 'launch') p = launchCurve(leg, rest!, curve.delay, curve.bend)
     if (adjustment) p = adjust(leg, p, adjustment)
     return { ...p, peak, detour: route }
@@ -147,13 +167,15 @@ export function routeTraffic(
       b = leg.at(leg.end)
     if (hypot(a[3] - b[3], a[4] - b[4]) < 1.35) return leg
     const dt = 0.04
-    // Reserve just the pickup and initial tuck. The following leg and
-    // full-cycle check cover the moving departure from the station.
+    // Reserve the pickup and initial tuck. A thrown cube is on the
+    // floor, so the approach overlaps braking and we can leave sooner
+    // than at the cube chute. Check the actual moving departure on
+    // the next leg and again when validating the full cycle.
     const dwell =
       leg.name === 'Drive'
         ? 2.48
         : config.source === 'low'
-          ? config.piece === 'cone'
+          ? config.piece === 'cone' || thrown(config)
             ? 1.35
             : 1.8
           : config.source === 'high' && config.piece === 'cone'
@@ -172,11 +194,24 @@ export function routeTraffic(
       when = 0
     function gap(path: Phase, cutoff: number) {
       let result = 1
+      // A coarse second difference rules out impossible turns before
+      // paying for the dense motor and bumper checks.
+      let last: Pose | undefined, prior: Pose | undefined
       for (let i = 0; start + i * dt < path.end; i++) {
         const t = start + i * dt,
           q = path.at(t),
           yaw = path.yaw(t)
-        if (path !== leg && !clear(q, yaw)) return -Infinity
+        if (path !== leg) {
+          if (!clear(q, yaw)) return -Infinity
+          if (
+            prior &&
+            last &&
+            hypot(q[3] - 2 * last[3] + prior[3], q[4] - 2 * last[4] + prior[4]) > 5.7 * dt * dt
+          )
+            return -Infinity
+          prior = last
+          last = q
+        }
         const d = trafficRisk({ x: q[3], z: q[4], yaw }, frame(i))
         if (path === leg && d < closest) {
           closest = d
@@ -191,11 +226,15 @@ export function routeTraffic(
     if (baseline > 0.11 && !(extra && leg.name === 'To pickup')) return leg
     let best = leg,
       bestGap = extra && leg.name === 'To pickup' ? -1 : baseline
+    const fine: Robot[][] = []
     function tryRoute(p: Phase, dock: number, curve?: Curve, adjustment?: Adjustment) {
+      if (dock <= bestGap) return false
       const risk = min(dock, gap(p, bestGap))
       if (risk <= bestGap) return false
       let peak = 0,
         margin = risk
+      let prev: Pose | undefined
+      let index = 0
       for (let t = start + 0.005; t < p.end; t += 0.01) {
         const q = p.at(t),
           yaw = p.yaw(t)
@@ -206,6 +245,12 @@ export function routeTraffic(
         if (hypot(hi[3] - 2 * q[3] + lo[3], hi[4] - 2 * q[4] + lo[4]) > 5.7 * h * h) return false
         const left = p.yaw(t - h),
           right = p.yaw(t + h)
+        if (prev && hypot(q[3] - 2 * lo[3] + prev[3], q[4] - 2 * lo[4] + prev[4]) > 5.7 * h * h)
+          return false
+        prev = q
+        if (!clear(lo, left)) return false
+        // A bumper can clip a guard between two motor samples.
+        for (const u of [t - h / 2, t + h / 2]) if (!clear(p.at(u), p.yaw(u))) return false
         const f = dynamics(
           config,
           leg.loaded,
@@ -219,12 +264,11 @@ export function routeTraffic(
         )
         if (f.usage > 0.997 || abs(right + left - 2 * yaw) > 8.01 * h * h) return false
         peak = max(peak, f.usage)
-        margin = min(margin, trafficRisk({ x: q[3], z: q[4], yaw }, predict(t)))
+        margin = min(margin, trafficRisk({ x: q[3], z: q[4], yaw }, (fine[index++] ??= predict(t))))
+        if (margin <= bestGap) return false
       }
-      if (margin > bestGap) {
-        best = { ...p, peak, detour: { curve, adjustment, peak } }
-        bestGap = margin
-      }
+      best = { ...p, peak, detour: { curve, adjustment, peak } }
+      bestGap = margin
       return bestGap >= 0.042
     }
     // Test spatial alternatives at the original arrival time first. A
@@ -232,17 +276,26 @@ export function routeTraffic(
     const offset = clamp((0.5 - when) * 3, -0.75, 0.75)
     // Only when the through-route is blocked, check later departure
     // slots from a folded stop. Never insert a stop into moving traffic.
-    function launch() {
+    // Continue scanning where the previous arrival window stopped.
+    // Once the launch pose is occupied, a longer hold is unsafe too.
+    let departure = 0,
+      safeUntil = -1
+    function launch(until: number) {
       if (!rest || (cursor > 0 && cursor > rest.start - 0.84)) return false
       const q = rest.at(rest.start)
       const origin = { x: q[3], z: q[4], yaw: rest.yaw(rest.start) }
-      for (let i = 0; i < 65 && rest.end + i * dt - leg.end <= limit; i++) {
+      while (departure * dt <= 4.4 && rest.end + departure * dt - leg.end <= min(limit, until)) {
+        const i = departure++
         const delay = i * dt
-        if (trafficRisk(origin, frame(i)) < 0.05) break
-        if (i % 4 || (leg.name === 'To pickup' && delay < extra)) continue
+        if (trafficRisk(origin, frame(i)) < 0.05) {
+          departure = Infinity
+          break
+        }
+        safeUntil = delay
+        if (i % 3 || (leg.name === 'To pickup' && rest.end + delay - leg.end < extra)) continue
         const dock = dockGap(rest.end + delay)
         if (dock < 0.04) continue
-        for (const bend of [0.45, -0.45, 0.85, -0.85, 0]) {
+        for (const bend of [0, 0.45, -0.45, 0.85, -0.85]) {
           if (tryRoute(launchCurve(leg, rest, delay, bend), dock, { kind: 'launch', delay, bend }))
             return true
         }
@@ -254,11 +307,24 @@ export function routeTraffic(
     // pass. The same curvature, bumper and voltage constraints still apply.
     if (extra >= 4.4) windows.push(4.65, 4.95, 5.4, 5.95, 6.55, 7.25)
     for (const delay of windows) {
-      if (delay === 2.75 && launch()) return best
+      if (delay >= 0.59 && launch(delay + min(0.35, delay * 0.25))) return best
       if (delay > limit) break
       if (leg.name === 'To pickup' && delay < extra) continue
       const dock = dockGap(leg.end + delay)
       if (dock <= bestGap || dock < 0.035) continue
+      // If a simple bend cannot get through at speed, reserve a short
+      // steering allowance and spend the rest of the slack at launch.
+      if (!cursor && rest && delay >= 0.88) {
+        const travel = 0.42
+        const wait = leg.end + delay - rest.end - travel
+        if (wait >= 0 && safeUntil >= wait) {
+          const build = delayedDetour(leg, rest, wait, travel, predict)
+          for (const bias of [0, 1.55, -1.55]) {
+            if (tryRoute(build(bias), dock, { kind: 'spline', delay: travel, bias, wait }))
+              return best
+          }
+        }
+      }
       if (delay < span * 0.65)
         for (const bend of [0.42, -0.42, 0.84, -0.84, 1.28, -1.28, 1.7, -1.7, 2.1, -2.1]) {
           for (const skew of abs(offset) > 0.18 ? [0, offset] : [0]) {
@@ -348,15 +414,18 @@ export function steer(
     choice = command
   let threat: Robot | undefined
 
-  function consider(vx: number, vz: number, cost: number) {
+  function consider(vx: number, vz: number, cost: number, hold = future.length) {
     if (cost >= best) return
     let { x, z, yaw } = robot
     let { vx: u, vz: w, omega } = twist
     let worst = 0
-    for (const bots of future) {
-      const k = min(1, (accel * dt) / max(1e-8, hypot(vx - u, vz - w)))
-      const du = (vx - u) * k,
-        dw = (vz - w) * k
+    for (let i = 0; i < future.length; i++) {
+      const bots = future[i]
+      const dx = (i < hold ? vx : command.vx) - u,
+        dz = (i < hold ? vz : command.vz) - w
+      const k = min(1, (accel * dt) / max(1e-8, hypot(dx, dz)))
+      const du = dx * k,
+        dw = dz * k
       const turn = clamp(command.omega - omega, -8 * dt, 8 * dt)
       const angle = yaw + (omega + turn / 2) * dt
       if (fieldClear(x, z, extent(angle))) {
@@ -394,7 +463,15 @@ export function steer(
       cost += 14 * danger * danger
       if (cost + 90 * worst * worst >= best) return
     }
-    best = cost + 90 * worst * worst
+    cost += 90 * worst * worst
+    // Leave a clear manual command untouched. On a detour, measure actual
+    // forward progress after acceleration and any sliding along the rails.
+    if (speed && cost) {
+      const advance = (x - robot.x) * command.vx + (z - robot.z) * command.vz
+      cost += max(0, 1 - advance / (speed * speed * dt * future.length))
+    }
+    if (cost >= best) return
+    best = cost
     choice = { vx, vz, omega: command.omega }
   }
 
@@ -411,17 +488,37 @@ export function steer(
         consider(v * cos(a), v * sin(a), 0.035 * v * v + 0.2 * cos(a - heading) ** 2)
       }
   } else {
-    // Favour maintaining speed through a turn. Keep a way out even when
-    // the driver is pushing into a blocked wall with traffic approaching.
-    for (const scale of [1, 0.7, 0.35, 0]) {
-      for (const a of [0, 0.16, 0.32, 0.52, 0.75, 1, 1.28, 1.57, 2, 2.5, Math.PI]) {
+    // Prefer the side we're already moving toward when both lanes are open.
+    const lateral = clamp((twist.vz * command.vx - twist.vx * command.vz) / (speed * speed), -1, 1)
+    function turn(u: number, w: number, cost: number, hold: number) {
+      consider(
+        u * command.vx - w * command.vz,
+        u * command.vz + w * command.vx,
+        cost + 0.4 * max(0, -w * lateral),
+        hold,
+      )
+    }
+    const angles = [
+      0, 0.08, 0.16, 0.24, 0.32, 0.42, 0.52, 0.65, 0.8, 1, 1.2, 1.4,
+      Math.PI / 2, 1.85, 2.2, 2.6, Math.PI,
+    ]
+    for (const scale of [1, 0.8, 0.55, 0.3, 0]) {
+      // Try a full-speed swerve for 300 or 600 ms followed by the driver's
+      // heading. A sustained turn may miss a gap that a short turn clears.
+      const holds = scale === 1 ? [6, 12, future.length] : [future.length]
+      for (const a of angles) {
         if (!scale && a) break
         if (!a && scale === 1) continue
-        const cost = 1.6 * (1 - scale) ** 2 + 0.36 * a * a
         const u = scale * cos(a),
           w = scale * sin(a)
-        consider(u * command.vx - w * command.vz, u * command.vz + w * command.vx, cost)
-        if (a) consider(u * command.vx + w * command.vz, u * command.vz - w * command.vx, cost)
+        // Penalize lost speed squared, then turns past 60 degrees. When
+        // the lane is sealed, braking beats driving sideways or backwards.
+        const cost = 0.9 * (1 - scale * scale) + 0.22 * a * a + max(0, 0.5 * scale - u)
+        if (cost >= best) break
+        for (const hold of holds) {
+          turn(u, w, cost, hold)
+          if (a && a !== Math.PI) turn(u, -w, cost, hold)
+        }
       }
     }
   }

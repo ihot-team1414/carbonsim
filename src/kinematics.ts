@@ -13,12 +13,24 @@ export type Config = {
   gap: number
   lateral: number
   ballast: number
+  seed?: number
+  toss?: boolean
   feedError?: number
-  loose?: { x:number; y:number; z:number; yaw:number; roll:number; origin: 'floor'|'high'|'low' }
+  loose?: {
+    x: number
+    y: number
+    z: number
+    yaw: number
+    roll: number
+    origin: 'floor' | 'high' | 'low'
+  }
   passage?: 'auto' | 'bump' | 'clear' | 'station'
   reserve?: number
   massScale: number
 }
+// In the mixed loading drill cones use the chute and cubes are thrown
+// down the protected lane. Explicit shelf and floor requests still win.
+export const thrown = (c: Config) => !!c.toss && c.source === 'low' && c.piece === 'cube'
 export type Pose = [number, number, number, number, number] // shoulder, elbow, wrist, base X, base Z
 export const H = 0.14605,
   L1 = 1.09041,

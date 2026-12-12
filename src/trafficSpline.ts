@@ -65,7 +65,8 @@ export function detours(leg: Phase, start: number, delay: number, predict: Forec
         return { x: b.x, z: b.z, planes }
       })
     const omega = abs(yaw(t + 0.001) - yaw(t - 0.001)) / 0.002
-    const v = max(2.2, 4.43 - 0.43 * omega)
+    // Reserve the outer module's speed for yaw (0.46 m corner radius).
+    const v = max(2.2, 4.59 - 0.46 * omega)
     return { x: q[3], z: q[4], obs, r: extent(angle), speed: v * dt }
   })
   const h = 0.002,
@@ -121,7 +122,7 @@ export function detours(leg: Phase, start: number, delay: number, predict: Forec
           b.x += x * relax
           b.z += z * relax
         }
-        const cap = dt * dt * 5.03
+        const cap = dt * dt * 5.28
         if (acc > cap) {
           const f =
             ((1 - cap / acc) * 1.35) /
@@ -140,6 +141,21 @@ export function detours(leg: Phase, start: number, delay: number, predict: Forec
           }
         }
         if (i > 1 && i < n - 1) {
+          // At speed, back EMF limits the force left for acceleration
+          // along the path. Project only that component, keeping lateral
+          // steering available. Distances here are per knot, not per second.
+          const dx = (c.x - a.x) * 0.5,
+            dz = (c.z - a.z) * 0.5
+          const speed = Math.sqrt(dx * dx + dz * dz)
+          if (speed > 2.8 * dt) {
+            const along = ((a.x + c.x - 2 * b.x) * dx + (a.z + c.z - 2 * b.z) * dz) / speed
+            const headroom = (q.speed + 0.25 * dt - speed) * (3.6 * dt)
+            if (along > headroom) {
+              const shift = (0.48 * (along - headroom)) / speed
+              b.x += dx * shift
+              b.z += dz * shift
+            }
+          }
           for (const o of q.obs) push(b, o, 0.18)
           fitField(b, q.r + 0.004)
         }

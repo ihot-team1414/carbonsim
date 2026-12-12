@@ -1,8 +1,10 @@
+import { draw } from './variation'
 import { lanePath, preferredLane } from './navigation'
 import {
   DRIVE_SPEED,
   DRIVE_ACCEL,
   matches,
+  thrown,
   minReach,
   plan,
   GRID,
@@ -25,7 +27,12 @@ export function nodeInfo(n: number): Node {
   return { row: Math.floor(n / 9), col: n % 3, section: Math.floor((n % 9) / 3) - 1 }
 }
 export function sameSource(a: Config, b: Config) {
-  return a.piece === b.piece && a.source === b.source && (a.source !== 'floor' || a.side === b.side)
+  return (
+    thrown(a) === thrown(b) &&
+    a.piece === b.piece &&
+    a.source === b.source &&
+    (a.source !== 'floor' || a.side === b.side)
+  )
 }
 // FIRST 2023 manual §6.4.1 and Table 6-2. This continuous cycling drill
 // uses TELEOP values. A run of six scores two links, four still scores one.
@@ -44,15 +51,15 @@ export function linkCount(occupied: ReadonlySet<number>) {
   }
   return links
 }
-function driveSeconds(a: Base, b: Base, passage:Config['passage']) {
+function driveSeconds(a: Base, b: Base, passage: Config['passage']) {
   const d = Math.hypot(a.x - b.x, a.z - b.z)
   if (d < 0.001) return 0
-  const path = lanePath(folded(a.x, a.z), folded(b.x, b.z), false, preferredLane(a.x,b.x,passage))
+  const path = lanePath(folded(a.x, a.z), folded(b.x, b.z), false, preferredLane(a.x, b.x, passage))
   return (
     path?.minTime ?? Math.max(0.35, (1.875 * d) / DRIVE_SPEED, Math.sqrt((d * 5.774) / DRIVE_ACCEL))
   )
 }
-export type Placement=Config & {landing?:{cargo:number[];roll:number}}
+export type Placement = Config & { landing?: { cargo: number[]; roll: number } }
 export class Match {
   scores = new Map<number, Placement>()
   get links() {
@@ -75,8 +82,8 @@ export class Match {
   record(p: Plan) {
     if (!Number.isFinite(p.drop) || !p.flight.scored) return
     if (this.scores.has(idOf(p.c))) return
-    const {cargo,roll}=p.sample(p.settled)
-    this.scores.set(idOf(p.c), { ...p.c,landing:{cargo,roll} })
+    const { cargo, roll } = p.sample(p.settled)
+    this.scores.set(idOf(p.c), { ...p.c, landing: { cargo, roll } })
   }
   // Compare legal next cycles by marginal points per estimated second.
   // Route costs include detours and the chosen loading station. Only the
@@ -98,7 +105,9 @@ export class Match {
         high: { cone: 3.29, cube: 1.84 },
         floor: { cone: 2.1, cube: 2.51 },
       }
-      const pickup = driveSeconds(base, pick, c.passage) + pickupSeconds[c.source][piece]
+      const pickup =
+        driveSeconds(base, pick, c.passage) +
+        (thrown(option) ? 2.17 : pickupSeconds[c.source][piece])
       for (let id = 0; id < 27; id++) {
         const node = nodeInfo(id)
         if (this.scores.has(id) || !matches(piece, node.row, node.col)) continue
@@ -111,7 +120,10 @@ export class Match {
           routes.get(key)! +
           (piece === 'cone' ? [2, 1.89, 1.85] : [1.63, 1.4, 1.41])[node.row]
         const gain = this.gain(node)
-        candidates.push({ config: here, seconds, gain, rate: gain.total / seconds })
+        // In a close call, a small difference in a driver's travel-time
+        // estimate can change which open column looks best.
+        const estimate = c.seed ? seconds * (0.974 + 0.052 * draw(c.seed, 10 + id)) : seconds
+        candidates.push({ config: here, seconds: estimate, gain, rate: gain.total / estimate })
       }
     }
     return candidates.sort(
@@ -137,7 +149,10 @@ export class Match {
     return this.choices(c, startingBase(c), false)[0]?.config ?? null
   }
   auto(c: Config, base: Base, brake?: Request['brake']) {
-    for (const candidate of this.choices(c, base)) {
+    // Vary the grid standoff by a few centimetres. The scoring IK still
+    // has to put the piece on the same post for each actual chassis stop.
+    const stop = c.seed ? { ...c, gap: 0.064 * draw(c.seed, 4) ** 2 } : c
+    for (const candidate of this.choices(stop, base)) {
       try {
         return plan(candidate.config, { mode: 'cycle', ...base, brake })
       } catch {
@@ -272,9 +287,12 @@ export function redirect(p: Plan, t: number, c: Config, mode: Request['mode']): 
   )
     return null
   if (state.held && state.phase.name === 'Deploy') return null
+  const released = !!p.incoming && t >= p.feedStart && t < p.grab
+  if (released && !sameSource(p.c, c)) return null
   const brake = stopBeforeRedirect(p, t)
   return plan(c, {
     mode: state.held ? 'score' : mode,
+    throwElapsed: released ? t - p.feedStart : undefined,
     x: state.q[3],
     z: state.q[4],
     yaw: state.yaw,

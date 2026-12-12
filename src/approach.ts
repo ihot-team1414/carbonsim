@@ -1,5 +1,14 @@
 import { type Base, dynamics } from './physics'
-import { type Config, type Pose, BUMPER, extent, fk, inside, cubeExtent } from './kinematics'
+import {
+  thrown,
+  type Config,
+  type Pose,
+  BUMPER,
+  extent,
+  fk,
+  inside,
+  cubeExtent,
+} from './kinematics'
 import { FIELD_CENTER_X } from './fieldLayout'
 import { terrainPose } from './terrain'
 import { otherHalf } from './avoidance'
@@ -62,7 +71,7 @@ export function approachPhase(
     duration = reach.end - reach.start
   const heading = drive.yaw(stop)
   const grid = reach.name === 'Deploy',
-    floor = !grid && c.source === 'floor'
+    floor = !grid && (c.source === 'floor' || thrown(c))
   const dt = 0.005
   const window = min(1.45, 1.24 * duration, stop - drive.start - dt)
   const distances = [0]

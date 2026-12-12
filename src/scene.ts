@@ -1,8 +1,8 @@
 import { Compliance } from './compliance'
 import { FieldTour } from './camera'
-import {trafficModel} from './trafficModel'
-import {zebraTeams} from './zebra'
-import type {Robot} from './avoidance'
+import { trafficModel } from './trafficModel'
+import { zebraTeams } from './zebra'
+import type { Robot } from './avoidance'
 import { createReflections } from './reflections'
 import type { Placement } from './match'
 import { Trails } from './trails'
@@ -10,6 +10,7 @@ import type { Driver } from './drive'
 import { gamePiece } from './gamePiece'
 import {
   feedPoint,
+  thrown,
   waitingRoll,
   startingYaw,
   HIGH_X,
@@ -68,7 +69,7 @@ function gridDetails(g: T.Group) {
 export const colors = ['#59afff', '#ffa464', '#37d5b5']
 export type View = 'Perspective' | 'Side' | 'Top' | 'Front' | 'Intake' | 'Grid'
 export async function createScene(host: HTMLElement) {
-  const flex=new Compliance()
+  const flex = new Compliance()
   const scene = new T.Scene(),
     camera = new T.PerspectiveCamera(32, 1, 0.03, 150)
   const renderer = new T.WebGLRenderer({
@@ -78,11 +79,17 @@ export async function createScene(host: HTMLElement) {
   })
   host.prepend(renderer.domElement)
   renderer.domElement.className = 'world'
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2, Math.sqrt(2850000/(window.innerWidth*window.innerHeight))))
+  renderer.setPixelRatio(
+    Math.min(
+      window.devicePixelRatio,
+      2,
+      Math.sqrt(2850000 / (window.innerWidth * window.innerHeight)),
+    ),
+  )
   const lights = createLighting(scene, renderer)
   const terrain = createTerrain(scene)
-  const traffic = trafficModel(scene,zebraTeams)
-  let otherTilts:number[]=[]
+  const traffic = trafficModel(scene, zebraTeams)
+  let otherTilts: number[] = []
   const base = group(scene),
     upper = group(base, 0, H),
     lower = group(upper, L1),
@@ -176,25 +183,26 @@ export async function createScene(host: HTMLElement) {
     })
     return index
   }
-  let tap=()=>{}
-  let dragged=false, wasManual=false
+  let tap = () => {}
+  let dragged = false,
+    wasManual = false
   let downX = 0,
     downY = 0
   renderer.domElement.addEventListener('pointerdown', (e) => {
     downX = e.clientX
     downY = e.clientY
-    dragged = !e.isPrimary || e.button!==0
-    wasManual=manual
+    dragged = !e.isPrimary || e.button !== 0
+    wasManual = manual
   })
   renderer.domElement.addEventListener('pointermove', (e) => {
     if (!e.buttons) renderer.domElement.style.cursor = hit(e) >= 0 ? 'pointer' : ''
-    else if(Math.hypot(downX-e.clientX,downY-e.clientY)>5)dragged=true
+    else if (Math.hypot(downX - e.clientX, downY - e.clientY) > 5) dragged = true
   })
   renderer.domElement.addEventListener('pointerup', (e) => {
     if (dragged || e.button || Math.hypot(downX - e.clientX, downY - e.clientY) > 5) return
     const id = hit(e)
-    manual=wasManual
-    track=!manual && view==='Intake'
+    manual = wasManual
+    track = !manual && view === 'Intake'
     if (id >= 0) select(id)
     else tap()
   })
@@ -202,7 +210,7 @@ export async function createScene(host: HTMLElement) {
   const { rollers, wheels, deckReady } = robotDetails(base, upper, lower, hand)
   gridDetails(field)
   const settled = group(scene)
-  const loosePieces=group(scene)
+  const loosePieces = group(scene)
   const cargo = { cone: gamePiece(scene, 'cone'), cube: gamePiece(scene, 'cube') }
   // Separate meshes keep the next piece on its shelf while the active
   // game piece deforms in the rollers or comes to rest on the grid.
@@ -252,22 +260,24 @@ export async function createScene(host: HTMLElement) {
   control.maxDistance = 106
   control.maxPolarAngle = Math.PI * 0.495
   control.screenSpacePanning = true
-  let watching: number|'free'|'roam' = -1
-  let fieldTour:FieldTour|undefined
-  let othersNow:Robot[]|undefined
-  let onFree=()=>{}
-  const subject=new V()
+  let watching: number | 'free' | 'roam' = -1
+  let fieldTour: FieldTour | undefined
+  let othersNow: Robot[] | undefined
+  let onFree = () => {}
+  const subject = new V()
   // Selecting Free holds the exact current pose, including a manual pan.
   // A deliberate camera drag takes control of a moving field tour.
-  function detach(){
-    if(watching!=='roam')return
-    watching='free'
-    fieldTour=undefined
-    manual=true
+  function detach() {
+    if (watching !== 'roam') return
+    watching = 'free'
+    fieldTour = undefined
+    manual = true
     onFree()
   }
-  renderer.domElement.addEventListener('wheel',detach,{passive:true})
-  renderer.domElement.addEventListener('pointermove',e=>{if(e.buttons && dragged)detach()})
+  renderer.domElement.addEventListener('wheel', detach, { passive: true })
+  renderer.domElement.addEventListener('pointermove', (e) => {
+    if (e.buttons && dragged) detach()
+  })
   let view: View = 'Perspective',
     orbitTime = 0,
     manual = false,
@@ -291,10 +301,18 @@ export async function createScene(host: HTMLElement) {
     view = v
     track = v === 'Intake'
     const a = availableAspect
-    camera.zoom=1
-    const span = focus ? 4.72 : compare ? 5.35 : v==='Perspective' ?
-      3.06+2.14*T.MathUtils.smoothstep(a,.50,1.6) : 6.15
-    const dist = Math.max(focus ? 5.48 : compare ? 6.28 : v==='Perspective' ? 4.95:5.95, span / Math.max(0.4, a) / 0.565)
+    camera.zoom = 1
+    const span = focus
+      ? 4.72
+      : compare
+        ? 5.35
+        : v === 'Perspective'
+          ? 3.06 + 2.14 * T.MathUtils.smoothstep(a, 0.5, 1.6)
+          : 6.15
+    const dist = Math.max(
+      focus ? 5.48 : compare ? 6.28 : v === 'Perspective' ? 4.95 : 5.95,
+      span / Math.max(0.4, a) / 0.565,
+    )
     center.set(0, focus ? 0.99 : compare ? 1.09 : 0.77, 0)
     camera.near = v === 'Top' ? 0.28 : 0.03
     camera.updateProjectionMatrix()
@@ -334,49 +352,59 @@ export async function createScene(host: HTMLElement) {
   control.addEventListener('change', () => {
     changed = true
   })
-  const aside=document.querySelector('aside')!
-  let reveal=0, shiftFrame=0
+  const aside = document.querySelector('aside')!
+  let reveal = 0,
+    shiftFrame = 0
   // Keep the focus on the robot as the inspector slides in. Moving the
   // projection window leaves the field coordinates and user orbit intact.
-  function frameView(){
-    const w=host.clientWidth,h=host.clientHeight
-    if(!w||!h)return
-    const phone = w<=800
-    const right=phone?0:(aside.offsetWidth+22)*reveal
-    const top=phone?54:62
-    const sheet=phone && h>=640
-    const bottom=30+ (sheet ? aside.offsetHeight*reveal :0)
-    const visibleWidth=w-right,visibleHeight=Math.max(230,h-top-bottom)
-    availableAspect=visibleWidth/visibleHeight
-    camera.setViewOffset(visibleWidth,visibleHeight,0,-top,w,h)
-    if(!manual && !fieldTour){
+  function frameView() {
+    const w = host.clientWidth,
+      h = host.clientHeight
+    if (!w || !h) return
+    const phone = w <= 800
+    const right = phone ? 0 : (aside.offsetWidth + 22) * reveal
+    const top = phone ? 54 : 62
+    const sheet = phone && h >= 640
+    const bottom = 30 + (sheet ? aside.offsetHeight * reveal : 0)
+    const visibleWidth = w - right,
+      visibleHeight = Math.max(230, h - top - bottom)
+    availableAspect = visibleWidth / visibleHeight
+    camera.setViewOffset(visibleWidth, visibleHeight, 0, -top, w, h)
+    if (!manual && !fieldTour) {
       setView(view)
-      if(recent)joints(pose,-base.rotation.y)
+      if (recent) joints(pose, -base.rotation.y)
     }
-    changed=true
+    changed = true
   }
-  function panel(open:boolean,immediate:boolean) {
+  function panel(open: boolean, immediate: boolean) {
     cancelAnimationFrame(shiftFrame)
-    const from=reveal, to=Number(open)
-    if(immediate||from===to){reveal=to;frameView();return}
-    let start:number|undefined
-    function ease(now:number){
-      start??=now
-      const u=Math.min(1,(now-start)/340)
-      reveal=from+(to-from)*(1-(1-u)**3)
+    const from = reveal,
+      to = Number(open)
+    if (immediate || from === to) {
+      reveal = to
       frameView()
-      if(u<1)shiftFrame=requestAnimationFrame(ease)
+      return
     }
-    shiftFrame=requestAnimationFrame(ease)
+    let start: number | undefined
+    function ease(now: number) {
+      start ??= now
+      const u = Math.min(1, (now - start) / 340)
+      reveal = from + (to - from) * (1 - (1 - u) ** 3)
+      frameView()
+      if (u < 1) shiftFrame = requestAnimationFrame(ease)
+    }
+    shiftFrame = requestAnimationFrame(ease)
   }
   const resize = () => {
     if (!host.clientWidth || !host.clientHeight) return
-    renderer.setSize(host.clientWidth,host.clientHeight)
-    panel(!document.body.classList.contains('quiet'),true)
+    renderer.setSize(host.clientWidth, host.clientHeight)
+    panel(!document.body.classList.contains('quiet'), true)
   }
   new ResizeObserver(resize).observe(host)
   resize()
-  let shotSpeed=0
+  let shotSpeed = 0
+  const tossFocus = new V()
+  let tossBlend = 0
   function followPerspective(x: number, z: number, radius: number) {
     // Stay on the open (-Z) side of both stations. Spread the change of
     // bearing across the whole field, independent of the swerve heading.
@@ -384,35 +412,47 @@ export async function createScene(host: HTMLElement) {
     const sweep = orbitTime * 0.42 + 0.6
     const angle = 2.44 + 1.12 * u - 0.24 * Math.cos(sweep)
     const rail = 1 - T.MathUtils.smoothstep(z - FIELD_MIN_Z, 0.5, 2.3)
-    const speed=T.MathUtils.smoothstep(shotSpeed,.04,4.8)
-    const height = .555 + .31*(1-T.MathUtils.smoothstep(availableAspect,.62,1.25)) + 0.46 * rail + .083*speed
-    const zoom = 1.025 - .144*speed
-    if(camera.zoom!==zoom){
-      camera.zoom=zoom
+    const speed = T.MathUtils.smoothstep(shotSpeed, 0.04, 4.8)
+    const height =
+      0.555 +
+      0.31 * (1 - T.MathUtils.smoothstep(availableAspect, 0.62, 1.25)) +
+      0.46 * rail +
+      0.083 * speed
+    // Widen to put the throw and the approaching chassis in the same shot.
+    // Change lens zoom rather than accumulating distance on each frame.
+    const blend = watching === -1 ? tossBlend : 0
+    const span = Math.hypot(tossFocus.x - x, tossFocus.z - z)
+    const zoom =
+      (1.025 - 0.144 * speed) /
+      (1 + (blend * span) / (radius * Math.max(0.58, availableAspect * 0.65)))
+    if (camera.zoom !== zoom) {
+      camera.zoom = zoom
       camera.updateProjectionMatrix()
     }
-    const chute = watching===-1 && recent?.c.source === 'low'
+    const chute = watching === -1 && recent?.c.source === 'low'
     const h = T.MathUtils.smoothstep(u, 0, 1)
     control.target.set(
-      x + (watching===-1 ? T.MathUtils.lerp(chute ? -0.1 : -0.44, 0.56, h) : 0),
-      watching!==-1 ? .45 : compare ? 1.09 : 0.74,
+      x + (watching === -1 ? T.MathUtils.lerp(chute ? -0.1 : -0.44, 0.56, h) : 0),
+      watching !== -1 ? 0.45 : compare ? 1.09 : 0.74,
       z + (chute ? 0.35 : -0.1) * (1 - h),
     )
+    if (blend) control.target.lerp(tossFocus, 0.5 * blend)
     const dir = new V(Math.sin(angle), height, Math.cos(angle))
     camera.position.copy(control.target).addScaledVector(dir.normalize(), radius)
   }
-  function joints(q: Pose, yaw = 0, follow?: T.Vector3, progress=0) {
-    const peer=typeof watching==='number' && watching>=0 ? othersNow?.[watching] : undefined
-    const followX=peer?.x??q[3],followZ=peer?.z??q[4]
-    const attached=typeof watching==='number'&&!focus
+  function joints(q: Pose, yaw = 0, follow?: T.Vector3, progress = 0) {
+    const peer = typeof watching === 'number' && watching >= 0 ? othersNow?.[watching] : undefined
+    const followX = peer?.x ?? q[3],
+      followZ = peer?.z ?? q[4]
+    const attached = typeof watching === 'number' && !focus
     if (attached && manual && !track && view !== 'Top' && view !== 'Grid') {
       const move = new V(followX - subject.x, 0, followZ - subject.z)
       camera.position.add(move)
       control.target.add(move)
     }
-    subject.set(followX,0,followZ)
+    subject.set(followX, 0, followZ)
     if (attached && !manual && view === 'Perspective') {
-      followPerspective(followX,followZ, camera.position.distanceTo(control.target))
+      followPerspective(followX, followZ, camera.position.distanceTo(control.target))
     } else if (attached && !manual && (view === 'Front' || view === 'Side')) {
       const u = clamp((q[3] + 9.1) / 6.9, 0, 1)
       const h = u * u * (3 - 2 * u)
@@ -434,7 +474,7 @@ export async function createScene(host: HTMLElement) {
       camera.position.copy(control.target).addScaledVector(dir.normalize(), radius)
     }
     const ground = terrainPose(focus ? FIELD_CENTER_X : q[3], q[4], yaw)
-    terrain.update(ground.tilts.map((a,i)=>a||otherTilts[i]||0))
+    terrain.update(ground.tilts.map((a, i) => a || otherTilts[i] || 0))
     base.rotation.set(ground.roll, -yaw, ground.pitch, 'YZX')
     base.position.set(q[3], ground.height, q[4])
     upper.rotation.z = q[0] * RAD
@@ -446,17 +486,18 @@ export async function createScene(host: HTMLElement) {
       .applyQuaternion(base.quaternion)
       .add(base.position)
     if (track) {
-      if(follow)current.lerp(follow,progress)
+      if (follow) current.lerp(follow, progress)
       // Look in from the field to keep the loading-station frame behind the grip.
       // Blend back toward the side view as the wrist leaves the station.
       const reach = clamp((-6.5 - current.x) / 3.5, 0, 1)
       const blend = reach * reach * (3 - 2 * reach)
       const distance = camera.position.distanceTo(control.target)
-      const dir = new V(
-        Math.sin(2.6 * blend - 0.36),
-        0.26 + 0.12 * blend,
-        Math.cos(2.6 * blend - 0.36),
-      ).normalize()
+      // A downfield pickup faces along the lane. Look across the roller
+      // shafts from the field side so the carbon tube cannot hide the cube.
+      const angle = recent?.incoming
+        ? -0.36 - 2.42 * T.MathUtils.smoothstep(-current.x, 1.2, 6.5)
+        : 2.6 * blend - 0.36
+      const dir = new V(Math.sin(angle), 0.26 + 0.12 * blend, Math.cos(angle)).normalize()
       camera.position.copy(current).addScaledVector(dir, distance)
       control.target.copy(current)
     }
@@ -570,12 +611,12 @@ export async function createScene(host: HTMLElement) {
     physics = false,
     active = -1,
     animate = false,
-    others?:Robot[],
-    dt=0,
+    others?: Robot[],
+    dt = 0,
   ) {
-    othersNow=others
-    traffic.group.visible=!!others
-    otherTilts=others?traffic.update(others):[]
+    othersNow = others
+    traffic.group.visible = !!others
+    otherTilts = others ? traffic.update(others) : []
     dynamicsOn = physics
     const atStation = (live ?? plan.sample(t)).q[3] < -8
     high.visible = !focus && (view !== 'Side' || (atStation && plan.c.source === 'high'))
@@ -583,7 +624,7 @@ export async function createScene(host: HTMLElement) {
     perimeter.visible = !focus && view !== 'Side' && view !== 'Grid'
     terrain.group.visible = !focus
     settled.visible = !focus && !compare && !physics
-    loosePieces.visible=settled.visible
+    loosePieces.visible = settled.visible
     const preview =
       live &&
       !live.held &&
@@ -595,9 +636,23 @@ export async function createScene(host: HTMLElement) {
     if (live) trails.record(live, plan.c.piece, performance.now() / 1000)
     const forces = live ? undefined : plan.forces(t)
     const data = live ?? plan.sample(t)
+    const age = t - plan.feedStart
+    tossBlend =
+      !live && plan.incoming
+        ? T.MathUtils.smoothstep(age, -0.95, 0.08) *
+          (1 -
+            T.MathUtils.smoothstep(
+              age,
+              plan.incoming.duration - 0.88,
+              plan.incoming.duration + 0.28,
+            ))
+        : 0
+    if (tossBlend) tossFocus.set(data.cargo[0], data.cargo[1] + 0.121, data.cargo[2])
     // A slight pullback opens the frame for field travel. Average both
     // sides of the cursor so that seeking lands on the same framing.
-    shotSpeed = animate ? .5*data.speed+.25*(plan.sample(t-.28).speed+plan.sample(t+.28).speed):0
+    shotSpeed = animate
+      ? 0.5 * data.speed + 0.25 * (plan.sample(t - 0.28).speed + plan.sample(t + 0.28).speed)
+      : 0
     const moduleStates = live?.wheels ?? forces!.wheels
     wheels.forEach((w, i) => {
       if (moduleStates[i].speed > 0.005) w.rotation.y = -moduleStates[i].angle
@@ -638,7 +693,12 @@ export async function createScene(host: HTMLElement) {
     }
     const p = plan.c.piece
     const restock =
-      !focus && plan.c.source !== 'high' && !live && !!plan.req.roundTrip && t >= plan.stowed
+      !focus &&
+      !plan.incoming &&
+      plan.c.source !== 'high' &&
+      !live &&
+      !!plan.req.roundTrip &&
+      t >= plan.stowed
     waiting.cone.visible = restock && p === 'cone'
     waiting.cube.visible = restock && p === 'cube'
     if (restock) {
@@ -689,17 +749,37 @@ export async function createScene(host: HTMLElement) {
     )
     // Keep the grip constraint stiff against the rollers during capture
     // and release. Continue integrating the free-joint response underneath.
-    let gain=1
-    if(!live)for(const phase of plan.phases){
-      if(!['Intake','Grip','Place','Release'].includes(phase.name))continue
-      gain=Math.min(gain,T.MathUtils.smoothstep(Math.max(phase.start-t,t-phase.end),0,.12))
-    }
-    pose=q??flex.step(data.q,data.yaw,data.held,plan.c,dt,gain)
-    const releaseTime=plan.missed?plan.capture!.drop:plan.drop
-    const released=track && !q && !live && t>=releaseTime
-    const center=released?new V(data.cargo[0]-(p==='cone'?.152*Math.sin(data.roll):0),
-      data.cargo[1]+(p==='cone'?.152*Math.cos(data.roll):.121),data.cargo[2]):undefined
-    joints(pose, q ? 0 : data.yaw,center,released?T.MathUtils.smoothstep(t,releaseTime,plan.missed?releaseTime+.15:plan.free+.08):0)
+    let gain = 1
+    if (!live)
+      for (const phase of plan.phases) {
+        if (!['Intake', 'Grip', 'Place', 'Release'].includes(phase.name)) continue
+        gain = Math.min(
+          gain,
+          T.MathUtils.smoothstep(Math.max(phase.start - t, t - phase.end), 0, 0.12),
+        )
+      }
+    pose = q ?? flex.step(data.q, data.yaw, data.held, plan.c, dt, gain)
+    const releaseTime = plan.missed ? plan.capture!.drop : plan.drop
+    const released = track && !q && !live && t >= releaseTime
+    const center = released
+      ? new V(
+          data.cargo[0] - (p === 'cone' ? 0.152 * Math.sin(data.roll) : 0),
+          data.cargo[1] + (p === 'cone' ? 0.152 * Math.cos(data.roll) : 0.121),
+          data.cargo[2],
+        )
+      : undefined
+    joints(
+      pose,
+      q ? 0 : data.yaw,
+      center,
+      released
+        ? T.MathUtils.smoothstep(
+            t,
+            releaseTime,
+            plan.missed ? releaseTime + 0.15 : plan.free + 0.08,
+          )
+        : 0,
+    )
     const activeSection = live && active >= 0 ? Math.floor((active % 9) / 3) - 1 : plan.c.section
     sections.forEach(
       (bay, i) => (bay.visible = !focus && (view !== 'Side' || i - 1 === activeSection)),
@@ -708,7 +788,8 @@ export async function createScene(host: HTMLElement) {
       if (view === 'Side' && Math.floor((i % 9) / 3) - 1 !== activeSection) m.visible = false
     })
     cargo.cone.visible = !focus && !live?.placed && p === 'cone'
-    cargo.cube.visible = !focus && !live?.placed && p === 'cube'
+    const awaitingThrow = thrown(plan.c) && (live ? !live.held : !!plan.incoming && age < 0)
+    cargo.cube.visible = !focus && !live?.placed && p === 'cube' && !awaitingThrow
     cargo[p].position.set(data.cargo[0], data.cargo[1], data.cargo[2])
     const cone = cargo.cone
     cone.rotation.set(0, -data.cargoYaw, data.roll, 'YXZ')
@@ -728,9 +809,9 @@ export async function createScene(host: HTMLElement) {
       piece.position.copy(local)
       if (p === 'cube') piece.position.y -= 0.121
       piece.quaternion.copy(base.quaternion)
-      if (p === 'cone') piece.rotateZ(data.roll+(carried.pitch-fk(data.q,p).pitch)*RAD)
+      if (p === 'cone') piece.rotateZ(data.roll + (carried.pitch - fk(data.q, p).pitch) * RAD)
     }
-    shade.visible = !focus && !live?.placed
+    shade.visible = !focus && !live?.placed && !awaitingThrow
     shade.position.x = data.cargo[0]
     shade.position.z = data.cargo[2]
     shade.material.opacity = 0.3 * clamp(1 - data.cargo[1] * 2, 0, 1)
@@ -739,13 +820,14 @@ export async function createScene(host: HTMLElement) {
       !focus &&
       (view === 'Top' || view === 'Grid' || data.q[3] > -4) &&
       t < plan.drop &&
-      !plan.missed && plan.req.mode !== 'pickup'
+      !plan.missed &&
+      plan.req.mode !== 'pickup'
     // The target ring comes into focus during final approach and closes
     // down as the arm releases. Leave it steady for classroom inspection.
-    const approach = T.MathUtils.smoothstep(plan.drop-t,0,.48)
-    const acquired= T.MathUtils.smoothstep(t-plan.deploy,-.9,.16)
-    ringMat.opacity=animate ? approach*(.45+.46*acquired) : .88
-    dot.scale.setScalar(animate?(.47+.53*approach)*(1.55-.55*acquired):1)
+    const approach = T.MathUtils.smoothstep(plan.drop - t, 0, 0.48)
+    const acquired = T.MathUtils.smoothstep(t - plan.deploy, -0.9, 0.16)
+    ringMat.opacity = animate ? approach * (0.45 + 0.46 * acquired) : 0.88
+    dot.scale.setScalar(animate ? (0.47 + 0.53 * approach) * (1.55 - 0.55 * acquired) : 1)
     const rollerAngle = data.rollerAngle
     rollers.forEach((roller, i) => (roller.rotation.z = (i ? -1 : 1) * rollerAngle))
     return pose
@@ -755,13 +837,13 @@ export async function createScene(host: HTMLElement) {
     if (trails.tickLive(performance.now() / 1000)) changed = true
     if (!changed) return false
     for (const m of targets) m.quaternion.copy(camera.quaternion)
-    lights.update(camera, control.target,base.position)
-    reflected(camera,()=>lights.render(scene, camera))
+    lights.update(camera, control.target, base.position)
+    reflected(camera, () => lights.render(scene, camera))
     annotate()
     changed = false
     return true
   }
-  const [,deck]=await Promise.all([robot, deckReady])
+  const [, deck] = await Promise.all([robot, deckReady])
   // Reuse the official center bay meshes, following the 22 inch node spacing.
   const sections = [field.clone(), field, field.clone()]
   const grid = group(scene)
@@ -770,40 +852,56 @@ export async function createScene(host: HTMLElement) {
     grid.add(bay)
   })
   const perimeter = await createField(scene, grid, high, low)
-  const reflected=createReflections(renderer,scene,base,deck,[...Object.values(cargo),...Object.values(waiting),cg,loadPoint,trail,dot,...targets,shade])
-  lights.bindRobot({base,upper,lower,hand,cargo})
-  function advanceTour(dt:number){
-    if(!fieldTour)return
-    const shot=fieldTour.sample(dt,availableAspect)
-    control.target.set(shot.x,.46,shot.z)
-    camera.position.set(shot.x+shot.dx,.46+shot.dy,shot.z+shot.dz)
-    changed=true
+  const reflected = createReflections(renderer, scene, base, deck, [
+    ...Object.values(cargo),
+    ...Object.values(waiting),
+    cg,
+    loadPoint,
+    trail,
+    dot,
+    ...targets,
+    shade,
+  ])
+  lights.bindRobot({ base, upper, lower, hand, cargo })
+  function advanceTour(dt: number) {
+    if (!fieldTour) return
+    const shot = fieldTour.sample(dt, availableAspect)
+    control.target.set(shot.x, 0.46, shot.z)
+    camera.position.set(shot.x + shot.dx, 0.46 + shot.dy, shot.z + shot.dz)
+    changed = true
   }
   return {
     update,
     advanceTour,
-    resetFlex:()=>flex.reset(),
-    onFree(fn:()=>void){onFree=fn},
-    watch(target:number|'free'|'roam'){
-      watching=target
-      fieldTour=undefined
-      if(target==='free'){manual=true;track=false;changed=true;return}
-      setView('Perspective')
-      if(target==='roam'){
-        fieldTour=new FieldTour()
-        advanceTour(0)
-      }else if(recent)joints(pose,-base.rotation.y)
+    resetFlex: () => flex.reset(),
+    onFree(fn: () => void) {
+      onFree = fn
     },
-    roster:traffic.roster,
+    watch(target: number | 'free' | 'roam') {
+      watching = target
+      fieldTour = undefined
+      if (target === 'free') {
+        manual = true
+        track = false
+        changed = true
+        return
+      }
+      setView('Perspective')
+      if (target === 'roam') {
+        fieldTour = new FieldTour()
+        advanceTour(0)
+      } else if (recent) joints(pose, -base.rotation.y)
+    },
+    roster: traffic.roster,
     dropped: (list: Placement[]) => {
       loosePieces.clear()
-      for(const {piece, loose} of list){
-        if(!loose) continue
+      for (const { piece, loose } of list) {
+        if (!loose) continue
         const copy = waiting[piece].clone()
-        copy.visible=true
-        copy.position.set(loose.x,loose.y,loose.z)
-        copy.rotation.set(0,-loose.yaw,piece==='cone'?loose.roll:0,'YXZ')
-        if(piece==='cube') copy.children[0].rotation.z=loose.roll
+        copy.visible = true
+        copy.position.set(loose.x, loose.y, loose.z)
+        copy.rotation.set(0, -loose.yaw, piece === 'cone' ? loose.roll : 0, 'YXZ')
+        if (piece === 'cube') copy.children[0].rotation.z = loose.roll
         loosePieces.add(copy)
       }
     },
@@ -815,21 +913,28 @@ export async function createScene(host: HTMLElement) {
         const v = target(c)
         const copy = waiting[c.piece].clone()
         copy.visible = true
-        copy.position.fromArray(c.landing?.cargo??[v.x,v.rest,v.z])
-        copy.rotation.set(0,0,0)
-        const pivot=c.piece==='cube'?copy.children[0]:copy
-        pivot.rotation.z=c.landing?.roll??0
+        copy.position.fromArray(c.landing?.cargo ?? [v.x, v.rest, v.z])
+        copy.rotation.set(0, 0, 0)
+        const pivot = c.piece === 'cube' ? copy.children[0] : copy
+        pivot.rotation.z = c.landing?.roll ?? 0
         settled.add(copy)
       }
     },
     resize,
     panel,
-    onTap:(fn:()=>void)=>{tap=fn},
+    onTap: (fn: () => void) => {
+      tap = fn
+    },
     setSelect: (fn: (i: number) => void) => {
       select = fn
     },
     draw,
-    setView:(v:View)=>{fieldTour=undefined;watching=v==="Top"||v==="Grid"?"free":-1;setView(v);if(recent)joints(pose,-base.rotation.y)},
+    setView: (v: View) => {
+      fieldTour = undefined
+      watching = v === 'Top' || v === 'Grid' ? 'free' : -1
+      setView(v)
+      if (recent) joints(pose, -base.rotation.y)
+    },
     advanceOrbit: (dt: number) => {
       if (!manual && view === 'Perspective') orbitTime += dt
     },

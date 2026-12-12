@@ -40,6 +40,61 @@ test('a crossing beyond one second gets an early turn at full speed', () => {
   expect(d.pose.x).toBeGreaterThan(-1)
 })
 
+test('a short turn accelerates through staggered traffic on either side and straightens out', () => {
+  for (const side of [-1, 1]) {
+    const d = new Driver()
+    d.pose = { x: -8, z: 0, yaw: 0 }
+    d.twist = { vx: 3.5, vz: 0, omega: 0 }
+    const peers = [
+      { x: -4.7, z: side * 0.5, yaw: 0, vx: 0, vz: 0 },
+      { x: -2, z: -side * 2.2, yaw: 0, vx: 0, vz: 0 },
+    ]
+    const target = steer(d.pose, d.twist, forward, () => peers)
+    expect(side * target.vz).toBeLessThan(0)
+    expect(Math.hypot(target.vx, target.vz)).toBeCloseTo(DRIVE_SPEED)
+    const keys = new Set(['KeyD'])
+    let gap = Infinity,
+      minimum = Infinity
+    for (let i = 0; i < 75; i++) {
+      d.step(defaults, keys, 1 / 60, () => peers)
+      for (const peer of peers) gap = Math.min(gap, clearance(d.pose, peer))
+      const speed = Math.hypot(d.twist.vx, d.twist.vz)
+      minimum = Math.min(minimum, speed)
+      if (i === 14) expect(speed).toBeGreaterThan(4)
+    }
+    expect(gap).toBeGreaterThan(0.1)
+    expect(minimum).toBeGreaterThan(3.45)
+    expect(d.pose.x).toBeGreaterThan(-2.5)
+    expect(d.twist.vx).toBeGreaterThan(4.8)
+    expect(Math.abs(d.twist.vz)).toBeLessThan(0.5)
+  }
+})
+
+test('a blocked lane still permits a straight stop', () => {
+  const d = new Driver()
+  d.pose = { x: -7, z: 0, yaw: 0 }
+  d.twist = { vx: 3.6, vz: 0, omega: 0 }
+  const peers = [-2, -0.45, 1.1, 2.65, 4.2].map((z) => ({ x: -4.4, z, yaw: 0, vx: 0, vz: 0 }))
+  const keys = new Set(['KeyD'])
+  let gap = Infinity
+  for (let i = 0; i < 60; i++) {
+    d.step(defaults, keys, 1 / 60, () => peers)
+    for (const peer of peers) gap = Math.min(gap, clearance(d.pose, peer))
+  }
+  expect(gap).toBeGreaterThan(0.1)
+  expect(Math.abs(d.pose.z)).toBeLessThan(0.1)
+  expect(d.twist).toEqual(stop)
+})
+
+test('a detour respects the fine-drive speed limit and manual rotation', () => {
+  const command = { vx: 0.4, vz: 0, omega: 0.45 }
+  const peer = { x: -5, z: 1.1, yaw: 0, vx: 0, vz: 0 }
+  const target = steer(open, stop, command, () => [peer])
+  expect(target).not.toEqual(command)
+  expect(target.omega).toBe(command.omega)
+  expect(Math.hypot(target.vx, target.vz)).toBeLessThanOrEqual(0.4 + 1e-8)
+})
+
 test('an idle chassis sidesteps an incoming robot and comes back to rest', () => {
   const at = (t: number) => ({ x: -9 + 2.5 * t, z: 1, yaw: 0, vx: 2.5, vz: 0 })
   const d = new Driver()

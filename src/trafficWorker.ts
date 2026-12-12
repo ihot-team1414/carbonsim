@@ -1,3 +1,4 @@
+import { nextDelivery } from './variation'
 import { type Detour } from './avoidance'
 import { Match, departure, type Placement } from './match'
 import { plan, type Config } from './motion'
@@ -42,7 +43,7 @@ export function solve(job: Job): Result | undefined {
     if (!brake || Math.abs(brake.phase.end - job.retract) > 1e-8) return
     brake.phase.end = job.retract
   }
-  const raw = match.auto(job.config, job.base, brake)
+  const raw = match.auto(nextDelivery(job.config), job.base, brake)
   if (!raw) return
   const p = traffic.start(raw, 0, match)
   const routes: Record<string, Detour> = {}

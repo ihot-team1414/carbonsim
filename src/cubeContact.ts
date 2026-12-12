@@ -49,7 +49,7 @@ type Contact = {
   patch: number
 }
 
-export function cubeContact(input: Release) {
+export function cubeContact(input: Release, maxSeconds = 2) {
   const { row, goalX, goalY, rest } = input
   const origin = goalX - [0.973, 0.582, 0.154][row]
   const base = goalY - [0.827, 0.523, 0.004][row]
@@ -151,7 +151,8 @@ export function cubeContact(input: Release) {
     omega += r / inertia
   }
 
-  while (frames.length <= 2000) {
+  const maxSteps = Math.round(maxSeconds / dt)
+  while (frames.length <= maxSteps) {
     vy -= (gravity * dt) / 2
     x += vx * dt
     y += vy * dt

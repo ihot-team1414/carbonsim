@@ -1,7 +1,17 @@
 import { trafficRisk, routeTraffic, type Forecast, type Robot } from './avoidance'
 import { FIELD_CENTER_X } from './fieldLayout'
 import { idOf, type Match } from './match'
-import { plan, type Plan, type Request, type Pose, type Phase } from './motion'
+import {
+  BUMPER,
+  GRID,
+  laneZ,
+  plan,
+  thrown,
+  type Plan,
+  type Request,
+  type Pose,
+  type Phase,
+} from './motion'
 import { zebraMatches } from './zebra'
 
 export type Recording = (typeof zebraMatches)[number]
@@ -41,6 +51,54 @@ export function yieldBrake(hold: Request['brake'], q: Pose, yaw: number, end: nu
     speed: () => 0,
   }
   return { phase, final: stop, vx: 0, vz: 0, omega: 0 }
+}
+
+// A failed intake and a pickup-only request have no scoring timestamp.
+// Both still have a finite, physically checked drive and retract sequence.
+const finish = (candidate: Plan) =>
+  Number.isFinite(candidate.settled) ? candidate.settled : candidate.total
+
+// Charge elapsed time once, then measure the speed shortfall away from both
+// docks. The final brake may overlap the arm reach. A full-speed launch after
+// waiting at rest should beat a long crawl with a similar arrival time.
+function pace(candidate: Plan) {
+  let cost = finish(candidate)
+  for (const [i, phase] of candidate.phases.entries()) {
+    if (!['Drive', 'To pickup', 'Return'].includes(phase.name)) continue
+    const stop = candidate.phases[i + 1]?.approach?.stop ?? phase.end
+    const a = phase.at(phase.start),
+      b = phase.at(stop)
+    for (let t = phase.start; t < phase.end; t += 0.08) {
+      const q = phase.at(t)
+      if (Math.hypot(q[3] - a[3], q[4] - a[4]) < 1.5 || Math.hypot(q[3] - b[3], q[4] - b[4]) < 1.5)
+        continue
+      const v = phase.speed(t)
+      cost += 0.08 * (0.28 * Math.max(0, 3.7 - v) + 0.85 * Math.max(0, 2.8 - v) ** 2)
+    }
+  }
+  return cost
+}
+
+// Estimate the first clear scoring window in each column. Rows share the
+// same bumper position. Only use this estimate to order full plan solves.
+function dockDelays(predict: Forecast, baseline: number) {
+  const waits = new Map<number, number>()
+  const frames: Robot[][] = []
+  return (c: Plan['c']) => {
+    const z = laneZ(c.section, c.col)
+    const cached = waits.get(z)
+    if (cached !== undefined) return cached
+    const base = { x: GRID - BUMPER - c.gap, z, yaw: 0 }
+    const arrival = baseline - 1
+    let blocked = arrival,
+      i = 0
+    for (let t = arrival; t <= baseline + 5; t += 0.1) {
+      if (trafficRisk(base, (frames[i++] ??= predict(t))) < 0.08) blocked = t
+      if (t - blocked > 2.3) break
+    }
+    waits.set(z, blocked - arrival)
+    return blocked - arrival
+  }
 }
 
 // Start each recording in a clear feeding window. Every robot shares one
@@ -109,32 +167,40 @@ export class Traffic {
         : coordinate,
     })
     if (!cursor) {
-      let gap = pathGap(next, this.replay.at, epoch)
-      // Evaluate actual time to a settled score. Penalize stops and deep
-      // mid-drive dips which a comparison of finish times alone misses.
-      const pace = (candidate: Plan) => {
-        let cost = candidate.settled
-        for (const phase of candidate.phases) {
-          if (!phase.avoidance) continue
-          const duration = phase.end - phase.start
-          for (let t = phase.start + 0.2 * duration; t < phase.end - 0.12 * duration; t += 0.1)
-            cost += 0.1 * Math.max(0, 1 - phase.speed(t) / 2.65)
-          if (phase.detour?.curve?.kind === 'launch') cost += 0.35 * phase.detour.curve.delay
-        }
-        return cost
+      // Every candidate samples the same fixed replay at the same 20 ms
+      // intervals. Reuse those frames only during this search.
+      const frames: Robot[][] = []
+      const check = (candidate: Plan) => {
+        let i = 0
+        return pathGap(candidate, (t) => (frames[i++] ??= this.replay.at(t)), epoch)
+      }
+      let gap = check(next)
+      const baseline = finish(p)
+      const scoring = Number.isFinite(p.settled) && !p.missed && p.flight.scored
+      // Once a throw has left the player, subsequent lane choices must
+      // preserve that delivery and the node named by the redirect.
+      const choose =
+        scoring && !p.c.loose && p.req.throwElapsed === undefined && p.req.mode === 'cycle'
+          ? auto
+          : undefined
+      let cachedChoices: ReturnType<Match['choices']> | undefined
+      function targets() {
+        if (!choose) return []
+        const { q, yaw } = p.sample(0)
+        return (cachedChoices ??= choose.choices(p.c, { x: q[3], z: q[4], yaw }))
       }
       let cost = pace(next)
       // Reserve some weight for finishing the whole grid. A link is
       // valuable, but can still be completed on a later trip.
-      const value = (c: Plan['c']) => (auto ? Math.pow(auto.gain(c).total, 0.22) : 1)
+      const value = (c: Plan['c']) => (choose ? Math.pow(choose.gain(c).total, 0.15) : 1)
       const safe = 0.025
       const consider = (c: Plan['c'], lanes: Request['lanes'], limit: number) => {
         try {
           const candidate = plan(c, { ...p.req, predict, coordinate: routing(lanes, limit), lanes })
-          if (auto && (!candidate.flight.scored || !Number.isFinite(candidate.settled))) return
+          if (scoring && (!candidate.flight.scored || !Number.isFinite(candidate.settled))) return
           const price = pace(candidate)
           if (gap.min >= safe && price / value(c) >= cost / value(next.c)) return
-          const score = pathGap(candidate, this.replay.at, epoch)
+          const score = check(candidate)
           if (score.min >= safe || score.min > gap.min) {
             next = candidate
             gap = score
@@ -144,7 +210,7 @@ export class Traffic {
           /* The selected passage may be blocked by a guard. */
         }
       }
-      if (gap.min < safe || cost - p.settled > 0.38) {
+      if (gap.min < safe || cost - baseline > 0.38) {
         const slowest = next.phases
           .filter((s) => s.avoidance)
           .sort((a, b) => b.avoidance!.delay - a.avoidance!.delay)[0]
@@ -154,43 +220,79 @@ export class Traffic {
             consider(
               p.c,
               { ...next.req.lanes, [name]: lane },
-              gap.min < safe ? Infinity : Math.min(2.75, cost - p.settled + 0.2),
+              gap.min < safe ? Infinity : Math.min(4.4, cost - baseline + 0.2),
             )
-            if (gap.min >= safe && cost - p.settled < 0.35) break
+            if (gap.min >= safe && cost - baseline < 0.35) break
+          }
+        }
+        // A different outbound lane can clear a blocked return. For a
+        // nearby thrown cube, try a shortcut through the station first.
+        const shortPickup = thrown(p.c) && name === 'Drive' && cost - finish(next) > 0.9
+        if (
+          (gap.min < safe || cost - baseline > 3 || shortPickup) &&
+          (p.c.passage === 'auto' || gap.min < safe)
+        ) {
+          const second = name === 'Drive' ? 'To pickup' : 'Drive'
+          if (next.phases.some((ph) => ph.name === second)) {
+            for (const lane of shortPickup ? [4, 3, 2] : [3, 4, 2]) {
+              consider(p.c, { ...next.req.lanes, [second]: lane }, gap.min < safe ? Infinity : 3.5)
+              if (gap.min >= safe && cost - baseline < 2.2) break
+            }
           }
         }
         // Keep the opening high link when reachable. Thereafter try
         // different columns and either legal piece at this same source.
-        if (
-          auto &&
-          p.req.mode === 'cycle' &&
-          (gap.min < safe || (auto.scores.size >= 3 && cost - p.settled > 0.38))
-        ) {
-          const { q, yaw } = p.sample(0)
-          const choices = auto.choices(p.c, { x: q[3], z: q[4], yaw })
-          const seen = new Set([idOf(p.c) + p.c.piece])
+        if (choose && (gap.min < safe || (choose.scores.size >= 3 && cost - baseline > 0.38))) {
+          const choices = targets()
+          const column = (c: Plan['c']) => (idOf(c) % 9) + c.piece
+          const seen = new Set([column(p.c)])
+          const occupancy = dockDelays(predict, baseline)
+          const gain = choose.gain(p.c).total
           const options = choices.filter(
-            (o) => o.gain.total >= auto.gain(p.c).total || gap.min < safe || cost - p.settled > 1.4,
+            (o) => o.gain.total >= gain || gap.min < safe || cost - baseline > 1.4,
           )
+          const priority = (o: (typeof choices)[number]) =>
+            (o.seconds + occupancy(o.config)) / value(o.config)
+          options.sort((a, b) => priority(a) - priority(b))
           const swap = options.find((o) => o.config.piece !== p.c.piece)
           if (swap) options.splice(1, 0, swap)
           for (const option of options) {
-            const id = idOf(option.config) + option.config.piece
+            const id = column(option.config)
             if (seen.has(id)) continue
-            if (seen.size > 5) break
+            if (seen.size > (gap.min < safe || cost - baseline > 2 ? 5 : 3)) break
             seen.add(id)
+            const lanes = gap.min < safe || cost - baseline > 4 ? p.req.lanes : next.req.lanes
             consider(
               option.config,
-              next.req.lanes,
-              gap.min < safe ? Infinity : cost - p.settled > 2 ? 2.75 : 1.23,
+              lanes,
+              gap.min < safe ? Infinity : Math.max(1.23, Math.min(2.75, cost - baseline + 0.35)),
             )
-            if (gap.min >= safe && cost - p.settled < 0.22) break
+            if (
+              next.req.lanes &&
+              next.req.lanes !== lanes &&
+              gap.min >= safe &&
+              cost - finish(next) > 1.5
+            ) {
+              consider(option.config, next.req.lanes, 2.75)
+            }
+            if (gap.min >= safe && cost - baseline < 0.22) break
           }
+        }
+      }
+      // A short detour can still brake sharply. Try keeping the same
+      // passage in both directions before moving the pickup later.
+      if (gap.min >= safe && cost - finish(next) > 1.5 && p.c.passage === 'auto') {
+        for (const lane of [4, 3, 2]) {
+          if (next.req.lanes?.Drive === lane && next.req.lanes['To pickup'] === lane) continue
+          consider(next.c, { 'To pickup': lane, Drive: lane }, 2.75)
+          if (cost - finish(next) < 0.8) break
         }
       }
       if (
         gap.min >= safe &&
-        cost - p.settled > 2 &&
+        cost - baseline > 2 &&
+        (cost - finish(next) > 1.5 ||
+          next.phases.some((s) => s.name === 'Drive' && (s.avoidance?.delay ?? 0) > 0.59)) &&
         p.req.mode === 'cycle' &&
         p.phases.some((s) => s.name === 'To pickup')
       ) {
@@ -208,7 +310,7 @@ export class Traffic {
             })
             const price = pace(other)
             if (price >= cost) continue
-            const score = pathGap(other, this.replay.at, epoch)
+            const score = check(other)
             if (score.min >= safe) {
               gap = score
               next = other
@@ -218,6 +320,18 @@ export class Traffic {
           } catch {
             continue
           }
+        }
+      }
+      // Try a through passage and different targets before committing
+      // to a later pickup. Different columns can reuse the outbound leg.
+      if (gap.min < 0.015 && choose) {
+        const options = targets().slice(0, 5)
+        for (const lane of [1, 2, 3]) {
+          for (const option of options) {
+            consider(option.config, { Drive: lane, 'To pickup': lane }, Infinity)
+            if (gap.min >= 0.015) break
+          }
+          if (gap.min >= 0.015) break
         }
       }
       if (
@@ -234,7 +348,7 @@ export class Traffic {
               predict,
               coordinate: routeTraffic(predict, 0, delay),
             })
-            const score = pathGap(other, this.replay.at, epoch)
+            const score = check(other)
             if (score.min > gap.min) {
               gap = score
               next = other
@@ -243,31 +357,6 @@ export class Traffic {
           } catch {
             continue
           }
-        }
-      }
-      if (gap.min < 0.015 && auto && p.req.mode === 'cycle') {
-        // A partner may be crossing both the intended node and its exit
-        // lane. Try the other passages to the scoring end for a new target.
-        const { q, yaw } = p.sample(0)
-        for (const option of auto.choices(p.c, { x: q[3], z: q[4], yaw }).slice(0, 5)) {
-          for (const lane of [1, 2, 3])
-            try {
-              const other = plan(option.config, {
-                ...p.req,
-                predict,
-                lanes: { Drive: lane, 'To pickup': lane },
-                coordinate: routing({ 'To pickup': lane }),
-              })
-              const score = pathGap(other, this.replay.at, epoch)
-              if (score.min > gap.min) {
-                gap = score
-                next = other
-              }
-              if (gap.min >= 0.015) break
-            } catch {
-              continue
-            }
-          if (gap.min >= 0.015) break
         }
       }
       // Test alternate openings before committing to a blocked lane.
@@ -288,16 +377,23 @@ export class Traffic {
           checked = wait
           const hold = p.req.brake
           const brake = yieldBrake(hold, q, yaw, wait + (hold?.phase.end ?? 0))
-          for (const lane of auto ? [0, 4, 2, 3] : [0])
+          // Waiting at the previous node changes which pickup is open.
+          // Check a different piece before spending the window trying
+          // more lanes to a station that may be completely occupied.
+          const alternative = choose && targets().find((o) => o.config.piece !== p.c.piece)
+          const openings = [{ config: p.c, lane: 0 }]
+          if (alternative) openings.push({ config: alternative.config, lane: 0 })
+          if (auto) for (const lane of [4, 2, 3]) openings.push({ config: p.c, lane })
+          for (const { config, lane } of openings)
             try {
-              const other = plan(p.c, {
+              const other = plan(config, {
                 ...p.req,
                 predict,
                 brake,
                 coordinate: routeTraffic(predict),
                 lanes: lane ? { 'To pickup': lane } : p.req.lanes,
               })
-              const score = pathGap(other, this.replay.at, epoch)
+              const score = check(other)
               if (score.min > gap.min) {
                 gap = score
                 next = other

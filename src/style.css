@@ -630,15 +630,15 @@ h3 kbd {
 .routeHeading .selectWrap { width:calc(50% - 4px) }
 .trafficHeading {margin:2px 0 0}
 .trafficHeading h3 {margin:0}
-#trafficToggle {padding:0;width:28px;height:27px}
+#assist,#cubeFeed,#trafficToggle {padding:0;width:28px;height:27px}
 .replaySelects {display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}
 .replaySelects label {display:grid;position:relative;gap:6px;font-size:11px;color:var(--secondary)}
 .selectWrap .icon,.replaySelects .icon {position:absolute;right:11px;bottom:10px;width:13px;height:13px;pointer-events:none}
 .selectWrap select,.replaySelects select {appearance:none;width:100%;height:33px;border:0;color:var(--mist-100);background:var(--raised);cursor:pointer;font-size:12px;font-weight:530;border-radius:var(--round);padding:0 25px 0 12px}
 .selectWrap select:hover,.replaySelects select:hover {background:var(--hover)}
 #trafficNote { margin-top: 9px; font-variant-numeric: tabular-nums; }
-#trafficNote a {color: var(--accent-text); text-decoration:none}
-#trafficNote a:hover {text-decoration:underline}
+#trafficNote a, #intakeLab a {color: var(--accent-text); text-decoration:none}
+#trafficNote a:hover, #intakeLab a:hover {text-decoration:underline}
 #intakeLab {margin-top:12px}
 #intakeLab summary {display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:535;color:var(--mist-200);font-size:12.5px;min-height:26px}
 #intakeLab summary::-webkit-details-marker{display:none}

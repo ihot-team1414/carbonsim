@@ -1,3 +1,4 @@
+import { offset } from './variation'
 import { steer, type Forecast } from './avoidance'
 import { FIELD_MIN_Z, FIELD_MAX_Z } from './fieldLayout'
 import { fieldClear } from './navigation'
@@ -21,6 +22,7 @@ import {
   feedPoint,
   fk,
   type Config,
+  thrown,
 } from './motion'
 import { swerve, chassis, stop, origin, weights, type Twist } from './physics'
 const { abs, sin, cos, min, max, hypot } = Math
@@ -48,7 +50,13 @@ export class Driver {
   get gap() {
     return GRID - this.pose.x - BUMPER
   }
-  step(c: Config, keys: Set<string>, seconds: number, traffic?: Forecast) {
+  step(
+    c: Config,
+    keys: Set<string>,
+    seconds: number,
+    traffic?: Forecast,
+    contact?: (elapsed: number, dt: number) => void,
+  ) {
     const value = (k: string) => Number(keys.has(k))
     const fine = keys.has('ShiftLeft') || keys.has('ShiftRight')
     const x = value('KeyD') - value('KeyA'),
@@ -60,14 +68,21 @@ export class Driver {
       omega: (fine ? 0.45 : 3.3) * (value('KeyE') - value('KeyQ')),
     }
     const resting = !this.twist.vx && !this.twist.vz && !this.twist.omega
-    if (resting && !traffic && !x && !z && !goal.omega) return false
+    if (!contact && resting && !traffic && !x && !z && !goal.omega) return false
     const mass = weights(c, this.held).reduce((a, b) => a + b)
     const accel = min(DRIVE_ACCEL, 300 / mass)
     const target = traffic ? steer(this.pose, this.twist, goal, traffic, accel) : goal
-    if (resting && !target.vx && !target.vz && !target.omega) return false
-    const count = Math.ceil(seconds / 0.01)
-    for (let i = 0; i < count; i++) this.integrate(c, target, seconds / count, mass, accel)
-    return true
+    const commanded = target.vx || target.vz || target.omega
+    if (resting && !commanded && !contact) return false
+    const count = Math.ceil(seconds * (contact ? 180 : 100))
+    const start = this.pose
+    for (let i = 0; i < count; i++) {
+      const dt = seconds / count
+      if (commanded || this.twist.vx || this.twist.vz || this.twist.omega)
+        this.integrate(c, target, dt, mass, accel)
+      contact?.((i + 1) * dt, dt)
+    }
+    return this.pose !== start
   }
   private integrate(c: Config, goal: Twist, dt: number, mass: number, accel: number) {
     const { x, z, yaw } = this.pose,
@@ -151,10 +166,11 @@ export class Driver {
       f = fk(q, c.piece)
     const cargo = this.held
       ? [x + (f.x - x) * cos(yaw), f.y - grip(c.piece), z + (f.x - x) * sin(yaw)]
-      : (this.placed ?? feedPoint(c, 1))
-    if (!this.held && !this.placed && c.feedError) {
-      cargo[0] -= sin(startingYaw(c)) * c.feedError
-      cargo[2] += cos(startingYaw(c)) * c.feedError
+      : (this.placed ?? feedPoint(c, thrown(c) ? Infinity : 1))
+    const error = offset(c)
+    if (!this.held && !this.placed && error) {
+      cargo[0] -= sin(startingYaw(c)) * error
+      cargo[2] += cos(startingYaw(c)) * error
     }
     return {
       q,
