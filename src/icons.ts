@@ -23,8 +23,7 @@ import ArrowClockwise from '@phosphor-icons/core/assets/regular/arrow-clockwise.
 import FrameCorners from '@phosphor-icons/core/assets/regular/frame-corners.svg?raw'
 import BookOpenText from '@phosphor-icons/core/assets/regular/book-open-text.svg?raw'
 import X from '@phosphor-icons/core/assets/regular/x.svg?raw'
-import SlidersHorizontal from '@phosphor-icons/core/assets/regular/sliders-horizontal.svg?raw'
-import Perspective from '@phosphor-icons/core/assets/regular/perspective.svg?raw'
+import Camera from '@phosphor-icons/core/assets/regular/camera.svg?raw'
 import StackSimple from '@phosphor-icons/core/assets/regular/stack-simple.svg?raw'
 import Speedometer from '@phosphor-icons/core/assets/regular/speedometer.svg?raw'
 import SquaresFour from '@phosphor-icons/core/assets/regular/squares-four.svg?raw'
@@ -54,8 +53,7 @@ const icons = {
   FrameCorners,
   BookOpenText,
   X,
-  Perspective,
-  SlidersHorizontal,
+  Camera,
   StackSimple,
   Speedometer,
   SquaresFour,

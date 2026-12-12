@@ -19,6 +19,7 @@ function restore({ cycle, traffic, job }: Pending, result: Result) {
     ...job.base,
     brake,
     lanes: result.lanes,
+    predict: (t) => traffic.replay.at(job.epoch + t),
     coordinate: replayDetours((t) => traffic.replay.at(job.epoch + t), result.routes),
   })
   if (p.total !== result.total || p.settled !== result.settled) return

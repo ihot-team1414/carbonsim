@@ -34,25 +34,33 @@ export function yieldBrake(hold:Request['brake'],q:Pose,yaw:number,end:number){
  return {phase,final:stop,vx:0,vz:0,omega:0}
 }
 
+// Start each recording in a clear feeding window. Every robot shares one
+// epoch. The mirrored SF6 loading zone is occupied at the blue opening.
+const openings: Record<string,number> = {
+  '2023cmptx_sf4m1':60.5, '2023cmptx_sf5m1':49.25, '2023cmptx_sf8m1':51,
+  '2023cmptx_sf9m1':77.25, '2023cmptx_sf10m1':67.25, '2023cmptx_sf12m1':71, '2023cmptx_sf13m1':43.75
+}
 export class Traffic{
- now=7.5
- private epoch=this.now
+ now:number
+ private epoch:number
  private peers?:Robot[]
  readonly replay:ReturnType<typeof replay>
  constructor(readonly enabled=false,match=zebraMatches[0],replace=match.teams[0].team){
    this.replay=replay(match,replace)
+   this.epoch=this.now=openings[match.match]??(this.replay.mirror?25.75:7.5)
  }
  start(p:Plan,cursor=0,auto?:Match){
   if(!this.enabled)return p
   const epoch=this.now-cursor
-  const coordinate=routeTraffic(t=>this.replay.at(epoch+t),cursor)
+  const predict:Forecast=t=>this.replay.at(epoch+t)
+  const coordinate=routeTraffic(predict,cursor)
   // Retain the exact prefix of an active detour when changing replays.
   const previous=cursor>0?p.req.coordinate:undefined
-  let next=plan(p.c,{...p.req,coordinate:previous?(leg,c,clear,rest)=>
+  let next=plan(p.c,{...p.req,predict,coordinate:previous?(leg,c,clear,rest)=>
     coordinate(leg.start<cursor?previous(leg,c,clear,rest):leg,c,clear,rest):coordinate})
   if(!cursor){
     let gap=pathGap(next,this.replay.at,epoch)
-    if(gap.min<.022 || next.total-p.total>2.4){
+    if(gap.min<.022 || (p.c.passage==='auto' && next.total-p.total>2.4)){
       const tried=new Set<string>()
       for(let i=0;i<6;i++){
         const slowest=next.phases.filter(s=>s.avoidance).sort((a,b)=>b.avoidance!.delay-a.avoidance!.delay)[0]
@@ -62,7 +70,7 @@ export class Traffic{
         if(!lane)break
         tried.add(name+lane)
         try {
-          const candidate=plan(p.c,{...p.req,coordinate,lanes:{...next.req.lanes,[name]:lane}})
+          const candidate=plan(p.c,{...p.req,predict,coordinate,lanes:{...next.req.lanes,[name]:lane}})
           const score=pathGap(candidate,this.replay.at,epoch)
           if(score.min>=.022 ? gap.min<.022||candidate.total<next.total : score.min>gap.min){
             next=candidate;gap=score
@@ -84,7 +92,7 @@ export class Traffic{
         if(tested.has(id))continue
         tested.add(id)
         try{
-          const other=plan(option.config,{...p.req,coordinate})
+          const other=plan(option.config,{...p.req,predict,coordinate})
           const score=pathGap(other,this.replay.at,epoch)
           const rate=option.gain.total/other.settled
           if(score.min>=.015 && rate>value){
@@ -99,7 +107,7 @@ export class Traffic{
       // oncoming traffic. Try a different approach and release window.
       for(const delay of [.36,.88,1.65,2.75,4.4]){
         try{
-          const other=plan(p.c,{...p.req,coordinate:routeTraffic(t=>this.replay.at(epoch+t),0,delay)})
+          const other=plan(p.c,{...p.req,predict,coordinate:routeTraffic(predict,0,delay)})
           const score=pathGap(other,this.replay.at,epoch)
           if(score.min>gap.min){gap=score;next=other}
           if(gap.min>=.015)break
@@ -112,7 +120,7 @@ export class Traffic{
       const {q,yaw}=p.sample(0)
       for(const option of auto.choices(p.c,{x:q[3],z:q[4],yaw}).slice(0,5)){
         for(const lane of [1,2,3])try{
-          const other=plan(option.config,{...p.req,lanes:{Drive:lane,'To pickup':lane},coordinate})
+          const other=plan(option.config,{...p.req,predict,lanes:{Drive:lane,'To pickup':lane},coordinate})
           const score=pathGap(other,this.replay.at,epoch)
           if(score.min>gap.min){gap=score;next=other}
           if(gap.min>=.015)break
@@ -134,7 +142,7 @@ export class Traffic{
         const hold=p.req.brake
         const brake=yieldBrake(hold,q,yaw,wait+(hold?.phase.end??0))
         try{
-          const other=plan(p.c,{...p.req,brake,coordinate})
+          const other=plan(p.c,{...p.req,predict,brake,coordinate})
           const score=pathGap(other,this.replay.at,epoch)
           if(score.min>gap.min){gap=score;next=other}
           if(gap.min>=.015)break

@@ -9,7 +9,7 @@ test('the cable lane crosses the protector in both directions and clears the sta
     for (let i=0;i<9;i++){
       const section=Math.floor(i/3)-1,col=i%3
       const piece=col===1?'cube':'cone'
-      const c={...defaults,source,section,col,piece,bump:true} as const
+      const c={...defaults,source,section,col,piece,passage:'bump'} as const
       const p=plan(c,{mode:'cycle',x:GRID-BUMPER,z:laneZ(section,col),yaw:0})
       const hits=new Set<string>()
       for(let t=0;t<=p.total;t+=.01){

@@ -1,4 +1,5 @@
 import './style.css'
+import { FrameRate } from './camera'
 import { Lookahead } from './lookahead'
 import {Traffic,matchLabel} from './traffic'
 import {clearance} from './avoidance'
@@ -11,7 +12,7 @@ import { weights, gearing, swerve } from './physics'
 import {
   brakeTail,
   DRIVE_SPEED,
-  EXTEND_SPEED,
+  BUMPER_EXIT_SPEED,
   minReach,
   frontViolation,
   sourcePoint,
@@ -65,7 +66,12 @@ const cube = `<svg viewBox="0 0 44 44" width="37" height="37" aria-hidden="true"
 const hybrid = icon('SquaresFour')
 const rows = ['High', 'Mid', 'Hybrid'],
   sections = ['Left', 'Center', 'Right']
-let config: Config = { ...defaults, bump: new URLSearchParams(location.search).get('bump')==='1', ...nearest(defaults.piece, defaults.row, sourcePoint(defaults)[2]) },
+const query=new URLSearchParams(location.search)
+const routeSelect=$<HTMLSelectElement>('#passage')
+const follow=$<HTMLSelectElement>('#follow')
+const fps = new FrameRate()
+const initialRoute=query.get('route')??(query.get('bump')==='1'?'bump':'auto')
+let config: Config = { ...defaults, passage:['bump','clear','station'].includes(initialRoute)?initialRoute as Config['passage']:'auto', ...nearest(defaults.piece, defaults.row, sourcePoint(defaults)[2]) },
   cycle = plan(config),
   t = 0,
   speed = 1,
@@ -184,9 +190,8 @@ $('#graph').onclick = (e) => {
 }
 const match = new Match()
 const ahead = new Lookahead()
-const query=new URLSearchParams(location.search)
 const race=zebraMatches.find(m=>m.match===query.get('match'))??zebraMatches[0]
-let traffic=new Traffic(query.get('traffic')==='1'||query.has('match'),race,race.teams.find(t=>String(t.team)===query.get('replace'))?.team)
+let traffic=new Traffic(query.get('traffic')!=='0',race,race.teams.find(t=>String(t.team)===query.get('replace'))?.team)
 const matchSelect=$<HTMLSelectElement>('#matchSelect'),teamSelect=$<HTMLSelectElement>('#teamSelect')
 for(const m of zebraMatches)matchSelect.add(new Option(matchLabel(m),m.match))
 function showTraffic(){
@@ -200,6 +205,12 @@ function showTraffic(){
   $('#mirrored').hidden=!mirror
   $<HTMLAnchorElement>('#matchLink').href=match.url
   scene?.roster(teams)
+  const watching=follow.value
+  follow.replaceChildren(new Option('Follow 1414','1414'),new Option('Free camera','free'),new Option('Roam field','roam'))
+  if(traffic.enabled)for(const team of teams)follow.add(new Option('Follow '+team.team+' · '+(team.alliance==='blue'?'Blue':'Red'),String(team.team)))
+  follow.value=Array.from(follow.options).some(o=>o.value===watching)?watching:'1414'
+  if(scene && watching && !['1414','free','roam'].includes(watching)) applyTracking()
+
 }
 showTraffic()
 let takeOverWhenFolded = false
@@ -342,8 +353,7 @@ all('[data-row]').forEach(
 function controls() {
   displayedLanding = landed()
   $('#trafficNote').hidden=!traffic.enabled
-  $('#bumpToggle').classList.toggle('on', !!config.bump)
-  $('#bumpToggle').setAttribute('aria-pressed', String(!!config.bump))
+  routeSelect.value=config.passage??'auto'
   const idle = manual()
   $('#pilot').hidden = !idle
   $('.transport').hidden = idle || tab === 'kin'
@@ -570,7 +580,7 @@ function finish(overshoot: number) {
       return
     }
     if (pending || (!live && loop)) {
-      if (!pending && !live && loop && t===cycle.settled && config.bump===cycle.c.bump) {
+      if (!pending && !live && loop && t===cycle.settled && config.passage===cycle.c.passage) {
         const ready = ahead.take(cycle,traffic,match)
         if (ready) {
           scene?.resetTracks()
@@ -750,10 +760,10 @@ function useLive(value: boolean) {
 }
 // Route preferences never change the chosen node or release a held piece.
 // Keep a committed pickup intact when the next drive can be changed in place.
-$('#bumpToggle').onclick = () => {
-  const bump=!config.bump
-  const next={...config,bump}
-  if(pending) pending={...pending,bump}
+routeSelect.onchange = () => {
+  const passage=routeSelect.value as Config['passage']
+  const next={...config,passage}
+  if(pending) pending={...pending,passage}
   if(manual()){
     config=next
     refreshPreview()
@@ -763,7 +773,7 @@ $('#bumpToggle').onclick = () => {
     let elapsed=0
     try {
       if(t===0 || (t < cycle.driveStart && !cycle.phases.some(s=>s.name==='To pickup'))) {
-        const candidate=plan(next,{...cycle.req,lanes:undefined,coordinate:undefined})
+        const candidate=plan(next,{...cycle.req,lanes:undefined,predict:undefined,coordinate:undefined})
         const pose=candidate.sample(t)
         if(pose.q.every((v,i)=>Math.abs(v-current.q[i])<1e-6) && Math.abs(pose.yaw-current.yaw)<1e-6){
           result=candidate
@@ -930,7 +940,7 @@ function planning() {
  ${slider('back', 'Behind grid', 0, 6, config.gap / INCH, '″', 0.5)}
  ${slider('across', 'Lateral error', -6, 6, config.lateral / INCH, '″', 0.5)}
  <button class="inlineAction" id="offsetDemo">Try 2″ back and 2″ to the side</button>
- <div class="tip">${Math.abs(actual - config.gap / INCH) > 0.01 ? 'Beyond reach. Swerve closes the gap to ' + actual.toFixed(1) + '″.' : 'The bumper stops ' + actual.toFixed(1) + '″ from the grid.'} ${config.lateral ? 'Swerve corrects ' + Math.abs(config.lateral / INCH).toFixed(1) + '″ sideways.' : ''} Below ${EXTEND_SPEED} m/s the shoulder can start moving. IK uses the predicted stop.</div>
+ <div class="tip">${Math.abs(actual - config.gap / INCH) > 0.01 ? 'Beyond reach. Swerve closes the gap to ' + actual.toFixed(1) + '″.' : 'The bumper stops ' + actual.toFixed(1) + '″ from the grid.'} ${config.lateral ? 'Swerve corrects ' + Math.abs(config.lateral / INCH).toFixed(1) + '″ sideways.' : ''} ${cycle.phases.find(s=>s.name==='Deploy')?.approach ? 'The arm starts opening '+cycle.phases.find(s=>s.name==='Deploy')!.approach!.distance.toFixed(2)+' m before the stop.' : 'The arm waits for a clear approach.'} The intake stays inside the bumpers until the chassis is aligned and below ${BUMPER_EXIT_SPEED} m/s. IK uses the predicted stop.</div>
  ${config.source === 'floor' ? slider('distance', 'Floor pickup reach', minReach(config.piece), 1.34, config.distance, ' m', 0.01) + '<button id="optimize" class="inlineAction">Find best pickup distance</button>' : ''}
  ${slider('limit', 'Robot height limit', 1.7, 2.2, config.limit, ' m', 0.01)}
  <p id="plannerNote" class="note">${direct ? 'Direct interpolation clears this deployment.' : '<b style="color:#ff8b6d">Red</b> is direct interpolation. ' + (peak > config.limit ? 'Peak ' + num(peak) + ' m exceeds the limit.' : error + '.') + ' <b style="color:var(--accent-text)">Blue</b> uses A* with ' + (route.length - 2) + ' intermediate poses.'} The curves track the roller envelope during deployment.</p>
@@ -1109,6 +1119,7 @@ function layers() {
     input('driveOn').checked,
   )
   $('#trafficLayer').hidden=tab!=='sim'
+  $('#director').hidden=tab!=='sim'
   $('#traceLabel').textContent = tab === 'plan' ? 'Roller comparison' : 'Game piece path'
   $('.speed-scale').hidden = tab === 'kin' || !input('driveOn').checked
   dirty = true
@@ -1201,11 +1212,21 @@ for (const [btn, menu] of [
   }
 }
 let activeView: View = 'Perspective'
+function applyTracking(){
+  const subject=follow.value
+  const index=traffic.replay.teams.findIndex(r=>String(r.team)===subject)
+  if(subject!=='free')activeView='Perspective'
+  setActive('#views button', (b) => subject!=='roam' && subject!=='free' && b.textContent===activeView)
+  scene?.watch(subject==='free'||subject==='roam'?subject:index)
+  dirty=true
+}
+follow.onchange=applyTracking
 function view(v: View) {
+  follow.value=v==='Top'||v==='Grid'?'free':'1414'
   scene?.setView(v)
   dirty = true
   activeView = v
-  $('#view').title = v + ' · View, layers and help'
+  $('#view').title = v + ' · Camera, layers and help'
   setActive('#views button', (b) => b.textContent === v)
   closeMenus()
 }
@@ -1237,14 +1258,18 @@ input('labelsOn').onchange = layers
 input('traceOn').onchange = layers
 input('driveOn').onchange = layers
 function setTraffic(enabled:boolean){
-  const match=zebraMatches.find(m=>m.match===matchSelect.value)!
-  const team=match.teams.find(t=>t.team===Number(teamSelect.value))??match.teams[0]
-  const next=new Traffic(enabled,match,team.team)
+  const recording=zebraMatches.find(m=>m.match===matchSelect.value)!
+  const team=recording.teams.find(t=>t.team===Number(teamSelect.value))??recording.teams[0]
+  const next=new Traffic(enabled,recording,team.team)
   if(enabled){
-    if(traffic.enabled && match===traffic.replay.match) next.now=traffic.now
+    if(traffic.enabled && recording===traffic.replay.match && next.replay.mirror===traffic.replay.mirror) next.now=traffic.now
     else if(!manual()) next.now+=t
     if(manual())next.advance(0)
-    else cycle=next.start(cycle,t)
+    else cycle=next.start(cycle,t,!live&&loop&&t===0?match:undefined)
+  }
+  if(!manual()&&t===0) {
+    if(!enabled)cycle=plan(cycle.c,{...cycle.req,predict:undefined,coordinate:undefined,lanes:undefined})
+    config=cycle.c
   }
   traffic=next
   showTraffic()
@@ -1312,15 +1337,15 @@ $('#guide').onclick = () =>
     `
  <p>Auto cycle opens with a slow orbit. Click the sidebar icon or press <b>Backslash</b> for playback, scoring and driver controls. Tap the field or press <b>Space</b> to pause or play and <b>M</b> to take the controls in Live drive. Adjusting the camera suspends the orbit. Press <b>H</b> to follow the robot again. With reduced motion enabled, the demo starts paused and the camera stays steady.</p>
  <p>Drive with <b>WASD</b>, turn with <b>Q/E</b>, and hold Shift for fine adjustments. Choose Intake for a guided pickup, then drive with the piece folded inside the bumpers. Select a scoring location in the scene or the sidebar. If empty, selecting a node runs pickup and scoring together. Auto cycle starts from the current pose and fills the grid, choosing another open node after each score. Select a source while driving to replan. Auto ranks open nodes by points per estimated second, including travel, pickup and placement. Using TELEOP values, high, middle and hybrid score 5, 3 and 2 points. Three consecutive nodes on a row make a 5-point link. Each piece can count once. A piece in the rollers is scored before changing sources. Press L to stop repeating after a lap.</p>
- <p>Drag to orbit, scroll to zoom, and right-drag to pan. The far end has a double substation with a cone and cube on separate shelves. The low chute is on the long side wall. In Live drive, approach either charge station end-on to climb. The black cable protector beside it lifts each axle in turn. Press <b>4</b> to prefer this lane on guided trips. Traffic can still force a detour. Choose a piece with C and a source with X. Swerve turns the robot while the arm stays folded. Overhead arm transfers are locked out.</p>
- <p>Press <b>5</b> for Match traffic, then choose Top to see the other five robots. Choose a 2023 championship match and a team to replace in the driver station. Selecting a red team mirrors the field so 1414 keeps its familiar controls. The other robots have estimated headings and representative mechanisms. Their tracks run forward and backward in a loop. The planner predicts bumper clearance and tries different curves and timings. Only 1414 changes course. The other five follow their fixed recorded paths. In Live drive, steering assist looks 1.6 seconds ahead and can sidestep an approaching robot even when idle. The nearest bumper gap appears below the grid.</p>
+ <p>Drag to orbit, scroll to zoom, and right-drag to pan. The far end has a double substation with a cone and cube on separate shelves. The low chute is on the long side wall. In Live drive, approach either charge station end-on to climb. The black cable protector beside it lifts each axle in turn. Press <b>4</b> to cycle through Auto, Bump side, Clear side and Over station. The chosen route applies to trips across the blue community. Traffic can still force a detour. Choose a piece with C and a source with X. Swerve turns the robot while the arm stays folded. Overhead arm transfers are locked out.</p>
+ <p>Match traffic starts on. Press <b>5</b> to toggle it. Open Camera to follow a team, park the camera or roam across the field. Press <b>6</b> to cycle through those options or <b>H</b> to return to 1414. Choose a 2023 championship match and a team to replace in the driver station. Selecting a red team mirrors the field so 1414 keeps its familiar controls. The other robots have estimated headings and representative mechanisms. Their tracks run forward and backward in a loop. The planner predicts bumper clearance and tries different curves and timings. Only 1414 changes course. The other five follow their fixed recorded paths. In Live drive, steering assist looks 1.6 seconds ahead and can sidestep an approaching robot even when idle. The nearest bumper gap appears below the grid.</p>
  <h3>1. Pick a target</h3><p>The high and middle rows have cone poles on both sides and a cube shelf in the center. Either piece fits a hybrid bay.</p>
  <p>The rounded ribbon traces the chassis. The fading 3D trail follows the game piece. Both use color to show speed, from cyan at rest toward red at ${speedLabel}. Press N for the drivetrain path and T for the game piece path.</p>
  <p>Try Auto cycle with a far corner pole. Open the sliders menu and select Top. Watch the robot change lanes as you scrub the timeline. The menu also has the speed scale and layer switches.</p>
  <p>There are 27 scoring locations across the three sections. G toggles automatic selection of the closest compatible lane. Press 3 for high, 2 for mid or 1 for hybrid. P preloads a piece. I follows the intake, Y frames all nine columns and H restores the camera. Press ? for all shortcuts.</p>
  <h3>2. Try the equations</h3><p>In Kinematics, start with forward kinematics. Add up the joint angles to find tool pitch. Then switch to inverse kinematics and ask for a grip point. What would happen to stability if we took the other elbow solution?</p>
  <p>Lengths from the STEP assembly are ${num(L1)} m and ${num(L2)} m. The shoulder sits ${H.toFixed(3)} m above the carpet. X runs toward the grid, Y is up and Z crosses the lanes. Positive angles turn counterclockwise in side view.</p>
- <h3>3. Plan a route</h3><p>Swerve follows a continuous spline. The planner rounds the route around the field barriers and minimizes acceleration between samples. It tests different timings for the chassis turn while driving. A wide bend can keep full speed. A tight bend needs sideways acceleration equal to speed squared divided by radius, so the robot can use less acceleration to speed up. Inspect the speed chart in Dynamics and compare it with real match tracking. The planner slows the drive to respect speed, acceleration and motor limits. A pure sideways correction stays straight. As the robot brakes below ${EXTEND_SPEED} m/s the arm starts its reach toward the predicted stop. The planner rechecks clearance and load on the combined motion. The base holds still for pickup contact and scoring. Small setbacks are preserved. If the pose is unreachable the chassis moves closer. Planning compares different wrist pitches and checks between poses. If a transfer is blocked, weighted A* searches nearby joint angles. The planner trims extra turns and rounds clear corners with cubic splines. Direct arm moves use smooth acceleration and braking ramps with a steady speed in between. It compares the time and joint travel needed to reach, place, release and fold. Once the piece lands, the base can leave while the arm finishes folding. For floor pickups, drive around the piece and press Space. The closest point on the pickup circle gives the approach heading. Swerve turns on the way and makes space if a corner would hit the piece. Find best pickup distance compares reaches at 1 cm intervals. It estimates arm time under load and adds a small penalty for total joint travel. This is a local search over candidate poses.</p>
+ <h3>3. Plan a route</h3><p>Swerve follows a continuous spline. The planner rounds the route around the field barriers and minimizes acceleration between samples. It tests different timings for the chassis turn while driving. A wide bend can keep full speed. A tight bend needs sideways acceleration equal to speed squared divided by radius, so the robot can use less acceleration to speed up. Inspect the speed chart in Dynamics and compare it with real match tracking. The planner slows the drive to respect speed, acceleration and motor limits. A pure sideways correction stays straight. As the robot brakes below ${BUMPER_EXIT_SPEED} m/s the arm starts its reach toward the predicted stop. The planner rechecks clearance and load on the combined motion. The base holds still for pickup contact and scoring. Small setbacks are preserved. If the pose is unreachable the chassis moves closer. Planning compares different wrist pitches and checks between poses. If a transfer is blocked, weighted A* searches nearby joint angles. The planner trims extra turns and rounds clear corners with cubic splines. Direct arm moves use smooth acceleration and braking ramps with a steady speed in between. It compares the time and joint travel needed to reach, place, release and fold. Once the piece lands, the base can leave while the arm finishes folding. For floor pickups, drive around the piece and press Space. The closest point on the pickup circle gives the approach heading. Swerve turns on the way and makes space if a corner would hit the piece. Find best pickup distance compares reaches at 1 cm intervals. It estimates arm time under load and adds a small penalty for total joint travel. This is a local search over candidate poses.</p>
  <h3>4. Follow a release</h3><p>In Dynamics, select Cone or Cube, then Replay release. Change exit speed while keeping the arm motion fixed. A cube can bounce and roll along a shelf. A cone can catch one edge of the pole, spin around the cap, or miss it. Drag the vertical speed chart to step through the collision. Look for a change of sign when the cube rebounds.</p>
  <h3>5. Take it to code</h3><p>Ask your coding agent to implement forward kinematics with SI units, then test the inverse by sending its answer back through the forward function. Include both elbow solutions and unreachable targets. On hardware, use measured encoder offsets, closed-loop control and tested velocity, acceleration and current limits.</p>
  <h3>Model limits</h3><p>The simulation uses simplified collision volumes, no-slip swerve kinematics, a one-axis cube intake and planar rigid-body impacts after release. The contact solver steps at 1 ms with estimated friction, rebound and cone damping. Spin is about the lane’s transverse axis. It omits lateral deflection and contact between neighboring pieces. Dynamics estimates joint loads, motor currents and stability with assumed masses and gear reductions. The height setting applies to the robot. The lab shows invalid poses for discussion. Detailed grip pressure, electrical transients, tipping after a wheel lifts and full game rules are outside the model. Never send these samples directly to motors.</p>
@@ -1344,7 +1369,7 @@ const shortcuts: [string, IconName, [string, string][]][] = [
       ['Intake or score', 'Space'],
       ['Hybrid, middle or high', '1 2 3'],
       ['Toggle auto snap', 'G'],
-      ['Prefer the cable bump lane', '4'],
+      ['Cycle preferred routes', '4'],
       ['Toggle match traffic', '5'],
       ['Aim at a node', '← ↑ ↓ →'],
       ['Run pickup and scoring', 'Enter'],
@@ -1370,8 +1395,9 @@ const shortcuts: [string, IconName, [string, string][]][] = [
   ],
   [
     'Camera and layers',
-    'Perspective',
+    'Camera',
     [
+      ['Cycle camera tracking', '6'],
       ['Cycle cameras', 'V'],
       ['Intake or grid view', 'I Y'],
       ['Reset view', 'H'],
@@ -1481,7 +1507,11 @@ document.onkeydown = (e) => {
   else if (k === 'KeyI' || k === 'KeyY') view(k === 'KeyI' ? 'Intake' : 'Grid')
   else if (k === 'KeyV') cycleButton('#views button', (b) => b.textContent === activeView)
   else if (k === 'KeyF') fire('#fullscreen')
-  else if (k === 'Digit4' && tab==='sim') fire('#bumpToggle')
+  else if ((k === 'Digit4'||k==='Digit6') && tab==='sim') {
+    const menu=k==='Digit4'?routeSelect:follow
+    menu.selectedIndex=(menu.selectedIndex+1)%menu.length
+    menu.dispatchEvent(new Event('change'))
+  }
   else if (k === 'Digit5' && tab==='sim') fire('#trafficOn')
   else if (k === 'KeyN') fire('#driveOn')
   else if (k === 'KeyB' || k === 'KeyT') fire(k === 'KeyB' ? '#labelsOn' : '#traceOn')
@@ -1648,7 +1678,7 @@ function frame(now: number) {
     if (
       onStop &&
       !driver.twist.omega &&
-      Math.hypot(driver.twist.vx, driver.twist.vz) <= EXTEND_SPEED
+      Math.hypot(driver.twist.vx, driver.twist.vz) <= BUMPER_EXIT_SPEED
     ) {
       const next = onStop
       onStop = undefined
@@ -1656,7 +1686,7 @@ function frame(now: number) {
     }
   }
   if (playing) {
-    if (tab==='sim' && !live && loop && !pending && traffic.enabled && config.bump===cycle.c.bump && t<cycle.settled) ahead.prefetch(cycle,traffic,match)
+    if (tab==='sim' && !live && loop && !pending && traffic.enabled && config.passage===cycle.c.passage && t<cycle.settled) ahead.prefetch(cycle,traffic,match)
     const dt = last ? Math.min(0.1, (now - last) / 1000) : 0
     if (tab === 'sim' && !live && !reducedMotion.matches) scene?.advanceOrbit(dt)
     const prev = t
@@ -1709,7 +1739,9 @@ function frame(now: number) {
     dirty = true
   }
   if (dirty) update()
-  scene?.draw()
+  if(tab==='sim' && (playing || (manual() && !dialog.open)))scene?.advanceTour(last?Math.min(.1,(now-last)/1000):0)
+  const rate=fps.sample(now,scene?.draw()??false)
+  if(rate)$('#fps').textContent=rate
   last = now
   requestAnimationFrame(frame)
 }
@@ -1724,6 +1756,8 @@ createScene($('#scene'))
   .then((s) => {
     scene = s
     s.roster(traffic.replay.teams)
+    s.onFree(()=>{follow.value='free';setActive('#views button',()=>false)})
+    if(follow.value!=='1414')applyTracking()
     s.setSelect((id) => chooseNode(nodeInfo(id)))
     s.onTap(() => {
       if (tab==='sim' && !manual() && document.body.classList.contains('quiet') && !document.querySelector('.menu:not([hidden])')) playback()

@@ -44,10 +44,10 @@ export function linkCount(occupied: ReadonlySet<number>) {
   }
   return links
 }
-function driveSeconds(a: Base, b: Base, bump?:boolean) {
+function driveSeconds(a: Base, b: Base, passage:Config['passage']) {
   const d = Math.hypot(a.x - b.x, a.z - b.z)
   if (d < 0.001) return 0
-  const path = lanePath(folded(a.x, a.z), folded(b.x, b.z), false, preferredLane(a.x,b.x,bump))
+  const path = lanePath(folded(a.x, a.z), folded(b.x, b.z), false, preferredLane(a.x,b.x,passage))
   return (
     path?.minTime ?? Math.max(0.35, (1.875 * d) / DRIVE_SPEED, Math.sqrt((d * 5.774) / DRIVE_ACCEL))
   )
@@ -98,14 +98,14 @@ export class Match {
         high: { cone: 3.82, cube: 2.21 },
         floor: { cone: 1.99, cube: 2.61 },
       }
-      const pickup = driveSeconds(base, pick, c.bump) + pickupSeconds[c.source][piece]
+      const pickup = driveSeconds(base, pick, c.passage) + pickupSeconds[c.source][piece]
       for (let id = 0; id < 27; id++) {
         const node = nodeInfo(id)
         if (this.scores.has(id) || !matches(piece, node.row, node.col)) continue
         const here = { ...option, ...node }
         const dock = { x: GRID - BUMPER - c.gap, z: laneZ(node.section, node.col), yaw: 0 }
         const key = piece + ':' + dock.z
-        if (!routes.has(key)) routes.set(key, driveSeconds(pick, dock, c.bump))
+        if (!routes.has(key)) routes.set(key, driveSeconds(pick, dock, c.passage))
         const seconds =
           pickup +
           routes.get(key)! +

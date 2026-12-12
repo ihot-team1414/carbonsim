@@ -1,5 +1,5 @@
 import { stations, FIELD_MIN_Z, FIELD_MAX_Z, GRID, HIGH_X, FIELD_CENTER_X } from './fieldLayout'
-import type { Pose } from './kinematics'
+import type { Pose, Config } from './kinematics'
 
 type Point = [number, number]
 type Box = [number, number, number, number]
@@ -66,15 +66,25 @@ function intersects(p: Point, q: Point, box: Box) {
 }
 // Only commit to a side of the station while both approaches are still open.
 // A robot already alongside a guard must finish that passage before it can turn.
-export function preferredLane(fromX: number, toX: number, bump?: boolean) {
+export function preferredLane(fromX: number, toX: number, passage: Config['passage']) {
   const { x, halfLength } = stations[0]
-  return bump && Math.min(fromX, toX) < x - halfLength - .65 && Math.max(fromX, toX) > x + halfLength + .65 ? 2 : 0
+  if(Math.min(fromX,toX)>=x-halfLength-.65 || Math.max(fromX,toX)<=x+halfLength+.65)return 0
+  return passage==='bump'?2:passage==='clear'?3:passage==='station'?4:0
 }
 
 // Visibility graph on the corners of the inflated obstacles. Endpoints
 // already aboard a station may drive off it. Walls are never optional.
 function corridor(a: Point, b: Point, blocks: Box[],choice=0): Point[] {
-  const barriers=choice===1?[...fixed]:[...fixed,...decks]
+  const barriers=choice===1||choice===4?[...fixed]:[...fixed,...decks]
+  if(choice===4){
+    // The side guards leave a straight channel between the two ramps.
+    // Close the lateral passages only in the search graph, never in Live.
+    const s=stations[0]
+    for(const sign of [-1,1]){
+      const edge=s.z+sign*s.halfWidth
+      barriers.push([s.x-.62,s.x+.62,sign<0?FIELD_MIN_Z:edge,sign<0?edge:FIELD_MAX_Z])
+    }
+  }
   if(choice===2 || choice===3){
     const s=stations[0]
     // Close one passage in the visibility graph to expose a different

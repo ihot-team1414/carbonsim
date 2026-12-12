@@ -1,3 +1,4 @@
+import { FieldTour } from './camera'
 import {trafficModel} from './trafficModel'
 import {zebraTeams} from './zebra'
 import type {Robot} from './avoidance'
@@ -248,6 +249,22 @@ export async function createScene(host: HTMLElement) {
   control.maxDistance = 106
   control.maxPolarAngle = Math.PI * 0.495
   control.screenSpacePanning = true
+  let watching: number|'free'|'roam' = -1
+  let fieldTour:FieldTour|undefined
+  let othersNow:Robot[]|undefined
+  let onFree=()=>{}
+  const subject=new V()
+  // Selecting Free holds the exact current pose, including a manual pan.
+  // A deliberate camera drag takes control of a moving field tour.
+  function detach(){
+    if(watching!=='roam')return
+    watching='free'
+    fieldTour=undefined
+    manual=true
+    onFree()
+  }
+  renderer.domElement.addEventListener('wheel',detach,{passive:true})
+  renderer.domElement.addEventListener('pointermove',e=>{if(e.buttons && dragged)detach()})
   let view: View = 'Perspective',
     orbitTime = 0,
     manual = false,
@@ -329,7 +346,7 @@ export async function createScene(host: HTMLElement) {
     const visibleWidth=w-right,visibleHeight=Math.max(230,h-top-bottom)
     availableAspect=visibleWidth/visibleHeight
     camera.setViewOffset(visibleWidth,visibleHeight,0,-top,w,h)
-    if(!manual){
+    if(!manual && !fieldTour){
       setView(view)
       if(recent)joints(pose,-base.rotation.y)
     }
@@ -371,25 +388,29 @@ export async function createScene(host: HTMLElement) {
       camera.zoom=zoom
       camera.updateProjectionMatrix()
     }
-    const chute = recent?.c.source === 'low'
+    const chute = watching===-1 && recent?.c.source === 'low'
     const h = T.MathUtils.smoothstep(u, 0, 1)
     control.target.set(
-      x + T.MathUtils.lerp(chute ? -0.1 : -0.44, 0.56, h),
-      compare ? 1.09 : 0.74,
+      x + (watching===-1 ? T.MathUtils.lerp(chute ? -0.1 : -0.44, 0.56, h) : 0),
+      watching!==-1 ? .45 : compare ? 1.09 : 0.74,
       z + (chute ? 0.35 : -0.1) * (1 - h),
     )
     const dir = new V(Math.sin(angle), height, Math.cos(angle))
     camera.position.copy(control.target).addScaledVector(dir.normalize(), radius)
   }
   function joints(q: Pose, yaw = 0, follow?: T.Vector3, progress=0) {
-    if (manual && !track && !focus && view !== 'Top' && view !== 'Grid') {
-      const move = new V(q[3] - base.position.x, 0, q[4] - base.position.z)
+    const peer=typeof watching==='number' && watching>=0 ? othersNow?.[watching] : undefined
+    const followX=peer?.x??q[3],followZ=peer?.z??q[4]
+    const attached=typeof watching==='number'&&!focus
+    if (attached && manual && !track && view !== 'Top' && view !== 'Grid') {
+      const move = new V(followX - subject.x, 0, followZ - subject.z)
       camera.position.add(move)
       control.target.add(move)
     }
-    if (!manual && !focus && view === 'Perspective') {
-      followPerspective(q[3], q[4], camera.position.distanceTo(control.target))
-    } else if (!manual && !focus && (view === 'Front' || view === 'Side')) {
+    subject.set(followX,0,followZ)
+    if (attached && !manual && view === 'Perspective') {
+      followPerspective(followX,followZ, camera.position.distanceTo(control.target))
+    } else if (attached && !manual && (view === 'Front' || view === 'Side')) {
       const u = clamp((q[3] + 9.1) / 6.9, 0, 1)
       const h = u * u * (3 - 2 * u)
       // The single substation faces across the field. Look along its
@@ -548,6 +569,7 @@ export async function createScene(host: HTMLElement) {
     animate = false,
     others?:Robot[],
   ) {
+    othersNow=others
     traffic.group.visible=!!others
     otherTilts=others?traffic.update(others):[]
     dynamicsOn = physics
@@ -717,12 +739,13 @@ export async function createScene(host: HTMLElement) {
   function draw() {
     control.update()
     if (trails.tickLive(performance.now() / 1000)) changed = true
-    if (!changed) return
+    if (!changed) return false
     for (const m of targets) m.quaternion.copy(camera.quaternion)
     lights.update(camera, control.target,base.position)
     reflected(camera,()=>lights.render(scene, camera))
     annotate()
     changed = false
+    return true
   }
   const [,deck]=await Promise.all([robot, deckReady])
   // Reuse the official center bay meshes, following the 22 inch node spacing.
@@ -735,8 +758,27 @@ export async function createScene(host: HTMLElement) {
   const perimeter = await createField(scene, grid, high, low)
   const reflected=createReflections(renderer,scene,base,deck,[...Object.values(cargo),...Object.values(waiting),cg,loadPoint,trail,dot,...targets,shade])
   lights.bindRobot({base,upper,lower,hand,cargo})
+  function advanceTour(dt:number){
+    if(!fieldTour)return
+    const shot=fieldTour.sample(dt,availableAspect)
+    control.target.set(shot.x,.46,shot.z)
+    camera.position.set(shot.x+shot.dx,.46+shot.dy,shot.z+shot.dz)
+    changed=true
+  }
   return {
     update,
+    advanceTour,
+    onFree(fn:()=>void){onFree=fn},
+    watch(target:number|'free'|'roam'){
+      watching=target
+      fieldTour=undefined
+      if(target==='free'){manual=true;track=false;changed=true;return}
+      setView('Perspective')
+      if(target==='roam'){
+        fieldTour=new FieldTour()
+        advanceTour(0)
+      }else if(recent)joints(pose,-base.rotation.y)
+    },
     roster:traffic.roster,
     scores: (list: Placement[]) => {
       settled.clear()
@@ -760,7 +802,7 @@ export async function createScene(host: HTMLElement) {
       select = fn
     },
     draw,
-    setView:(v:View)=>{setView(v);if(recent)joints(pose,-base.rotation.y)},
+    setView:(v:View)=>{fieldTour=undefined;watching=v==="Top"||v==="Grid"?"free":-1;setView(v);if(recent)joints(pose,-base.rotation.y)},
     advanceOrbit: (dt: number) => {
       if (!manual && view === 'Perspective') orbitTime += dt
     },
@@ -770,6 +812,7 @@ export async function createScene(host: HTMLElement) {
       changed = true
     },
     orbit: (x: number, y: number, pan: boolean) => {
+      detach()
       const delta = camera.position.clone().sub(control.target)
       if (pan) {
         const v = new V(-x, y, 0)
@@ -789,6 +832,7 @@ export async function createScene(host: HTMLElement) {
       changed = true
     },
     zoom: (s: number) => {
+      detach()
       camera.position.sub(control.target).multiplyScalar(s).add(control.target)
       control.update()
       changed = true

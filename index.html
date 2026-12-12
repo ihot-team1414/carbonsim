@@ -41,15 +41,18 @@
         <div class="popover">
           <button
             id="view"
-            title="View, layers and help"
-            aria-label="View, layers and help"
+            title="Camera, layers and help"
+            aria-label="Camera, layers and help"
             aria-controls="viewMenu"
             aria-expanded="false"
           >
-            <i data-icon="SlidersHorizontal"></i>
+            <i data-icon="Camera"></i>
           </button>
           <div class="menu" id="viewMenu" hidden>
-            <div class="menu-title"><i data-icon="Perspective"></i>Camera</div>
+            <div class="menu-title"><i data-icon="Camera"></i>Camera<span id="fps" title="Rendered frames per second">— FPS</span></div>
+            <div id="director" class="selectWrap">
+              <select id="follow" aria-label="Camera tracking"></select><i data-icon="CaretDown"></i>
+            </div>
             <div id="views"></div>
             <div class="menu-tools">
               <button id="home" title="Reset view (H)" aria-label="Reset view">
@@ -151,9 +154,15 @@
             <i data-icon="CrosshairSimple"></i>Auto snap <kbd>G</kbd><span class="switch"></span>
           </button>
           <p class="note" id="simNote"></p>
-          <button id="bumpToggle" aria-pressed="false" title="Prefer the cable bump lane on trips to and from the grid">
-            Cross the bump <kbd>4</kbd><span class="switch"></span>
-          </button>
+          <div class="heading routeHeading">
+            <h3>Preferred route <kbd>4</kbd></h3>
+            <div class="selectWrap"><select id="passage" aria-label="Preferred route">
+              <option value="auto">Auto</option>
+              <option value="bump">Bump side</option>
+              <option value="clear">Clear side</option>
+              <option value="station">Over station</option>
+            </select><i data-icon="CaretDown"></i></div>
+          </div>
           <div class="heading trafficHeading">
             <h3>Match traffic <kbd>5</kbd></h3>
             <button id="trafficToggle" aria-label="Enable match traffic" aria-pressed="false" aria-controls="trafficNote"><span class="switch"></span></button>

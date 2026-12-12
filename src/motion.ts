@@ -1,5 +1,7 @@
 import { cubePickup, releaseMotion } from './pieceMotion'
 import { joinDrive } from './handoff'
+import { approachPhase, BUMPER_EXIT_SPEED } from './approach'
+export { BUMPER_EXIT_SPEED, EXTEND_SPEED } from './approach'
 import {
   type Config,
   type Pose,
@@ -53,7 +55,6 @@ export const FIELD_HALF_WIDTH = (FIELD_MAX_Z - FIELD_MIN_Z) / 2
 // SDS MK5 R2 with a NEO. The table gives a free speed, before load.
 export const DRIVE_SPEED = 16.9 * 0.3048
 export const DRIVE_ACCEL = 5.7
-export const EXTEND_SPEED = 2.75
 // Keep both loose pieces in open carpet. The reach setting moves the
 // chassis around a stationary target, never the target under the intake.
 export const FLOOR_X = FIELD_CENTER_X
@@ -71,7 +72,7 @@ export const defaults: Config = {
   distance: 0.62,
   limit: 1.96,
   source: 'low',
-  bump: false,
+  passage: 'auto',
   gap: 0,
   lateral: 0,
   ballast: 44,
@@ -453,6 +454,7 @@ function fitDrive(a: Pose, b: Pose, c: Config, loaded: boolean, straight = false
 }
 
 export type Phase = {
+  approach?: { distance: number; stop: number }
   detour?: import('./avoidance').Detour
   avoidance?: {bend:number;delay:number;fromRest?:boolean}
   name: string
@@ -724,7 +726,7 @@ export function brakeTail(
   loaded: boolean,
 ) {
   const speed = hypot(vx, vz)
-  if (!speed || speed > EXTEND_SPEED) return
+  if (!speed || speed > BUMPER_EXIT_SPEED) return
   const edge = extent(yaw)
   const duration = min(
     0.4,
@@ -768,6 +770,7 @@ export function brakeTail(
   }
 }
 export type Request = {
+  predict?: (t: number) => import('./physics').Base[]
   lanes?:Record<string,number>
   coordinate?: (phase:Phase,c:Config,clear:(q:Pose,yaw:number)=>boolean,rest?:Phase)=>Phase
   brake?: ReturnType<typeof brakeTail>
@@ -858,7 +861,7 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }) {
     if (!inside(from, p, loaded)) throw Error('Fold the intake before driving.')
     const delta = atan2(sin(heading - bearing), cos(heading - bearing))
     if (distance(from, to) < 1e-5 && abs(delta) < 1e-7) return true
-    const lane = req.lanes?.[name] ?? preferredLane(from[3], to[3], c.bump)
+    const lane = req.lanes?.[name] ?? preferredLane(from[3], to[3], c.passage)
     const path = lanePath(from, to, avoidPiece, lane) ?? fitDrive(from, to, c, loaded, avoidPiece)
     const duration = max(0.32, (1.875 * abs(delta)) / 4.3, Math.sqrt((5.774 * abs(delta)) / 8))
     // Leave time to clear walls before rotating and to brake after squaring up.
@@ -952,7 +955,7 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }) {
             !blocked(q, c, loaded, true, 0.002) && (!avoidPiece || floorClear(c, q[3], q[4], yaw)),
           DRIVE_SPEED,
           DRIVE_ACCEL,
-          EXTEND_SPEED,
+          BUMPER_EXIT_SPEED,
         )
         if (joined) {
           phases.splice(-2, 2, joined.first, joined.second)
@@ -970,61 +973,16 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }) {
     }
     return false
   }
-  // Overlay two independent, rest-to-rest clocks. Only the braking tail of
-  // the last translation can overlap. Recheck the combined pose and loads.
   function blend() {
     const drive = phases.at(-2),
       reach = phases.at(-1)!
     if (!drive || !['Drive', 'Strafe', 'To pickup', 'Return', 'Brake'].includes(drive.name)) return
-    const end = drive.end,
-      finalYaw = drive.yaw(end)
-    let overlap = 0
-    for (
-      let dt = 0.01;
-      dt <= min(1.2, (end - drive.start) * 0.8, (reach.end - reach.start) * 0.88);
-      dt += 0.01
-    ) {
-      const speed = drive.speed(end - dt)
-      if (
-        speed > EXTEND_SPEED ||
-        speed < drive.speed(end - dt + 0.01) - 1e-7 ||
-        abs(drive.yaw(end - dt) - finalYaw) > 1e-12
-      )
-        break
-      overlap = dt
-    }
-    for (; overlap >= 0.03; overlap *= 0.86) {
-      const start = end - overlap
-      const at = (t: number): Pose => {
-        const arm = reach.at(t + overlap),
-          base = drive.at(t)
-        return [arm[0], arm[1], arm[2], base[3], base[4]]
-      }
-      let peak = 0
-      for (let t = start; t < end + 0.01; t += 0.005) {
-        const q = at(t)
-        if (blocked(q, c, reach.loaded, true, 0.002)) {
-          peak = Infinity
-          break
-        }
-        peak = max(
-          peak,
-          dynamics(c, reach.loaded, at(t - 0.005), q, at(t + 0.005), 0.005, finalYaw).usage,
-        )
-      }
-      if (peak > 0.986) continue
-      drive.end = start
-      phases[phases.length - 1] = {
-        ...reach,
-        at,
-        start,
-        end: reach.end - overlap,
-        speed: drive.speed,
-        peak: max(peak, reach.peak),
-      }
-      total -= overlap
-      return
-    }
+    const combined = approachPhase(
+      c, drive, reach, (q) => !blocked(q, c, reach.loaded, true, 0.002), req.predict,
+    )
+    if (!combined) return
+    phases.splice(-2, 2, { ...drive, end: combined.start }, combined)
+    total = combined.end
   }
   function arm(name: string, to: Pose, loaded: boolean) {
     const from = last()
