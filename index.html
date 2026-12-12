@@ -5,12 +5,12 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <meta name="theme-color" content="#090b0c" />
     <link rel="icon" type="image/png" href="./src/ihot.png?inline" />
-    <title>CARBON · FRC 1414 Arm Lab</title>
+    <title>Carbon</title>
     <meta name="description" content="Drive Team 1414’s 2023 robot, plan a three-joint arm motion and score cones and cubes in a real-time 3D simulation of CHARGED UP." />
     <link rel="canonical" href="https://carbon.ihot1414.com/" />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://carbon.ihot1414.com/" />
-    <meta property="og:title" content="CARBON · FRC 1414 Arm Lab" />
+    <meta property="og:title" content="Carbon" />
     <meta property="og:description" content="Drive Team 1414’s robot on the 2023 CHARGED UP field. Explore arm kinematics and plan scoring runs through real match traffic." />
     <meta property="og:image" content="https://carbon.ihot1414.com/og-carbon.png" />
     <meta property="og:image:type" content="image/png" />
@@ -93,9 +93,9 @@
         <button
           id="panelToggle"
           title="Show or hide controls (backslash)"
-          aria-label="Toggle controls" aria-controls="controls" aria-expanded="false"
+          aria-label="Toggle driver station" aria-controls="controls" aria-expanded="false"
         >
-          <i data-icon="SidebarSimple"></i>
+          <i data-icon="GameController"></i>
         </button>
       </div>
     </header>
@@ -151,6 +151,9 @@
             <i data-icon="CrosshairSimple"></i>Auto snap <kbd>G</kbd><span class="switch"></span>
           </button>
           <p class="note" id="simNote"></p>
+          <button id="bumpToggle" aria-pressed="false" title="Prefer the cable bump lane on trips to and from the grid">
+            Cross the bump <kbd>4</kbd><span class="switch"></span>
+          </button>
           <div class="heading trafficHeading">
             <h3>Match traffic <kbd>5</kbd></h3>
             <button id="trafficToggle" aria-label="Enable match traffic" aria-pressed="false" aria-controls="trafficNote"><span class="switch"></span></button>

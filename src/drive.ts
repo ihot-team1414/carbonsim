@@ -1,4 +1,4 @@
-import {steer,type Forecast} from './avoidance'
+import { steer, type Forecast } from './avoidance'
 import { FIELD_MIN_Z, FIELD_MAX_Z } from './fieldLayout'
 import { fieldClear } from './navigation'
 import {
@@ -48,7 +48,7 @@ export class Driver {
   get gap() {
     return GRID - this.pose.x - BUMPER
   }
-  step(c: Config, keys: Set<string>, seconds: number, traffic?:Forecast) {
+  step(c: Config, keys: Set<string>, seconds: number, traffic?: Forecast) {
     const value = (k: string) => Number(keys.has(k))
     const fine = keys.has('ShiftLeft') || keys.has('ShiftRight')
     const x = value('KeyD') - value('KeyA'),
@@ -59,19 +59,20 @@ export class Driver {
       vz: z * v,
       omega: (fine ? 0.45 : 3.3) * (value('KeyE') - value('KeyQ')),
     }
-    if (!x && !z && !goal.omega && !this.twist.vx && !this.twist.vz && !this.twist.omega)
-      return false
-    const target=traffic?steer(this.pose,this.twist,goal,traffic):goal
+    const resting = !this.twist.vx && !this.twist.vz && !this.twist.omega
+    if (resting && !traffic && !x && !z && !goal.omega) return false
+    const mass = weights(c, this.held).reduce((a, b) => a + b)
+    const accel = min(DRIVE_ACCEL, 300 / mass)
+    const target = traffic ? steer(this.pose, this.twist, goal, traffic, accel) : goal
+    if (resting && !target.vx && !target.vz && !target.omega) return false
     const count = Math.ceil(seconds / 0.01)
-    for (let i = 0; i < count; i++) this.integrate(c, target, seconds / count)
+    for (let i = 0; i < count; i++) this.integrate(c, target, seconds / count, mass, accel)
     return true
   }
-  private integrate(c: Config, goal: Twist, dt: number) {
+  private integrate(c: Config, goal: Twist, dt: number, mass: number, accel: number) {
     const { x, z, yaw } = this.pose,
       old = this.twist
-    const mass = weights(c, this.held).reduce((a, b) => a + b)
-    const accel = min(DRIVE_ACCEL, 300 / mass),
-      dx = goal.vx - old.vx,
+    const dx = goal.vx - old.vx,
       dz = goal.vz - old.vz
     const s = min(1, (accel * dt) / max(1e-8, hypot(dx, dz)))
     // Solve for a feasible acceleration. Scaling the entire velocity when

@@ -30,7 +30,7 @@ import {
 } from './kinematics'
 export * from './kinematics'
 const { hypot, cos, sin, atan2, abs, max, min } = Math
-import { fieldClear, lanePath } from './navigation'
+import { fieldClear, lanePath, preferredLane } from './navigation'
 import {
   GRID,
   HIGH_X,
@@ -71,6 +71,7 @@ export const defaults: Config = {
   distance: 0.62,
   limit: 1.96,
   source: 'low',
+  bump: false,
   gap: 0,
   lateral: 0,
   ballast: 44,
@@ -452,6 +453,7 @@ function fitDrive(a: Pose, b: Pose, c: Config, loaded: boolean, straight = false
 }
 
 export type Phase = {
+  detour?: import('./avoidance').Detour
   avoidance?: {bend:number;delay:number;fromRest?:boolean}
   name: string
   start: number
@@ -856,7 +858,8 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }) {
     if (!inside(from, p, loaded)) throw Error('Fold the intake before driving.')
     const delta = atan2(sin(heading - bearing), cos(heading - bearing))
     if (distance(from, to) < 1e-5 && abs(delta) < 1e-7) return true
-    const path = lanePath(from, to, avoidPiece, req.lanes?.[name]) ?? fitDrive(from, to, c, loaded, avoidPiece)
+    const lane = req.lanes?.[name] ?? preferredLane(from[3], to[3], c.bump)
+    const path = lanePath(from, to, avoidPiece, lane) ?? fitDrive(from, to, c, loaded, avoidPiece)
     const duration = max(0.32, (1.875 * abs(delta)) / 4.3, Math.sqrt((5.774 * abs(delta)) / 8))
     // Leave time to clear walls before rotating and to brake after squaring up.
     const window = abs(delta) > 1e-7 ? min(1, max(0.22, (1.04 * duration) / path.minTime)) : 1

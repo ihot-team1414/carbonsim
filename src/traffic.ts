@@ -1,7 +1,7 @@
 import { trafficRisk,routeTraffic, type Forecast, type Robot } from './avoidance'
 import { FIELD_CENTER_X } from './fieldLayout'
 import {idOf,type Match} from './match'
-import { plan, type Plan } from './motion'
+import { plan, type Plan, type Request, type Pose } from './motion'
 import { zebraMatches } from './zebra'
 
 export type Recording=typeof zebraMatches[number]
@@ -26,6 +26,14 @@ export function replay(match:Recording,replace:number){
   })
   return {match,replace,teams,mirror,at}
 }
+// Preserve the unfinished stow during an optional wait at the grid.
+export function yieldBrake(hold:Request['brake'],q:Pose,yaw:number,end:number){
+ const stop=hold?.final??q
+ const phase={name:'Yield',loaded:false,start:0,end,peak:hold?.phase.peak??0,
+   at:(t:number)=>hold&&t<hold.phase.end?hold.phase.at(t):stop,yaw:()=>yaw,speed:()=>0}
+ return {phase,final:stop,vx:0,vz:0,omega:0}
+}
+
 export class Traffic{
  now=7.5
  private epoch=this.now
@@ -124,10 +132,7 @@ export class Traffic{
           if(trafficRisk(base,this.replay.at(epoch+d))<.03)open=false
         if(!open)break
         const hold=p.req.brake
-        const stop=hold?.final??q
-        const phase={name:'Yield',loaded:false,start:0,end:wait+(hold?.phase.end??0),peak:hold?.phase.peak??0,
-          at:(t:number)=>hold&&t<hold.phase.end?hold.phase.at(t):stop,yaw:()=>yaw,speed:()=>0}
-        const brake={phase,final:stop,vx:0,vz:0,omega:0}
+        const brake=yieldBrake(hold,q,yaw,wait+(hold?.phase.end??0))
         try{
           const other=plan(p.c,{...p.req,brake,coordinate})
           const score=pathGap(other,this.replay.at,epoch)
@@ -140,9 +145,12 @@ export class Traffic{
   this.epoch=epoch
   return next
  }
+ timeAt(t:number){return this.epoch+t}
+ // Called only after verifying the prepared plan starts at this replay time.
+ startPrepared(){this.epoch=this.now}
  sample(t:number){
   if(!this.enabled)return
-  this.now=this.epoch+t
+  this.now=this.timeAt(t)
   return this.peers=this.replay.at(this.now)
  }
  predict:Forecast=t=>this.replay.at(this.now+t)

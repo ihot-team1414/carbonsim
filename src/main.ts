@@ -1,4 +1,5 @@
 import './style.css'
+import { Lookahead } from './lookahead'
 import {Traffic,matchLabel} from './traffic'
 import {clearance} from './avoidance'
 import {zebraMatches} from './zebra'
@@ -64,7 +65,7 @@ const cube = `<svg viewBox="0 0 44 44" width="37" height="37" aria-hidden="true"
 const hybrid = icon('SquaresFour')
 const rows = ['High', 'Mid', 'Hybrid'],
   sections = ['Left', 'Center', 'Right']
-let config = { ...defaults, ...nearest(defaults.piece, defaults.row, sourcePoint(defaults)[2]) },
+let config: Config = { ...defaults, bump: new URLSearchParams(location.search).get('bump')==='1', ...nearest(defaults.piece, defaults.row, sourcePoint(defaults)[2]) },
   cycle = plan(config),
   t = 0,
   speed = 1,
@@ -182,6 +183,7 @@ $('#graph').onclick = (e) => {
   seek(clamp((((e.clientX - r.left) / r.width) * 298 - 31) / 258, 0, 1) * cycle.total)
 }
 const match = new Match()
+const ahead = new Lookahead()
 const query=new URLSearchParams(location.search)
 const race=zebraMatches.find(m=>m.match===query.get('match'))??zebraMatches[0]
 let traffic=new Traffic(query.get('traffic')==='1'||query.has('match'),race,race.teams.find(t=>String(t.team)===query.get('replace'))?.team)
@@ -340,6 +342,8 @@ all('[data-row]').forEach(
 function controls() {
   displayedLanding = landed()
   $('#trafficNote').hidden=!traffic.enabled
+  $('#bumpToggle').classList.toggle('on', !!config.bump)
+  $('#bumpToggle').setAttribute('aria-pressed', String(!!config.bump))
   const idle = manual()
   $('#pilot').hidden = !idle
   $('.transport').hidden = idle || tab === 'kin'
@@ -536,9 +540,9 @@ function rememberRobot(rolling = false) {
     driver.wheels = swerve(driver.twist, s.yaw)
   }
 }
-function run(result: typeof cycle, elapsed = 0, play = true, automatic=false) {
+function run(result: typeof cycle, elapsed = 0, play = true, automatic=false, prepared=false) {
   pending = null
-  cycle = traffic.start(result,0,automatic?match:undefined)
+  cycle = prepared ? result : traffic.start(result,0,automatic?match:undefined)
   config = cycle.c
   aim = { row: config.row, section: config.section, col: config.col }
   busy = live
@@ -566,6 +570,14 @@ function finish(overshoot: number) {
       return
     }
     if (pending || (!live && loop)) {
+      if (!pending && !live && loop && t===cycle.settled && config.bump===cycle.c.bump) {
+        const ready = ahead.take(cycle,traffic,match)
+        if (ready) {
+          scene?.resetTracks()
+          run(ready,overshoot,true,true,true)
+          return
+        }
+      }
       const base = endBase(cycle)
       const brake = departure(cycle, t)
       const next = pending && match.next(pending)
@@ -735,6 +747,39 @@ function useLive(value: boolean) {
   } catch (e) {
     showGuide('No clear route', '<p>' + String(e) + '</p>')
   }
+}
+// Route preferences never change the chosen node or release a held piece.
+// Keep a committed pickup intact when the next drive can be changed in place.
+$('#bumpToggle').onclick = () => {
+  const bump=!config.bump
+  const next={...config,bump}
+  if(pending) pending={...pending,bump}
+  if(manual()){
+    config=next
+    refreshPreview()
+  } else {
+    const current=cycle.sample(t)
+    let result: typeof cycle | null = null
+    let elapsed=0
+    try {
+      if(t===0 || (t < cycle.driveStart && !cycle.phases.some(s=>s.name==='To pickup'))) {
+        const candidate=plan(next,{...cycle.req,lanes:undefined,coordinate:undefined})
+        const pose=candidate.sample(t)
+        if(pose.q.every((v,i)=>Math.abs(v-current.q[i])<1e-6) && Math.abs(pose.yaw-current.yaw)<1e-6){
+          result=candidate
+          elapsed=t
+        }
+      } else if(['To pickup','Drive','Return'].includes(current.phase.name)){
+        result=redirect(cycle,t,next,cycle.req.mode)
+      }
+      if(result){
+        cycle=traffic.start(result,elapsed)
+        t=elapsed
+      }
+    }catch { /* Already inside a passage. Apply the preference on the next drive. */ }
+    config=next
+  }
+  setup()
 }
 $('#liveMode').onclick = () => useLive(true)
 $('#auto').onclick = () => useLive(false)
@@ -1267,8 +1312,8 @@ $('#guide').onclick = () =>
     `
  <p>Auto cycle opens with a slow orbit. Click the sidebar icon or press <b>Backslash</b> for playback, scoring and driver controls. Tap the field or press <b>Space</b> to pause or play and <b>M</b> to take the controls in Live drive. Adjusting the camera suspends the orbit. Press <b>H</b> to follow the robot again. With reduced motion enabled, the demo starts paused and the camera stays steady.</p>
  <p>Drive with <b>WASD</b>, turn with <b>Q/E</b>, and hold Shift for fine adjustments. Choose Intake for a guided pickup, then drive with the piece folded inside the bumpers. Select a scoring location in the scene or the sidebar. If empty, selecting a node runs pickup and scoring together. Auto cycle starts from the current pose and fills the grid, choosing another open node after each score. Select a source while driving to replan. Auto ranks open nodes by points per estimated second, including travel, pickup and placement. Using TELEOP values, high, middle and hybrid score 5, 3 and 2 points. Three consecutive nodes on a row make a 5-point link. Each piece can count once. A piece in the rollers is scored before changing sources. Press L to stop repeating after a lap.</p>
- <p>Drag to orbit, scroll to zoom, and right-drag to pan. The far end has a double substation with a cone and cube on separate shelves. The low chute is on the long side wall. In Live drive, approach either charge station end-on to climb. The black cable protector beside it lifts each axle in turn. Choose a piece with C and a source with X. Swerve turns the robot while the arm stays folded. Overhead arm transfers are locked out.</p>
- <p>Press <b>5</b> for Match traffic, then choose Top to see the other five robots. Choose a 2023 championship match and a team to replace in the driver station. Selecting a red team mirrors the field so 1414 keeps its familiar controls. The other robots have estimated headings and representative mechanisms. Their tracks run forward and backward in a loop. The planner predicts bumper clearance and tries different curves and timings. Only 1414 changes course. The other five follow their fixed recorded paths. In Live drive, a steering assist checks the next second of travel. The nearest bumper gap appears below the grid.</p>
+ <p>Drag to orbit, scroll to zoom, and right-drag to pan. The far end has a double substation with a cone and cube on separate shelves. The low chute is on the long side wall. In Live drive, approach either charge station end-on to climb. The black cable protector beside it lifts each axle in turn. Press <b>4</b> to prefer this lane on guided trips. Traffic can still force a detour. Choose a piece with C and a source with X. Swerve turns the robot while the arm stays folded. Overhead arm transfers are locked out.</p>
+ <p>Press <b>5</b> for Match traffic, then choose Top to see the other five robots. Choose a 2023 championship match and a team to replace in the driver station. Selecting a red team mirrors the field so 1414 keeps its familiar controls. The other robots have estimated headings and representative mechanisms. Their tracks run forward and backward in a loop. The planner predicts bumper clearance and tries different curves and timings. Only 1414 changes course. The other five follow their fixed recorded paths. In Live drive, steering assist looks 1.6 seconds ahead and can sidestep an approaching robot even when idle. The nearest bumper gap appears below the grid.</p>
  <h3>1. Pick a target</h3><p>The high and middle rows have cone poles on both sides and a cube shelf in the center. Either piece fits a hybrid bay.</p>
  <p>The rounded ribbon traces the chassis. The fading 3D trail follows the game piece. Both use color to show speed, from cyan at rest toward red at ${speedLabel}. Press N for the drivetrain path and T for the game piece path.</p>
  <p>Try Auto cycle with a far corner pole. Open the sliders menu and select Top. Watch the robot change lanes as you scrub the timeline. The menu also has the speed scale and layer switches.</p>
@@ -1299,6 +1344,7 @@ const shortcuts: [string, IconName, [string, string][]][] = [
       ['Intake or score', 'Space'],
       ['Hybrid, middle or high', '1 2 3'],
       ['Toggle auto snap', 'G'],
+      ['Prefer the cable bump lane', '4'],
       ['Toggle match traffic', '5'],
       ['Aim at a node', '← ↑ ↓ →'],
       ['Run pickup and scoring', 'Enter'],
@@ -1435,6 +1481,7 @@ document.onkeydown = (e) => {
   else if (k === 'KeyI' || k === 'KeyY') view(k === 'KeyI' ? 'Intake' : 'Grid')
   else if (k === 'KeyV') cycleButton('#views button', (b) => b.textContent === activeView)
   else if (k === 'KeyF') fire('#fullscreen')
+  else if (k === 'Digit4' && tab==='sim') fire('#bumpToggle')
   else if (k === 'Digit5' && tab==='sim') fire('#trafficOn')
   else if (k === 'KeyN') fire('#driveOn')
   else if (k === 'KeyB' || k === 'KeyT') fire(k === 'KeyB' ? '#labelsOn' : '#traceOn')
@@ -1508,7 +1555,7 @@ function update() {
     const base={x:chassis.q[3],z:chassis.q[4],yaw:chassis.yaw}
     const gaps=others.map(b=>clearance(base,b)), gap=Math.min(...gaps)
     const near=traffic.replay.teams[gaps.indexOf(gap)]
-    $('#trafficState').textContent=near.team+' · '+Math.max(0,gap).toFixed(2)+' m gap'
+    $('#trafficState').textContent=near.team+' · '+(gap<0 ? 'Contact' : gap.toFixed(2)+' m gap')
   }
   scene?.update(cycle, t, kin ? lab : undefined, idle, tab === 'power', id, tab==='sim'&&!idle&&!reducedMotion.matches,others)
   if (idle) {
@@ -1548,7 +1595,7 @@ function update() {
   if (!kin) {
     const gap = Math.max(0, (GRID - q[3] - extent(sample.yaw)) / INCH)
     const pickup = t < cycle.driveStart || (!!cycle.req.roundTrip && t >= cycle.stowed)
-    const status = t >= cycle.total && !cycle.req.roundTrip ? 'Stowed' : sample.phase.name
+    const status = t >= cycle.total && !cycle.req.roundTrip ? 'Stowed' : terrainPose(q[3],q[4],sample.yaw).surface==='cable bump' ? 'Cable bump' : sample.phase.name
     const location =
       pickup &&
       config.source !== 'floor' &&
@@ -1609,6 +1656,7 @@ function frame(now: number) {
     }
   }
   if (playing) {
+    if (tab==='sim' && !live && loop && !pending && traffic.enabled && config.bump===cycle.c.bump && t<cycle.settled) ahead.prefetch(cycle,traffic,match)
     const dt = last ? Math.min(0.1, (now - last) / 1000) : 0
     if (tab === 'sim' && !live && !reducedMotion.matches) scene?.advanceOrbit(dt)
     const prev = t

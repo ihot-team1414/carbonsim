@@ -13,6 +13,7 @@ export type Config = {
   gap: number
   lateral: number
   ballast: number
+  bump?: boolean
   reserve?: number
   massScale: number
 }

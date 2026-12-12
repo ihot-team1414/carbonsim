@@ -64,6 +64,13 @@ function intersects(p: Point, q: Point, box: Box) {
   }
   return lo < hi
 }
+// Only commit to a side of the station while both approaches are still open.
+// A robot already alongside a guard must finish that passage before it can turn.
+export function preferredLane(fromX: number, toX: number, bump?: boolean) {
+  const { x, halfLength } = stations[0]
+  return bump && Math.min(fromX, toX) < x - halfLength - .65 && Math.max(fromX, toX) > x + halfLength + .65 ? 2 : 0
+}
+
 // Visibility graph on the corners of the inflated obstacles. Endpoints
 // already aboard a station may drive off it. Walls are never optional.
 function corridor(a: Point, b: Point, blocks: Box[],choice=0): Point[] {

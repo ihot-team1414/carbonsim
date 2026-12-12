@@ -4,7 +4,6 @@ import Path from '@phosphor-icons/core/assets/regular/path.svg?raw'
 import Pulse from '@phosphor-icons/core/assets/regular/pulse.svg?raw'
 import Keyboard from '@phosphor-icons/core/assets/regular/keyboard.svg?raw'
 import GameController from '@phosphor-icons/core/assets/regular/game-controller.svg?raw'
-import SidebarSimple from '@phosphor-icons/core/assets/regular/sidebar-simple.svg?raw'
 import CrosshairSimple from '@phosphor-icons/core/assets/regular/crosshair-simple.svg?raw'
 import CaretDoubleDown from '@phosphor-icons/core/assets/regular/caret-double-down.svg?raw'
 import CaretDoubleUp from '@phosphor-icons/core/assets/regular/caret-double-up.svg?raw'
@@ -36,7 +35,6 @@ const icons = {
   Pulse,
   Keyboard,
   GameController,
-  SidebarSimple,
   CrosshairSimple,
   CaretDoubleDown,
   CaretDoubleUp,

@@ -47,6 +47,51 @@ function deformation(leg:Phase,start:number,delay:number,bend:number,offset:numb
  return {...leg,at,speed,end,yaw:(t:number)=>leg.yaw(clock(t)),avoidance:{bend,delay}}
 }
 
+// Keep the winning parameters, not a sampled trajectory. A replay uses the
+// original drive clocks and the exact same continuous curves as the search.
+type Adjustment={from:number;until:number;amount:number;ox:number;oz:number}
+type Curve=
+ | {kind:'bend';delay:number;bend:number;offset:number}
+ | {kind:'launch';delay:number;bend:number}
+ | {kind:'spline';delay:number;bias:number}
+export type Detour={curve?:Curve;adjustment?:Adjustment;peak:number}
+
+function launchCurve(leg:Phase,rest:Phase,delay:number,bend:number){
+ const base={...rest,end:rest.end+delay,at:(t:number)=>rest.at(t-delay),
+   speed:(t:number)=>rest.speed(t-delay),yaw:(t:number)=>rest.yaw(t-delay)}
+ const p=deformation(base,rest.start+delay,0,bend,0)
+ return {...p,avoidance:{bend,delay:base.end-leg.end,fromRest:true}}
+}
+function adjust(leg:Phase,initial:Phase,{from,until,amount,ox,oz}:Adjustment){
+ const at=(t:number):Pose=>{
+   const q=initial.at(t)
+   if(t<=from||t>=until)return q
+   const u=(t-from)/(until-from)
+   const d=amount*(4*u*(1-u))**3
+   return [q[0],q[1],q[2],q[3]+d*ox,q[4]+d*oz]
+ }
+ const speed=(t:number)=>{
+   if(t<=from||t>=until)return initial.speed(t)
+   const a=at(t-.0001),b=at(t+.0001)
+   return hypot(b[3]-a[3],b[4]-a[4])/.0002
+ }
+ return {...initial,at,speed,avoidance:{bend:amount,delay:initial.end-leg.end,...initial.avoidance}}
+}
+
+export function replayDetours(predict:Forecast,routes:Record<string,Detour>):NonNullable<Request['coordinate']>{
+ return (leg,_config,_clear,rest)=>{
+   const route=routes[leg.name]
+   if(!route)return leg
+   const {curve,adjustment,peak}=route
+   let p=leg
+   if(curve?.kind==='bend')p=deformation(leg,leg.start,curve.delay,curve.bend,curve.offset)
+   if(curve?.kind==='spline')p=detours(leg,leg.start,curve.delay,predict,otherHalf)(curve.bias)
+   if(curve?.kind==='launch')p=launchCurve(leg,rest!,curve.delay,curve.bend)
+   if(adjustment)p=adjust(leg,p,adjustment)
+   return {...p,peak,detour:route}
+ }
+}
+
 export function routeTraffic(predict:Forecast,cursor=0,extra=0):NonNullable<Request['coordinate']>{
  return (leg,config,clear,rest)=>{
   const start=max(leg.start,cursor),span=leg.end-start
@@ -79,7 +124,7 @@ export function routeTraffic(predict:Forecast,cursor=0,extra=0):NonNullable<Requ
   const baseline=min(gap(leg,-Infinity),dockGap(leg.end))
   if(baseline>.11 && !(extra && leg.name==='To pickup'))return leg
   let best=leg,bestGap=extra&&leg.name==='To pickup'?-1:baseline
-  function tryRoute(p:Phase,dock:number){
+  function tryRoute(p:Phase,dock:number,curve?:Curve,adjustment?:Adjustment){
     const risk=min(dock,gap(p,bestGap))
     if(risk<=bestGap)return false
     let peak=0,margin=risk
@@ -94,7 +139,7 @@ export function routeTraffic(predict:Forecast,cursor=0,extra=0):NonNullable<Requ
       peak=max(peak,f.usage)
       margin=min(margin,trafficRisk({x:q[3],z:q[4],yaw},predict(t)))
     }
-    if(margin>bestGap){best={...p,peak};bestGap=margin}
+    if(margin>bestGap){best={...p,peak,detour:{curve,adjustment,peak}};bestGap=margin}
     return bestGap>=.042
   }
   // Test spatial alternatives at the original arrival time first. A
@@ -108,15 +153,12 @@ export function routeTraffic(predict:Forecast,cursor=0,extra=0):NonNullable<Requ
     const origin={x:q[3],z:q[4],yaw:rest.yaw(rest.start)}
     for(let i=0;i<65;i++){
       const delay=i*dt
-      const t=rest.start+delay
       if(trafficRisk(origin,frame(i))<.05)break
       if(i%4||leg.name==='To pickup'&&delay<extra)continue
       const dock=dockGap(rest.end+delay)
       if(dock<.04)continue
-      const base={...rest,end:rest.end+delay,at:(t:number)=>rest.at(t-delay),speed:(t:number)=>rest.speed(t-delay),yaw:(t:number)=>rest.yaw(t-delay)}
       for(const bend of [.45,-.45,.85,-.85,0]){
-        const p=deformation(base,t,0,bend,0)
-        if(tryRoute({...p,avoidance:{bend,delay:base.end-leg.end,fromRest:true}},dock))return true
+        if(tryRoute(launchCurve(leg,rest,delay,bend),dock,{kind:'launch',delay,bend}))return true
       }
     }
     return false
@@ -128,16 +170,16 @@ export function routeTraffic(predict:Forecast,cursor=0,extra=0):NonNullable<Requ
     if(dock<=bestGap||dock<.035)continue
     if(delay<span*.65)for(const bend of [.42,-.42,.84,-.84,1.28,-1.28,1.7,-1.7,2.1,-2.1]){
       for(const skew of abs(offset)>.18?[0,offset]:[0]){
-        if(tryRoute(deformation(leg,start,delay,bend,skew),dock))return best
+        if(tryRoute(deformation(leg,start,delay,bend,skew),dock,{kind:'bend',delay,bend,offset:skew}))return best
       }
     }
     if(span+delay>1.8){
       const build=detours(leg,start,delay,predict,otherHalf)
       for(const bias of [0,1.55,-1.55,3,-3]){
-        if(tryRoute(build(bias),dock))return best
+        if(tryRoute(build(bias),dock,{kind:'spline',delay,bias}))return best
       }
     }
-    if(delay>0 && delay<span*.65 && tryRoute(deformation(leg,start,delay,0,0),dock))return best
+    if(delay>0 && delay<span*.65 && tryRoute(deformation(leg,start,delay,0,0),dock,{kind:'bend',delay,bend:0,offset:0}))return best
   }
   // A corner may still graze the chosen curve in a narrow lane.
   // Refine locally in both field axes with zero derivatives at the joins.
@@ -155,19 +197,8 @@ export function routeTraffic(predict:Forecast,cursor=0,extra=0):NonNullable<Requ
       for(let j=0;j<12;j++){
         const angle=Math.PI*j/6,ox=cos(angle),oz=sin(angle)
         for(const amount of [.07,.16,.29,.46]){
-          const point=(t:number):Pose=>{
-            const q=initial.at(t)
-            if(t<=from||t>=until)return q
-            const u=(t-from)/(until-from)
-            const d=amount*(4*u*(1-u))**3
-            return [q[0],q[1],q[2],q[3]+d*ox,q[4]+d*oz]
-          }
-          const speed=(t:number)=>{
-            if(t<=from||t>=until)return initial.speed(t)
-            const a=point(t-.0001),b=point(t+.0001)
-            return hypot(b[3]-a[3],b[4]-a[4])/.0002
-          }
-          if(tryRoute({...initial,at:point,speed,avoidance:{bend:amount,delay:end-leg.end,...initial.avoidance}},dock))return best
+          const adjustment={from,until,amount,ox,oz}
+          if(tryRoute(adjust(leg,initial,adjustment),dock,initial.detour?.curve,adjustment))return best
         }
       }
     }
@@ -176,29 +207,99 @@ export function routeTraffic(predict:Forecast,cursor=0,extra=0):NonNullable<Requ
  }
 }
 
-// Live steering assist chooses a nearby velocity, still subject to the
-// driver model's current, acceleration and wall limits. Idle never creeps.
-export function steer(robot:Base,twist:Twist,command:Twist,predict:Forecast):Twist {
-  const v=hypot(command.vx,command.vz)
-  if(!v)return command
-  const future=Array.from({length:10},(_,i)=>predict(.1*(i+1)))
-  let best=Infinity,out=command
-  for(const scale of [1,.6,.22,0])for(const a of [0,.32,-.32,.66,-.66,1.08,-1.08,1.48,-1.48]){
-    if(!scale&&a)break
-    const vx=scale*(cos(a)*command.vx-sin(a)*command.vz)
-    const vz=scale*(sin(a)*command.vx+cos(a)*command.vz)
-    let penalty=(1-scale)**2+.55*a*a
-    let {x,z,yaw}=robot,u=twist.vx,w=twist.vz
-    for(const bots of future){
-      const k=min(1,.54/max(.0001,hypot(vx-u,vz-w)))
-      u+=(vx-u)*k;w+=(vz-w)*k
-      x+=.1*u;z+=.1*w;yaw+=.1*command.omega
-      const risk=max(0,.18-trafficRisk({x,z,yaw},bots))
-      if((a||scale!==1)&&!fieldClear(x,z,extent(yaw)))penalty+=1
-      penalty+=risk*risk*6
+// Share one 1.6 s replay forecast across all candidate velocities. Only
+// the local chassis is integrated. The replay clock and peers stay untouched.
+export function steer(
+  robot: Base,
+  twist: Twist,
+  command: Twist,
+  predict: Forecast,
+  accel = 5.7,
+): Twist {
+  const dt = 0.05
+  const future = Array.from({ length: 32 }, (_, i) => predict((i + 1) * dt))
+  const speed = hypot(command.vx, command.vz)
+  const margin = speed ? 0.22 : 0.065
+  let best = Infinity,
+    choice = command
+  let threat: Robot | undefined
+
+  function consider(vx: number, vz: number, cost: number) {
+    if (cost >= best) return
+    let { x, z, yaw } = robot
+    let { vx: u, vz: w, omega } = twist
+    let worst = 0
+    for (const bots of future) {
+      const k = min(1, (accel * dt) / max(1e-8, hypot(vx - u, vz - w)))
+      const du = (vx - u) * k,
+        dw = (vz - w) * k
+      const turn = clamp(command.omega - omega, -8 * dt, 8 * dt)
+      const angle = yaw + (omega + turn / 2) * dt
+      if (fieldClear(x, z, extent(angle))) {
+        yaw = angle
+        omega += turn
+      } else omega = 0
+      // A wall can stop one component while the other keeps sliding.
+      const edge = extent(yaw)
+      let nx = x + (u + du / 2) * dt,
+        nz = z + (w + dw / 2) * dt
+      u += du
+      w += dw
+      if (!fieldClear(nx, nz, edge)) {
+        if (fieldClear(x, nz, edge)) {
+          nx = x
+          u = 0
+        } else if (fieldClear(nx, z, edge)) {
+          nz = z
+          w = 0
+        } else {
+          nx = x
+          nz = z
+          u = w = 0
+        }
+      }
+      x = nx
+      z = nz
+      const pose = { x, z, yaw }
+      const gap = trafficRisk(pose, bots)
+      const danger = max(0, margin - gap)
+      if (!speed && best === Infinity && danger > worst && gap < 0)
+        threat = bots.find((b) => clearance(pose, b) === gap)
+      // Penalize the deepest excursion as well as time spent too close.
+      worst = max(worst, danger)
+      cost += 14 * danger * danger
+      if (cost + 90 * worst * worst >= best) return
     }
-    if(!penalty)return command
-    if(penalty<best){best=penalty;out={vx,vz,omega:command.omega}}
+    best = cost + 90 * worst * worst
+    choice = { vx, vz, omega: command.omega }
   }
-  return out
+
+  consider(command.vx, command.vz, 0)
+  if (!best) return command
+  if (!speed) {
+    // Step across the incoming path instead of running ahead of a slow
+    // peer. A close, stationary neighbour alone should never cause drift.
+    if (!threat) return command
+    const heading = Math.atan2(threat.vz, threat.vx)
+    for (const v of [0.45, 0.85, 1.25, 1.7])
+      for (let i = 0; i < 16; i++) {
+        const a = heading + (i * Math.PI) / 8
+        consider(v * cos(a), v * sin(a), 0.035 * v * v + 0.2 * cos(a - heading) ** 2)
+      }
+  } else {
+    // Favour maintaining speed through a turn. Keep a way out even when
+    // the driver is pushing into a blocked wall with traffic approaching.
+    for (const scale of [1, 0.7, 0.35, 0]) {
+      for (const a of [0, 0.16, 0.32, 0.52, 0.75, 1, 1.28, 1.57, 2, 2.5, Math.PI]) {
+        if (!scale && a) break
+        if (!a && scale === 1) continue
+        const cost = 1.6 * (1 - scale) ** 2 + 0.36 * a * a
+        const u = scale * cos(a),
+          w = scale * sin(a)
+        consider(u * command.vx - w * command.vz, u * command.vz + w * command.vx, cost)
+        if (a) consider(u * command.vx + w * command.vz, u * command.vz - w * command.vx, cost)
+      }
+    }
+  }
+  return choice
 }
