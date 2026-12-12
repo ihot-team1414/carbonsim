@@ -94,9 +94,9 @@ export class Match {
       // Rounded times for the default mechanism at each station. These
       // estimates rank options only. Execution solves each joint anew.
       const pickupSeconds = {
-        low: { cone: 1.61, cube: 2.13 },
-        high: { cone: 3.82, cube: 2.21 },
-        floor: { cone: 1.99, cube: 2.61 },
+        low: { cone: 1.31, cube: 1.66 },
+        high: { cone: 3.29, cube: 1.84 },
+        floor: { cone: 2.1, cube: 2.51 },
       }
       const pickup = driveSeconds(base, pick, c.passage) + pickupSeconds[c.source][piece]
       for (let id = 0; id < 27; id++) {
@@ -109,7 +109,7 @@ export class Match {
         const seconds =
           pickup +
           routes.get(key)! +
-          (piece === 'cone' ? [2.27, 2.23, 2.21] : [1.85, 1.65, 1.59])[node.row]
+          (piece === 'cone' ? [2, 1.89, 1.85] : [1.63, 1.4, 1.41])[node.row]
         const gain = this.gain(node)
         candidates.push({ config: here, seconds, gain, rate: gain.total / seconds })
       }

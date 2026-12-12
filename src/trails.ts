@@ -1,6 +1,6 @@
 import { stations, terrainHeight, terrainPose } from './terrain'
 import * as T from 'three'
-import { type Piece, type Plan, type Pose, CONE_HEIGHT, DRIVE_SPEED, fk, tipFirst } from './motion'
+import { type Piece, type Plan, type Pose, CONE_HEIGHT, DRIVE_SPEED, fk } from './motion'
 type Frame = {
   q: Pose
   cargo: number[]
@@ -541,8 +541,7 @@ export class Trails {
     this.comparison = comparison
     this.planned = []
     const stop = plan.phases.find((p) => p.name === 'Place')?.start ?? plan.total
-    const intake = plan.phases.find((p) => p.name === 'Intake')?.start ?? 0
-    const feed = intake - (plan.c.source === 'low' && !tipFirst(plan.c) ? 0.61 : 0)
+    const feed = plan.feedStart
     const n = Math.ceil(plan.total / 0.016)
     // Include phase boundaries so neither the chute nor the final fall
     // loses its last few millimetres to a sample straddling a handoff.

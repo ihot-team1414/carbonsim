@@ -1,4 +1,4 @@
-import {createCapture} from './capture'
+import { CHUTE_OVERHANG, createCapture } from './capture'
 import { cubePickup, releaseMotion } from './pieceMotion'
 import { joinDrive } from './handoff'
 import { approachPhase, BUMPER_EXIT_SPEED } from './approach'
@@ -15,6 +15,7 @@ import {
   names,
   limits,
   grip,
+  REAR_ROLLER,
   ROLLER_RADIUS,
   CONE_REACH,
   FEED,
@@ -60,9 +61,22 @@ export const DRIVE_ACCEL = 5.7
 // chassis around a stationary target, never the target under the intake.
 export const FLOOR_X = FIELD_CENTER_X
 export const minReach = (p: Piece) => (p === 'cone' ? 0.62 : 0.8)
+// Square up closer for a cone, leaving room between a fallen tip and
+// the bumper. The cube still needs the original stop for its vertical lift.
+const CONE_STOP_Z = LOW_Z - 0.94
 export const CHUTE_PITCH = 35,
-  CHUTE_SLIDE = 0.54,
-  SLIDE_TIME = 0.53
+  CHUTE_SLIDE = 0.418 // travel remaining when the wrist is ready
+const rampAngle = CHUTE_PITCH * RAD,
+  rampRun = CHUTE_SLIDE + 0.17, // release 170 mm of travel before the wrist stops
+  rampAccel = 9.80665 * sin(rampAngle),
+  frontContact = HAND - REAR_ROLLER,
+  contactTime = Math.sqrt((2 * (rampRun - frontContact)) / rampAccel),
+  contactSpeed = rampAccel * contactTime,
+  lipSpeed = 0.25,
+  brakeTime = (2 * (frontContact - CHUTE_OVERHANG)) / (contactSpeed + lipSpeed),
+  seatTime = 0.14,
+  feedTime = contactTime + brakeTime + seatTime,
+  slideTime = feedTime - Math.sqrt((2 * (rampRun - CHUTE_SLIDE)) / rampAccel)
 export const tipFirst = (c: Config) => c.source === 'low' && c.piece === 'cone'
 export const defaults: Config = {
   piece: 'cone',
@@ -331,11 +345,17 @@ function spline(points: Pose[]) {
 // Joint rates in degrees per second. The motor, current and stability
 // checks below further constrain these ceilings under the actual load.
 const jointRates = [78, 290, 510]
+function jointTime(a: Pose, b: Pose) {
+  return max(
+    abs(a[0] - b[0]) / jointRates[0],
+    abs(a[1] - b[1]) / jointRates[1],
+    abs(a[2] - b[2]) / jointRates[2],
+  )
+}
 // Integrate a smooth ramp, cruise, and symmetric brake. The end positions
 // still have zero velocity and acceleration, without a long slow approach.
-function slew(t: number): number {
-  const ramp = 0.29
-  if (t > 1 - ramp) return 1 - slew(1 - t)
+function slew(t: number, ramp: number): number {
+  if (t > 1 - ramp) return 1 - slew(1 - t, ramp)
   if (t >= ramp) return (t - ramp / 2) / (1 - ramp)
   const u = t / ramp
   return (ramp / (1 - ramp)) * u * u * u * (1 - 0.5 * u)
@@ -375,8 +395,6 @@ function fit(points: Pose[], c: Config, loaded: boolean, axial = false) {
       }
     }
     const curve = spline(controls)
-    // A flat time profile in the middle keeps the transfer moving. The
-    // smooth acceleration ramps make short two-pose moves gentle.
     const start = fk(points[0], c.piece),
       end = fk(points.at(-1)!, c.piece)
     // When the tip is between the rollers, linear joint interpolation can miss
@@ -395,11 +413,20 @@ function fit(points: Pose[], c: Config, loaded: boolean, axial = false) {
       if (!q) throw Error('Roller feed leaves the workspace.')
       return q
     }
+    // Each ramp travels half as far as cruising for the same time. Budget
+    // one ramp in addition to the slowest joint's travel at full speed.
+    const cruise = jointTime(points[0], points.at(-1)!)
+    const rise = loaded ? 0.18 : 0.13
+    const ramp = clamp(rise / (cruise + rise), 0.15, 0.36)
+    // Repeated end controls consume most of a short spline, but very
+    // little of a long one. Redistribute time with a monotone cubic,
+    // preserving both the checked geometry and rest at the endpoints.
+    const bias = controls.length <= 5 ? 0.55 : controls.length >= 7 ? -0.54 : 0
     const interpolate = axial
       ? feed
       : points.length === 2
-        ? (s: number) => lerp(points[0], points[1], slew(s))
-        : curve
+        ? (s: number) => lerp(points[0], points[1], slew(s, ramp))
+        : (s: number) => curve(s + bias * s * (1 - s) * (1 - 2 * s))
     let prev = interpolate(0),
       ok = true,
       minTime = 0
@@ -409,15 +436,12 @@ function fit(points: Pose[], c: Config, loaded: boolean, axial = false) {
         ok = false
         break
       }
-      const scale = max(
-        abs(q[0] - prev[0]) / jointRates[0],
-        abs(q[1] - prev[1]) / jointRates[1],
-        abs(q[2] - prev[2]) / jointRates[2],
-      )
-      minTime = max(minTime, scale * samples)
+      minTime = max(minTime, jointTime(prev, q) * samples)
       prev = q
     }
-    if (ok) return { interpolate, minTime, length }
+    // A sampled interval averages the rate on either side of a peak.
+    // Leave 0.1% for that difference, including on the axial IK path.
+    if (ok) return { interpolate, minTime: minTime * 1.001 }
     if (points.length === 2) break
   }
   throw Error('The smoothed path failed a clearance check.')
@@ -479,19 +503,36 @@ export function sourcePoint(c: Config) {
   if(c.source==='floor' && c.loose) return [c.loose.x,c.loose.y,c.loose.z]
   if (c.source === 'high') return [STATION_X - 1.095, 0.948, c.piece === 'cone' ? CONE_Z : CUBE_Z]
   if (tipFirst(c)) {
-    // The base rim rides the 35 degree ramp. Its center is one rim
-    // radius above the ramp, plus clearance over the blue edge trim.
-    return [LOW_X, 0.842 - 0.121 * Math.tan(CHUTE_PITCH * RAD), LOW_Z - 0.121]
+    // The 106.4 mm beveled rim clears the rounded blue trim by 1.4 mm.
+    // Its center passes 96 mm inboard before the final roller draw.
+    const inset = 0.096 + CHUTE_OVERHANG * cos(rampAngle)
+    return [LOW_X, 0.85 - inset * Math.tan(rampAngle), LOW_Z - inset]
   }
   if (c.source === 'low') return [LOW_X, 0.696, LOW_Z - 0.121]
   return [FLOOR_X + c.side * 1.203, 0, 0]
 }
-const slideLeft = (remaining: number) => CHUTE_SLIDE * smooth(clamp(remaining / SLIDE_TIME, 0, 1))
+function slideLeft(remaining: number) {
+  // Gravity starts the cone while the arm is still approaching. The tip
+  // reaches the front roller plane only after the wrist is stationary.
+  if (remaining > brakeTime + seatTime) {
+    const t = max(0, feedTime - remaining)
+    return rampRun - 0.5 * rampAccel * t * t
+  }
+  // Model the guided feed slowing over the trim. A miss leaves the lip
+  // with this velocity and follows the independent contact solver.
+  if (remaining > seatTime) {
+    const t = remaining - seatTime
+    return CHUTE_OVERHANG + lipSpeed * t + (0.5 * (contactSpeed - lipSpeed) * t * t) / brakeTime
+  }
+  // Cubic Hermite draw from the lip speed to rest at the rear rollers.
+  const u = max(0, remaining / seatTime)
+  return u * u * ((3 - 2 * u) * CHUTE_OVERHANG + (u - 1) * seatTime * lipSpeed)
+}
 export function feedPoint(c: Config, remaining: number) {
   const [x, y, z] = sourcePoint(c)
   if (tipFirst(c)) {
     const d = slideLeft(remaining)
-    return [x, y + d * sin(CHUTE_PITCH * RAD), z + d * cos(CHUTE_PITCH * RAD)]
+    return [x, y + d * sin(rampAngle), z + d * cos(rampAngle)]
   }
   const feed = c.source === 'low' ? smooth(clamp(remaining / 0.61, 0, 1)) : 0
   return [x, y + 0.195 * feed, z + 0.29 * feed]
@@ -502,7 +543,7 @@ export const startingYaw = (c: Config) =>
 export function startingBase(c: Config) {
   if (c.source === 'floor') return { x: FLOOR_X, z: 0, yaw: startingYaw(c) }
   return c.source === 'low'
-    ? { x: LOW_X, z: CHUTE_Z, yaw: Math.PI / 2 }
+    ? { x: LOW_X, z: tipFirst(c) ? CONE_STOP_Z : CHUTE_Z, yaw: Math.PI / 2 }
     : { x: STATION_X, z: sourcePoint(c)[2], yaw: Math.PI }
 }
 // Project the current center onto the circle of valid pickup poses. This is
@@ -632,9 +673,10 @@ function transfer(c: Config, name: string, points: Pose[], loaded: boolean, seco
     name === 'Release' ||
     name === 'Intake' ||
     (name === 'Lift' && c.source === 'floor' && c.piece === 'cone')
-  const { interpolate, minTime, length } = fit(points, c, loaded, axial)
-  const nominal = max(0.16, length / 225, Math.sqrt(length / 215))
-  return { interpolate, seconds: max(minTime, seconds ?? nominal) }
+  const { interpolate, minTime } = fit(points, c, loaded, axial)
+  // The scheduler checks motor load, traction and stability under this
+  // profile. Preserve the contact dwell times and let those checks set pace.
+  return { interpolate, seconds: max(minTime, seconds ?? 0.16) }
 }
 // Compare the mechanism at the pickup stop. Drive distance depends on
 // where the operator starts, so it is kept out of this arm-only search.
@@ -688,14 +730,8 @@ export function optimizePickup(c: Config) {
 // Predict the slowest simultaneous joint and add a smaller penalty for
 // angular travel. Evaluate the *whole* move, including the empty return.
 function jointCost(a: Pose, b: Pose) {
-  let slowest = 0,
-    sum = 0
-  for (let i = 0; i < 3; i++) {
-    const d = abs(a[i] - b[i])
-    slowest = max(slowest, d / jointRates[i])
-    sum += d
-  }
-  return 1.41 * slowest + 0.0008 * sum
+  const travel = abs(a[0] - b[0]) + abs(a[1] - b[1]) + abs(a[2] - b[2])
+  return 1.41 * jointTime(a, b) + 0.0008 * travel
 }
 function score(c: Config, bx: number, aimBack = 0): {place:Pose;pre:Pose;withdraw:Pose;flight:ReturnType<typeof releaseMotion>;tests:number;feasible:number} {
   const g = target(c),
@@ -1103,6 +1139,10 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }) {
     if (!travel(name, approach.initial, false, pickupYaw, floor))
       throw Error('No clear route to the piece.')
   }
+  // With a low height ceiling the shelf cone is partly between the leading
+  // wheels at the end of Approach. Spin the rollers up over that final
+  // approach instead of introducing a step in angle at Intake.
+  const preFeed = c.source==='high' && p==='cone' ? clamp(FEED - (fk(above,p).y-sourcePoint(c)[1]),0,FEED) : 0
   let grab = 0, intakeStart=0, drop=Infinity, free=Infinity
   let intake:ReturnType<typeof cubePickup>|undefined
   let capture:ReturnType<typeof createCapture>|undefined
@@ -1113,7 +1153,9 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }) {
     }
     const moves = contactMoves(c, approach)
     intakeStart=total
-    if (tipFirst(c)) schedule('Intake', false, () => pick, SLIDE_TIME)
+    // A round trip can start already deployed. In that case the entire
+    // gravity run must fit after t = 0, including roller spin-up.
+    if (tipFirst(c)) schedule('Intake', false, () => pick, max(slideTime, feedTime - intakeStart))
     else append('Intake', [above, pick], false, moves.intake)
     grab = total
     if(p==='cube')intake=cubePickup(grab-intakeStart,weights(c,true)[4])
@@ -1133,6 +1175,8 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }) {
       }
     }
   }
+  // The chute is already in motion before the hand has finished aiming.
+  const feedStart = max(0, tipFirst(c) ? grab-feedTime : c.source==='low' ? intakeStart-.61 : intakeStart)
   const driveStart = total
   let route: Pose[] = [dock, pre],
     deploy = Infinity
@@ -1188,7 +1232,19 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }) {
         roll+=(objectRoll(p,f.pitch)-roll)*u
         cargo[1]+=(.112-cargo[1])*u
       }
-      if(!draw) rollerAngle=(tipFirst(c)?FEED-remaining:FEED*insertion)/ROLLER_RADIUS
+      if(preFeed>1e-6 && t<intakeStart){
+        const progress=smooth(clamp((t-intakeStart+.14)/.14,0,1))
+        insertion=preFeed*progress/FEED
+      }
+      if (!draw) {
+        if (tipFirst(c) && remaining > frontContact) {
+          // Spin up from rest. The tread advances the lead distance and
+          // matches the incoming tip speed at the front roller plane.
+          const lead = FEED - frontContact
+          const u = clamp(1 - (remaining - frontContact) / (2 * lead), 0, 1)
+          rollerAngle = (lead * u * u) / ROLLER_RADIUS
+        } else rollerAngle = (FEED * insertion) / ROLLER_RADIUS
+      }
     } else if(held){
       cargo=[q[3]+cos(yaw)*(f.x-q[3]),f.y-h,q[4]+sin(yaw)*(f.x-q[3])]
       roll=objectRoll(p,f.pitch)
@@ -1200,7 +1256,13 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }) {
       insertion=body.insertion
       rollerAngle-=body.angle
     }
-    const cargoYaw = t < grab ? pickupYaw : t < drop ? yaw : 0
+    let cargoYaw = t < grab ? pickupYaw : t < drop ? yaw : 0
+    if(t<grab && c.loose){
+      // Preserve the landing orientation during the entire approach.
+      // The roller pocket squares the face during actual insertion.
+      const d=pickupYaw-c.loose.yaw
+      cargoYaw=c.loose.yaw+atan2(sin(d),cos(d))*smooth(insertion)
+    }
     const speed = phase.speed(t)
     return {
       q,
@@ -1263,6 +1325,7 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }) {
     settled,
     flight,
     intakeStart,
+    feedStart,
     sample,
     goal,
     tests: tests + approach.tests,

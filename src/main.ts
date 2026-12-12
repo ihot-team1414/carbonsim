@@ -220,6 +220,22 @@ function showTraffic(){
 showTraffic()
 let takeOverWhenFolded = false
 let pending: Config | null = null
+// Live operators may leave a miss, take a different source and return.
+// The landing object is also its identity across plan changes.
+const dropped = new Map<NonNullable<Config['loose']>,Config>()
+function nearestDrop(){
+  const {x,z}=driver.pose
+  let nearest:Config|undefined, distance=Infinity
+  for(const [pose,c] of dropped){
+    const d=Math.hypot(x-pose.x,z-pose.z)
+    if(d<distance){distance=d;nearest=c}
+  }
+  return nearest
+}
+$('#findPiece').onclick=()=>{
+  const fallen=nearestDrop()
+  if(fallen && manual() && !driver.held)command('pickup',{...fallen,passage:config.passage})
+}
 const driver = new Driver()
 driver.reset(config)
 const speedLabel = DRIVE_SPEED.toFixed(2) + ' m/s'
@@ -232,8 +248,8 @@ let live = new URLSearchParams(location.search).get('mode') === 'live',
 let onStop: (() => void) | undefined
 let aim = { row: defaults.row, section: defaults.section, col: defaults.col }
 const manual = () => tab === 'sim' && live && !busy
-const sourceName = (config = pending ?? cycle.c) =>
-  config.source === 'floor' ? (config.side === -1 ? 'rear' : 'front') : config.source
+const sourceName = (source = pending ?? config) =>
+  source.loose ? 'loose' : source.source === 'floor' ? (source.side === -1 ? 'rear' : 'front') : source.source
 function selected() {
   return autoSnap
     ? (match.nearestOpen(config.piece, aim.row, driver.pose.z) ??
@@ -368,6 +384,8 @@ function controls() {
   $('#trafficNote').hidden=!traffic.enabled
   routeSelect.value=config.passage??'auto'
   const idle = manual()
+  $('#findPiece').hidden=!idle || driver.held || !dropped.size
+  scene?.dropped([...dropped.values()].filter(c=>c.loose!==config.loose || driver.held && idle))
   $('#pilot').hidden = !idle
   $('.transport').hidden = idle || tab === 'kin'
   $('#graph').hidden = idle || tab === 'kin'
@@ -472,7 +490,7 @@ function change(partial: Partial<Config>, reset = false, exitSpeed=cycle.req.exi
   const next = { ...config, ...partial }
   if (reset && manual() && autoSnap)
     Object.assign(next, nearest(next.piece, next.row, sourcePoint(next)[2]))
-  if (next.piece !== config.piece) next.distance = minReach(next.piece)
+  if (next.piece !== config.piece && !next.loose) next.distance = minReach(next.piece)
   try {
     const autoCycle = tab === 'sim' && !live
     const resume = autoCycle && playing
@@ -511,7 +529,7 @@ function command(
   const { vx, vz, omega } = driver.twist
   const next = { ...(partial.piece && partial.piece!==config.piece && config.loose ? resumeSource(config) : config), ...partial }
   if(kind!=='score' && !next.loose && queuedFeed!==undefined) next.feedError=queuedFeed
-  if (next.piece !== config.piece) next.distance = minReach(next.piece)
+  if (next.piece !== config.piece && !next.loose) next.distance = minReach(next.piece)
   const brake = !omega ? brakeTail(next, x, z, yaw, vx, vz, driver.held) : undefined
   if ((vx || vz || omega) && !brake) {
     keys.clear()
@@ -555,6 +573,7 @@ function rememberRobot(rolling = false) {
   driver.moved = true
   driver.pose = { x: s.q[3], z: s.q[4], yaw: s.yaw }
   driver.held = s.held
+  if(cycle.c.loose && (s.held || t>=cycle.drop))dropped.delete(cycle.c.loose)
   driver.placed = null
   driver.halt()
   if (rolling && t < cycle.total) {
@@ -597,6 +616,7 @@ function finish(overshoot: number) {
       // roll, in the same field frame for the next approach.
       const fallen=recoverPiece(cycle)
       config={...fallen,passage:config.passage}
+      if(fallen.loose)dropped.set(fallen.loose,config)
       if(cycle.c.loose)throw Error('The grip is still open. Reposition in Live and try again.')
       if(live && !pending) {
         busy=false
@@ -656,7 +676,7 @@ function requestChange(patch: Partial<Config>, pickup = false) {
   const intent = pending ?? config
   const fresh=pickup || (patch.piece && patch.piece!==intent.piece)
   const next = { ...(fresh && intent.loose ? resumeSource(intent) : intent), ...patch }
-  if(!manual() && (t>=cycle.intakeStart || cycle.req.mode==='score') && !next.loose)next.feedError=queuedFeed??0
+  if(!manual() && (t>=cycle.feedStart || cycle.req.mode==='score') && !next.loose)next.feedError=queuedFeed??0
   if (next.piece !== intent.piece) next.distance = minReach(next.piece)
   const target = match.next(next) ?? next
   if (manual()) {
@@ -674,7 +694,7 @@ function requestChange(patch: Partial<Config>, pickup = false) {
   try {
     const resume = playing || pickup
     const state = cycle.sample(t)
-    if ((cycle.missed && t >= cycle.intakeStart) || (cycle.c.loose && fresh)) {
+    if ((cycle.missed && t >= cycle.feedStart) || (cycle.c.loose && fresh)) {
       pending=target
       controls()
       if(!playing && resume)toggle()
@@ -849,6 +869,7 @@ $('#defaults').onclick = () => {
   pending = null
   queuedFeed=undefined
   config=resumeSource(config)
+  dropped.clear()
   placeHistory(true)
   traffic=new Traffic(traffic.enabled,traffic.replay.match,traffic.replay.replace)
   driver.reset(defaults)
@@ -858,6 +879,7 @@ $('#preload').onclick = () => {
   onStop = undefined
   driver.placed = null
   scene?.resetPiece()
+  if(config.loose)config=resumeSource(config)
   driver.held = !driver.held
   refreshPreview()
   controls()
@@ -925,7 +947,7 @@ function setFeed(cm:number) {
     config={...config,feedError}
     queuedFeed=undefined
     refreshPreview()
-  } else if(!manual() && !cycle.c.loose && cycle.req.mode!=='score' && t<cycle.intakeStart) {
+  } else if(!manual() && !cycle.c.loose && cycle.req.mode!=='score' && (t===0 || t<cycle.feedStart)) {
     // Reuse the current request, including its detour and traffic epoch.
     // Only the contact and phases that follow it can change.
     const next=plan({...cycle.c,feedError},cycle.req)
@@ -1460,6 +1482,7 @@ const shortcuts: [string, IconName, [string, string][]][] = [
       ['Cycle preferred routes', '4'],
       ['Toggle match traffic', '5'],
       ['Offset one feed or center it', '7'],
+      ['Collect nearest dropped piece in Live', '8'],
       ['Aim at a node', '← ↑ ↓ →'],
       ['Run pickup and scoring', 'Enter'],
       ['Switch live drive and auto cycle', 'M'],
@@ -1617,7 +1640,8 @@ document.onkeydown = (e) => {
       false,
     )
   else if (tab === 'sim') {
-    if (k === 'KeyP' && manual()) fire('#preload')
+    if (k === 'Digit8' && manual()) fire('#findPiece')
+    else if (k === 'KeyP' && manual()) fire('#preload')
     else if (k === 'KeyG') snapToggle()
     else if (k === 'Enter' && manual()) chooseNode(selected())
     else if (k === 'KeyC') cycleButton('[data-piece]', active)

@@ -52,8 +52,12 @@ describe('Arm geometry', () => {
       const [x, , z] = sourcePoint(c)
       return plan(c, { mode: 'pickup', x: x + distance, z, yaw: Math.PI }).total
     }
-    // Allow a little extra joint travel if it gets a cube in faster.
-    expect(timeAt(cube)).toBeLessThan(timeAt(0.89) - 0.04)
+    // Compare the full approach, intake, lift and tuck. A small penalty for
+    // angular travel can break ties between nearly equal pickup times.
+    const chosen = timeAt(cube)
+    const alternatives = [0.8, 0.83, 0.86, 0.89, 0.95, 1, 1.08, 1.2, 1.34].map(timeAt)
+    expect(chosen).toBeLessThan(Math.min(...alternatives) + 0.002)
+    expect(chosen).toBeLessThan(2.25)
   })
 })
 function checkJoins(cycle: Plan) {
@@ -83,6 +87,40 @@ function checkFront(cycle: Plan, t: number) {
   const error = blocked(q, cycle.c, held)
   if (error) throw Error(JSON.stringify({ c: cycle.c, t, phase: phase.name, error }))
 }
+
+test('arm transfers stay within joint and load limits across pickup sources and grid rows', () => {
+  const rates = [78, 290, 510]
+  let elapsed = 0,
+    count = 0,
+    peakRate = 0,
+    peakLoad = 0
+  for (const source of ['low', 'high', 'floor'] as const)
+    for (const piece of ['cone', 'cube'] as const)
+      for (const row of [0, 1, 2]) {
+        const p = plan({ ...defaults, source, piece, col: piece === 'cone' ? 2 : 1, row })
+        checkJoins(p)
+        for (const phase of p.phases) {
+          if (['Approach', 'Tuck', 'Deploy', 'Stow'].includes(phase.name)) {
+            elapsed += phase.end - phase.start
+            count++
+          } else if (!['Intake', 'Lift', 'Place', 'Release'].includes(phase.name)) continue
+          for (let t = phase.start; t < phase.end; t += 0.002) {
+            const dt = 0.0001
+            const a = phase.at(t - dt),
+              b = phase.at(t + dt)
+            for (let j = 0; j < rates.length; j++)
+              peakRate = Math.max(peakRate, Math.abs(b[j] - a[j]) / (2 * dt * rates[j]))
+            peakLoad = Math.max(peakLoad, p.forces(t).usage)
+            checkFront(p, t)
+          }
+        }
+      }
+  expect(count).toBe(18 * 4)
+  expect(peakRate).toBeLessThanOrEqual(1)
+  expect(peakLoad).toBeLessThanOrEqual(1)
+  // The previous distance-based timing averaged 2.89 s for all four moves.
+  expect(elapsed / 18).toBeLessThan(2.45)
+}, 15000)
 
 const scenarios: Config[] = []
 for (const piece of ['cone', 'cube'] as const) {

@@ -279,7 +279,10 @@ export function lanePath(a: Pose, b: Pose, straight = false,choice=0) {
     const u = (s * (2 * p.v + (q.v - p.v) * s)) / Math.max(0.01, p.v + q.v)
     samples.push(i === ticks ? pts.at(-1)! : [p.x + (q.x - p.x) * u, p.z + (q.z - p.z) * u])
   }
-  const radius = 8
+  // Average 140 ms of motion at each knot. Longer windows also pad
+  // both ends with rest, postponing launch and starting braking early.
+  // The constrained acceleration pass below smooths the remaining jerk.
+  const radius = 3
   const controls: Point[] = []
   for (let i = -radius - 2; i <= ticks + radius + 2; i++) {
     let x = 0,

@@ -202,6 +202,7 @@ export async function createScene(host: HTMLElement) {
   const { rollers, wheels, deckReady } = robotDetails(base, upper, lower, hand)
   gridDetails(field)
   const settled = group(scene)
+  const loosePieces=group(scene)
   const cargo = { cone: gamePiece(scene, 'cone'), cube: gamePiece(scene, 'cube') }
   // Separate meshes keep the next piece on its shelf while the active
   // game piece deforms in the rollers or comes to rest on the grid.
@@ -582,6 +583,7 @@ export async function createScene(host: HTMLElement) {
     perimeter.visible = !focus && view !== 'Side' && view !== 'Grid'
     terrain.group.visible = !focus
     settled.visible = !focus && !compare && !physics
+    loosePieces.visible=settled.visible
     const preview =
       live &&
       !live.held &&
@@ -793,6 +795,18 @@ export async function createScene(host: HTMLElement) {
       }else if(recent)joints(pose,-base.rotation.y)
     },
     roster:traffic.roster,
+    dropped: (list: Placement[]) => {
+      loosePieces.clear()
+      for(const {piece, loose} of list){
+        if(!loose) continue
+        const copy = waiting[piece].clone()
+        copy.visible=true
+        copy.position.set(loose.x,loose.y,loose.z)
+        copy.rotation.set(0,-loose.yaw,piece==='cone'?loose.roll:0,'YXZ')
+        if(piece==='cube') copy.children[0].rotation.z=loose.roll
+        loosePieces.add(copy)
+      }
+    },
     scores: (list: Placement[]) => {
       settled.clear()
       occupied.clear()

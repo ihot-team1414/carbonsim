@@ -186,7 +186,12 @@ test('a high cone starts deployment during hard braking and the next trip starts
       3,
     )
   }
-  expect(join.speed(join.end)).toBeGreaterThan(1)
+  // The faster empty fold now finishes less than 300 ms after landing.
+  // Check launch against the scoring clock as well as physical overlap.
+  expect(join.end).toBeLessThan(0.35)
+  expect(join.speed(join.end)).toBeGreaterThan(0.7)
+  expect(departing.sample(0.36).speed).toBeGreaterThan(1)
+  expect(departing.sample(1).speed).toBeGreaterThan(3)
   for (let t = 0; t < join.end; t += 0.005) expect(departing.forces(t).usage).toBeLessThanOrEqual(1)
 })
 test('full field splines keep carrying speed around the dividers with bounded acceleration', () => {

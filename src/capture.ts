@@ -22,6 +22,8 @@ import { cubeContact } from './cubeContact'
 import { GRID } from './fieldLayout'
 
 export const MAX_FEED_ERROR = 0.35
+// Travel along the chute axis from the unsupported lip to the seated rim.
+export const CHUTE_OVERHANG = 0.078
 type Body = { cargo: number[]; roll: number; cargoYaw: number; insertion: number }
 type Sample = (t: number) => Body & { q: Pose; yaw: number; held: boolean }
 const { abs, sin, cos, min, max, sqrt } = Math
@@ -139,7 +141,7 @@ export function createCapture(c: Config, sample: Sample, grab: number, offset: n
   // An ungripped cube never receives the nominal roller lift. It remains
   // supported until its center passes the edge of the shelf or chute.
   const tipFirst = c.source === 'low' && cone
-  const leave = tipFirst ? crossing(sample, stop, 1 - 0.033 / FEED) : start
+  const leave = tipFirst ? crossing(sample, stop, 1 - CHUTE_OVERHANG / FEED) : start
   const source = (t: number) => ({ ...shift(sample(clamp(t, 0, leave)), offset), insertion: 0 })
   const initial = source(leave)
   if (c.source === 'floor')
