@@ -1,5 +1,12 @@
 import * as T from 'three'
-import { HAND, REAR_RADIUS, REAR_ROLLER, ROLLER_HALF_SPACING, ROLLER_RADIUS } from './kinematics'
+import {
+  BUMPER,
+  HAND,
+  REAR_RADIUS,
+  REAR_ROLLER,
+  ROLLER_HALF_SPACING,
+  ROLLER_RADIUS,
+} from './kinematics'
 import { REAR_HALF_SPACING } from './intake'
 
 export type RobotLights = {
@@ -45,6 +52,7 @@ const common = /* glsl */ `
   uniform vec4 tube[TUBE_COUNT], axisLength[TUBE_COUNT];
   uniform mat4 toBase, toPiece;
   uniform int pieceKind;
+  const float bumperHalf = ${BUMPER};
   const vec3 vinylColor = vec3(.33,.049,.88);
   const vec3 coneColor = vec3(1.18,.55,.018);
 
@@ -125,7 +133,7 @@ const specular = /* glsl */ `
     float slope = .025+rough*rough*1.6;
     vec3 o = (toBase*vec4(p,1.)).xyz-vec3(0.,.126,0.);
     vec3 d = mat3(toBase)*ray;
-    float baseHit = boxHit(o,d,vec3(.449,.061,.449),slope);
+    float baseHit = boxHit(o,d,vec3(bumperHalf,.061,bumperHalf),slope);
     vec2 top = o.xz+d.xz*(.061-o.y)/min(d.y,-.001);
     float deck = (1.-smoothstep(.34,.38,max(abs(top.x),abs(top.y))))*step(.061,o.y);
     vec3 result = mix(sky,mix(vec3(.032,.112,.72),vec3(.092,.098,.11),deck),.84*baseHit);
@@ -148,22 +156,36 @@ const lighting = /* glsl */ `
   vec3 posWS = cameraPosition-transpose(mat3(viewMatrix))*vViewPosition;
   vec3 nWS = transpose(mat3(viewMatrix))*geometryNormal;
   float visibleSky = 1.;
+  #ifndef TRACE_PIECE
+    vec3 local = (toBase*vec4(posWS,1.)).xyz;
+  #endif
   #ifdef TRACE_CARPET
     // The large planar receiver also sees the entire underside of the robot.
     // Approximate its cosine-weighted footprint using the distance to the
     // chassis in its own frame. The penumbra widens up on a tilted bridge.
-    vec3 local = (toBase*vec4(posWS,1.)).xyz;
     float clearance = max(.04,.062-local.y);
     // Integrate a soft edge on both sides of the bumper footprint. The
     // narrower wheel contacts are supplied by the four module decals.
-    vec2 edge = abs(local.xz)-.42;
+    vec2 edge = abs(local.xz)-(bumperHalf-.012);
     float edgeDist = length(max(edge,vec2(0.))) + min(max(edge.x,edge.y),0.);
     float reach = edgeDist/clearance;
     float coverage = .5-.5*reach*inversesqrt(1.+reach*reach);
-    visibleSky -= .79*coverage/(1.+4.*clearance*clearance);
+    visibleSky -= .85*coverage/(1.+5.*clearance*clearance);
     float proximity = 1.-smoothstep(5.,8.,dot(local,local));
   #else
     const float proximity = 1.;
+    #ifndef TRACE_PIECE
+      // Carpet closes off the lower hemisphere under the cloth. Above the
+      // chassis, the deck blocks the same fill on the inward-facing parts
+      // of the shoulder. Follow the support plane when a station tilts.
+      vec3 nBase = mat3(toBase)*nWS;
+      float ground = 1.-smoothstep(.008,.19,local.y);
+      visibleSky *= 1.-.42*ground*(1.-nBase.y);
+      vec3 panel = clamp(local,vec3(-.368,.189,-.368),vec3(.368,.189,.368))-local;
+      float d2 = dot(panel,panel)+.0001;
+      float facing = max(dot(panel,nBase)*inversesqrt(d2),0.);
+      visibleSky *= 1.-.65*facing/(1.+12.*d2);
+    #endif
   #endif
   if(proximity>0.) {
     float sky = visibility(posWS,nWS,normalize(vec3(.24,1.,-.38)));

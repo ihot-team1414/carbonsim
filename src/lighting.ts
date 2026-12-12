@@ -1,8 +1,9 @@
 import * as THREE from 'three'
 import { createVenue, floorY, frontRow } from './venue'
+import { floorIrradiance } from './fieldMaterials'
 import { createFinish } from './finish'
 import { bindRayLighting, type RobotLights } from './rayLighting'
-import { FIELD_CENTER_X as cx, FIELD_CENTER_Z as cz, FIELD_MAX_X, FIELD_MAX_Z } from './fieldLayout'
+import { FIELD_CENTER_X as cx, FIELD_CENTER_Z as cz } from './fieldLayout'
 
 const width = 22.5552
 const depth = 9.144
@@ -12,13 +13,14 @@ const house = 0x111621
 // brushed metal even when the camera is looking straight down at the field.
 function reflections(renderer: THREE.WebGLRenderer) {
   const rig = new THREE.Scene()
-  rig.background = new THREE.Color(0x202329)
+  rig.background = new THREE.Color(0x40434a)
   const plane = new THREE.PlaneGeometry()
   const panel = (color: number, intensity: number) =>
     new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(intensity) })
-  const key = panel(0xfff7e9, 31)
-  const cool = panel(0xd1e7ff, 29)
-  const bounce = panel(0xf5f7fa, 2.55)
+  const key = panel(0xfff8ee, 20)
+  const cool = panel(0xe1edff, 18)
+  const bounce = panel(0xf5f7fa, 2.1)
+  const strip = panel(0xeef5ff, 6)
   function bank(
     mat: THREE.Material,
     x: number,
@@ -35,23 +37,23 @@ function reflections(renderer: THREE.WebGLRenderer) {
     rig.add(light)
   }
   for (const x of [-4.3, 0, 4.3]) {
-    bank(key, x, 8, 3.6, 3.6, 0.62, x)
-    bank(cool, x, 8, -3.6, 3.6, 0.62, x)
+    bank(key, x, 8, 3.6, 3.6, 1.04, x)
+    bank(cool, x, 8, -3.6, 3.6, 1.04, x)
   }
   for (const side of [-1, 1]) {
     bank(bounce, 9 * side, 1.5, 0, 1.8, 5.6)
     // Long strip boxes break into bright streaks on shafts and rolled edges.
-    bank(cool, 8 * side, 4.2, 0, 9, 0.52)
-    bank(key, 0, 4, side * 8, 12, 0.45)
+    bank(cool, 8 * side, 4.2, 0, 9, 0.62)
+    bank(key, 0, 4, side * 8, 12, 0.54)
     bank(bounce, 0, 1.2, 9 * side, 8, 1.1)
-    bank(cool, side * 4.5, 2.45, side * 6, 0.24, 3.8)
-    bank(key, -side * 5.9, 2.5, side * 4, 0.38, 3.3)
+    bank(strip, side * 4.5, 2.45, side * 6, 0.45, 3.8)
+    bank(strip, -side * 5.9, 2.5, side * 4, 0.62, 3.3)
   }
   const generator = new THREE.PMREMGenerator(renderer)
   const map = generator.fromScene(rig, 0.022)
   generator.dispose()
   plane.dispose()
-  for (const mat of [key, cool, bounce]) mat.dispose()
+  for (const mat of [key, cool, bounce, strip]) mat.dispose()
   return map.texture
 }
 
@@ -65,6 +67,15 @@ function floorTexture(surface: 'carpet' | 'concrete') {
   for (let i = 0; i < flecks.length; i++) {
     seed = (seed * 16807) % 2147483647
     flecks[i] = seed / 2147483647 - 0.5
+  }
+  // Aligned tufts lie flatter in patches of compressed pile. Interpolate on
+  // a periodic 20 x 80 mm grid so no boundary is visible when the tile repeats.
+  function pile(x: number, y: number) {
+    const u = x & ~7
+    const v = y & ~31
+    const row = (j: number) =>
+      THREE.MathUtils.lerp(flecks[j + u], flecks[j + ((u + 8) % size)], (x - u) / 8)
+    return THREE.MathUtils.lerp(row(v * size), row(((v + 32) % size) * size), (y - v) / 32)
   }
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
@@ -81,7 +92,7 @@ function floorTexture(surface: 'carpet' | 'concrete') {
         else if (x === 2 || y === 2) shade += 19
       }
       pixels[i * 4] = pixels[i * 4 + 1] = pixels[i * 4 + 2] = Math.min(255, shade)
-      pixels[i * 4 + 3] = 255
+      pixels[i * 4 + 3] = surface === 'concrete' ? 255 : 128 + 240 * pile(x, y)
     }
   }
   const map = new THREE.DataTexture(pixels, size, size)
@@ -133,32 +144,23 @@ function floor(scene: THREE.Scene) {
   // bounce from the two driver stations. Fade towards the venue floor.
   carpet.material.onBeforeCompile = (shader) => {
     shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\n' + floorIrradiance)
       .replace('#include <shadowmap_pars_fragment>', carpetShadows)
       .replace(
         '#include <map_fragment>',
         `
         #include <map_fragment>
-        // A second, oblique sample at the scale of compressed carpet pile.
-        vec2 nap = mat2(.138, .019, -.019, .138) * vMapUv;
-        diffuseColor.rgb *= .60 + .54 * texture2D(map, nap).r;
+        // The opaque carpet stores the nap in alpha. Layer a longer, oblique
+        // pass over the short fibres using the same two mipmapped samples.
+        vec2 napUv = mat2(.158, .029, -.038, .253) * vMapUv;
+        vec4 nap = texture2D(map, napUv);
+        diffuseColor.rgb *= .71 + .39*nap.r + .24*(sampledDiffuseColor.a-.5) + .23*(nap.a-.5);
       `,
       )
       .replace(
         '#include <opaque_fragment>',
         `
-      vec2 p=(vMapUv*1.28-vec2(11.2776,4.572));
-      vec2 d=abs(p);
-      float facing=smoothstep(5.,8.3,d.x);
-      vec3 bounce=mix(vec3(1.,.18,.08),vec3(.035,.33,1.),step(0.,p.x));
-      vec2 beam=vec2(p.x-6.4*clamp(floor(p.x/6.4+.5),-1.,1.),p.y-.28);
-      float pool=exp(-dot(beam,beam)*.245);
-      float perimeter=1.-.56*smoothstep(.65,1.12,max(d.x/8.3,d.y/4.07));
-      // The perimeter rail and end walls block low-angle arena fill.
-      vec2 gap = d - vec2(${FIELD_MAX_X - cx},${FIELD_MAX_Z - cz});
-      float contact = abs(max(gap.x,gap.y));
-      float shade = .32/(1.+190.*contact*contact);
-      outgoingLight*=perimeter*(.54+.55*pool)*(1.-shade);
-      outgoingLight+=.008*bounce*facing*perimeter;
+      outgoingLight *= floorIrradiance((vMapUv * 1.28 - vec2(${width / 2}, ${depth / 2})) * vec2(1., -1.));
       #include <opaque_fragment>
     `,
       )
@@ -212,36 +214,33 @@ export function createLighting(scene: THREE.Scene, renderer: THREE.WebGLRenderer
   const fog = new THREE.Fog(house, 6, 31)
   scene.fog = fog
   scene.environment = reflections(renderer)
-  scene.environmentIntensity = 0.56
+  scene.environmentIntensity = 0.65
 
   // One fixed shadow frustum for the entire field. Align the long edge with
   // field X to keep texel density high and prevent swimming while tracking.
-  const key = new THREE.DirectionalLight(0xfff5e9, 4.55)
+  const key = new THREE.DirectionalLight(0xfff5e9, 3.3)
   key.target.position.set(cx, 0, cz)
-  key.position.set(cx - 5.8, 12, cz + 5.8)
+  key.position.set(cx - 4.1, 12, cz + 4.6)
   key.castShadow = true
   key.shadow.mapSize.set(2048, 2048)
   key.shadow.bias = -0.00024
   key.shadow.normalBias = 0.003
   key.shadow.radius = 1.05
+  key.shadow.intensity = 0.8
   const shadow = key.shadow.camera
   shadow.up.set(0, 0, -1)
   Object.assign(shadow, { left: -10.2, right: 10.2, bottom: -6.15, top: 6.75, near: 4, far: 24 })
   shadow.updateProjectionMatrix()
   scene.add(key, key.target)
 
-  const rim = new THREE.DirectionalLight(0xc5e0ff, 2.34)
-  rim.position.set(2.2, 1.25, -5)
-  scene.add(rim, new THREE.HemisphereLight(0xf0f4ff, 0x868693, 0.19))
+  const rim = new THREE.DirectionalLight(0xd4e6ff, 1.38)
+  rim.position.set(2.2, 1.7, -5)
+  scene.add(rim, new THREE.HemisphereLight(0xf0f4ff, 0xaaa6a0, 0.68))
   for (const offset of [-6, 0, 6]) {
-    const pool = new THREE.PointLight(0xe1ecff, 15, 8)
-    pool.position.set(cx + offset, 4.45, cz - 0.36)
+    const pool = new THREE.PointLight(0xe9f0ff, 21, 9.5)
+    pool.position.set(cx + offset, 5.15, cz - 0.36)
     scene.add(pool)
   }
-  // Cool, grazing back light traces the carbon tubes and warms the
-  // carpet very little. The falloff is relative to the moving chassis.
-  const edge = new THREE.PointLight(0xd0e6ff, 12, 4.2)
-  scene.add(edge)
   const carpet = floor(scene)
   const updateVenue = createVenue(scene)
   const rays =
@@ -254,10 +253,9 @@ export function createLighting(scene: THREE.Scene, renderer: THREE.WebGLRenderer
     bindRobot(robot: RobotLights) {
       if (rays) updateRays = bindRayLighting(robot, carpet, carpetShadows)
     },
-    update(camera: THREE.PerspectiveCamera, target: THREE.Vector3, robot: THREE.Vector3) {
+    update(camera: THREE.PerspectiveCamera, target: THREE.Vector3, _robot: THREE.Vector3) {
       updateVenue(camera)
       updateRays?.()
-      edge.position.set(robot.x + 0.2, robot.y + 2.6, robot.z + 1.25)
       fog.near = Math.max(5, camera.position.distanceTo(target) + 0.7)
       fog.far = fog.near + 18.5
     },

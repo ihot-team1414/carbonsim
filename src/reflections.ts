@@ -45,7 +45,8 @@ function arenaProbe(renderer:T.WebGLRenderer, scene:T.Scene, base:T.Group, exclu
     const m=o.material
     if(!(m instanceof T.MeshStandardMaterial) || seen.has(m) || (m.metalness<.45 && !(m instanceof T.MeshPhysicalMaterial)))return
     seen.add(m)
-    if(m.metalness>=.45) m.roughness=Math.min(.24,m.roughness*.71)
+    // Retain the difference between machined edges and the dull cast faces.
+    if(m.metalness>=.45) m.roughness=T.MathUtils.clamp(m.roughness*.87,.21,.36)
     m.onBeforeCompile=(shader)=>{
       shader.uniforms.arenaMap={value:probe}
       shader.uniforms.probeCenter={value:origin}
@@ -100,8 +101,8 @@ export function createReflections(renderer:T.WebGLRenderer,scene:T.Scene,base:T.
         // Printed ink under a polished tinted sheet. Reflections strengthen
         // at grazing angles, while the artwork stays visible through the coat.
         float glancing=1.-clamp(dot(normal,geometryViewDir),0.,1.);
-        float f=(.28+.69*pow(glancing,4.))*mirrorOn;
-        vec3 mirrored=texture2D(mirror,vec2(1.-vMapUv.x,vMapUv.y)).rgb;
+        float f=(.095+.87*pow(glancing,5.))*mirrorOn;
+        vec3 mirrored=texture2D(mirror,vec2(1.-vMapUv.x,vMapUv.y),.55).rgb;
         outgoingLight=mix(outgoingLight,mirrored,f);
         #include <opaque_fragment>
       `)

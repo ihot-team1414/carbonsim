@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import * as T from 'three'
 import { createField } from '../src/field'
-import { fieldMaterial } from '../src/fieldMaterials'
+import { fieldMaterial, floorIrradiance } from '../src/fieldMaterials'
 import { createTerrain } from '../src/terrainModel'
 
 test('field and station finishes share small mipmapped textures without a DOM', () => {
@@ -32,12 +32,18 @@ test('field and station finishes share small mipmapped textures without a DOM', 
 test('cloned bay finishes keep projection and the glass reflection shader', () => {
   for (const surface of ['rail', 'steel', 'pole', 'ramp', 'glass', 'tape'] as const) {
     const source = fieldMaterial(surface)
+    if (surface === 'glass') source.side = T.DoubleSide
     const copy = source.clone()
     expect(copy.normalMap).toBe(source.normalMap)
+    if (surface === 'glass') {
+      expect(copy.side).toBe(T.DoubleSide)
+      expect(copy.forceSinglePass).toBe(true)
+    }
     const shader = { ...T.ShaderLib.standard } as T.WebGLProgramParametersWithUniforms
     copy.onBeforeCompile(shader, {} as T.WebGLRenderer)
     expect(shader.vertexShader).toContain('planeUV')
     expect(shader.fragmentShader).toContain('texture2D(normalMap, vNormalMapUv)')
     expect(shader.fragmentShader.includes('totalSpecular /')).toBe(surface === 'glass')
+    expect(shader.fragmentShader.includes(floorIrradiance)).toBe(surface !== 'glass')
   }
 })

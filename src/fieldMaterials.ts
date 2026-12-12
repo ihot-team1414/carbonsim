@@ -1,4 +1,21 @@
 import * as T from 'three'
+import { FIELD_CENTER_X as cx, FIELD_CENTER_Z as cz, FIELD_MAX_X, FIELD_MAX_Z } from './fieldLayout'
+
+// Shared by the pile, the field tape and the feet of the guardrails. Work in
+// metres about the centreline so the two mirrored ends see the same rig.
+export const floorIrradiance = /* glsl */ `
+  vec3 floorIrradiance(vec2 p) {
+    vec2 d = abs(p);
+    vec2 wall = d - vec2(${FIELD_MAX_X - cx}, ${FIELD_MAX_Z - cz});
+    float contact = max(wall.x, wall.y);
+    float rail = 1. - .47 / (1. + 118. * contact * contact);
+    float apron = 1. - .56 * smoothstep(.65, 1.12, max(d.x/8.3, d.y/4.07));
+    vec2 beam = vec2(min(d.x, abs(d.x - 6.)), p.y + .36);
+    float pool = .73 + .38 * exp(-dot(beam, beam) * .19);
+    vec3 spill = p.x < 0. ? vec3(1., .91, .89) : vec3(.89, .94, 1.);
+    return rail * apron * pool * mix(vec3(1.), spill, smoothstep(5., 8.3, d.x));
+  }
+`
 
 type Grain = 'brushed' | 'molded' | 'grip' | 'weave' | 'clear'
 const maps = new Map<Grain, T.DataTexture>()
@@ -44,7 +61,7 @@ function grainMap(grain: Grain) {
       let relief: number
       switch (grain) {
         case 'brushed':
-          relief = 0.85 * patch(x, y, 16, 1) + 0.22 * fleck + 0.34 * patch(x, y, 32, 4)
+          relief = 0.61 * patch(x, y, 16, 1) + 0.27 * fleck + 0.14 * patch(x, y, 32, 4)
           break
         case 'molded':
           relief = 0.48 * fleck + 0.6 * patch(x, y, 2, 2)
@@ -128,39 +145,56 @@ class FieldMaterial extends T.MeshStandardMaterial {
       `,
       )
     if (this.transparent) {
-      // Thin safety panels. Preserve the specular lobe when alpha blending
-      // without paying for a second scene render for physical transmission.
+      // Thin CAD sheets include both faces. Share the reflected light between
+      // interfaces instead of adding a full-strength bank to every layer.
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <opaque_fragment>',
         `
         float grazing = pow(1. - saturate(dot(normal, geometryViewDir)), 5.);
-        diffuseColor.a = mix(opacity, .68, grazing);
-        outgoingLight = totalDiffuse * .19 + totalSpecular / max(diffuseColor.a, .001);
+        diffuseColor.a = mix(opacity, .64, grazing);
+        float share = .5;
+        #ifdef DOUBLE_SIDED
+          share *= .5;
+        #endif
+        outgoingLight = totalDiffuse * .13 + share * totalSpecular / max(diffuseColor.a, .001);
         #include <opaque_fragment>
       `,
       )
     } else {
       // Retain the CAD body colours while letting the actual arena lights
       // determine the colour of reflections off satin aluminium and steel.
-      shader.fragmentShader = shader.fragmentShader.replace(
-        '#include <lights_physical_fragment>',
-        `
-        #include <lights_physical_fragment>
-        vec3 f0 = material.specularColorBlended;
-        material.specularColorBlended = mix(f0, vec3(average(f0)), .8 * metalnessFactor);
-      `,
-      )
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\n' + floorIrradiance)
+        .replace(
+          '#include <lights_physical_fragment>',
+          `
+          #include <lights_physical_fragment>
+          vec3 f0 = material.specularColorBlended;
+          material.specularColorBlended = mix(f0, vec3(average(f0)), .8 * metalnessFactor);
+        `,
+        )
+        .replace(
+          '#include <opaque_fragment>',
+          `
+          vec3 world = cameraPosition - transpose(mat3(viewMatrix)) * vViewPosition;
+          if (world.y < .16) {
+            vec3 light = floorIrradiance(world.xz - vec2(${cx}, ${cz}));
+            outgoingLight *= mix(light, vec3(1.), smoothstep(.004, .16, world.y));
+          }
+          #include <opaque_fragment>
+        `,
+        )
     }
   }
 }
 
 // Surface colour, metalness, roughness, grain, slope strength, optional opacity.
 const finishes = {
-  rail: [0x808c9e, 0.76, 0.37, 'brushed', 0.105],
-  pole: [0x484e55, 0.63, 0.37, 'brushed', 0.08],
-  steel: [0xd5d6d7, 0.8, 0.31, 'brushed', 0.08],
-  plate: [0x89939c, 0.65, 0.41, 'brushed', 0.12],
-  glass: [0xb3c9dc, 0, 0.125, 'clear', 0.024, 0.075],
+  rail: [0x808c9e, 0.76, 0.43, 'brushed', 0.075],
+  pole: [0x484e55, 0.63, 0.4, 'brushed', 0.06],
+  steel: [0xd5d6d7, 0.8, 0.36, 'brushed', 0.055],
+  plate: [0x89939c, 0.65, 0.46, 'brushed', 0.082],
+  glass: [0xb3c9dc, 0, 0.17, 'clear', 0.024, 0.075],
   deck: [0xc2d0e5, 0, 0.19, 'clear', 0.075, 0.18],
   edge: [0x9aacc7, 0, 0.24, 'clear', 0.1, 0.32],
   plastic: [0x20212a, 0, 0.58, 'molded', 0.16],
@@ -182,6 +216,9 @@ export function fieldMaterial(
     normalScale: new T.Vector2(strength, strength),
     opacity: opacity ?? 1,
     transparent: opacity !== undefined,
+    // Keep DOUBLE_SIDED defined for the two-sided station panels. Three's
+    // default transparent path renders these as two single-sided passes.
+    forceSinglePass: surface === 'glass',
     depthWrite: opacity === undefined,
   })
   material.name = 'Field · ' + surface

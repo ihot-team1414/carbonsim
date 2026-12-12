@@ -137,25 +137,53 @@ function seatShell() {
     const t = ((i % 7) - 3) / 3
     const edge = t * t
     p.setXYZ(i, t * w, y + (row < 5 ? 0.025 : -0.019) * edge, z - 0.045 * edge)
-    const shade = light * (0.87 + 0.13 * t)
+    // Light catches the rolled edge and falls away where the back cups
+    // the seat pan. The recessed sides get less of the overhead wash.
+    const rim = row === 8 || row === 2 ? 0.3 * (1 - edge) : 0
+    const shade = light * (0.94 + 0.09 * t - 0.26 * edge + rim)
     colors.fill(shade, i * 3, i * 3 + 3)
   }
   shell.setAttribute('color', new T.BufferAttribute(colors, 3))
   return shell
 }
 
-function bleachers(box: Box, seat: Box) {
+// One shared, prelit riser for each bank of eight seats. Resolve the soft
+// shadows of the pans and the narrower contact at each pedestal just once.
+function riser() {
+  const geometry = new T.BoxGeometry(1, 1, 1, 48, 1, 10)
+  const { position, normal } = geometry.attributes
+  const colors = new Float32Array(position.count * 3)
+  for (let i = 0; i < position.count; i++) {
+    const x = 4.06 * position.getX(i)
+    const z = 0.83 * (position.getZ(i) + 0.5)
+    const dx = x - (Math.floor(x * 2) + 0.5) * 0.5
+    let shade = 0.54 + 0.24 * position.getY(i)
+    if (normal.getY(i) > 0) {
+      const leg = Math.exp(-((dx / 0.095) ** 2 + ((z - 0.54) / 0.14) ** 2))
+      const pan = Math.exp(-((dx / 0.32) ** 2 + ((z - 0.54) / 0.29) ** 2))
+      shade =
+        (1 - 0.68 * leg) * (1 - 0.58 * pan) * (1 - 0.45 * T.MathUtils.smoothstep(z, 0.68, 0.83))
+    }
+    colors.fill(shade, i * 3, i * 3 + 3)
+  }
+  geometry.setAttribute('color', new T.BufferAttribute(colors, 3))
+  return geometry
+}
+
+function bleachers(box: Box, seat: Box, platform: Box) {
   // Four rows on portable risers, with two half steps per aisle landing.
   for (let row = 0; row < 4; row++) {
     const h = 0.34 * (row + 1)
     const z = frontRow + row * 0.83
     for (let bank = -2; bank <= 2; bank++) {
       const x = bank * 5
-      box(0x343b45, x, h / 2, z + 0.415, 4.06, h, 0.83)
+      platform(0x444a52, x, h / 2, z + 0.415, 4.06, h, 0.83)
       box(0x686f79, x, h - 0.025, z, 4.06, 0.05, 0.03)
+      box(0x444c55, x, h + 0.29, z + 0.54, 3.86, 0.062, 0.076)
       for (let col = 0; col < 8; col++) {
         const center = x + (col - 3.5) * 0.5
-        const light = 0.86 + 0.14 * Math.sin(17 * center + row)
+        const light = 1 - 0.09 * row + 0.075 * Math.sin(17 * center + row)
+        box(0x41474e, center, h + 0.009, z + 0.54, 0.16, 0.018, 0.22)
         box(0x424951, center, h + 0.18, z + 0.54, 0.07, 0.36, 0.15)
         seat(0x526686, center, h, z, 1, 1, 1, 0, 0, light)
       }
@@ -166,6 +194,7 @@ function bleachers(box: Box, seat: Box) {
         const edge = z + (1 - step) * 0.415
         box(0x565964, aisle, top / 2, edge + 0.2075, 0.94, top, 0.415)
         box(0x898377, aisle, top - 0.016, edge, 0.94, 0.032, 0.026)
+        box(0x303238, aisle, top + 0.001, edge + 0.049, 0.92, 0.002, 0.062)
         box(0xd7af71, aisle, top - 0.09, edge - 0.006, 0.16, 0.033, 0.018)
       }
     }
@@ -209,8 +238,11 @@ export function createVenue(scene: T.Scene) {
         seatShell(),
         new T.MeshBasicMaterial({ vertexColors: true, side: T.DoubleSide }),
       )
-      bleachers(batch.box, seats.box)
-      wall.add(seats.finish())
+      const platforms = furniture(riser(), material)
+      bleachers(batch.box, seats.box, platforms.box)
+      const risers = platforms.finish()
+      risers.name = 'Venue · seating platforms'
+      wall.add(seats.finish(), risers)
     }
     wall.add(cloth, batch.finish())
     scene.add(wall)
