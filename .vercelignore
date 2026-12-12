@@ -1,0 +1,6 @@
+cad
+.venv
+node_modules
+output
+*.zip
+*.log

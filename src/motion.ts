@@ -1,0 +1,1251 @@
+import { cubePickup, releaseMotion } from './pieceMotion'
+import { joinDrive } from './handoff'
+import {
+  type Config,
+  type Pose,
+  type Piece,
+  H,
+  BUMPER,
+  STEP,
+  RAD,
+  clamp,
+  names,
+  limits,
+  grip,
+  ROLLER_RADIUS,
+  CONE_REACH,
+  FEED,
+  CUBE_FEED,
+  feedLength,
+  objectRoll,
+  cubeExtent,
+  fk,
+  ik,
+  lerp,
+  smooth,
+  extent,
+  frontViolation,
+  folded,
+  inside,
+} from './kinematics'
+export * from './kinematics'
+const { hypot, cos, sin, atan2, abs, max, min } = Math
+import { fieldClear, lanePath } from './navigation'
+import {
+  GRID,
+  HIGH_X,
+  HIGH_Z,
+  LOW_X,
+  LOW_Z,
+  FIELD_CENTER_X,
+  FIELD_MAX_Z,
+  FIELD_MIN_Z,
+} from './fieldLayout'
+export { GRID, HIGH_X, HIGH_Z, LOW_X, LOW_Z }
+import { retime, dynamics, rollerMotor, swerve, weights } from './physics'
+// Leave clearance at the two walls beside the sliding shelves. Both
+// reference points stay on the shelf and inside the polycarbonate dividers.
+export const STATION_X = HIGH_X + 0.962
+export const CONE_Z = HIGH_Z + 0.098,
+  CUBE_Z = HIGH_Z + 1.594,
+  CHUTE_Z = LOW_Z - 1.105
+export const FIELD_HALF_WIDTH = (FIELD_MAX_Z - FIELD_MIN_Z) / 2
+// SDS MK5 R2 with a NEO. The table gives a free speed, before load.
+export const DRIVE_SPEED = 16.9 * 0.3048
+export const DRIVE_ACCEL = 5.7
+export const EXTEND_SPEED = 2.75
+// Keep both loose pieces in open carpet. The reach setting moves the
+// chassis around a stationary target, never the target under the intake.
+export const FLOOR_X = FIELD_CENTER_X
+export const minReach = (p: Piece) => (p === 'cone' ? 0.62 : 0.8)
+export const CHUTE_PITCH = 35,
+  CHUTE_SLIDE = 0.54,
+  SLIDE_TIME = 0.53
+export const tipFirst = (c: Config) => c.source === 'low' && c.piece === 'cone'
+export const defaults: Config = {
+  piece: 'cone',
+  row: 0,
+  col: 2,
+  section: 0,
+  side: -1,
+  distance: 0.62,
+  limit: 1.96,
+  source: 'low',
+  gap: 0,
+  lateral: 0,
+  ballast: 44,
+  massScale: 1,
+}
+export const laneZ = (section: number, col: number) => (section * 3 + col - 1) * STEP
+export const matches = (piece: Piece, row: number, col: number) =>
+  row === 2 || (col === 1) === (piece === 'cube')
+export function nearest(piece: Piece, row: number, z: number) {
+  let best = Infinity,
+    section = 0,
+    col = 0
+  for (let i = -1; i <= 1; i++)
+    for (let j = 0; j < 3; j++) {
+      const d = abs(laneZ(i, j) - z)
+      if (
+        matches(piece, row, j) &&
+        (d < best || (d === best && laneZ(i, j) > laneZ(section, col)))
+      ) {
+        best = d
+        section = i
+        col = j
+      }
+    }
+  return { section, row, col }
+}
+export function target(c: Config) {
+  const cone = c.piece === 'cone',
+    z = laneZ(c.section, c.col)
+  const x =
+    GRID +
+    (c.row === 2 ? (cone ? 0.205 : 0.154) : cone ? [1.009, 0.577][c.row] : [0.973, 0.582][c.row])
+  const y = c.row === 2 ? 0.004 : cone ? [1.166, 0.861][c.row] : [0.827, 0.523][c.row]
+  return { x, y, z, rest: cone && c.row !== 2 ? y - 0.221 : y }
+}
+function distSq(x: number, y: number, x0: number, y0: number, x1: number, y1: number) {
+  const u = x1 - x0,
+    v = y1 - y0,
+    t = clamp(((x - x0) * u + (y - y0) * v) / (u * u + v * v), 0, 1)
+  return (x - x0 - u * t) ** 2 + (y - y0 - v * t) ** 2
+}
+// Conservative segment samples for a planar arm in a 3-D field. The wrist
+// spans 0.54 m. Tall obstacles only matter in lanes touched by that span.
+export function blocked(
+  q: Pose,
+  c: Config,
+  loaded = true,
+  field = true,
+  reserve = c.reserve ?? 0,
+): string {
+  for (let i = 0; i < 3; i++)
+    if (q[i] < limits[i][0] || q[i] > limits[i][1]) return names[i] + ' limit'
+  const pose = fk(q, c.piece),
+    { ex, ey, wx, wy, mx, my, x, y } = pose,
+    base = q[3],
+    p = c.piece
+  if (frontViolation(q, pose)) return 'Front intake only'
+  if (max(ey + 0.061, wy + 0.059, my + 0.067) > c.limit) return 'Height limit'
+  if (max(abs(ex - base) + 0.06, abs(wx - base) + 0.06, abs(mx - base) + 0.065) > 1.585)
+    return 'Reach limit'
+  if (min(wy, my) < 0.071) return 'Carpet'
+  const cone = loaded && p === 'cone'
+  const halfHeight = cone ? 0.105 * abs(cos((q[0] + q[1] + q[2]) * RAD)) : 0
+  const bottom = p === 'cube' ? y - cubeExtent(q[0] + q[1] + q[2]) : y - halfHeight
+  if (loaded && bottom < -0.0001) return 'Piece below floor'
+  if (loaded && abs(x - base) < 0.584 && bottom < 0.225) return 'Piece near base'
+  if (
+    loaded &&
+    (distSq(x, y, base, H, ex, ey) < 0.17 ** 2 || distSq(x, y, ex, ey, wx, wy) < 0.17 ** 2)
+  )
+    return 'Piece near link'
+  if (distSq(mx, my, base, H, ex, ey) < 0.115 ** 2 || distSq(wx, wy, base, H, ex, ey) < 0.103 ** 2)
+    return 'Arm interference'
+  for (let i = 0; i <= 8; i++) {
+    const r = i / 8,
+      u = wx + r * (mx - wx),
+      v = wy + r * (my - wy)
+    if (abs(u - base) < 0.523 && v < 0.285) return 'Bumper'
+    if (distSq(u, v, base, H, ex, ey) < 0.1 ** 2) return 'Arm interference'
+    if (abs(wx + r * (ex - wx) - base) < 0.51 && wy + r * (ey - wy) < 0.255) return 'Frame'
+  }
+  if (!field) return ''
+  if (!fieldClear(base, q[4], BUMPER)) return 'Field boundary'
+  // Robot-plane coordinates point toward the active station. Project the
+  // in-plane reach onto the normal of the actual end wall or side rail.
+  const low = c.source === 'low' && abs(base - LOW_X) < 0.42 && q[4] > CHUTE_Z - 0.6
+  if (low || (base < STATION_X + 0.9 && q[4] > 2.84)) {
+    if (inside(q, c.piece, loaded)) return ''
+    const offset = low ? CHUTE_Z - q[4] : base - STATION_X
+    const project = (u: number) => offset - (u - base)
+    const hand = project(mx),
+      wrist = project(wx),
+      piece = project(x)
+    if (low) {
+      const mouth =
+        p === 'cube' && abs(base - LOW_X) < 0.018 && my > 0.763 && my < 1.08 && hand > -1.15
+      if (!mouth && min(hand, wrist) - 0.067 < -1.103) return 'Chute wall'
+      if (loaded && piece < -1.026) return 'Chute clearance'
+    } else {
+      if (min(hand, wrist) - 0.067 < -1.299) return 'Double station wall'
+      for (let i = 0; i <= 8; i++) {
+        const u = wrist + ((hand - wrist) * i) / 8,
+          v = wy + ((my - wy) * i) / 8
+        if (u < -0.901 && v < 1.016) return 'Shelf edge'
+      }
+      if (loaded && (piece < -1.166 || (piece < -0.842 && bottom < 0.9474)))
+        return 'Shelf clearance'
+    }
+    return ''
+  }
+  if (base + BUMPER > GRID + 1e-6) return 'Chassis near grid'
+  if (max(mx + 0.08, wx + 0.08, ex + 0.08, loaded ? x + 0.131 : 0) < GRID) return ''
+  function obstacle(u: number, v: number, r: number, span: number) {
+    const z = q[4] - clamp(Math.round(q[4] / (3 * STEP)), -1, 1) * 3 * STEP
+    const d = u - GRID
+    if (d < -r) return false
+    if (d + r > 1.36) return true
+    if (abs(z) < 0.235 + span) {
+      if (d + r > 0.35 && v - r < 0.604) return true
+      if (d + r > 0.793 && v - r < 0.91) return true
+    }
+    if (abs(abs(z) - STEP) < 0.23 + span) {
+      if (d + r > 0.41 && v - r < 0.07 + (d + r - 0.41) * 0.7) return true
+      if (abs(abs(z) - STEP) < 0.024 + span) {
+        if (abs(d - 0.577) < 0.024 + r && v - r < 0.862) return true
+        if (abs(d - 1.009) < 0.024 + r && v - r < 1.168) return true
+      }
+    }
+    if (abs(abs(z) - STEP / 2) < span + 0.047 && v - r < 0.138) return true
+    return false
+  }
+  for (let i = 0; i <= 14; i++) {
+    const r = i / 14
+    if (
+      obstacle(wx + r * (mx - wx), wy + r * (my - wy), 0.066, 0.27) ||
+      obstacle(wx + r * (ex - wx), wy + r * (ey - wy), 0.055, 0.065)
+    )
+      return 'Intake near grid'
+  }
+  if (loaded && obstacle(x, bottom + 0.119, 0.119 + reserve, 0.12)) return 'Piece near grid'
+  return ''
+}
+function distance(a: Pose, b: Pose) {
+  return hypot(
+    a[0] - b[0],
+    (a[1] - b[1]) * 0.76,
+    (a[2] - b[2]) * 0.54,
+    (a[3] - b[3]) * 95,
+    (a[4] - b[4]) * 95,
+  )
+}
+export function clear(a: Pose, b: Pose, c: Config, loaded: boolean, resolution = 1.6) {
+  const n = Math.ceil(distance(a, b) / resolution)
+  for (let i = 0; i <= n; i++) if (blocked(lerp(a, b, i / (n || 1)), c, loaded)) return false
+  return true
+}
+type State = { q: Pose; g: number; f: number; prev?: State }
+// Weighted A* in joint space. Each edge is tested between the lattice points.
+// The priority queue is ordered by estimated remaining weighted angular travel.
+export function search(a: Pose, b: Pose, c: Config, loaded: boolean) {
+  if (clear(a, b, c, loaded)) return [a, b]
+  const heap: State[] = [],
+    seen = new Map<number, number>()
+  const push = (s: State) => {
+    let i = heap.length
+    while (i > 0) {
+      const k = (i - 1) >> 1
+      if (heap[k].f <= s.f) break
+      heap[i] = heap[k]
+      i = k
+    }
+    heap[i] = s
+  }
+  const pop = () => {
+    const first = heap[0],
+      last = heap.pop()!
+    if (heap.length) {
+      let i = 0
+      while (i * 2 + 1 < heap.length) {
+        let k = i * 2 + 1
+        if (k + 1 < heap.length && heap[k + 1].f < heap[k].f) k++
+        if (heap[k].f >= last.f) break
+        heap[i] = heap[k]
+        i = k
+      }
+      heap[i] = last
+    }
+    return first
+  }
+  push({ q: a, g: 0, f: 0 })
+  const step = 9
+  let expanded = 0
+  while (heap.length && expanded++ < 28000) {
+    const s = pop()
+    if (distance(s.q, b) < 125 && clear(s.q, b, c, loaded)) {
+      const path = [b]
+      for (let j: State | undefined = s; j; j = j.prev) path.unshift(j.q)
+      const direct = [path[0]]
+      for (let i = 0; i < path.length - 1;) {
+        let j = path.length - 1
+        while (j > i + 1 && !clear(path[i], path[j], c, loaded, 0.75)) j--
+        direct.push(path[j])
+        i = j
+      }
+      return direct
+    }
+    for (let i = -1; i < 2; i++)
+      for (let j = -1; j < 2; j++)
+        for (let k = -1; k < 2; k++) {
+          if (!i && !j && !k) continue
+          const q: Pose = [s.q[0] + i * step, s.q[1] + j * step, s.q[2] + k * step, a[3], a[4]]
+          const key = Math.round(q[0]) * 1e6 + Math.round(q[1]) * 1e3 + Math.round(q[2])
+          const g = s.g + distance(q, s.q)
+          if ((seen.get(key) ?? Infinity) <= g + 0.001) continue
+          if (blocked(q, c, loaded)) {
+            seen.set(key, -1)
+            continue
+          }
+          if (!clear(s.q, q, c, loaded, 1.1)) continue
+          seen.set(key, g)
+          push({ q, g, f: g + 1.65 * distance(q, b), prev: s })
+        }
+  }
+  throw Error('No clear joint path with these limits.')
+}
+// An open uniform cubic B-spline has continuous velocity and acceleration.
+// Repeated endpoints make it interpolate task goals. Insert controls along
+// the collision-checked polyline until the rounded path also clears.
+function spline(points: Pose[]) {
+  const controls = [points[0], points[0], ...points, points.at(-1)!, points.at(-1)!]
+  return (s: number): Pose => {
+    const f = clamp(s, 0, 1) * (controls.length - 3)
+    const i = min(Math.floor(f), controls.length - 4),
+      u = f - i,
+      v = 1 - u
+    const [a, b, c, d] = [controls[i], controls[i + 1], controls[i + 2], controls[i + 3]]
+    return a.map(
+      (x, k) =>
+        (v ** 3 * x +
+          (4 - 6 * u * u + 3 * u ** 3) * b[k] +
+          (4 - 6 * v * v + 3 * v ** 3) * c[k] +
+          u ** 3 * d[k]) /
+        6,
+    ) as Pose
+  }
+}
+// Joint rates in degrees per second. The motor, current and stability
+// checks below further constrain these ceilings under the actual load.
+const jointRates = [78, 290, 510]
+// Integrate a smooth ramp, cruise, and symmetric brake. The end positions
+// still have zero velocity and acceleration, without a long slow approach.
+function slew(t: number): number {
+  const ramp = 0.29
+  if (t > 1 - ramp) return 1 - slew(1 - t)
+  if (t >= ramp) return (t - ramp / 2) / (1 - ramp)
+  const u = t / ramp
+  return (ramp / (1 - ramp)) * u * u * u * (1 - 0.5 * u)
+}
+function fit(points: Pose[], c: Config, loaded: boolean, axial = false) {
+  let length = 0
+  const lengths = points.slice(1).map((p, i) => {
+    const len = distance(p, points[i])
+    length += len
+    return len
+  })
+  // Sample at sub-degree resolution. Angular rates are estimated in a
+  // unit-length interval, then scaled to bound speeds in simulation time.
+  const samples = max(100, Math.ceil(length * 3))
+  for (const spacing of [22, 15, 9, 5, 2, 1, 0.5]) {
+    const controls = [points[0]]
+    for (let i = 0; i < lengths.length; i++) {
+      const count = max(1, Math.round(lengths[i] / spacing))
+      for (let j = 1; j <= count; j++) controls.push(lerp(points[i], points[i + 1], j / count))
+    }
+    if (length > 100 && spacing >= 9 && points.length > 2) {
+      // Distribute sharp turns over adjacent controls without cutting through
+      // a clearance boundary. The full spline is checked again below.
+      const guard = { ...c, reserve: 0.008, limit: c.limit - 0.008 }
+      for (let pass = 0; pass < 12; pass++) {
+        for (let j = 1; j < controls.length - 1; j++) {
+          const i = pass % 2 ? controls.length - 1 - j : j
+          const mid = lerp(controls[i - 1], controls[i + 1], 0.5)
+          for (const fraction of [0.65, 0.21, 0.06]) {
+            const candidate = lerp(controls[i], mid, fraction)
+            if (!blocked(candidate, guard, loaded)) {
+              controls[i] = candidate
+              break
+            }
+          }
+        }
+      }
+    }
+    const curve = spline(controls)
+    // A flat time profile in the middle keeps the transfer moving. The
+    // smooth acceleration ramps make short two-pose moves gentle.
+    const start = fk(points[0], c.piece),
+      end = fk(points.at(-1)!, c.piece)
+    // When the tip is between the rollers, linear joint interpolation can miss
+    // the intake centerline by centimetres. Solve each point along the feed axis.
+    const feed = (s: number): Pose => {
+      const u = smooth(s)
+      const q = ik(
+        start.x + u * (end.x - start.x),
+        start.y + u * (end.y - start.y),
+        start.pitch,
+        Math.sign(points[0][1]),
+        c.piece,
+        points[0][3],
+        points[0][4],
+      )
+      if (!q) throw Error('Roller feed leaves the workspace.')
+      return q
+    }
+    const interpolate = axial
+      ? feed
+      : points.length === 2
+        ? (s: number) => lerp(points[0], points[1], slew(s))
+        : curve
+    let prev = interpolate(0),
+      ok = true,
+      minTime = 0
+    for (let k = 1; k <= samples; k++) {
+      const q = interpolate(k / samples)
+      if (blocked(q, c, loaded, true, 0.002)) {
+        ok = false
+        break
+      }
+      const scale = max(
+        abs(q[0] - prev[0]) / jointRates[0],
+        abs(q[1] - prev[1]) / jointRates[1],
+        abs(q[2] - prev[2]) / jointRates[2],
+      )
+      minTime = max(minTime, scale * samples)
+      prev = q
+    }
+    if (ok) return { interpolate, minTime, length }
+    if (points.length === 2) break
+  }
+  throw Error('The smoothed path failed a clearance check.')
+}
+// Symmetric cubic Hermite lane change. Both tangents point toward the grid.
+// Blend into a pure strafe when there is too little forward room to turn.
+// X and Z stay monotone so the curve cannot overshoot the measured stop.
+function fitDrive(a: Pose, b: Pose, c: Config, loaded: boolean, straight = false) {
+  const dx = b[3] - a[3],
+    dz = b[4] - a[4]
+  const bend = straight ? 0 : min(1, abs(dx) / max(0.08, 0.36 * abs(dz)))
+  const k = bend * min(1.25, (0.72 * abs(dz)) / max(abs(dx), 0.001))
+  function interpolate(s: number): Pose {
+    const u = smooth(s)
+    const h = u * (1 - u) * (1 - 2 * u)
+    return [a[0], a[1], a[2], a[3] + dx * (u + k * h), a[4] + dz * (u - bend * h)]
+  }
+  // Derivatives are in normalized time. Scaling by T divides velocity by T
+  // and acceleration by T², including the sideways acceleration in a bend.
+  function rates(s: number) {
+    const u = smooth(s),
+      du = 30 * s * s * (1 - s) ** 2,
+      ddu = 60 * s * (1 - s) * (1 - 2 * s)
+    const dh = 1 - 6 * u * (1 - u)
+    const vx = dx * (1 + k * dh),
+      vz = dz * (1 - bend * dh)
+    const turn = (12 * u - 6) * du ** 2
+    return {
+      speed: hypot(vx, vz) * du,
+      accel: hypot(vx * ddu + dx * k * turn, vz * ddu - dz * bend * turn),
+    }
+  }
+  let minTime = 0.3
+  const n = 2 * max(100, Math.ceil(hypot(dx, dz) * 75))
+  for (let i = 0; i <= n; i++) {
+    const s = i / n
+    if (blocked(interpolate(s), c, loaded, true, 0.002))
+      throw Error('The drivetrain path failed a clearance check.')
+    const { speed, accel } = rates(s)
+    minTime = max(minTime, speed / DRIVE_SPEED, Math.sqrt(accel / DRIVE_ACCEL) * 1.001)
+  }
+  return { interpolate, minTime, speed: (s: number) => rates(s).speed }
+}
+
+export type Phase = {
+  avoidance?: {bend:number;delay:number;fromRest?:boolean}
+  name: string
+  start: number
+  end: number
+  at: (t: number) => Pose
+  yaw: (t: number) => number
+  peak: number
+  speed: (t: number) => number
+  loaded: boolean
+}
+export function sourcePoint(c: Config) {
+  if (c.source === 'high') return [STATION_X - 1.095, 0.948, c.piece === 'cone' ? CONE_Z : CUBE_Z]
+  if (tipFirst(c)) {
+    // The base rim rides the 35 degree ramp. Its center is one rim
+    // radius above the ramp, plus clearance over the blue edge trim.
+    return [LOW_X, 0.842 - 0.121 * Math.tan(CHUTE_PITCH * RAD), LOW_Z - 0.121]
+  }
+  if (c.source === 'low') return [LOW_X, 0.696, LOW_Z - 0.121]
+  return [FLOOR_X + c.side * 1.203, 0, 0]
+}
+const slideLeft = (remaining: number) => CHUTE_SLIDE * smooth(clamp(remaining / SLIDE_TIME, 0, 1))
+export function feedPoint(c: Config, remaining: number) {
+  const [x, y, z] = sourcePoint(c)
+  if (tipFirst(c)) {
+    const d = slideLeft(remaining)
+    return [x, y + d * sin(CHUTE_PITCH * RAD), z + d * cos(CHUTE_PITCH * RAD)]
+  }
+  const feed = c.source === 'low' ? smooth(clamp(remaining / 0.61, 0, 1)) : 0
+  return [x, y + 0.195 * feed, z + 0.29 * feed]
+}
+export const waitingRoll = (c: Config) => (tipFirst(c) ? objectRoll('cone', CHUTE_PITCH) : 0)
+export const startingYaw = (c: Config) =>
+  c.source === 'low' ? Math.PI / 2 : c.source === 'floor' && c.side === 1 ? 0 : Math.PI
+export function startingBase(c: Config) {
+  if (c.source === 'floor') return { x: FLOOR_X, z: 0, yaw: startingYaw(c) }
+  return c.source === 'low'
+    ? { x: LOW_X, z: CHUTE_Z, yaw: Math.PI / 2 }
+    : { x: STATION_X, z: sourcePoint(c)[2], yaw: Math.PI }
+}
+// Project the current center onto the circle of valid pickup poses. This is
+// the minimum-distance approach in open space. Its normal is the tool heading.
+export function floorApproach(c: Config, x: number, z: number, yaw: number) {
+  const [px, , pz] = sourcePoint(c)
+  const angle = hypot(px - x, pz - z) < 1e-8 ? yaw : atan2(pz - z, px - x)
+  const r = max(minReach(c.piece), c.distance)
+  return { x: px - r * cos(angle), z: pz - r * sin(angle), yaw: angle }
+}
+export function floorClear(c: Config, x: number, z: number, yaw: number) {
+  const [px, , pz] = sourcePoint(c)
+  const u = (px - x) * cos(yaw) + (pz - z) * sin(yaw)
+  const v = (pz - z) * cos(yaw) - (px - x) * sin(yaw)
+  // Distance from a circumscribed piece disk to the oriented bumper.
+  return (
+    hypot(max(0, abs(u) - BUMPER), max(0, abs(v) - BUMPER)) >=
+    (c.piece === 'cone' ? 0.148 : 0.172) - 1e-7
+  )
+}
+function pickup(c: Config, from: Pose = folded(FLOOR_X), yaw = startingYaw(c)) {
+  const p = c.piece,
+    floor = c.source === 'floor'
+  const [fieldX, y, fieldZ] = sourcePoint(c)
+  const site = floor ? floorApproach(c, from[3], from[4], yaw) : startingBase(c)
+  const { x: bx, z } = site
+  const x = bx + hypot(fieldX - bx, fieldZ - z),
+    h = y + grip(p)
+  const initial = folded(bx, z)
+  if (tipFirst(c)) {
+    const pick = ik(x, y, CHUTE_PITCH, -1, p, bx, z)
+    if (!pick || blocked(pick, c, true)) throw Error('Chute grip is obstructed.')
+    // Let the ramp and rollers do all of the feed. Tuck directly once seated.
+    return {
+      pick,
+      above: pick,
+      lift: pick,
+      tests: 1,
+      feasible: 1,
+      initial,
+      yaw: site.yaw,
+    }
+  }
+  if (p === 'cone') {
+    // Guide the tip between the front rollers, then draw it to the rear pair.
+    const pitch = -90
+    const solve = (dy: number, angle = pitch, dx = 0) => ik(x + dx, y + dy, angle, -1, p, bx, z)
+    const pick = solve(0)
+    if (!pick || blocked(pick, c, true)) throw Error('No vertical approach for the cone.')
+    const rise = min(FEED, c.limit - 0.062 - y - CONE_REACH)
+    const above = solve(rise)
+    const lift = solve(floor ? 0.085 : min(0.15, rise), pitch, floor ? 0 : -0.245)
+    if (!above || !lift || !clear(above, pick, c, false) || !clear(pick, lift, c, true))
+      throw Error('Cone approach is obstructed.')
+    return {
+      pick,
+      above,
+      lift,
+      tests: 1,
+      feasible: 1,
+      initial,
+      yaw: site.yaw,
+    }
+  }
+  // The square rests flat. Put the chosen face directly above it.
+  const solve = (dx: number, dy: number) => ik(x + dx, h + dy, 0, -1, p, bx, z)
+  const pick = solve(0, 0),
+    above = solve(0, CUBE_FEED),
+    lift = floor ? solve(0, 0.36) : solve(-0.24, 0.14)
+  if (!pick || !above || !lift || !clear(pick, above, c, true) || !clear(above, lift, c, true))
+    throw Error('No clear side grip for this cube.')
+  return {
+    pick,
+    above,
+    lift,
+    tests: 1,
+    feasible: 1,
+    initial,
+    yaw: site.yaw,
+  }
+}
+type Pickup = ReturnType<typeof pickup>
+function contactMoves(c: Config, { above, pick, lift }: Pickup) {
+  const closeCone = c.source === 'floor' && c.piece === 'cone'
+  return {
+    grip: closeCone || tipFirst(c) ? 0.06 : 0.09,
+    intake: closeCone ? 0.36 : 0.32,
+    lifting: closeCone ? [pick, lift] : [pick, above, lift],
+    liftTime: closeCone ? 0.22 : 0.42,
+  }
+}
+function transfer(c: Config, name: string, points: Pose[], loaded: boolean, seconds?: number) {
+  const axial =
+    name === 'Release' ||
+    name === 'Intake' ||
+    (name === 'Lift' && c.source === 'floor' && c.piece === 'cone')
+  const { interpolate, minTime, length } = fit(points, c, loaded, axial)
+  const nominal = max(0.16, length / 225, Math.sqrt(length / 215))
+  return { interpolate, seconds: max(minTime, seconds ?? nominal) }
+}
+// Compare the mechanism at the pickup stop. Drive distance depends on
+// where the operator starts, so it is kept out of this arm-only search.
+function pickupCost(c: Config) {
+  const poses = pickup(c)
+  const { initial, above, pick, lift, yaw } = poses
+  const moves = contactMoves(c, poses)
+  function cost(name: string, points: Pose[], loaded: boolean, seconds?: number) {
+    const path = transfer(c, name, points, loaded, seconds)
+    const { duration, peak } = retime(c, loaded, path.interpolate, path.seconds, () => yaw)
+    if (peak > 1) return Infinity
+    let travel = 0
+    for (let i = 1; i < points.length; i++)
+      for (let k = 0; k < 3; k++) travel += abs(points[i][k] - points[i - 1][k])
+    return duration + travel * 0.0008
+  }
+  return (
+    cost('Approach', [initial, above], false) +
+    cost('Intake', [above, pick], false, moves.intake) +
+    moves.grip +
+    cost('Lift', moves.lifting, true, moves.liftTime) +
+    cost('Tuck', [lift, initial], true)
+  )
+}
+// A caller can yield to the renderer between groups of candidates.
+export function* pickupSearch(c: Config) {
+  if (c.source !== 'floor') return c.distance
+  let best = Infinity,
+    chosen = c.distance
+  for (let cm = minReach(c.piece) * 100; cm <= 134; cm++) {
+    if (cm % 5 === 0) yield cm
+    const option = { ...c, distance: cm / 100 }
+    try {
+      const cost = pickupCost(option)
+      if (cost < best) {
+        best = cost
+        chosen = option.distance
+      }
+    } catch {
+      continue
+    }
+  }
+  return Number.isFinite(best) ? chosen : null
+}
+export function optimizePickup(c: Config) {
+  const search = pickupSearch(c)
+  let state = search.next()
+  while (!state.done) state = search.next()
+  return state.value ?? c.distance
+}
+// Predict the slowest simultaneous joint and add a smaller penalty for
+// angular travel. Evaluate the *whole* move, including the empty return.
+function jointCost(a: Pose, b: Pose) {
+  let slowest = 0,
+    sum = 0
+  for (let i = 0; i < 3; i++) {
+    const d = abs(a[i] - b[i])
+    slowest = max(slowest, d / jointRates[i])
+    sum += d
+  }
+  return 1.41 * slowest + 0.0008 * sum
+}
+function score(c: Config, bx: number, aimBack = 0): {place:Pose;pre:Pose;withdraw:Pose;flight:ReturnType<typeof releaseMotion>;tests:number;feasible:number} {
+  const g = target(c),
+    p = c.piece
+  let place: Pose | undefined,
+    pre: Pose | undefined,
+    withdraw: Pose | undefined
+  let feasible = 0,
+    tests = 0,
+    best = Infinity
+  const cone = p === 'cone'
+  const ideal = cone ? 90 : 0
+  for (let tilt = cone ? 18 : ideal - 36; tilt <= (cone ? 90 : ideal + 36); tilt += 2) {
+    tests++
+    const dx = cos(tilt * RAD),
+      dy = -sin(tilt * RAD)
+    const height =
+      g.y +
+      (cone
+        ? (c.row === 2 ? 0.125 : 0.045) + 0.108 * dx
+        : cubeExtent(-tilt) + (c.row === 2 ? 0.215 : 0.16))
+    // Withdraw along the face normal for a cube, or along the shaft for a cone.
+    const outX = cone ? dx : dy,
+      outY = cone ? dy : -dx
+    const solve = (lift: number, out = 0) =>
+      ik(g.x - aimBack - out * outX, height + lift - out * outY, -tilt, -1, p, bx, g.z)
+    const q = solve(0),
+      u = solve(c.row === 2 ? 0.21 : cone ? 0.083 : 0.055),
+      v = solve(0, feedLength(p))
+    if (!q || !u || !v || !clear(q, u, c, true, 0.7) || !clear(q, v, c, false, 0.7)) continue
+    feasible++
+    const stow = folded(bx, g.z)
+    const cost =
+      jointCost(stow, u) +
+      jointCost(u, q) +
+      jointCost(q, v) +
+      jointCost(v, stow) +
+      (cone ? 0.00036 : 0.002) * (tilt - ideal) ** 2 +
+      0.28 * cos(q[1] * RAD) ** 4 +
+      (clear(stow, u, c, true, 3) ? 0 : 0.12) +
+      (clear(v, stow, c, false, 3) ? 0 : 0.12)
+    if (cost < best) {
+      best = cost
+      place = q
+      pre = u
+      withdraw = v
+
+    }
+  }
+  if (!place || !pre || !withdraw)
+    throw Error('No scoring solution at this gap. Drive closer or raise the height limit.')
+  // Test the launch, not just the arm pose. For shallow high-node shots the
+  // leading edge can sail across the cap. Pull the aim back in 15 mm steps
+  // and solve IK again before asking the driver to change position.
+  const flight = releaseMotion(p,c.row,g,fk(place,p))
+  if(!flight.scored) {
+    if(cone && c.row===0 && aimBack<.045)return score(c,bx,aimBack+.015)
+    throw Error('This release misses the selected node.')
+  }
+  return { place, pre, withdraw, flight, tests, feasible }
+}
+// A slow manual drive can hand its measured velocity directly to the
+// motion planner. Integrate a cubic speed ramp to predict the stopping pose.
+export function brakeTail(
+  c: Config,
+  x: number,
+  z: number,
+  yaw: number,
+  vx: number,
+  vz: number,
+  loaded: boolean,
+) {
+  const speed = hypot(vx, vz)
+  if (!speed || speed > EXTEND_SPEED) return
+  const edge = extent(yaw)
+  const duration = min(
+    0.4,
+    vx > 0 ? (2 * (GRID - edge - x)) / vx : vx < 0 ? (2 * (HIGH_X + edge - x)) / vx : Infinity,
+    vz ? (2 * (vz > 0 ? FIELD_MAX_Z - edge - z : z - FIELD_MIN_Z - edge)) / abs(vz) : Infinity,
+  )
+  if (duration < max(0.1, (1.5 * speed) / DRIVE_ACCEL)) return
+  const at = (t: number) => {
+    const u = clamp(t / duration, 0, 1)
+    const d = duration * (u - u ** 3 + 0.5 * u ** 4)
+    return folded(x + d * vx, z + d * vz)
+  }
+  const final = at(duration)
+  let peak = 0
+  for (let i = 1; i <= 40; i++) {
+    const dt = duration / 40,
+      q = at(i * dt)
+    if (!loaded && c.source === 'floor' && !floorClear(c, q[3], q[4], yaw)) return
+    if (!fieldClear(q[3], q[4], edge) || blocked(q, c, loaded)) return
+    peak = max(peak, dynamics(c, loaded, at((i - 1) * dt), q, at((i + 1) * dt), dt, yaw).usage)
+  }
+  if (peak > 0.986) return
+  return {
+    final,
+    vx,
+    vz,
+    omega: 0,
+    phase: {
+      name: 'Brake',
+      start: 0,
+      end: duration,
+      at,
+      loaded,
+      peak,
+      speed: (t: number) => {
+        const u = clamp(t / duration, 0, 1)
+        return speed * (1 - 3 * u * u + 2 * u ** 3)
+      },
+      yaw: () => yaw,
+    } as Phase,
+  }
+}
+export type Request = {
+  lanes?:Record<string,number>
+  coordinate?: (phase:Phase,c:Config,clear:(q:Pose,yaw:number)=>boolean,rest?:Phase)=>Phase
+  brake?: ReturnType<typeof brakeTail>
+  mode: 'cycle' | 'pickup' | 'score'
+  x?: number
+  z?: number
+  roundTrip?: boolean
+  // Dynamics lab only. Change the launch without changing the IK solution.
+  exitSpeed?: number
+  yaw?: number
+}
+export function plan(c: Config, req: Request = { mode: 'cycle' }) {
+  const p = c.piece,
+    goal = target(c),
+    h = grip(p)
+  const auto = req.mode === 'cycle' && req.x === undefined
+  const roundTrip = auto && req.roundTrip
+  const start = folded(req.x ?? FLOOR_X, req.z ?? 0)
+  const from = roundTrip ? folded(GRID - BUMPER, goal.z) : (req.brake?.final ?? start)
+  const approach = pickup(c, req.mode === 'score' ? undefined : from, req.yaw)
+  const { pick, above } = approach
+  const pickupYaw = approach.yaw
+  const initial = auto
+    ? roundTrip
+      ? above
+      : c.source === 'floor'
+        ? start
+        : approach.initial
+    : folded(req.x ?? 0, req.z ?? 0)
+  let bearing = auto ? pickupYaw : (req.yaw ?? 0)
+  let bx = GRID - BUMPER - c.gap
+  let result: ReturnType<typeof score> | undefined
+  // Close excessive standoff in 1 cm steps only if the arm cannot solve at the actual stop.
+  while (!result) {
+    try {
+      result = score(c, bx)
+    } catch (e) {
+      if (bx >= GRID - BUMPER) throw e
+      bx = min(GRID - BUMPER, bx + 0.01)
+    }
+  }
+  const dock = folded(bx, goal.z)
+  const { place, pre, withdraw, tests, feasible } = result
+  const flight=req.exitSpeed===undefined ? result.flight : releaseMotion(p,c.row,goal,fk(place,p),req.exitSpeed)
+  const phases: Phase[] = []
+  let total = 0
+  if (req.brake) {
+    phases.push({ ...req.brake.phase })
+    total = req.brake.phase.end
+    bearing = req.brake.phase.yaw(total)
+  }
+  const last = () => phases.at(-1)?.at(total) ?? initial
+  function schedule(
+    name: string,
+    loaded: boolean,
+    interpolate: (s: number) => Pose,
+    seconds: number,
+    velocity?: (s: number) => number,
+    turn = 0,
+    turnAt = smooth,
+  ) {
+    const start = total
+    const startYaw = bearing
+    const yawAt = (s: number) => startYaw + turn * turnAt(s)
+    const { duration, peak } = retime(c, loaded, interpolate, seconds, yawAt)
+    bearing += turn
+    total += duration
+    const fraction = (t: number) => clamp((t - start) / duration, 0, 1)
+    phases.push({
+      name,
+      start,
+      end: total,
+      loaded,
+      peak,
+      speed: (t) => (velocity ? velocity(fraction(t)) / duration : 0),
+      at: (t) => interpolate(fraction(t)),
+      yaw: (t) => yawAt(fraction(t)),
+    })
+  }
+  function append(name: string, points: Pose[], loaded: boolean, seconds?: number) {
+    const path = transfer(c, name, points, loaded, seconds)
+    schedule(name, loaded, path.interpolate, path.seconds)
+  }
+  // Swerve may turn on the way to the pickup. Check the actual corners
+  // through the turn, including during a field-relative diagonal drive.
+  function travel(name: string, to: Pose, loaded: boolean, heading = bearing, avoidPiece = false) {
+    const from = last()
+    if (!inside(from, p, loaded)) throw Error('Fold the intake before driving.')
+    const delta = atan2(sin(heading - bearing), cos(heading - bearing))
+    if (distance(from, to) < 1e-5 && abs(delta) < 1e-7) return true
+    const path = lanePath(from, to, avoidPiece, req.lanes?.[name]) ?? fitDrive(from, to, c, loaded, avoidPiece)
+    const duration = max(0.32, (1.875 * abs(delta)) / 4.3, Math.sqrt((5.774 * abs(delta)) / 8))
+    // Leave time to clear walls before rotating and to brake after squaring up.
+    const window = abs(delta) > 1e-7 ? min(1, max(0.22, (1.04 * duration) / path.minTime)) : 1
+    const options: { turn: (s: number) => number; seconds: number; cost: number }[] = []
+    const checks = Math.max(180, Math.ceil(path.minTime * 320))
+    const mass = weights(c, loaded).reduce((a, b) => a + b)
+    // Choose the independent swerve heading profile while the chassis
+    // translates. A brief early rotation can use spare wheel speed during
+    // launch. Delay or widen it where the divider crowds the bumper.
+    for (const span of new Set(
+      abs(delta) < 1e-7 ? [1] : [window, 0.5, 0.73, 0.86, 0.38, 0.28, 1],
+    )) {
+      for (const offset of [0, 0.045, 0.12, 0.22, 0.32, 0.42, 0.52, 0.62, 0.7]) {
+        if (span + offset > 1.001) continue
+        const turn = (s: number) => smooth(clamp((s - offset) / span, 0, 1))
+        const seconds = max(path.minTime, duration / span)
+        // Finishing the turn early lets deployment overlap final braking.
+        const retracting = ['Tuck', 'Retract'].includes(phases.at(-1)?.name ?? '')
+        const cost =
+          seconds * (1 + 0.013 * (span + offset)) +
+          max(0, 0.78 - seconds * (1 - span - offset)) +
+          (retracting ? max(0, 0.42 - seconds * offset) : 0)
+        options.push({ turn, seconds, cost })
+      }
+    }
+    if (abs(delta) > 1e-7 && path.minTime > 1.5) {
+      // Screen candidates with the same voltage and torque model used
+      // for the final high-resolution time scaling pass.
+      const count = 44
+      const samples = Array.from({ length: count + 1 }, (_, i) => path.interpolate(i / count))
+      for (const option of options) {
+        const dt = option.seconds / count
+        let peak = 0
+        for (let i = 1; i < count; i++) {
+          const q = samples[i],
+            a = samples[i - 1],
+            b = samples[i + 1]
+          const angle = bearing + delta * option.turn(i / count)
+          if (!fieldClear(q[3], q[4], extent(angle))) {
+            peak = Infinity
+            break
+          }
+          const u = bearing + delta * option.turn((i - 1) / count),
+            v = bearing + delta * option.turn((i + 1) / count)
+          const twist = {
+            vx: (b[3] - a[3]) / (2 * dt),
+            vz: (b[4] - a[4]) / (2 * dt),
+            omega: (v - u) / (2 * dt),
+          }
+          const wheels = swerve(
+            twist,
+            angle,
+            (a[3] + b[3] - 2 * q[3]) / dt ** 2,
+            (a[4] + b[4] - 2 * q[4]) / dt ** 2,
+            mass,
+            (u + v - 2 * angle) / dt ** 2,
+          )
+          for (const w of wheels) peak = max(peak, w.usage)
+        }
+        option.cost *= max(1, peak / 0.975)
+      }
+      options.sort((a, b) => a.cost - b.cost)
+    }
+    const positions =
+      options.length > 1
+        ? Array.from({ length: checks + 1 }, (_, i) => path.interpolate(i / checks))
+        : null
+    for (const { turn, seconds, cost } of options) {
+      if (!Number.isFinite(cost)) continue
+      let valid = true
+      for (let i = 0; i <= checks; i++) {
+        const u = i / checks,
+          q = positions?.[i] ?? path.interpolate(u),
+          a = bearing + delta * turn(u)
+        if (!fieldClear(q[3], q[4], extent(a)) || (avoidPiece && !floorClear(c, q[3], q[4], a))) {
+          valid = false
+          break
+        }
+      }
+      if (!valid) continue
+      schedule(name, loaded, path.interpolate, seconds, path.speed, delta, turn)
+      const rest=phases.at(-1)!
+      const prior = phases.at(-2)
+      if (prior) {
+        const joined = joinDrive(
+          c,
+          prior,
+          phases.at(-1)!,
+          (q, yaw) =>
+            !blocked(q, c, loaded, true, 0.002) && (!avoidPiece || floorClear(c, q[3], q[4], yaw)),
+          DRIVE_SPEED,
+          DRIVE_ACCEL,
+          EXTEND_SPEED,
+        )
+        if (joined) {
+          phases.splice(-2, 2, joined.first, joined.second)
+          total -= joined.overlap
+        }
+      }
+      if(req.coordinate){
+        const leg=phases.at(-1)!
+        const safer=req.coordinate(leg,c,(q,yaw)=>fieldClear(q[3],q[4],extent(yaw)) && (!avoidPiece||floorClear(c,q[3],q[4],yaw)),rest)
+        if(prior&&safer.avoidance?.fromRest)phases[phases.length-2]=prior
+        phases[phases.length-1]=safer
+        total=safer.end
+      }
+      return true
+    }
+    return false
+  }
+  // Overlay two independent, rest-to-rest clocks. Only the braking tail of
+  // the last translation can overlap. Recheck the combined pose and loads.
+  function blend() {
+    const drive = phases.at(-2),
+      reach = phases.at(-1)!
+    if (!drive || !['Drive', 'Strafe', 'To pickup', 'Return', 'Brake'].includes(drive.name)) return
+    const end = drive.end,
+      finalYaw = drive.yaw(end)
+    let overlap = 0
+    for (
+      let dt = 0.01;
+      dt <= min(1.2, (end - drive.start) * 0.8, (reach.end - reach.start) * 0.88);
+      dt += 0.01
+    ) {
+      const speed = drive.speed(end - dt)
+      if (
+        speed > EXTEND_SPEED ||
+        speed < drive.speed(end - dt + 0.01) - 1e-7 ||
+        abs(drive.yaw(end - dt) - finalYaw) > 1e-12
+      )
+        break
+      overlap = dt
+    }
+    for (; overlap >= 0.03; overlap *= 0.86) {
+      const start = end - overlap
+      const at = (t: number): Pose => {
+        const arm = reach.at(t + overlap),
+          base = drive.at(t)
+        return [arm[0], arm[1], arm[2], base[3], base[4]]
+      }
+      let peak = 0
+      for (let t = start; t < end + 0.01; t += 0.005) {
+        const q = at(t)
+        if (blocked(q, c, reach.loaded, true, 0.002)) {
+          peak = Infinity
+          break
+        }
+        peak = max(
+          peak,
+          dynamics(c, reach.loaded, at(t - 0.005), q, at(t + 0.005), 0.005, finalYaw).usage,
+        )
+      }
+      if (peak > 0.986) continue
+      drive.end = start
+      phases[phases.length - 1] = {
+        ...reach,
+        at,
+        start,
+        end: reach.end - overlap,
+        speed: drive.speed,
+        peak: max(peak, reach.peak),
+      }
+      total -= overlap
+      return
+    }
+  }
+  function arm(name: string, to: Pose, loaded: boolean) {
+    const from = last()
+    for (const margin of [0.025, 0.07, 0.135, 0.24, 0.002, 0]) {
+      try {
+        const guard = { ...c, limit: c.limit - margin, reserve: margin === 0 ? 0.003 : 0.009 }
+        if (blocked(from, guard, loaded) || blocked(to, guard, loaded)) continue
+        const path = search(from, to, guard, loaded)
+        append(name, path, loaded)
+        if (name === 'Deploy' || name === 'Approach') blend()
+        return path
+      } catch {
+        continue
+      }
+    }
+    throw Error(
+      'No clear path for ' + name.toLowerCase() + '. Adjust the approach or height limit.',
+    )
+  }
+  function face(target: number, loaded: boolean) {
+    const delta = Math.atan2(sin(target - bearing), cos(target - bearing))
+    if (abs(delta) < 1e-7) return
+    const from = last()
+    if (!inside(from, p, loaded)) throw Error('Tuck the arm before turning.')
+    // Reserve the largest bumper projection swept through this turn. Small
+    // yaw corrections near a wall should retain the measured setback.
+    const lo = min(bearing, bearing + delta),
+      hi = max(bearing, bearing + delta)
+    const corner = Math.PI / 4 + (Math.ceil((lo - Math.PI / 4) / (Math.PI / 2)) * Math.PI) / 2
+    const wide = corner <= hi ? BUMPER * Math.SQRT2 : max(extent(lo), extent(hi))
+    const sx = clamp(from[3], HIGH_X + wide, GRID - wide)
+    let sz = clamp(from[4], FIELD_MIN_Z + wide, FIELD_MAX_Z - wide)
+    if (!fieldClear(sx, sz, wide)) sz = from[4] > 2.75 ? 2.752 + wide + 0.01 : 2.739 - wide - 0.01
+    if (!travel('Turn space', folded(sx, sz), loaded)) throw Error('Insufficient turn clearance.')
+    const q = last()
+    const seconds = max(0.32, (1.875 * abs(delta)) / 4.3, Math.sqrt((5.774 * abs(delta)) / 8))
+    schedule(
+      abs(delta) > Math.PI / 2 ? 'Turn' : 'Square',
+      loaded,
+      () => q,
+      seconds,
+      undefined,
+      delta,
+    )
+  }
+  function goToPickup(name: string) {
+    const floor = c.source === 'floor'
+    if (travel(name, approach.initial, false, pickupYaw, floor)) return
+    if (floor) {
+      // A robot already next to the piece can clip it with a corner if it
+      // spins in place. Back out on the same radius just enough to turn.
+      const from = last(),
+        [px, , pz] = sourcePoint(c)
+      const range = hypot(px - from[3], pz - from[4])
+      const delta = atan2(sin(pickupYaw - bearing), cos(pickupYaw - bearing))
+      let r = range
+      for (let i = 0; i <= 160; i++) {
+        const a = bearing + (delta * i) / 160
+        while (r < 0.82 && !floorClear(c, px - r * cos(pickupYaw), pz - r * sin(pickupYaw), a))
+          r += 0.002
+      }
+      if (
+        r > range &&
+        !travel(
+          'Turn space',
+          folded(px - r * cos(pickupYaw), pz - r * sin(pickupYaw)),
+          false,
+          bearing,
+          true,
+        )
+      )
+        throw Error('The bumper needs room to turn.')
+    }
+    face(pickupYaw, false)
+    if (!travel(name, approach.initial, false, pickupYaw, floor))
+      throw Error('No clear route to the piece.')
+  }
+  let grab = 0
+  if (req.mode !== 'score') {
+    if (!roundTrip) {
+      goToPickup('To pickup')
+      arm('Approach', above, false)
+    }
+    const moves = contactMoves(c, approach)
+    if (tipFirst(c)) schedule('Intake', false, () => pick, SLIDE_TIME)
+    else append('Intake', [above, pick], false, moves.intake)
+    grab = total
+    append('Grip', [pick, pick], true, moves.grip)
+    if (!tipFirst(c)) append('Lift', moves.lifting, true, moves.liftTime)
+    arm('Tuck', approach.initial, true)
+  }
+  const driveStart = total
+  let route: Pose[] = [dock, pre],
+    drop = Infinity,
+    free = Infinity,
+    deploy = Infinity
+  if (req.mode !== 'pickup') {
+    const liveNear = req.mode === 'score' && abs(last()[3] - bx) < 0.005
+    const landing = folded(bx, liveNear ? last()[4] : goal.z + c.lateral)
+    if (!travel('Drive', landing, true, 0)) {
+      face(0, true)
+      if (!travel('Drive', landing, true)) throw Error('No clear lane to the grid.')
+    }
+    if (!travel('Strafe', dock, true)) throw Error('No clear drive to this lane.')
+    route = arm('Deploy', pre, true)
+    deploy = phases.at(-1)!.start
+    append('Place', [pre, place], true, 0.22)
+    drop = total
+    append('Release', [place, withdraw], false, p === 'cone' ? 0.35 : 0.23)
+    free = total
+    // Once the rollers clear, stow while the piece settles.
+    arm('Stow', dock, false)
+  }
+  const stowed = total
+  const settled=free+flight.duration
+  if(Number.isFinite(settled) && settled>total) {
+    phases.push({name:'Settle',start:total,end:settled,loaded:false,at:()=>dock,yaw:()=>0,peak:0,speed:()=>0})
+    total=settled
+  }
+  if (roundTrip) {
+    goToPickup('Return')
+    arm('Approach', above, false)
+  }
+  const comparison = Array.from({ length: 181 }, (_, i) => {
+    const q = lerp(dock, pre, i / 180)
+    return { q, f: fk(q, p), reason: blocked(q, c, true) }
+  })
+  const intakeStart = phases.find((ph) => ph.name === 'Intake')?.start ?? 0
+  const intake=p==='cube' && grab>0 ? cubePickup(grab-intakeStart,weights(c,true)[4]) : undefined
+  function sample(t: number) {
+    t = clamp(t, 0, total)
+    const phase = phases.find((s) => t < s.end) ?? phases.at(-1)!
+    const q = phase.at(t), f = fk(q, p),yaw=phase.yaw(t)
+    const held=t>=grab && t<drop
+    let cargo:number[],roll:number,insertion:number
+    const draw=intake?.(t-intakeStart)
+    let rollerAngle=(draw?.travel??feedLength(p))/ROLLER_RADIUS
+    if(t<grab) {
+      cargo=feedPoint(c, (tipFirst(c) ? grab : intakeStart) - t)
+      if(draw && phase.name==='Intake') cargo[1]+=clamp(draw.lift,0,max(0,f.y-cargo[1]-h))
+      roll=waitingRoll(c)
+      const remaining=tipFirst(c)?slideLeft(grab-t):f.y-cargo[1]-h
+      insertion=phase.name==='Intake'?clamp(1-remaining/feedLength(p),0,1):0
+      if(!draw) rollerAngle=(tipFirst(c)?FEED-remaining:FEED*insertion)/ROLLER_RADIUS
+    } else if(held){
+      cargo=[q[3]+cos(yaw)*(f.x-q[3]),f.y-h,q[4]+sin(yaw)*(f.x-q[3])]
+      roll=objectRoll(p,f.pitch)
+      insertion=1
+    } else {
+      const body=flight.eject(t-drop,free-drop)
+      cargo=[body.x,body.y-h,goal.z]
+      roll=body.roll
+      insertion=body.insertion
+      rollerAngle-=body.angle
+    }
+    const cargoYaw = t < grab ? pickupYaw : t < drop ? yaw : 0
+    const speed = phase.speed(t)
+    return {
+      q,
+      f,
+      cargo,
+      cargoYaw,
+      phase,
+      speed,
+      yaw,
+      roll,
+      insertion,
+      rollerAngle,
+      held,
+      drawForce: t<grab ? (draw?.force??0) : 0,
+    }
+  }
+  function forces(t: number) {
+    const { q, held, yaw, rollerAngle,drawForce } = sample(t),
+      dt = 0.01
+    const before = sample(t - dt),
+      after = sample(t + dt)
+    // A finite-difference acceleration at the Live → plan seam needs
+    // the incoming velocity, otherwise the first frame looks impulsive.
+    if (req.brake && t < dt) {
+      const start = sample(0),
+        probe = sample(0.001)
+      before.q = lerp(start.q, probe.q, (t - dt) / 0.001)
+      before.yaw = start.yaw + (t - dt) * req.brake.omega
+    }
+    const roller = rollerMotor(before.rollerAngle, rollerAngle, after.rollerAngle, dt, c.piece,t>=free?0:intake&&t<grab?drawForce:undefined)
+    const forces = dynamics(
+      c,
+      held,
+      before.q,
+      q,
+      after.q,
+      dt,
+      yaw,
+      (after.yaw - before.yaw) / (2 * dt),
+      (after.yaw - 2 * yaw + before.yaw) / dt ** 2,
+    )
+    return { ...forces, roller, usage: max(forces.usage, roller.usage) }
+  }
+  return {
+    c,
+    phases,
+    total,
+    driveStart,
+    stowed,
+    deploy,
+    grab,
+    drop,
+    free,
+    settled,
+    flight,
+    intakeStart,
+    sample,
+    goal,
+    tests: tests + approach.tests,
+    feasible: feasible + approach.feasible,
+    comparison,
+    route,
+    pick,
+    place,
+    initial,
+    dock,
+    forces,
+    req,
+  }
+}
+export type Plan = ReturnType<typeof plan>

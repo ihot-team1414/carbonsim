@@ -1,0 +1,400 @@
+import { chromium } from 'playwright'
+import assert from 'node:assert/strict'
+import { mkdirSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+mkdirSync('output/playwright', { recursive: true })
+const errors = []
+const browser = await chromium.launch({
+  channel: 'chrome',
+  headless: true,
+  args: ['--enable-unsafe-swiftshader'],
+})
+const page = await browser.newPage({
+  reducedMotion: 'no-preference',
+  viewport: { width: 1440, height: 900 },
+})
+page.on('pageerror', (e) => {
+  console.error(e)
+  errors.push(e)
+})
+page.on('console', (m) => {
+  if (m.type() === 'error') errors.push(m.text().slice(0,350))
+  if (m.type() === 'error' || m.type() === 'warning') console.log(m.text().slice(0, 350))
+})
+const snap = async (name) => {
+  await page.waitForTimeout(340)
+  await page.screenshot({ path: 'output/playwright/' + name + '.png' })
+}
+try {
+  await page.goto(pathToFileURL(resolve('output/Arm Lab.html')).href)
+  await page.locator('#loading').waitFor({ state: 'hidden', timeout: 15000 })
+  await snap('first')
+  assert.equal(await page.locator('#loop').getAttribute('aria-pressed'), 'true')
+  assert.equal(await page.locator('#play').getAttribute('aria-label'), 'Pause cycle')
+  assert.equal(await page.locator('#auto').evaluate((b) => b.classList.contains('on')), true)
+  if (process.argv.includes('--full')) {
+    const click = (selector) => page.locator(selector).click({ timeout: 6000 })
+    const scrub = async (value) =>
+      page.locator('#time').evaluate((el, v) => {
+        el.value = v
+        el.dispatchEvent(new Event('input', { bubbles: true }))
+      }, value)
+    const press = (key) => page.keyboard.press(key)
+    assert.equal(await page.locator('[data-node]').count(), 27)
+    assert.equal(await page.locator('aside').isVisible(),false)
+    assert.equal(await page.locator('.transport').isVisible(),false)
+    assert.equal(await page.locator('.joint:visible').count(),0)
+    assert.equal(await page.locator('#xyz').isVisible(),false)
+    await page.mouse.click(375,350)
+    assert.equal(await page.locator('#play').getAttribute('aria-label'),'Play cycle')
+    await press('Space')
+    assert.equal(await page.locator('#play').getAttribute('aria-label'),'Pause cycle')
+    await press('Backslash')
+    await page.locator('aside #play').waitFor({state:'visible'})
+    await scrub(0)
+    await press('5')
+    assert.equal(await page.locator('#trafficOn').isChecked(),true)
+    await click('#view')
+    await click('#views button:text-is("Top")')
+    await scrub(410)
+    await snap('crossing')
+    const gap = await page.locator('#trafficState').textContent()
+    assert.match(gap,/3655 · 0\.\d+ m gap/)
+    await scrub(620)
+    await snap('passComplete')
+    await scrub(410)
+    await page.waitForFunction(g=>document.querySelector('#trafficState').textContent===g,gap)
+    await click('#view')
+    await click('#trafficOn')
+    assert.equal(await page.locator('#trafficNote').isVisible(),false)
+    await press('h')
+    await scrub(809)
+    await snap('openAuto')
+    await click('#rate')
+    await click('#speeds button:text-is("0.5×")')
+    assert.equal(await page.locator('#rate span').textContent(), '0.5×')
+    await press('b')
+    await page.waitForFunction(()=>document.querySelectorAll('.joint:not([hidden])').length===3)
+    await press('b')
+    await click('#panelToggle')
+    await page.locator('aside').waitFor({state:'hidden'})
+    await click('[data-tab=kin]')
+    await page.locator('#forward').waitFor({state:'visible'})
+    await click('[data-tab=sim]')
+    await page.locator('aside').waitFor({state:'hidden'})
+    await page.goto(pathToFileURL(resolve('output/Arm Lab.html')).href + '?mode=live')
+    await page.locator('#loading').waitFor({ state: 'hidden', timeout: 15000 })
+    await click('#view')
+    await snap('viewMenu')
+    assert.ok(await page.locator('.team-mark').evaluate((el) => el.complete && el.naturalWidth > 0))
+    for (const panel of ['header', 'aside', '#viewMenu']) {
+      const look = await page.locator(panel).evaluate((el) => {
+        const style = getComputedStyle(el)
+        return [style.backgroundColor, style.backdropFilter, style.backgroundImage]
+      })
+      assert.deepEqual(look, ['rgb(22, 27, 29)', 'none', 'none'])
+    }
+    assert.equal(
+      await page.locator('#pickup').evaluate((el) => getComputedStyle(el).backgroundColor),
+      'rgb(7, 121, 225)',
+    )
+    await click('#guide')
+    await page.locator('dialog[open]').waitFor({ timeout: 2000 })
+    await press('Escape')
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'view')
+    await click('#view')
+    for (const [key, id] of [
+      ['n', '#driveOn'],
+      ['t', '#traceOn'],
+    ]) {
+      await press(key)
+      assert.equal(await page.locator(id).isChecked(), false)
+      await click(id)
+      assert.equal(await page.locator(id).isChecked(), true)
+    }
+    await press('Escape')
+    assert.equal(await page.locator('aside').isVisible(), false)
+    await press('5')
+    const currentGap=await page.locator('#trafficState').textContent()
+    await page.waitForFunction(g=>document.querySelector('#trafficState').textContent!==g,currentGap)
+    await press('5')
+    await snap('unobstructed')
+    await click('#panelToggle')
+    assert.equal(await page.locator('aside').isVisible(), true)
+    const read = (selector) => page.locator(selector).textContent()
+    const score = async (n) => {
+      await scrub(n === 2 ? 945 : 999)
+      await press('Space')
+      await page.waitForFunction(
+        (n) => document.querySelector('#scoreCount').dataset.scored === String(n),
+        n,
+        { timeout: 7000 },
+      )
+      assert.equal(await page.locator('[data-node].scored:disabled').count(), n)
+    }
+    const ready = async () => {
+      await page.locator('#pilot').waitFor({ state: 'visible', timeout: 5000 })
+      assert.equal(await page.locator('dialog[open]').count(), 0)
+    }
+    const status = async (pattern) => {
+      await page.waitForFunction(
+        (regex) => new RegExp(regex).test(document.querySelector('#status').textContent),
+        pattern,
+        { timeout: 4000 },
+      )
+    }
+    await press('p')
+    await press('2')
+    await press('ArrowLeft')
+    await page.locator('#snap[aria-pressed=false]').waitFor({ timeout: 2500 })
+    await press('g')
+    await press('Shift+?')
+    await page.locator('dialog[open]').waitFor({ timeout: 2000 })
+    await snap('shortcuts')
+    await press('Escape')
+    await press('i')
+    await snap('intakeClose')
+    await press('y')
+    await snap('fullGrid')
+    await press('h')
+    await page.keyboard.down('d')
+    await page.waitForFunction(
+      () => parseFloat(document.querySelector('#driveSpeed').textContent) > 0.8,
+      null,
+      { timeout: 8000 },
+    )
+    await press('Space')
+    await page.keyboard.up('d')
+    await page.locator('#status').waitFor({ state: 'visible', timeout: 5000 })
+    assert.match(await read('#destination'), /Mid · Right/)
+    await scrub(650)
+    await snap('snapScore')
+    await scrub(105)
+    await status('Drive|Brake')
+    const atSpeed = await read('#status')
+    await press('BracketLeft')
+    await scrub(105)
+    await page.waitForTimeout(200)
+    assert.equal(await read('#status'), atSpeed)
+    await press('BracketRight')
+    await score(1)
+    await ready()
+    assert.match(await read('#driving'), /Stowed/)
+    await click('[data-source=low]')
+    await scrub(180)
+    await snap('liveIntake')
+    await scrub(995)
+    await press('Space')
+    await ready()
+    assert.match(await read('#driving'), /Holding/)
+    await press('r')
+    await press('m')
+    assert.equal(await page.locator('#loop').getAttribute('aria-pressed'), 'true')
+    assert.equal(await page.locator('#play').getAttribute('aria-label'), 'Pause cycle')
+    assert.equal(await read('#destination'), 'High · Right 3')
+    await scrub(99)
+    await snap('chute')
+    await press('i')
+    await scrub(155)
+    await snap('conein')
+    assert.match(await read('#nip'), /220 . 220 mm/)
+    await press('h')
+    await scrub(386)
+    await snap('across')
+    await click('#view')
+    await click('#views button:text-is("Top")')
+    await snap('arena')
+    await press('h')
+    await scrub(800)
+    await snap('deploy')
+    await score(1)
+    assert.equal(await read('#destination'), 'High · Right 2')
+    assert.equal(await read('#scoreCount'), '5 pts · 0 links')
+    await press('i')
+    await scrub(465)
+    await snap('cubeGrip')
+    assert.match(await read('#nip'), /Side grip 100%/)
+    await press('h')
+    await score(2)
+    assert.match(await read('#simNote'), /5 for a new link/)
+    await scrub(935)
+    await snap('third')
+    await score(3)
+    await press('y')
+    await scrub(15)
+    await snap('link')
+    assert.equal(await read('#scoreCount'), '20 pts · 1 link')
+    await press('h')
+    await scrub(130)
+    await click('[data-source=high]')
+    await scrub(0)
+    await status('Redirect')
+    await snap('redirect')
+    await scrub(9)
+    await click('[data-source=front]')
+    await scrub(0)
+    await status('Redirect')
+    assert.equal(await page.locator('[data-source=front]').getAttribute('aria-pressed'), 'true')
+    await click('[data-source=high]')
+    await scrub(375)
+    await snap('doubleShelf')
+    await scrub(690)
+    await click('[data-source=low]')
+    await scrub(710)
+    await snap('queue')
+    const beforeLesson = await read('#clock')
+    await click('[data-tab=kin]')
+    await click('[data-tab=sim]')
+    await page.waitForFunction(
+      (saved) => document.querySelector('#clock').textContent === saved,
+      beforeLesson,
+      { timeout: 3500 },
+    )
+    assert.match(await read('#simNote'), /Next pickup · Low chute/)
+    await score(4)
+    await scrub(140)
+    await status('To pickup')
+    if (process.argv.includes('--grid')) {
+      await press('y')
+      for (let n = 5; n <= 26; n++) await score(n)
+      // The last cube may be in its final rebound until the very end.
+      await scrub(1000)
+      await snap('complete')
+      assert.equal(await read('#scoreCount'), '135 pts · 9 links')
+      assert.equal(await page.locator('[data-node].scored').count(), 27)
+      await scrub(700)
+      await page.waitForFunction(
+        () => document.querySelectorAll('[data-node].scored').length === 26,
+      )
+      assert.equal(await read('#scoreCount'), '128 pts · 8 links')
+      await score(0)
+      assert.equal(await read('#scoreCount'), '0 pts · 0 links')
+      await press('h')
+      await scrub(225)
+    }
+    assert.equal(await page.locator('[data-source=low]').getAttribute('aria-pressed'), 'true')
+    await press('m')
+    await ready()
+    await press('r')
+    await click('[data-source=front]')
+    await scrub(270)
+    await snap('floor')
+    await click('[data-tab=plan]')
+    await snap('compare')
+    await click('#offsetDemo')
+    await click('[data-phase]:text-is("Place")')
+    await snap('offset')
+    assert.match(await read('#status'), /2.0″ gap/)
+    await page.locator('#back').focus()
+    await press('ArrowRight')
+    await press('ArrowRight')
+    assert.equal(await page.locator('#back').inputValue(), '3')
+    await press('ArrowLeft')
+    await press('ArrowLeft')
+    await click('#optimize')
+    await page.locator('#optimize').filter({ hasText: 'Best of 73' }).waitFor({ timeout: 6000 })
+    await click('[data-tab=power]')
+    await page.locator('#speedSeek').focus()
+    await press('ArrowRight')
+    await page.locator('#speedSeek').evaluate((s) => {
+      s.value = '5.2'
+      s.dispatchEvent(new Event('input'))
+    })
+    await snap('power')
+    assert.match(await read('#clock'), /5.2s/)
+    assert.match(await read('#velocity'), /m\/s/)
+    const impact = (v) => page.locator('#impactSeek').evaluate((el,v) => {
+      el.value=v
+      el.dispatchEvent(new Event('input'))
+    },v)
+    await click('[data-release=cube]')
+    await impact(.175)
+    await snap('bounce')
+    assert.match(await read('#impactPlot'),/Scored/)
+    assert.equal(await page.locator('#exitSpeed').inputValue(),'0.72')
+    await click('[data-release=cone]')
+    await page.locator('#exitSpeed').evaluate((el)=>{
+      el.value=1.35
+      el.dispatchEvent(new Event('change'))
+    })
+    await impact(.23)
+    await snap('releaseExperiment')
+    assert.match(await read('#nip'),/Vertical speed/)
+    await click('#resetPower')
+    assert.equal(await page.locator('#exitSpeed').inputValue(),'0.65')
+    await click('[data-tab=kin]')
+    await snap('kin')
+    await click('#inverse')
+    await snap('inverse')
+    const handle = await page.locator('#handle').boundingBox()
+    assert.ok(handle)
+    const before = await page.locator('#j0').inputValue()
+    await page.mouse.move(handle.x + 14, handle.y + 14)
+    await page.mouse.down()
+    await page.mouse.move(handle.x - 74, handle.y + 44, { steps: 8 })
+    await page.mouse.up()
+    assert.notEqual(before, await page.locator('#j0').inputValue())
+    await page.locator('#j0').evaluate((el) => {
+      el.value = '2.4'
+      el.dispatchEvent(new Event('input'))
+    })
+    assert.match(await read('#labNote'), /No solution/)
+    await click('#resetLab')
+    await click('[data-tab=plan]')
+    await snap('plan')
+    await click('[data-tab=sim]')
+    await click('#defaults')
+    await page.setViewportSize({ width: 1280, height: 720 })
+    await snap('small')
+    await click('#liveMode')
+    await click('#panelToggle')
+    await page.locator('aside').waitFor({state:'hidden'})
+    await page.setViewportSize({ width: 390, height: 844 })
+    await snap('mobile')
+    await click('#view')
+    await snap('mobileMenu')
+    await click('#view')
+    assert.equal(await page.locator('aside').isVisible(), false)
+    await click('#panelToggle')
+    await snap('mobilePanel')
+    assert.equal(await page.locator('aside #pilot').isVisible(),true)
+    await press('m')
+    await scrub(160)
+    await snap('mobilePlayback')
+    assert.equal(await page.locator('aside #play').isVisible(),true)
+    await press('m')
+    await ready()
+    await press('r')
+    await click('#panelToggle')
+    await press('p')
+    await press('i')
+    await snap('mobileIntake')
+    await press('y')
+    await snap('mobileGrid')
+  }
+  // Serve the Vite output from an intercepted subdirectory request to
+  // check relative URLs without opening a listening port.
+  await page.route('https://classroom.test/**', async (route) => {
+    const pathname = new URL(route.request().url()).pathname
+    if (!pathname.startsWith('/lesson/')) return route.abort()
+    const file = pathname.slice(8) || 'index.html'
+    await route.fulfill({ path: resolve('dist', file) })
+  })
+  await page.goto('https://classroom.test/lesson/')
+  await page.locator('#loading').waitFor({ state: 'hidden', timeout: 15000 })
+  assert.equal(await page.locator('canvas.world').count(), 1)
+  if (process.argv.includes('--full')) {
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.reload()
+    await page.locator('#loading').waitFor({ state: 'hidden', timeout: 15000 })
+    assert.equal(await page.locator('#auto').evaluate((b) => b.classList.contains('on')), true)
+    assert.equal(await page.locator('#play').getAttribute('aria-label'), 'Play cycle')
+    await page.keyboard.press('Space')
+    assert.equal(await page.locator('#play').getAttribute('aria-label'), 'Pause cycle')
+  }
+  assert.deepEqual(errors, [])
+  console.log('Chrome smoke test passed for the portable HTML and the static build.')
+} finally {
+  await browser.close()
+}

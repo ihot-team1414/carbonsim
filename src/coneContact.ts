@@ -1,0 +1,198 @@
+type State = { x: number; y: number; roll: number; vx: number; vy: number; omega: number }
+type Release = State & { row: number; goalX: number; goalY: number; rest: number; gridX?:number }
+
+const { sin, cos, abs, min, max, hypot } = Math
+// Integrate at the mass center (90 mm up the axis, as in physics.ts).
+// Impulses are per unit mass, so inertia is I/m, an estimated squared
+// radius of gyration for the base-weighted shell. Lengths and time are SI.
+const dt = 1 / 1000,
+  g = 9.80665,
+  com = 0.09,
+  inertia = 0.009
+const pole = 0.022,
+  wall = 0.004,
+  lip = 0.008
+
+/** Sample the open base center, including its velocity from rotation. */
+export function coneContact(input: Release) {
+  const { row, goalX, goalY, rest } = input
+  let { roll, omega } = input
+  let x = input.x - com * sin(roll),
+    y = input.y + com * cos(roll)
+  let vx = input.vx - com * cos(roll) * omega,
+    vy = input.vy - com * sin(roll) * omega
+  const frames: State[] = []
+  const save = () =>
+    frames.push({
+      x: x + com * sin(roll),
+      y: y - com * cos(roll),
+      roll,
+      vx: vx + com * cos(roll) * omega,
+      vy: vy + com * sin(roll) * omega,
+      omega,
+    })
+  frames.push({ x: input.x, y: input.y, roll, vx: input.vx, vy: input.vy, omega })
+
+  // Approximate the post as a vertical capsule. Match the two inner wall
+  // tangencies at the specified insertion depth, allowing for the rounded
+  // cap and wall thickness. The flange has a separate 73 mm opening.
+  const top = goalY - pole
+  const slope = 0.25
+  const seat = top - rest
+  const mouth = slope * seat + (pole + wall) * hypot(1, slope)
+  let impacts = 0,
+    lastImpact = -1,
+    still = 0
+  const floor = row === 2 ? rest : 0
+  let contact = false
+
+  // Unilateral normal impulse with a small bounce on fresh impacts.
+  // The tangential impulse uses the post-impact slip and Coulomb friction.
+  function hit(px: number, py: number, nx: number, ny: number, depth: number, mu: number) {
+    if (depth < 0) return
+    const rx = px - x,
+      ry = py - y
+    const rn = rx * ny - ry * nx,
+      rt = rx * nx + ry * ny
+    const vn = vx * nx + vy * ny + omega * rn
+    const j = max(
+      0,
+      (min(0.3, (depth * 0.18) / dt) - vn * (vn < -0.25 ? 1.08 : 1)) / (1 + (rn * rn) / inertia),
+    )
+    if (!j) return
+    contact = true
+    // Count one impact for the near-simultaneous contacts of a flexible rim.
+    if (vn < -0.18 && frames.length * dt - lastImpact > 0.012) {
+      impacts++
+      lastImpact = frames.length * dt
+    }
+    const vt = -vx * ny + vy * nx + omega * rt + (rn * rt * j) / inertia
+    const f = min(mu * j, max(-mu * j, -vt / (1 + (rt * rt) / inertia)))
+    vx += nx * j - ny * f
+    vy += ny * j + nx * f
+    omega += (rn * j + rt * f) / inertia
+  }
+
+  // A missed cone can strike the sloping pole guard and the alliance wall.
+  // Contact is evaluated at the four ends of the cone's side profile.
+  const incline=.579/.827
+  const normalY=1/hypot(1,incline)
+  function arena(px:number,py:number){
+    hit(px,py,0,1,floor-py,.55)
+    if(input.gridX===undefined)return
+    const local=px-input.gridX
+    hit(px,py,-1,0,local-1.378,.32)
+    if(local>.408 && local<1.235) {
+      const depth=(.031+(local-.408)*incline-py)*normalY
+      hit(px,py,-incline*normalY,normalY,depth,.37)
+    }
+  }
+
+  // Closest pair on a wall segment and the post centerline. Above the
+  // shoulder use the round cap, below it the vertical shaft. Both the
+  // inner and outer faces collide, so a missed throw can fall outside.
+  function segment(ax: number, ay: number, bx: number, by: number, r: number) {
+    const dx = bx - ax,
+      dy = by - ay
+    let t = min(1, max(0, ((goalX - ax) * dx + (top - ay) * dy) / (dx * dx + dy * dy)))
+    if (ay + t * dy < top && dx) {
+      t = min(1, max(0, (goalX - ax) / dx))
+      if (ay + t * dy > top) t = (top - ay) / dy
+    }
+    const px = ax + t * dx,
+      py = ay + t * dy
+    const u = px - goalX,
+      v = max(0, py - top)
+    if (abs(u) > pole + r || v > pole + r) return
+    const d = hypot(u, v)
+    if (d > 0) hit(px - (r * u) / d, py - (r * v) / d, u / d, v / d, pole + r - d, 0.12)
+  }
+
+  // At release speeds a millisecond moves the wall a few mm, well below
+  // the post radius. Four impulse passes resolve opposing contacts without
+  // moving the cone discontinuously. Bound the trace for missed throws.
+  while (frames.length <= 1500) {
+    contact = false
+    const s = sin(roll),
+      c = cos(roll),
+      baseX = x + com * s,
+      baseY = y - com * c
+    vy -= 0.5 * g * dt
+    for (let pass = 0; pass < 4; pass++) {
+      for (const sign of [-1, 1]) {
+        const u = sign * c,
+          v = sign * s
+        arena(baseX + u * 0.104, baseY + v * 0.104)
+        const tipX = baseX - 0.326 * s + u * 0.019,
+          tipY = baseY + 0.326 * c + v * 0.019
+        arena(tipX,tipY)
+        if (row !== 2) {
+          const a = baseX - s * lip,
+            b = baseY + c * lip
+          segment(a + u * 0.081, b + v * 0.081, a + u * 0.098, b + v * 0.098, lip)
+          segment(
+            a + u * (mouth - slope * lip),
+            b + v * (mouth - slope * lip),
+            baseX - s * 0.24 + u * (mouth - slope * 0.24),
+            baseY + c * 0.24 + v * (mouth - slope * 0.24),
+            wall,
+          )
+          segment(
+            baseX - s * 0.24 + u * (mouth - slope * 0.24),
+            baseY + c * 0.24 + v * (mouth - slope * 0.24),
+            baseX - s * 0.322 + u * 0.016,
+            baseY + c * 0.322 + v * 0.016,
+            wall,
+          )
+        }
+      }
+      if (!contact) break
+      // A rounded point contact alone would make a frictionless pivot.
+      // When the cap wedges into the taper, model the distributed load
+      // around the real flat cap as a damped torsional spring. Fade in
+      // over the last 25 mm of insertion, only while bearing on the post.
+      if (pass === 0 && row !== 2 && baseY > floor + 0.12) {
+        const inserted = -(goalX - baseX) * s + (top - baseY) * c
+        const across = (goalX - baseX) * c + (top - baseY) * s
+        if (abs(across) < 0.015 && inserted > seat - 0.025 && inserted < seat + 0.015) {
+          const compression = min(1, (inserted - seat + 0.025) / 0.02)
+          omega -= max(-180, min(180, roll * 1600 + 60 * omega)) * dt * compression
+        }
+      }
+    }
+    x += vx * dt
+    y += vy * dt
+    vy -= 0.5 * g * dt
+    roll += omega * dt
+    still =
+      contact && hypot(vx, vy, omega * 0.1) < 0.015 && (abs(roll) < 0.005 || baseY < floor + 0.12)
+        ? still + 1
+        : 0
+    save()
+    if (still >= 12) break
+  }
+  const end = frames.at(-1)!
+  if (still >= 12) end.vx = end.vy = end.omega = 0
+  const scored =
+    still >= 12 &&
+    abs(end.x - goalX) < (row === 2 ? 0.1 : 0.055) &&
+    abs(end.y - rest) < 0.01 &&
+    abs(end.roll) < 0.1
+  function at(seconds: number) {
+    const step = max(0, seconds / dt)
+    if (step >= frames.length - 1) return { ...end }
+    const i = Math.floor(step),
+      a = frames[i],
+      b = frames[i + 1],
+      t = step - i
+    return {
+      x: a.x + t * (b.x - a.x),
+      y: a.y + t * (b.y - a.y),
+      roll: a.roll + t * (b.roll - a.roll),
+      vx: a.vx + t * (b.vx - a.vx),
+      vy: a.vy + t * (b.vy - a.vy),
+      omega: a.omega + t * (b.omega - a.omega),
+    }
+  }
+  return { at, impacts, scored, duration: (frames.length - 1) * dt }
+}

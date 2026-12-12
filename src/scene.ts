@@ -1,0 +1,823 @@
+import {trafficModel} from './trafficModel'
+import {zebraTeams} from './zebra'
+import type {Robot} from './avoidance'
+import { createReflections } from './reflections'
+import type { Placement } from './match'
+import { Trails } from './trails'
+import type { Driver } from './drive'
+import { gamePiece } from './gamePiece'
+import {
+  feedPoint,
+  waitingRoll,
+  startingYaw,
+  HIGH_X,
+  LOW_X,
+  LOW_Z,
+  STATION_X,
+  CUBE_Z,
+  HIGH_Z,
+  CONE_Z,
+  target,
+  BUMPER,
+  STEP,
+  matches,
+} from './motion'
+import * as T from 'three'
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { createLighting } from './lighting'
+import { createTerrain } from './terrainModel'
+import { terrainPose } from './terrain'
+import { FIELD_CENTER_X, FIELD_CENTER_Z, FIELD_MIN_Z } from './fieldLayout'
+import { createField } from './field'
+
+import { H, L1, L2, GRID, RAD, fk, clamp, type Pose, type Plan } from './motion'
+const V = T.Vector3
+import {
+  group,
+  physical,
+  mesh,
+  box,
+  cylinder,
+  shadow,
+  steel,
+  black,
+  blue,
+  assembly,
+  robotDetails,
+} from './model'
+function gridDetails(g: T.Group) {
+  const tape = physical(0x1d4489, 0, 0.68)
+  box(g, tape, -0.024, 0.002, 0, 0.051, 0.003, 3 * STEP)
+  const s = shadow(g, 2.34, 2.65, 0.36, 0.003)
+  s.position.x = 0.728
+  for (let i = -1; i < 2; i++) {
+    const z = STEP * i
+    box(g, physical(0x5a6470, 0.11, 0.96), 0.18, 0.004, z, 0.35, 0.007, 0.463)
+    if (i === 0) continue
+    for (const [u, h] of [
+      [0.577, 0.861],
+      [1.009, 1.166],
+    ]) {
+      cylinder(g, black, u, h, z, 0.022, 0.007, 'y')
+      for (let j = 0; j < 2; j++) cylinder(g, steel, u, 0.135 + j * 0.042, z, 0.025, 0.015, 'y')
+    }
+  }
+}
+export const colors = ['#59afff', '#ffa464', '#37d5b5']
+export type View = 'Perspective' | 'Side' | 'Top' | 'Front' | 'Intake' | 'Grid'
+export async function createScene(host: HTMLElement) {
+  const scene = new T.Scene(),
+    camera = new T.PerspectiveCamera(32, 1, 0.03, 150)
+  const renderer = new T.WebGLRenderer({
+    antialias: true,
+    alpha: false,
+    powerPreference: 'high-performance',
+  })
+  host.prepend(renderer.domElement)
+  renderer.domElement.className = 'world'
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2, Math.sqrt(2850000/(window.innerWidth*window.innerHeight))))
+  const lights = createLighting(scene, renderer)
+  const terrain = createTerrain(scene)
+  const traffic = trafficModel(scene,zebraTeams)
+  let otherTilts:number[]=[]
+  const base = group(scene),
+    upper = group(base, 0, H),
+    lower = group(upper, L1),
+    hand = group(lower, L2),
+    field = group(scene, GRID)
+  const high = group(scene, HIGH_X, 0, HIGH_Z),
+    low = group(scene, LOW_X, 0, LOW_Z)
+  low.rotation.y = Math.PI / 2
+  const robot = assembly({ base, upper, lower, hand, field, high, low })
+  const fence = physical(0x374352, 0.5, 0.5)
+  for (let j = 0; j < 25; j++) box(low, fence, 0.006, 1.302, -0.35 - j * 0.078, 0.008, 1.45, 0.005)
+  for (let j = 0; j < 16; j++) box(low, fence, 0.005, 0.58 + j * 0.092, -1.3, 0.009, 0.005, 1.94)
+  for (let j = 0; j < 11; j++) box(low, fence, 0.006, 1.174 + j * 0.081, 0.01, 0.008, 0.004, 0.61)
+  for (let j = 0; j < 7; j++) box(low, fence, 0.007, 1.59, -0.25 + j * 0.085, 0.008, 0.85, 0.005)
+  for (const z of [0.284, -0.284]) box(low, blue, 0.02, 0.922, z, 0.035, 0.456, 0.018, 0.006)
+  box(low, blue, 0.02, 0.683, 0, 0.035, 0.024, 0.585, 0.006)
+  for (const z of [0, 1.654]) box(high, blue, -0.013, 0.928, z, 0.026, 0.027, 0.353, 0.004)
+  shadow(high, 1.46, 3.34, 0.3).position.set(-0.242, 0.005, 0.794)
+  shadow(low, 1.46, 3.19, 0.3).position.set(-0.25, 0.005, -0.92)
+  const cg = group(scene),
+    loadPoint = group(scene)
+  for (const [g, color] of [
+    [cg, 0x0779e1],
+    [loadPoint, 0xff7224],
+  ] as const) {
+    const marker = mesh(
+      g,
+      new T.SphereGeometry(0.028, 16, 10),
+      new T.MeshBasicMaterial({ color, depthTest: false }),
+    )
+    marker.renderOrder = 8
+    marker.castShadow = false
+    const halo = mesh(
+      g,
+      new T.SphereGeometry(0.037, 16, 10),
+      new T.MeshBasicMaterial({ color: 0xffffff, depthTest: false }),
+    )
+    halo.renderOrder = 7
+    halo.castShadow = false
+  }
+  const trail = group(scene)
+  for (const x of [-BUMPER, BUMPER])
+    box(
+      trail,
+      new T.MeshBasicMaterial({
+        color: 0x0779e1,
+        transparent: true,
+        opacity: 0.1,
+        depthWrite: false,
+      }),
+      x,
+      0.76,
+      0,
+      0.003,
+      1.52,
+      0.9,
+    ).castShadow = false
+  let dynamicsOn = false,
+    paths = true
+  const targets = Array.from({ length: 27 }, () => {
+    const m = new T.Mesh(
+      new T.RingGeometry(0.025, 0.033, 32),
+      new T.MeshBasicMaterial({
+        color: 0xe3e7e8,
+        side: T.DoubleSide,
+        transparent: true,
+        opacity: 0.72,
+        depthTest: false,
+      }),
+    )
+    m.renderOrder = 6
+    scene.add(m)
+    return m
+  })
+  let select: (n: number) => void = () => {}
+  function hit(e: PointerEvent) {
+    const b = renderer.domElement.getBoundingClientRect()
+    let best = 17,
+      index = -1
+    targets.forEach((m, i) => {
+      if (!m.visible) return
+      const v = m.position.clone().project(camera)
+      const d = Math.hypot(
+        (v.x + 1) * b.width * 0.5 - e.clientX + b.left,
+        (1 - v.y) * b.height * 0.5 - e.clientY + b.top,
+      )
+      if (d < best) {
+        best = d
+        index = i
+      }
+    })
+    return index
+  }
+  let tap=()=>{}
+  let dragged=false, wasManual=false
+  let downX = 0,
+    downY = 0
+  renderer.domElement.addEventListener('pointerdown', (e) => {
+    downX = e.clientX
+    downY = e.clientY
+    dragged = !e.isPrimary || e.button!==0
+    wasManual=manual
+  })
+  renderer.domElement.addEventListener('pointermove', (e) => {
+    if (!e.buttons) renderer.domElement.style.cursor = hit(e) >= 0 ? 'pointer' : ''
+    else if(Math.hypot(downX-e.clientX,downY-e.clientY)>5)dragged=true
+  })
+  renderer.domElement.addEventListener('pointerup', (e) => {
+    if (dragged || e.button || Math.hypot(downX - e.clientX, downY - e.clientY) > 5) return
+    const id = hit(e)
+    manual=wasManual
+    track=!manual && view==='Intake'
+    if (id >= 0) select(id)
+    else tap()
+  })
+
+  const { rollers, wheels, deckReady } = robotDetails(base, upper, lower, hand)
+  gridDetails(field)
+  const settled = group(scene)
+  const cargo = { cone: gamePiece(scene, 'cone'), cube: gamePiece(scene, 'cube') }
+  // Separate meshes keep the next piece on its shelf while the active
+  // game piece deforms in the rollers or comes to rest on the grid.
+  const waiting = { cone: gamePiece(scene, 'cone'), cube: gamePiece(scene, 'cube') }
+  waiting.cone.userData.compress(0)
+  waiting.cube.userData.grip(0, 0)
+  const stock = { cone: gamePiece(high, 'cone'), cube: gamePiece(high, 'cube') }
+  stock.cone.position.set(-0.133, 0.948, CONE_Z - HIGH_Z)
+  stock.cube.position.set(-0.133, 0.948, CUBE_Z - HIGH_Z)
+  stock.cone.userData.compress(0)
+  stock.cube.userData.grip(0, 0)
+  const shade = shadow(scene, 0.45, 0.42, 0.28, 0.009)
+  const dot = group(scene),
+    ringMat = new T.MeshBasicMaterial({
+      color: 0x0779e1,
+      transparent: true,
+      opacity: 0.88,
+      depthWrite: false,
+    })
+  for (const radius of [0.082, 0.103]) {
+    const hoop = mesh(dot, new T.TorusGeometry(radius, 0.004, 8, 56), ringMat)
+    hoop.rotation.x = Math.PI / 2
+    hoop.castShadow = false
+  }
+  const occupied = new Set<number>()
+  const trails = new Trails(scene)
+  const comparison = group(scene)
+  let groundPath = true
+  const unsafe = new T.MeshBasicMaterial({
+    color: 0xff734e,
+    depthWrite: false,
+    transparent: true,
+    opacity: 0.87,
+  })
+  const ceilingMat = new T.LineDashedMaterial({
+    color: 0xcc4727,
+    dashSize: 0.042,
+    gapSize: 0.026,
+    transparent: true,
+    opacity: 0.72,
+  })
+  let compare = false
+  const control = new OrbitControls(camera, renderer.domElement)
+  control.enableDamping = true
+  control.dampingFactor = 0.13
+  control.minDistance = 0.63
+  control.maxDistance = 106
+  control.maxPolarAngle = Math.PI * 0.495
+  control.screenSpacePanning = true
+  let view: View = 'Perspective',
+    orbitTime = 0,
+    manual = false,
+    changed = true,
+    focus = false,
+    track = false
+  const current = new V(),
+    center = new V()
+  let recent: Plan | undefined
+  const labels = Array.from(host.querySelectorAll<HTMLElement>('.joint'))
+  const gizmo = host.querySelector<SVGSVGElement>('#xyz')!
+  let showLabels = false
+  let availableAspect = 1
+  function setView(v: View = 'Perspective') {
+    // Drain any remaining drag inertia before restoring a preset.
+    if (manual) {
+      control.enableDamping = false
+      control.update()
+      control.enableDamping = true
+    }
+    view = v
+    track = v === 'Intake'
+    const a = availableAspect
+    camera.zoom=1
+    const span = focus ? 4.72 : compare ? 5.35 : v==='Perspective' ?
+      3.06+2.14*T.MathUtils.smoothstep(a,.50,1.6) : 6.15
+    const dist = Math.max(focus ? 5.48 : compare ? 6.28 : v==='Perspective' ? 4.95:5.95, span / Math.max(0.4, a) / 0.565)
+    center.set(0, focus ? 0.99 : compare ? 1.09 : 0.77, 0)
+    camera.near = v === 'Top' ? 0.28 : 0.03
+    camera.updateProjectionMatrix()
+    const dir = {
+      Perspective: [-0.72, a < 0.85 ? 0.76 : 0.525, 1],
+      Side: [0, 0.016, 1],
+      Top: [0, 1, 0.001],
+      Front: [-1, 0.245, 0.01],
+      Intake: [-0.37, 0.26, 1],
+      Grid: [-1, 0.58, 0.001],
+    }[v]
+    if (v === 'Front') center.x = 1.1
+    if (v === 'Grid') center.set(1.13, 0.56, 0)
+    if (v === 'Top' && !focus) center.set(FIELD_CENTER_X, 0, FIELD_CENTER_Z)
+    if (track) center.copy(current)
+    camera.position
+      .copy(center)
+      .addScaledVector(
+        new V(...dir).normalize(),
+        track
+          ? 1.35 * Math.max(1, 1 / a)
+          : v === 'Grid'
+            ? Math.max(6.55, 6.6 / Math.max(0.45, a) / 0.565)
+            : v === 'Top' && !focus
+              ? Math.max(9.45, 19.1 / a) / 0.565
+              : dist * (v === 'Front' ? 0.89 : 1),
+      )
+    control.target.copy(center)
+    control.update()
+    manual = false
+    changed = true
+  }
+  control.addEventListener('start', () => {
+    manual = true
+    track = false
+  })
+  control.addEventListener('change', () => {
+    changed = true
+  })
+  const aside=document.querySelector('aside')!
+  let reveal=0, shiftFrame=0
+  // Keep the focus on the robot as the inspector slides in. Moving the
+  // projection window leaves the field coordinates and user orbit intact.
+  function frameView(){
+    const w=host.clientWidth,h=host.clientHeight
+    if(!w||!h)return
+    const phone = w<=800
+    const right=phone?0:(aside.offsetWidth+22)*reveal
+    const top=phone?54:62
+    const sheet=phone && h>=640
+    const bottom=30+ (sheet ? aside.offsetHeight*reveal :0)
+    const visibleWidth=w-right,visibleHeight=Math.max(230,h-top-bottom)
+    availableAspect=visibleWidth/visibleHeight
+    camera.setViewOffset(visibleWidth,visibleHeight,0,-top,w,h)
+    if(!manual){
+      setView(view)
+      if(recent)joints(pose,-base.rotation.y)
+    }
+    changed=true
+  }
+  function panel(open:boolean,immediate:boolean) {
+    cancelAnimationFrame(shiftFrame)
+    const from=reveal, to=Number(open)
+    if(immediate||from===to){reveal=to;frameView();return}
+    let start:number|undefined
+    function ease(now:number){
+      start??=now
+      const u=Math.min(1,(now-start)/340)
+      reveal=from+(to-from)*(1-(1-u)**3)
+      frameView()
+      if(u<1)shiftFrame=requestAnimationFrame(ease)
+    }
+    shiftFrame=requestAnimationFrame(ease)
+  }
+  const resize = () => {
+    if (!host.clientWidth || !host.clientHeight) return
+    renderer.setSize(host.clientWidth,host.clientHeight)
+    panel(!document.body.classList.contains('quiet'),true)
+  }
+  new ResizeObserver(resize).observe(host)
+  resize()
+  let shotSpeed=0
+  function followPerspective(x: number, z: number, radius: number) {
+    // Stay on the open (-Z) side of both stations. Spread the change of
+    // bearing across the whole field, independent of the swerve heading.
+    const u = clamp((x - LOW_X) / (GRID - BUMPER - LOW_X), 0, 1)
+    const sweep = orbitTime * 0.42 + 0.6
+    const angle = 2.44 + 1.12 * u - 0.24 * Math.cos(sweep)
+    const rail = 1 - T.MathUtils.smoothstep(z - FIELD_MIN_Z, 0.5, 2.3)
+    const speed=T.MathUtils.smoothstep(shotSpeed,.04,4.8)
+    const height = .555 + .31*(1-T.MathUtils.smoothstep(availableAspect,.62,1.25)) + 0.46 * rail + .083*speed
+    const zoom = 1.025 - .144*speed
+    if(camera.zoom!==zoom){
+      camera.zoom=zoom
+      camera.updateProjectionMatrix()
+    }
+    const chute = recent?.c.source === 'low'
+    const h = T.MathUtils.smoothstep(u, 0, 1)
+    control.target.set(
+      x + T.MathUtils.lerp(chute ? -0.1 : -0.44, 0.56, h),
+      compare ? 1.09 : 0.74,
+      z + (chute ? 0.35 : -0.1) * (1 - h),
+    )
+    const dir = new V(Math.sin(angle), height, Math.cos(angle))
+    camera.position.copy(control.target).addScaledVector(dir.normalize(), radius)
+  }
+  function joints(q: Pose, yaw = 0, follow?: T.Vector3, progress=0) {
+    if (manual && !track && !focus && view !== 'Top' && view !== 'Grid') {
+      const move = new V(q[3] - base.position.x, 0, q[4] - base.position.z)
+      camera.position.add(move)
+      control.target.add(move)
+    }
+    if (!manual && !focus && view === 'Perspective') {
+      followPerspective(q[3], q[4], camera.position.distanceTo(control.target))
+    } else if (!manual && !focus && (view === 'Front' || view === 'Side')) {
+      const u = clamp((q[3] + 9.1) / 6.9, 0, 1)
+      const h = u * u * (3 - 2 * u)
+      // The single substation faces across the field. Look along its
+      // wall to see the joint plane without looking through the mesh.
+      const chute = recent?.c.source === 'low' && q[3] < -7
+      const sideAngle = chute ? (Math.PI / 2) * (1 - clamp((q[3] + 10) / 3, 0, 1)) : 0
+      const radius = camera.position.distanceTo(control.target)
+      const dir =
+        view === 'Front'
+          ? new V(Math.cos(Math.PI * h), 0.245, Math.sin(Math.PI * h) + 0.01)
+          : new V(Math.sin(sideAngle), 0.016, Math.cos(sideAngle))
+      const offset = (chute ? -0.1 : -0.44) * (1 - h) + 0.56 * h
+      control.target.set(
+        q[3] + offset,
+        compare ? 1.09 : 0.74,
+        q[4] + (chute ? 0.35 : -0.1) * (1 - h),
+      )
+      camera.position.copy(control.target).addScaledVector(dir.normalize(), radius)
+    }
+    const ground = terrainPose(focus ? FIELD_CENTER_X : q[3], q[4], yaw)
+    terrain.update(ground.tilts.map((a,i)=>a||otherTilts[i]||0))
+    base.rotation.set(ground.roll, -yaw, ground.pitch, 'YZX')
+    base.position.set(q[3], ground.height, q[4])
+    upper.rotation.z = q[0] * RAD
+    lower.rotation.z = q[1] * RAD
+    hand.rotation.z = q[2] * RAD
+    const f = fk(q, 'cone')
+    current
+      .set(f.mx - q[3], f.my, 0)
+      .applyQuaternion(base.quaternion)
+      .add(base.position)
+    if (track) {
+      if(follow)current.lerp(follow,progress)
+      // Look in from the field to keep the loading-station frame behind the grip.
+      // Blend back toward the side view as the wrist leaves the station.
+      const reach = clamp((-6.5 - current.x) / 3.5, 0, 1)
+      const blend = reach * reach * (3 - 2 * reach)
+      const distance = camera.position.distanceTo(control.target)
+      const dir = new V(
+        Math.sin(2.6 * blend - 0.36),
+        0.26 + 0.12 * blend,
+        Math.cos(2.6 * blend - 0.36),
+      ).normalize()
+      camera.position.copy(current).addScaledVector(dir, distance)
+      control.target.copy(current)
+    }
+    changed = true
+  }
+  const overlay = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  overlay.id = 'diagrams'
+  host.appendChild(overlay)
+  const pointer = host.querySelector<HTMLButtonElement>('#handle')!
+  let pose: Pose = [0, 0, 0, 0, 0],
+    targetXY: number[] | null = null,
+    move: ((x: number, y: number) => void) | undefined
+  const ray = new T.Raycaster(),
+    plane = new T.Plane(new V(0, 0, 1), 0)
+  pointer.onpointerdown = (e) => {
+    pointer.setPointerCapture(e.pointerId)
+    e.preventDefault()
+  }
+  pointer.onpointermove = (e) => {
+    if (!pointer.hasPointerCapture(e.pointerId) || !move) return
+    const b = host.getBoundingClientRect()
+    ray.setFromCamera(
+      new T.Vector2(
+        ((e.clientX - b.left) / b.width) * 2 - 1,
+        1 - ((e.clientY - b.top) / b.height) * 2,
+      ),
+      camera,
+    )
+    const w = ray.ray.intersectPlane(plane, new V())
+    if (w) move(w.x, w.y)
+  }
+  function diagrams() {
+    overlay.style.display = focus ? 'block' : 'none'
+    pointer.hidden = !focus || !targetXY
+    if (!focus) return
+    const p = fk(pose, recent!.c.piece)
+    const project = (x: number, y: number) => {
+      const a = new V(x, y, 0).project(camera)
+      return [((a.x + 1) * host.clientWidth) / 2, ((1 - a.y) * host.clientHeight) / 2]
+    }
+    const coords = [
+      [0, H],
+      [p.ex, p.ey],
+      [p.wx, p.wy],
+    ]
+    const [tx, ty] = project(...((targetXY as [number, number]) ?? [p.x, p.y]))
+    pointer.style.left = tx + 'px'
+    pointer.style.top = ty + 'px'
+    let prior = 0
+    const sectors = coords
+      .map(([x, y], i) => {
+        const origin = project(x, y),
+          r = i === 1 ? 0.198 : 0.163
+        const arc = (a: number, k = 1) => project(x + r * k * Math.cos(a), y + r * k * Math.sin(a))
+        const a = prior,
+          theta = pose[i] * RAD
+        prior += theta
+        const points = Array.from({ length: 41 }, (_, j) => arc(a + (theta * j) / 40)).join(' ')
+        return `<g stroke="${colors[i]}" stroke-width="1.6" stroke-linejoin="round"><polygon points="${origin} ${points}" fill="${colors[i]}" opacity=".13"/><polyline points="${origin} ${arc(a, 1.3)}" stroke-dasharray="4 4" fill="none"/><polyline points="${points}" fill="none"/><polyline points="${origin} ${arc(a + theta)}" fill="none"/></g>`
+      })
+      .join('')
+    const end = project(p.x, p.y),
+      left = project(0, p.y),
+      bottom = project(p.x, H)
+    overlay.innerHTML =
+      `<path d="M${left}L${end}L${bottom} M${project(0, H)}L${project(p.wx, p.wy)}" stroke="#67787c" stroke-dasharray="5 5" stroke-width="1.3" fill="none"/>` +
+      sectors +
+      `<path d="M${project(p.wx, p.wy)} L${end}" stroke="#00a184" stroke-width="1.8" stroke-dasharray="4 3"/><circle cx="${end[0]}" cy="${end[1]}" r="5" fill="#00957c" stroke="white" stroke-width="2"/>`
+  }
+  const pnt = new V(),
+    axis = new V()
+  function annotate() {
+    diagrams()
+    ;[upper, lower, hand].forEach((joint, i) => {
+      joint.localToWorld(pnt.set(0, 0, [0.19, 0.054, 0.056][i]))
+      pnt.project(camera)
+      const x = ((pnt.x + 1) * host.clientWidth) / 2,
+        y = ((1 - pnt.y) * host.clientHeight) / 2
+      const el = labels[i]
+      el.hidden =
+        track ||
+        !showLabels ||
+        (view === 'Top' && !focus) ||
+        pnt.z > 1 ||
+        x < 0 ||
+        y < 0 ||
+        x > host.clientWidth ||
+        y > host.clientHeight
+      el.style.transform = 'translate(' + x + 'px,' + y + 'px)'
+      const left = i === 2 ? x < host.clientWidth * 0.52 : i === 1 && pose[1] < 0
+      el.classList.toggle('left', x > host.clientWidth - 125 || (left && x > 115))
+      el.querySelector('span')!.textContent =
+        ['Shoulder', 'Elbow', 'Wrist'][i] + (focus ? '  ' + Math.round(pose[i]) + '°' : '')
+    })
+    for (let i = 0; i < 3; i++) {
+      axis
+        .set(i === 0 ? 1 : 0, i === 1 ? 1 : 0, i === 2 ? 1 : 0)
+        .transformDirection(camera.matrixWorldInverse)
+      const g = gizmo.children[i],
+        line = g.children[0]
+      line.setAttribute('x2', String(axis.x * 21))
+      line.setAttribute('y2', String(-axis.y * 21))
+      g.children[1].setAttribute('transform', 'translate(' + axis.x * 26 + ',' + -axis.y * 26 + ')')
+    }
+  }
+  function update(
+    plan: Plan,
+    t: number,
+    q?: Pose,
+    live?: ReturnType<Driver['sample']>,
+    physics = false,
+    active = -1,
+    animate = false,
+    others?:Robot[],
+  ) {
+    traffic.group.visible=!!others
+    otherTilts=others?traffic.update(others):[]
+    dynamicsOn = physics
+    const atStation = (live ?? plan.sample(t)).q[3] < -8
+    high.visible = !focus && (view !== 'Side' || (atStation && plan.c.source === 'high'))
+    low.visible = !focus && (view !== 'Side' || (atStation && plan.c.source === 'low'))
+    perimeter.visible = !focus && view !== 'Side' && view !== 'Grid'
+    terrain.group.visible = !focus
+    settled.visible = !focus && !compare && !physics
+    const preview =
+      live &&
+      !live.held &&
+      !live.placed &&
+      !live.moved &&
+      plan.req.mode === 'cycle' &&
+      active === plan.c.row * 9 + plan.c.section * 3 + 3 + plan.c.col
+    const visible = !focus && !track
+    if (live) trails.record(live, plan.c.piece, performance.now() / 1000)
+    const forces = live ? undefined : plan.forces(t)
+    const data = live ?? plan.sample(t)
+    // A slight pullback opens the frame for field travel. Average both
+    // sides of the cursor so that seeking lands on the same framing.
+    shotSpeed = animate ? .5*data.speed+.25*(plan.sample(t-.28).speed+plan.sample(t+.28).speed):0
+    const moduleStates = live?.wheels ?? forces!.wheels
+    wheels.forEach((w, i) => {
+      if (moduleStates[i].speed > 0.005) w.rotation.y = -moduleStates[i].angle
+    })
+    targets.forEach((m, i) => {
+      const row = Math.floor(i / 9),
+        col = i % 3,
+        section = Math.floor((i % 9) / 3) - 1
+      const piece = row === 2 ? plan.c.piece : col === 1 ? 'cube' : 'cone'
+      const g = target({ ...plan.c, row, col, piece, section })
+      m.visible =
+        !!live &&
+        !occupied.has(i) &&
+        !track &&
+        (view === 'Top' || view === 'Grid' || data.q[3] > -4) &&
+        (!live.held || matches(plan.c.piece, row, col))
+      m.material.color.setHex(
+        i === active ? 0x0779e1 : row === 2 ? 0xd0d6d8 : col === 1 ? 0xc197ff : 0xffd477,
+      )
+      m.material.opacity = i === active ? 1 : 0.78
+      m.scale.setScalar(i === active ? 2.3 : 1)
+      m.position.set(g.x, g.y + 0.04, g.z)
+      m.quaternion.copy(camera.quaternion)
+    })
+    cg.visible = loadPoint.visible = trail.visible = dynamicsOn
+    if (physics && forces) {
+      const b = data.q
+      const cos = Math.cos(data.yaw),
+        sin = Math.sin(data.yaw)
+      cg.position.set(b[3] + forces.cx * cos, forces.cy, b[4] + forces.cx * sin)
+      loadPoint.position.set(
+        b[3] + forces.pressure * cos - forces.roll * sin,
+        0.018,
+        b[4] + forces.roll * cos + forces.pressure * sin,
+      )
+      trail.rotation.y = -data.yaw
+      trail.position.set(b[3], 0, b[4])
+    }
+    const p = plan.c.piece
+    const restock =
+      !focus && plan.c.source !== 'high' && !live && !!plan.req.roundTrip && t >= plan.stowed
+    waiting.cone.visible = restock && p === 'cone'
+    waiting.cube.visible = restock && p === 'cube'
+    if (restock) {
+      const [x, y, z] = feedPoint(plan.c, 1)
+      waiting[p].position.set(x, y, z)
+      waiting[p].rotation.set(0, -startingYaw(plan.c), waitingRoll(plan.c), 'YXZ')
+    }
+    const refill =
+      plan.c.source !== 'high' ||
+      (live
+        ? live.placed || (live.held && data.q[3] > STATION_X + 2)
+        : (t >= plan.driveStart && data.q[3] > STATION_X + 2) || t >= plan.stowed)
+    stock.cone.visible = p !== 'cone' || refill
+    stock.cube.visible = p !== 'cube' || refill
+    if (plan !== recent) {
+      recent = plan
+      trails.plan(plan, compare)
+      for (const line of comparison.children) (line as T.Mesh).geometry.dispose()
+      comparison.clear()
+      if (plan.comparison.some((s) => s.reason)) {
+        const alternative = new T.CatmullRomCurve3(
+          plan.comparison.map((s) => new V(s.f.mx, s.f.my + 0.067, s.f.z)),
+        )
+        const red = mesh(comparison, new T.TubeGeometry(alternative, 160, 0.006, 6), unsafe)
+        red.castShadow = false
+        const limit = plan.c.limit
+        const line = new T.Line(
+          new T.BufferGeometry().setFromPoints([
+            new V(-0.54, limit, plan.goal.z),
+            new V(3.12, limit, plan.goal.z),
+          ]),
+          ceilingMat,
+        )
+        line.computeLineDistances()
+        comparison.add(line)
+      }
+      dot.position.set(plan.goal.x, plan.goal.y + 0.016, plan.goal.z)
+    }
+    trails.show(
+      groundPath && visible,
+      paths && visible,
+      !live || !!preview,
+      !!live || plan.req.x !== undefined,
+      (!!plan.req.roundTrip && t >= plan.stowed) ||
+        (plan.req.x !== undefined && plan.req.mode === 'cycle' && t < plan.grab),
+      t,
+      animate,
+    )
+    pose = q ?? data.q
+    const released=track && !q && !live && t>=plan.drop
+    const center=released?new V(data.cargo[0]-(p==='cone'?.152*Math.sin(data.roll):0),
+      data.cargo[1]+(p==='cone'?.152*Math.cos(data.roll):.121),data.cargo[2]):undefined
+    joints(pose, q ? 0 : data.yaw,center,released?T.MathUtils.smoothstep(t,plan.drop,plan.free+.08):0)
+    const activeSection = live && active >= 0 ? Math.floor((active % 9) / 3) - 1 : plan.c.section
+    sections.forEach(
+      (bay, i) => (bay.visible = !focus && (view !== 'Side' || i - 1 === activeSection)),
+    )
+    targets.forEach((m, i) => {
+      if (view === 'Side' && Math.floor((i % 9) / 3) - 1 !== activeSection) m.visible = false
+    })
+    cargo.cone.visible = !focus && !live?.placed && p === 'cone'
+    cargo.cube.visible = !focus && !live?.placed && p === 'cube'
+    cargo[p].position.set(data.cargo[0], data.cargo[1], data.cargo[2])
+    const cone = cargo.cone
+    cone.rotation.set(0, -data.cargoYaw, data.roll, 'YXZ')
+    if (p === 'cone') cone.userData.compress(data.insertion)
+    else {
+      cargo.cube.rotation.y = -data.cargoYaw
+      cargo.cube.userData.grip(data.insertion, data.roll)
+    }
+    if (data.held && !q) {
+      const local = new V()
+      const carried = fk(data.q, p)
+      local
+        .set(carried.x - data.q[3], carried.y, 0)
+        .applyQuaternion(base.quaternion)
+        .add(base.position)
+      const piece = cargo[p]
+      piece.position.copy(local)
+      if (p === 'cube') piece.position.y -= 0.121
+      piece.quaternion.copy(base.quaternion)
+      if (p === 'cone') piece.rotateZ(data.roll)
+    }
+    shade.visible = !focus && !live?.placed
+    shade.position.x = data.cargo[0]
+    shade.position.z = data.cargo[2]
+    shade.material.opacity = 0.3 * clamp(1 - data.cargo[1] * 2, 0, 1)
+    dot.visible =
+      !live &&
+      !focus &&
+      (view === 'Top' || view === 'Grid' || data.q[3] > -4) &&
+      t < plan.drop &&
+      plan.req.mode !== 'pickup'
+    // The target ring comes into focus during final approach and closes
+    // down as the arm releases. Leave it steady for classroom inspection.
+    const approach = T.MathUtils.smoothstep(plan.drop-t,0,.48)
+    const acquired= T.MathUtils.smoothstep(t-plan.deploy,-.9,.16)
+    ringMat.opacity=animate ? approach*(.45+.46*acquired) : .88
+    dot.scale.setScalar(animate?(.47+.53*approach)*(1.55-.55*acquired):1)
+    const rollerAngle = data.rollerAngle
+    rollers.forEach((roller, i) => (roller.rotation.z = (i ? -1 : 1) * rollerAngle))
+  }
+  function draw() {
+    control.update()
+    if (trails.tickLive(performance.now() / 1000)) changed = true
+    if (!changed) return
+    for (const m of targets) m.quaternion.copy(camera.quaternion)
+    lights.update(camera, control.target,base.position)
+    reflected(camera,()=>lights.render(scene, camera))
+    annotate()
+    changed = false
+  }
+  const [,deck]=await Promise.all([robot, deckReady])
+  // Reuse the official center bay meshes, following the 22 inch node spacing.
+  const sections = [field.clone(), field, field.clone()]
+  const grid = group(scene)
+  sections.forEach((bay, i) => {
+    bay.position.z = (i - 1) * 3 * STEP
+    grid.add(bay)
+  })
+  const perimeter = await createField(scene, grid, high, low)
+  const reflected=createReflections(renderer,scene,base,deck,[...Object.values(cargo),...Object.values(waiting),cg,loadPoint,trail,dot,...targets,shade])
+  lights.bindRobot({base,upper,lower,hand,cargo})
+  return {
+    update,
+    roster:traffic.roster,
+    scores: (list: Placement[]) => {
+      settled.clear()
+      occupied.clear()
+      for (const c of list) {
+        occupied.add(c.row * 9 + (c.section + 1) * 3 + c.col)
+        const v = target(c)
+        const copy = waiting[c.piece].clone()
+        copy.visible = true
+        copy.position.fromArray(c.landing?.cargo??[v.x,v.rest,v.z])
+        copy.rotation.set(0,0,0)
+        const pivot=c.piece==='cube'?copy.children[0]:copy
+        pivot.rotation.z=c.landing?.roll??0
+        settled.add(copy)
+      }
+    },
+    resize,
+    panel,
+    onTap:(fn:()=>void)=>{tap=fn},
+    setSelect: (fn: (i: number) => void) => {
+      select = fn
+    },
+    draw,
+    setView:(v:View)=>{setView(v);if(recent)joints(pose,-base.rotation.y)},
+    advanceOrbit: (dt: number) => {
+      if (!manual && view === 'Perspective') orbitTime += dt
+    },
+    labTarget: (target: number[] | null, fn?: (x: number, y: number) => void) => {
+      targetXY = target
+      move = fn
+      changed = true
+    },
+    orbit: (x: number, y: number, pan: boolean) => {
+      const delta = camera.position.clone().sub(control.target)
+      if (pan) {
+        const v = new V(-x, y, 0)
+          .applyQuaternion(camera.quaternion)
+          .multiplyScalar(delta.length() * 0.21)
+        camera.position.add(v)
+        control.target.add(v)
+      } else {
+        const spherical = new T.Spherical().setFromVector3(delta)
+        spherical.theta += x
+        spherical.phi = clamp(spherical.phi + y, 0.01, Math.PI * 0.495)
+        camera.position.copy(control.target).add(delta.setFromSpherical(spherical))
+      }
+      manual = true
+      track = false
+      control.update()
+      changed = true
+    },
+    zoom: (s: number) => {
+      camera.position.sub(control.target).multiplyScalar(s).add(control.target)
+      control.update()
+      changed = true
+      manual = true
+    },
+    resetTracks: () => trails.reset(),
+    resetPiece: () => trails.resetPiece(),
+    finishTracks: (plan: Plan) => trails.finish(plan),
+    layers: (
+      labels: boolean,
+      path: boolean,
+      solo: boolean,
+      showCompare: boolean,
+      ground: boolean,
+    ) => {
+      comparison.visible = showCompare && path
+      if (compare !== showCompare) {
+        compare = showCompare
+        recent = undefined
+        setView(showCompare ? 'Side' : 'Perspective')
+      }
+      showLabels = labels
+      paths = path
+      groundPath = ground
+      changed = true
+      if (focus !== solo) {
+        focus = solo
+        setView(solo || showCompare ? 'Side' : 'Perspective')
+      }
+    },
+  }
+}

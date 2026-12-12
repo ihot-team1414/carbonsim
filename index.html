@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#090b0c" />
+    <link rel="icon" type="image/png" href="./src/ihot.png?inline" />
+    <title>CARBON · FRC 1414 Arm Lab</title>
+    <meta name="description" content="Drive Team 1414’s 2023 robot, plan a three-joint arm motion and score cones and cubes in a real-time 3D simulation of CHARGED UP." />
+  </head>
+  <body class="quiet">
+    <header>
+      <img
+        class="team-mark"
+        src="./src/carbon.svg?inline"
+        width="90"
+        height="24"
+        alt="CARBON"
+      />
+      <nav aria-label="Workspace">
+        <button data-tab="sim" class="active" aria-current="page" title="Simulator">
+          <i data-icon="Cube"></i>Simulator
+        </button>
+        <button data-tab="kin" title="Kinematics"><i data-icon="VectorThree"></i>Kinematics</button>
+        <button data-tab="plan" title="Planning"><i data-icon="Path"></i>Planning</button>
+        <button data-tab="power" title="Dynamics"><i data-icon="Pulse"></i>Dynamics</button>
+      </nav>
+      <div class="header-right">
+        <div class="popover">
+          <button
+            id="view"
+            title="View, layers and help"
+            aria-label="View, layers and help"
+            aria-controls="viewMenu"
+            aria-expanded="false"
+          >
+            <i data-icon="SlidersHorizontal"></i>
+          </button>
+          <div class="menu" id="viewMenu" hidden>
+            <div class="menu-title"><i data-icon="Perspective"></i>Camera</div>
+            <div id="views"></div>
+            <div class="menu-tools">
+              <button id="home" title="Reset view (H)" aria-label="Reset view">
+                <i data-icon="FrameCorners"></i>
+              </button>
+              <button id="minus" title="Zoom out (−)" aria-label="Zoom out">
+                <i data-icon="Minus"></i>
+              </button>
+              <button id="plus" title="Zoom in (+)" aria-label="Zoom in">
+                <i data-icon="Plus"></i>
+              </button>
+              <button id="fullscreen" title="Fullscreen (F)" aria-label="Fullscreen">
+                <i data-icon="ArrowsOutSimple"></i>
+              </button>
+            </div>
+            <div class="menu-title"><i data-icon="StackSimple"></i>Layers</div>
+            <div id="options">
+              <label
+                >Joint labels <kbd>B</kbd><input id="labelsOn" type="checkbox"
+              /></label>
+              <label
+                ><span id="traceLabel">Game piece path</span> <kbd>T</kbd
+                ><input id="traceOn" type="checkbox" checked
+              /></label>
+              <label
+                >Drivetrain path <kbd>N</kbd><input id="driveOn" type="checkbox" checked
+              /></label>
+              <label id="trafficLayer" title="Drive with five robots from the 2023 championship">
+                Match traffic <kbd>5</kbd><input id="trafficOn" type="checkbox" />
+              </label>
+              <div class="speed-scale"><span>0</span><i></i><span></span></div>
+            </div>
+            <div class="menu-help">
+              <button id="guide"><i data-icon="BookOpenText"></i>Teaching guide</button>
+              <button id="keyboard">
+                <i data-icon="Keyboard"></i>Keyboard shortcuts <kbd>?</kbd>
+              </button>
+            </div>
+          </div>
+        </div>
+        <button
+          id="panelToggle"
+          title="Show or hide controls (backslash)"
+          aria-label="Toggle controls" aria-controls="controls" aria-expanded="false"
+        >
+          <i data-icon="SidebarSimple"></i>
+        </button>
+      </div>
+    </header>
+    <main>
+      <div class="stage">
+        <div id="scene">
+          <div id="loading"><span></span>Loading robot assembly…</div>
+          <div id="labels"></div>
+          <button
+            id="handle"
+            hidden
+            title="Drag the grip point"
+            aria-label="Drag the grip point"
+          ></button>
+          <svg viewBox="-35 -35 70 70" id="xyz" width="65" height="65"></svg>
+        </div>
+        <div id="cue" hidden aria-hidden="true"></div>
+        <div id="nip" class="floating" hidden></div>
+        <div id="readout" class="floating" hidden></div>
+      </div>
+      <aside id="controls" aria-label="Controls" inert>
+      <div class="panelBody">
+        <section id="sim">
+          <div class="heading">
+            <h1>Driver station</h1>
+            <span id="scoreCount" hidden></span>
+            <button title="Reset setup" aria-label="Reset setup" id="defaults">
+              <i data-icon="ArrowCounterClockwise"></i>
+            </button>
+          </div>
+          <div class="seg" id="controlMode">
+            <button id="liveMode"><i data-icon="GameController"></i>Live drive</button
+            ><button id="auto"><i data-icon="Path"></i>Auto cycle</button>
+          </div>
+          <div class="heading pieceTitle">
+            <h3>Game piece <kbd>C</kbd></h3>
+            <button id="preload">Preload</button>
+          </div>
+          <div id="pieces"></div>
+          <h3>Pickup source <kbd>X</kbd></h3>
+          <div id="sources">
+            <button data-source="rear"><i data-icon="ArrowLeft"></i>Rear floor</button
+            ><button data-source="front"><i data-icon="ArrowRight"></i>Front floor</button>
+            <button data-source="low"><i data-icon="CaretDoubleDown"></i>Low chute</button
+            ><button data-source="high"><i data-icon="CaretDoubleUp"></i>Double shelf</button>
+          </div>
+          <div class="heading grid-heading">
+            <h3>Scoring grid</h3>
+            <span id="destination"></span>
+          </div>
+          <div id="nodes"></div>
+          <button id="snap">
+            <i data-icon="CrosshairSimple"></i>Auto snap <kbd>G</kbd><span class="switch"></span>
+          </button>
+          <p class="note" id="simNote"></p>
+          <div class="heading trafficHeading">
+            <h3>Match traffic <kbd>5</kbd></h3>
+            <button id="trafficToggle" aria-label="Enable match traffic" aria-pressed="false" aria-controls="trafficNote"><span class="switch"></span></button>
+          </div>
+          <div id="trafficNote" hidden>
+            <div class="replaySelects">
+              <label>Replay<select id="matchSelect" aria-label="Replay match"></select><i data-icon="CaretDown"></i></label>
+              <label>Replace<select id="teamSelect" aria-label="Robot to replace"></select><i data-icon="CaretDown"></i></label>
+            </div>
+            <div class="note row"><a id="matchLink" target="_blank" rel="noreferrer">Zebra tracks</a>
+             <span id="trafficState"></span></div>
+            <p class="note" id="mirrored" hidden>Field mirrored to keep 1414 on blue.</p>
+          </div>
+        </section>
+        <section id="kin" hidden></section>
+        <section id="plan" hidden></section>
+        <section id="power" hidden></section>
+        <section id="telemetry">
+          <div class="heading">
+            <h2>Joint angles</h2>
+            <span class="live"><b></b>Live</span>
+          </div>
+          <div id="values"></div>
+          <div id="graph"></div>
+          <div id="driveReadout"></div>
+        </section>
+      </div>
+        <div id="pilot" hidden>
+          <div class="keygrid">
+            <button data-key="KeyQ" aria-label="Rotate left (Q)" title="Rotate left (Q)">
+              <i data-icon="ArrowCounterClockwise"></i><span>Q</span></button
+            ><button data-key="KeyW" aria-label="Strafe left (W)" title="Strafe left (W)">
+              <i data-icon="ArrowUp"></i><span>W</span></button
+            ><button data-key="KeyE" aria-label="Rotate right (E)" title="Rotate right (E)">
+              <i data-icon="ArrowClockwise"></i><span>E</span></button
+            ><button data-key="KeyA" aria-label="Back up (A)" title="Back up (A)">
+              <i data-icon="ArrowLeft"></i><span>A</span></button
+            ><button data-key="KeyS" aria-label="Strafe right (S)" title="Strafe right (S)">
+              <i data-icon="ArrowDown"></i><span>S</span></button
+            ><button data-key="KeyD" aria-label="Drive forward (D)" title="Drive forward (D)">
+              <i data-icon="ArrowRight"></i><span>D</span>
+            </button>
+          </div>
+          <div class="pilottext">
+            <div class="driveTitle">
+              <strong id="driving">Live drive</strong
+              ><span class="speed"
+                ><i data-icon="Speedometer"></i><span id="driveSpeed"></span
+              ></span>
+            </div>
+            <div id="gap"></div>
+          </div>
+          <button id="pickup" class="go"><span>Intake</span><kbd>Space</kbd></button>
+        </div>
+        <div class="transport" role="group" aria-label="Playback" hidden>
+          <div id="status" hidden></div>
+          <div class="scrub">
+            <button
+              class="primary"
+              id="play"
+              aria-label="Play cycle"
+              title="Play or pause (Space)"
+            ></button>
+            <button aria-label="Restart" title="Restart" id="reset">
+              <i data-icon="ArrowCounterClockwise"></i>
+            </button>
+            <div id="clock" class="mono"></div>
+            <div class="timeline">
+              <div id="ticks"></div>
+              <input id="time" aria-label="Cycle time" type="range" min="0" max="1000" step="any" />
+              <div id="captions"></div>
+            </div>
+            <button aria-label="Loop cycle" id="loop" title="Loop cycle">
+              <i data-icon="Repeat"></i>
+            </button>
+            <div class="popover">
+              <button id="rate" aria-expanded="false" aria-controls="speeds" title="Playback speed">
+                <span>1×</span><i data-icon="CaretDown"></i>
+              </button>
+              <div class="menu" id="speeds" hidden></div>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </main>
+    <dialog id="manual">
+      <div class="heading">
+        <h1>Using Arm Lab</h1>
+        <button aria-label="Close guide" id="close"><i data-icon="X"></i></button>
+      </div>
+      <div id="article"></div>
+    </dialog>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

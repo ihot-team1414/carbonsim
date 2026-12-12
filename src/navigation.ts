@@ -1,0 +1,322 @@
+import { stations, FIELD_MIN_Z, FIELD_MAX_Z, GRID, HIGH_X, FIELD_CENTER_X } from './fieldLayout'
+import type { Pose } from './kinematics'
+
+type Point = [number, number]
+type Box = [number, number, number, number]
+// Keep the scoring and loading lanes on opposite sides of the 2023 barriers.
+// In free drive the stations are traversable. Pickup routes prefer flat carpet.
+const mirror = (x: number) => 2 * FIELD_CENTER_X - x
+export const otherGrid = mirror(GRID)
+const fixed: Box[] = [
+  [-0.411, GRID, 2.739, 2.752],
+  [mirror(GRID), mirror(-0.411), 2.739, 2.752],
+  [HIGH_X, otherGrid, -3, 2.74],
+]
+const decks: Box[] = stations.map((s) => [
+  s.x - s.halfLength,
+  s.x + s.halfLength,
+  s.z - s.halfWidth,
+  s.z + s.halfWidth,
+])
+// A chassis may climb either ramp, but may not drive sideways through
+// the two clear polycarbonate guards. Keep them even for a start on deck.
+for (const s of stations)
+  for (const side of [-1, 1]) {
+    const z = s.z + side * (s.halfWidth - 0.003175)
+    fixed.push([s.x - s.guardHalfLength, s.x + s.guardHalfLength, z - 0.003175, z + 0.003175])
+  }
+export function fieldClear(x: number, z: number, r: number) {
+  const e = r - 1e-6
+  if (x - e < HIGH_X || x + e > GRID || z - e < FIELD_MIN_Z || z + e > FIELD_MAX_Z) return false
+  return !fixed.some(([a, b, c, d]) => x + e > a && x - e < b && z + e > c && z - e < d)
+}
+// Nearest valid centre for a swerve chassis beside a wall or rail.
+export function fitField(p:{x:number;z:number},r:number) {
+  p.x=Math.max(HIGH_X+r,Math.min(GRID-r,p.x))
+  p.z=Math.max(FIELD_MIN_Z+r,Math.min(FIELD_MAX_Z-r,p.z))
+  for(const [a,b,c,d] of fixed){
+    if(p.x<=a-r||p.x>=b+r||p.z<=c-r||p.z>=d+r)continue
+    // Round an outside corner by distributing corrections across both
+    // faces. A hard nearest-face switch can jump across the corner.
+    const u=Math.min(p.x-a+r,b+r-p.x),v=Math.min(p.z-c+r,d+r-p.z)
+    const wx=Math.min(1,Math.exp((v-u)*22)),wz=Math.min(1,Math.exp((u-v)*22))
+    const dist=Math.min(u,v)
+    p.x+=(p.x<(a+b)/2?-1:1)*dist*wx
+    p.z+=(p.z<(c+d)/2?-1:1)*dist*wz
+  }
+}
+const length = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1])
+function intersects(p: Point, q: Point, box: Box) {
+  let lo = 0,
+    hi = 1
+  for (let k = 0; k < 2; k++) {
+    const diff = q[k] - p[k],
+      a = box[2 * k] + 1e-7,
+      b = box[2 * k + 1] - 1e-7
+    if (Math.abs(diff) < 1e-8) {
+      if (p[k] <= a || p[k] >= b) return false
+    } else {
+      const u = (a - p[k]) / diff,
+        v = (b - p[k]) / diff
+      lo = Math.max(lo, Math.min(u, v))
+      hi = Math.min(hi, Math.max(u, v))
+    }
+  }
+  return lo < hi
+}
+// Visibility graph on the corners of the inflated obstacles. Endpoints
+// already aboard a station may drive off it. Walls are never optional.
+function corridor(a: Point, b: Point, blocks: Box[],choice=0): Point[] {
+  const barriers=choice===1?[...fixed]:[...fixed,...decks]
+  if(choice===2 || choice===3){
+    const s=stations[0]
+    // Close one passage in the visibility graph to expose a different
+    // homotopy around the blue charge station. Leave pickup unchanged.
+    barriers.push([s.x-.1,s.x+.1,choice===2?0:-3,choice===2?5.3:0])
+  }
+  for (const box of barriers) {
+    const [x, y, z, w] = box
+    const deck = decks.includes(box)
+    const r = deck ? 0.65 : w - z < 0.008 ? 0.68 : 0.61
+    const expanded: Box = [x - r, y + r, z - r, w + r]
+    if (intersects(a, a, expanded) || intersects(b, b, expanded)) {
+      if (deck) continue
+      const near = [a, b].filter((p) => intersects(p, p, expanded))
+      const lower = Math.max(...near.filter((q) => q[1] < z).map((q) => q[1]))
+      const upper = Math.min(...near.filter((q) => q[1] > w).map((q) => q[1]))
+      blocks.push([x - 0.78, y + 0.78, Math.max(z - r, lower), Math.min(w + r, upper)])
+    } else blocks.push(expanded)
+  }
+  const visible = (u: Point, v: Point) => blocks.every((o) => !intersects(u, v, o))
+  if (visible(a, b)) return [a, b]
+  const pts: Point[] = [a, b]
+  for (const [x, y, z, w] of blocks)
+    for (const i of [x, y])
+      for (const j of [z, w]) {
+        const p: Point = [i, j]
+        if (fieldClear(i, j, 0.45085) && visible(p, p)) pts.push(p)
+      }
+  const dist = pts.map(() => Infinity),
+    prev = pts.map(() => -1),
+    todo = new Set(pts.keys())
+  dist[0] = 0
+  while (todo.size) {
+    let i = -1
+    for (const k of todo) if (i < 0 || dist[k] < dist[i]) i = k
+    if (i === 1 || dist[i] === Infinity) break
+    todo.delete(i)
+    for (const j of todo) {
+      const d = dist[i] + length(pts[i], pts[j])
+      if (d < dist[j] && visible(pts[i], pts[j])) {
+        dist[j] = d
+        prev[j] = i
+      }
+    }
+  }
+  if (prev[1] === -1) throw Error('The divider blocks this route.')
+  const result: Point[] = []
+  for (let j = 1; j >= 0; j = prev[j]) result.unshift(pts[j])
+  // Ease away from the divider before turning into a tight outside lane.
+  for (const p of result.slice(1, -1)) {
+    if (p[1] > 2.21 && p[1] < 2.3) p[1] = 2.16
+    if (p[1] > 3.2 && p[1] < 3.32) p[1] = 3.4
+  }
+  return result
+}
+
+// Fair the whole visibility route before timing it. Only the two contact
+// poses are interpolated. Other vertices specify which side of an obstacle
+// to pass on, never a waypoint velocity.
+function fairRoute(pts: Point[], blocks: Box[]) {
+  const controls: Point[] = [pts[0]]
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1],
+      b = pts[i],
+      n = Math.ceil(length(a, b) / 0.32)
+    for (let j = 1; j <= n; j++)
+      controls.push([a[0] + ((b[0] - a[0]) * j) / n, a[1] + ((b[1] - a[1]) * j) / n])
+  }
+  // Give each control a convex set on the chosen side of each block.
+  // A diagonal separating plane lets it move outward around a corner.
+  const planes = controls.map(([x, z]) => {
+    const bounds: Array<[number, number, number]> = []
+    for (const [x0, x1, z0, z1] of blocks) {
+      const px = Math.max(x0, Math.min(x, x1)),
+        pz = Math.max(z0, Math.min(z, z1))
+      let dx = x - px,
+        dz = z - pz
+      const norm = Math.hypot(dx, dz)
+      if (norm > 1e-6) {
+        dx /= norm
+        dz /= norm
+      } else {
+        const min = Math.min(x - x0, x1 - x, z - z0, z1 - z)
+        if (min === x - x0) dx = -1
+        else if (min === x1 - x) dx = 1
+        else dz = min === z - z0 ? -1 : 1
+      }
+      bounds.push([dx, dz, dx * px + dz * pz])
+    }
+    return bounds
+  })
+  // Projected Gauss-Seidel on sum ||P[i-1]-2P[i]+P[i+1]||².
+  // A small tension term discourages bunching near constrained controls.
+  const n = controls.length - 1
+  for (let k = 0; k < 100 && pts.length > 2; k++) {
+    for (let j = 1; j < n; j++) {
+      const i = k % 2 ? j : n - j
+      const a = controls[i - 1],
+        b = controls[i + 1],
+        p = controls[i]
+      const left = i > 1 ? 1 : 0,
+        right = i < n - 1 ? 1 : 0
+      for (let d = 0; d < 2; d++)
+        p[d] =
+          ((2.08 + 2 * left) * a[d] +
+            (2.08 + 2 * right) * b[d] -
+            (left ? controls[i - 2][d] : 0) -
+            (right ? controls[i + 2][d] : 0)) /
+          (4.16 + left + right)
+      p[0] = Math.max(HIGH_X + 0.451, Math.min(GRID - 0.45085, p[0]))
+      p[1] = Math.max(FIELD_MIN_Z + 0.45085, Math.min(FIELD_MAX_Z - 0.45085, p[1]))
+      for (const [x, z, c] of planes[i]) {
+        const miss = c - p[0] * x - p[1] * z
+        if (miss > 0) {
+          p[0] += miss * x
+          p[1] += miss * z
+        }
+      }
+    }
+  }
+  // Uniform cubic B-spline with a linear extension at both boundaries.
+  const ghost = (p: Point, q: Point): Point => [2 * p[0] - q[0], 2 * p[1] - q[1]]
+  controls.unshift(ghost(controls[0], controls[1]))
+  controls.push(ghost(controls[n + 1], controls[n]))
+  const nodes: { x: number; z: number; v: number; d: number; time: number; curvature: number }[] =
+    []
+  for (let i = 0; i < n; i++) {
+    const [[a, b], [c, d], [e, f], [g, h]] = controls.slice(i, i + 4)
+    const steps = Math.max(5, Math.ceil(Math.hypot(e - c, f - d) / 0.035))
+    for (let j = i ? 1 : 0; j <= steps; j++) {
+      const u = j / steps,
+        v = 1 - u
+      const x =
+        c + ((a - c) * v ** 3 + (e - c) * (4 - 6 * v * v + 3 * v ** 3) + (g - c) * u ** 3) / 6
+      const z =
+        d + ((b - d) * v ** 3 + (f - d) * (4 - 6 * v * v + 3 * v ** 3) + (h - d) * u ** 3) / 6
+      const dx = 0.5 * ((c - a) * v * v + (e - c) * (1 + 2 * u * v) + (g - e) * u * u)
+      const dz = 0.5 * ((d - b) * v * v + (f - d) * (1 + 2 * u * v) + (h - f) * u * u)
+      const ddx = (a - 2 * c + e) * v + (c - 2 * e + g) * u
+      const ddz = (b - 2 * d + f) * v + (d - 2 * f + h) * u
+      const curvature = Math.abs(dx * ddz - dz * ddx) / Math.max(1e-9, Math.hypot(dx, dz) ** 3)
+      const prev = nodes.at(-1)
+      const dist = prev ? Math.hypot(x - prev.x, z - prev.z) : 0
+      if (prev && dist < 1e-8) continue
+      nodes.push({ x, z, v: 0, d: dist, time: 0, curvature })
+    }
+  }
+  return nodes
+}
+
+// The 2023 Einstein uninterrupted crossings peak at 4.33 m/s (median)
+// and 4.78 m/s (90th percentile). Leave module speed for steering.
+// Budget acceleration as a vector. v² k is the normal component, leaving
+// sqrt(a² - (v² k)²) to speed up or slow down. A turn carries full speed
+// whenever its radius permits it. A tight bend uses the available traction.
+export function lanePath(a: Pose, b: Pose, straight = false,choice=0) {
+  const blocks: Box[] = []
+  const pts = corridor([a[3], a[4]], [b[3], b[4]], blocks,choice)
+  if (pts.length === 2 && (straight || length(pts[0], pts[1]) < 5)) return
+  const dt = 0.02,
+    acc = 5.25
+  const nodes = fairRoute(pts, blocks)
+  for (const k of nodes) k.v = Math.min(4.62, Math.sqrt((0.94 * acc) / Math.max(1e-7, k.curvature)))
+  nodes[0].v = nodes.at(-1)!.v = 0
+  function advance(i: number, j: number) {
+    const p = nodes[i],
+      q = nodes[j],
+      ds = nodes[Math.max(i, j)].d
+    const normal = Math.min(acc, p.curvature * p.v * p.v)
+    // The loaded drive loses motor torque as back EMF increases.
+    // Taper the last part of acceleration instead of stretching the whole leg.
+    const tangent = Math.min(
+      Math.sqrt(Math.max(0, acc * acc - normal * normal)),
+      j > i ? Math.max(0, (4.86 - p.v) * 3.85) : Infinity,
+    )
+    q.v = Math.min(q.v, Math.sqrt(p.v * p.v + 2 * tangent * ds))
+  }
+  for (let i = 1; i < nodes.length; i++) advance(i - 1, i)
+  for (let i = nodes.length - 2; i >= 0; i--) advance(i + 1, i)
+  for (let i = 1; i < nodes.length; i++)
+    nodes[i].time =
+      nodes[i - 1].time + (2 * nodes[i].d) / Math.max(0.01, nodes[i].v + nodes[i - 1].v)
+  const samples: Point[] = []
+  let j = 1
+  const ticks = Math.ceil(nodes.at(-1)!.time / dt)
+  for (let i = 0; i <= ticks; i++) {
+    const t = i * dt
+    while (j < nodes.length - 1 && nodes[j].time < t) j++
+    const p = nodes[j - 1],
+      q = nodes[j],
+      s = Math.min(1, (t - p.time) / Math.max(1e-9, q.time - p.time))
+    const u = (s * (2 * p.v + (q.v - p.v) * s)) / Math.max(0.01, p.v + q.v)
+    samples.push(i === ticks ? pts.at(-1)! : [p.x + (q.x - p.x) * u, p.z + (q.z - p.z) * u])
+  }
+  const radius = 8
+  const controls: Point[] = []
+  for (let i = -radius - 2; i <= ticks + radius + 2; i++) {
+    let x = 0,
+      z = 0
+    for (let k = -radius; k <= radius; k++) {
+      const q = samples[Math.max(0, Math.min(ticks, i + k))]
+      x += q[0]
+      z += q[1]
+    }
+    controls.push([x / (2 * radius + 1), z / (2 * radius + 1)])
+  }
+  // Minimize squared acceleration on the *time* spline as well as
+  // bending in space. At a uniform cubic knot a = (P- - 2P + P+)/dt².
+  // Alternating coordinate minimization of sum |a|² with a tracking
+  // penalty keeps the optimized positions within 2 mm of the timed path.
+  // Fix both ends, including the zero-speed and zero-acceleration controls.
+  const seed = controls.map(([x, z]): Point => [x, z])
+  for (let iter = 0; iter < 24; iter++)
+    for (let j = 5; j < controls.length - 5; j++) {
+      const i = iter % 2 ? controls.length - 1 - j : j
+      for (let d = 0; d < 2; d++) {
+        const target = seed[i][d]
+        const x =
+          (4 * (controls[i - 1][d] + controls[i + 1][d]) -
+            controls[i - 2][d] -
+            controls[i + 2][d] +
+            0.04 * target) /
+          6.04
+        controls[i][d] = Math.max(target - 0.0014, Math.min(target + 0.0014, x))
+      }
+    }
+  const count = controls.length - 3
+  function at(s: number, derivative = false): Point {
+    const i = Math.min(count - 1, Math.floor(count * s)),
+      u = count * s - i,
+      v = 1 - u
+    const h = derivative
+      ? [-3 * v * v, -12 * u + 9 * u * u, 12 * v - 9 * v * v, 3 * u * u]
+      : [v ** 3, 4 - 6 * u * u + 3 * u ** 3, 4 - 6 * v * v + 3 * v ** 3, u ** 3]
+    let x = 0,
+      z = 0
+    for (let k = 0; k < 4; k++) {
+      x += h[k] * controls[i + k][0]
+      z += h[k] * controls[i + k][1]
+    }
+    return [x / 6, z / 6]
+  }
+  const interpolate = (s: number): Pose => [a[0], a[1], a[2], ...at(s)]
+  const speed = (s: number) => Math.hypot(...at(s, true)) * count
+  let minTime = count * dt
+  for (let i = 0; i < count; i++) {
+    const [x, z] = at(i / count, true),
+      [u, v] = at((i + 1) / count, true)
+    minTime = Math.max(minTime, count * Math.sqrt(Math.hypot(x - u, z - v) / 5.68))
+  }
+  return { interpolate, speed, minTime }
+}
