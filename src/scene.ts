@@ -1,3 +1,4 @@
+import { Compliance } from './compliance'
 import { FieldTour } from './camera'
 import {trafficModel} from './trafficModel'
 import {zebraTeams} from './zebra'
@@ -67,6 +68,7 @@ function gridDetails(g: T.Group) {
 export const colors = ['#59afff', '#ffa464', '#37d5b5']
 export type View = 'Perspective' | 'Side' | 'Top' | 'Front' | 'Intake' | 'Grid'
 export async function createScene(host: HTMLElement) {
+  const flex=new Compliance()
   const scene = new T.Scene(),
     camera = new T.PerspectiveCamera(32, 1, 0.03, 150)
   const renderer = new T.WebGLRenderer({
@@ -568,6 +570,7 @@ export async function createScene(host: HTMLElement) {
     active = -1,
     animate = false,
     others?:Robot[],
+    dt=0,
   ) {
     othersNow=others
     traffic.group.visible=!!others
@@ -682,11 +685,19 @@ export async function createScene(host: HTMLElement) {
       t,
       animate,
     )
-    pose = q ?? data.q
-    const released=track && !q && !live && t>=plan.drop
+    // Keep the grip constraint stiff against the rollers during capture
+    // and release. Continue integrating the free-joint response underneath.
+    let gain=1
+    if(!live)for(const phase of plan.phases){
+      if(!['Intake','Grip','Place','Release'].includes(phase.name))continue
+      gain=Math.min(gain,T.MathUtils.smoothstep(Math.max(phase.start-t,t-phase.end),0,.12))
+    }
+    pose=q??flex.step(data.q,data.yaw,data.held,plan.c,dt,gain)
+    const releaseTime=plan.missed?plan.capture!.drop:plan.drop
+    const released=track && !q && !live && t>=releaseTime
     const center=released?new V(data.cargo[0]-(p==='cone'?.152*Math.sin(data.roll):0),
       data.cargo[1]+(p==='cone'?.152*Math.cos(data.roll):.121),data.cargo[2]):undefined
-    joints(pose, q ? 0 : data.yaw,center,released?T.MathUtils.smoothstep(t,plan.drop,plan.free+.08):0)
+    joints(pose, q ? 0 : data.yaw,center,released?T.MathUtils.smoothstep(t,releaseTime,plan.missed?releaseTime+.15:plan.free+.08):0)
     const activeSection = live && active >= 0 ? Math.floor((active % 9) / 3) - 1 : plan.c.section
     sections.forEach(
       (bay, i) => (bay.visible = !focus && (view !== 'Side' || i - 1 === activeSection)),
@@ -706,7 +717,7 @@ export async function createScene(host: HTMLElement) {
     }
     if (data.held && !q) {
       const local = new V()
-      const carried = fk(data.q, p)
+      const carried = fk(pose, p)
       local
         .set(carried.x - data.q[3], carried.y, 0)
         .applyQuaternion(base.quaternion)
@@ -715,7 +726,7 @@ export async function createScene(host: HTMLElement) {
       piece.position.copy(local)
       if (p === 'cube') piece.position.y -= 0.121
       piece.quaternion.copy(base.quaternion)
-      if (p === 'cone') piece.rotateZ(data.roll)
+      if (p === 'cone') piece.rotateZ(data.roll+(carried.pitch-fk(data.q,p).pitch)*RAD)
     }
     shade.visible = !focus && !live?.placed
     shade.position.x = data.cargo[0]
@@ -726,7 +737,7 @@ export async function createScene(host: HTMLElement) {
       !focus &&
       (view === 'Top' || view === 'Grid' || data.q[3] > -4) &&
       t < plan.drop &&
-      plan.req.mode !== 'pickup'
+      !plan.missed && plan.req.mode !== 'pickup'
     // The target ring comes into focus during final approach and closes
     // down as the arm releases. Leave it steady for classroom inspection.
     const approach = T.MathUtils.smoothstep(plan.drop-t,0,.48)
@@ -735,6 +746,7 @@ export async function createScene(host: HTMLElement) {
     dot.scale.setScalar(animate?(.47+.53*approach)*(1.55-.55*acquired):1)
     const rollerAngle = data.rollerAngle
     rollers.forEach((roller, i) => (roller.rotation.z = (i ? -1 : 1) * rollerAngle))
+    return pose
   }
   function draw() {
     control.update()
@@ -768,6 +780,7 @@ export async function createScene(host: HTMLElement) {
   return {
     update,
     advanceTour,
+    resetFlex:()=>flex.reset(),
     onFree(fn:()=>void){onFree=fn},
     watch(target:number|'free'|'roam'){
       watching=target

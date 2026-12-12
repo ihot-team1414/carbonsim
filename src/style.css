@@ -639,6 +639,15 @@ h3 kbd {
 #trafficNote { margin-top: 9px; font-variant-numeric: tabular-nums; }
 #trafficNote a {color: var(--accent-text); text-decoration:none}
 #trafficNote a:hover {text-decoration:underline}
+#intakeLab {margin-top:12px}
+#intakeLab summary {display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:535;color:var(--mist-200);font-size:12.5px;min-height:26px}
+#intakeLab summary::-webkit-details-marker{display:none}
+#intakeLab summary .icon {width:14px;height:14px;transition:transform .18s}
+#intakeLab[open] summary .icon {transform:rotate(180deg)}
+#intakeLab summary:hover {color:white}
+#feedState {margin-left:auto;font-size:12px;font-variant-numeric:tabular-nums;color:var(--secondary)}
+#intakeLab .slider {margin-top:10px}
+#intakeLab .note {margin:6px 0}
 #simNote {
   margin: 6px 0 0;
 }

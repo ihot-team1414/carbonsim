@@ -85,7 +85,7 @@ export class Match {
     const routes = new Map<string, number>()
     const candidates = []
     for (const piece of ['cone', 'cube'] as const) {
-      if (!allowSwap && c.piece !== piece) continue
+      if ((!allowSwap || c.loose) && c.piece !== piece) continue
       const option = { ...c, piece, distance: piece === c.piece ? c.distance : minReach(piece) }
       const pick =
         c.source === 'floor'

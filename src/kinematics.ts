@@ -13,6 +13,8 @@ export type Config = {
   gap: number
   lateral: number
   ballast: number
+  feedError?: number
+  loose?: { x:number; y:number; z:number; yaw:number; roll:number; origin: 'floor'|'high'|'low' }
   passage?: 'auto' | 'bump' | 'clear' | 'station'
   reserve?: number
   massScale: number

@@ -1,5 +1,6 @@
 import * as Inline from './trafficWorker.ts?worker&inline'
 import type { Job, Reply, Result } from './trafficWorker'
+import { resumeSource } from './recovery'
 import { replayDetours } from './avoidance'
 import { Match, departure, endBase, idOf } from './match'
 import { plan, type Plan } from './motion'
@@ -61,7 +62,7 @@ export class Lookahead {
     projected.record(cycle)
     const job: Job = {
       id: ++this.serial,
-      config: cycle.c,
+      config: resumeSource(cycle.c),
       base: endBase(cycle),
       retract: departure(cycle, cycle.settled)?.phase.end,
       scores: projected.scores,

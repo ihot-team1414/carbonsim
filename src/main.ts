@@ -1,4 +1,6 @@
 import './style.css'
+import { MAX_FEED_ERROR } from './capture'
+import { recoverPiece, resumeSource } from './recovery'
 import { FrameRate } from './camera'
 import { Lookahead } from './lookahead'
 import {Traffic,matchLabel} from './traffic'
@@ -71,7 +73,10 @@ const routeSelect=$<HTMLSelectElement>('#passage')
 const follow=$<HTMLSelectElement>('#follow')
 const fps = new FrameRate()
 const initialRoute=query.get('route')??(query.get('bump')==='1'?'bump':'auto')
-let config: Config = { ...defaults, passage:['bump','clear','station'].includes(initialRoute)?initialRoute as Config['passage']:'auto', ...nearest(defaults.piece, defaults.row, sourcePoint(defaults)[2]) },
+const maxFeedCm = Math.round(100*MAX_FEED_ERROR)
+const initialFeed=clamp(Number(query.get('feed'))||0,-maxFeedCm,maxFeedCm)/100
+let queuedFeed: number | undefined
+let config: Config = { ...defaults, feedError:initialFeed, passage:['bump','clear','station'].includes(initialRoute)?initialRoute as Config['passage']:'auto', ...nearest(defaults.piece, defaults.row, sourcePoint(defaults)[2]) },
   cycle = plan(config),
   t = 0,
   speed = 1,
@@ -272,6 +277,12 @@ function updateTarget() {
       ? `+${gain.total} pts · ${gain.place} for placement and 5 for a new link. ${cycle.total.toFixed(1)} s planned.`
       : `+${gain.place} pts · ${cycle.total.toFixed(1)} s planned. Auto compares points per second at open nodes.`
   }
+  if(tab==='sim' && config.loose && !driver.held) {
+    $('#simNote').textContent=idle ? 'Loose '+config.piece+' located. Press Space to collect it from the carpet.' :
+      'Recovering the fallen '+config.piece+' from its landing position.'
+  } else if(tab==='sim' && !idle && cycle.missed) {
+    $('#simNote').textContent='Checking roller alignment. A missed feed stays on the carpet until collected.'
+  }
   if (pending)
     $('#simNote').textContent =
       'Next pickup · ' +
@@ -295,6 +306,7 @@ function updateTarget() {
   return id
 }
 function sourceTitle(c: Config) {
+  if(c.loose)return 'Loose '+c.piece
   return c.source === 'high'
     ? 'Double shelf'
     : c.source === 'low'
@@ -352,6 +364,7 @@ all('[data-row]').forEach(
 )
 function controls() {
   displayedLanding = landed()
+  if(tab==='sim')showFeed()
   $('#trafficNote').hidden=!traffic.enabled
   routeSelect.value=config.passage??'auto'
   const idle = manual()
@@ -436,6 +449,7 @@ function toggle() {
     return
   }
   if (t >= cycle.total) {
+    if(tab==='sim' && cycle.missed){finish(0);return}
     if (tab === 'sim' && !live && loop && match.scores.has(idOf(config))) {
       finish(0)
       return
@@ -446,7 +460,9 @@ function toggle() {
   html('#play', icon('Pause'))
   $('#play').setAttribute('aria-label', 'Pause cycle')
 }
+let simStep=0
 function seek(sec: number) {
+  if(!simStep)scene?.resetFlex()
   pause()
   t = clamp(sec, 0, cycle.total)
   dirty = true
@@ -493,7 +509,8 @@ function command(
   if (!manual() || !scene || onStop) return
   const { x, z, yaw } = driver.pose
   const { vx, vz, omega } = driver.twist
-  const next = { ...config, ...partial }
+  const next = { ...(partial.piece && partial.piece!==config.piece && config.loose ? resumeSource(config) : config), ...partial }
+  if(kind!=='score' && !next.loose && queuedFeed!==undefined) next.feedError=queuedFeed
   if (next.piece !== config.piece) next.distance = minReach(next.piece)
   const brake = !omega ? brakeTail(next, x, z, yaw, vx, vz, driver.held) : undefined
   if ((vx || vz || omega) && !brake) {
@@ -516,7 +533,10 @@ function command(
     if (!target) throw Error('There are no open nodes for this piece. Unload or reset the grid.')
     Object.assign(next, target)
     const result = plan({ ...next, gap, lateral: 0 }, { mode: kind, x, z, yaw, brake })
-    if (kind !== 'score') scene.resetPiece()
+    if (kind !== 'score') {
+      scene.resetPiece()
+      if(!next.loose)queuedFeed=undefined
+    }
     keys.clear()
     driver.halt()
     busy = true
@@ -552,7 +572,7 @@ function rememberRobot(rolling = false) {
 }
 function run(result: typeof cycle, elapsed = 0, play = true, automatic=false, prepared=false) {
   pending = null
-  cycle = prepared ? result : traffic.start(result,0,automatic?match:undefined)
+  cycle = prepared ? result : traffic.start(result,0,automatic&&!result.missed&&!result.c.loose?match:undefined)
   config = cycle.c
   aim = { row: config.row, section: config.section, col: config.col }
   busy = live
@@ -569,8 +589,27 @@ function finish(overshoot: number) {
     placeHistory()
     driver.placed = cycle.sample(t).cargo
     driver.placedRoll = cycle.sample(t).roll
+    config=resumeSource(config)
   }
   try {
+    if(cycle.missed) {
+      // A failed feed ends empty. Keep the settled body, including yaw and
+      // roll, in the same field frame for the next approach.
+      const fallen=recoverPiece(cycle)
+      config={...fallen,passage:config.passage}
+      if(cycle.c.loose)throw Error('The grip is still open. Reposition in Live and try again.')
+      if(live && !pending) {
+        busy=false
+        controls()
+        dirty=true
+        return
+      }
+      const queued=pending
+      run(plan(config,{mode:live?'pickup':'cycle',...driver.pose}),overshoot)
+      pending=queued
+      controls()
+      return
+    }
     if (driver.held && (pending || !live)) {
       // A pickup was already committed when the request arrived.
       const queued = pending
@@ -580,7 +619,7 @@ function finish(overshoot: number) {
       return
     }
     if (pending || (!live && loop)) {
-      if (!pending && !live && loop && t===cycle.settled && config.passage===cycle.c.passage) {
+      if (queuedFeed===undefined && !pending && !live && loop && t===cycle.settled && config.passage===cycle.c.passage) {
         const ready = ahead.take(cycle,traffic,match)
         if (ready) {
           scene?.resetTracks()
@@ -590,15 +629,17 @@ function finish(overshoot: number) {
       }
       const base = endBase(cycle)
       const brake = departure(cycle, t)
-      const next = pending && match.next(pending)
+      const upcoming={...(pending??config),feedError:queuedFeed??0}
+      const next = pending && match.next(upcoming)
       let result = next
         ? plan(next, { mode: live ? 'pickup' : 'cycle', ...base, brake })
-        : match.auto(pending ?? config, base, brake)
+        : match.auto(upcoming, base, brake)
       if (!result) {
         placeHistory(true)
-        result = match.auto(pending ?? config, base)!
+        result = match.auto(upcoming, base)!
       }
       scene?.resetTracks()
+      queuedFeed=undefined
       run(result, overshoot,true,!next)
       return
     }
@@ -613,7 +654,9 @@ function finish(overshoot: number) {
 function requestChange(patch: Partial<Config>, pickup = false) {
   takeOverWhenFolded = false
   const intent = pending ?? config
-  const next = { ...intent, ...patch }
+  const fresh=pickup || (patch.piece && patch.piece!==intent.piece)
+  const next = { ...(fresh && intent.loose ? resumeSource(intent) : intent), ...patch }
+  if(!manual() && (t>=cycle.intakeStart || cycle.req.mode==='score') && !next.loose)next.feedError=queuedFeed??0
   if (next.piece !== intent.piece) next.distance = minReach(next.piece)
   const target = match.next(next) ?? next
   if (manual()) {
@@ -631,6 +674,12 @@ function requestChange(patch: Partial<Config>, pickup = false) {
   try {
     const resume = playing || pickup
     const state = cycle.sample(t)
+    if ((cycle.missed && t >= cycle.intakeStart) || (cycle.c.loose && fresh)) {
+      pending=target
+      controls()
+      if(!playing && resume)toggle()
+      return
+    }
     if (t >= cycle.total) {
       run(plan(target, { mode: live ? 'pickup' : 'cycle', ...endBase(cycle) }), 0, resume)
       return
@@ -739,7 +788,7 @@ function useLive(value: boolean) {
       if (!busy && match.scores.size === 27) placeHistory(true)
       const n = match.next({ ...config, ...selected() })
       const base = brake ? { x: brake.final[3], z: brake.final[4], yaw } : driver.pose
-      let next = busy ? null : driver.held && n ? fromBase(n, base, true) : match.auto(config, base)
+      let next = busy ? null : driver.held && n ? fromBase(n, base, true) : config.loose && n ? fromBase(n,base) : match.auto(config, base)
       if (next && brake) next = plan(next.c, { ...next.req, ...driver.pose, brake })
       if (!busy && driver.held && !n)
         throw Error('No open node fits this piece. Unload to change pieces.')
@@ -798,6 +847,8 @@ $('#defaults').onclick = () => {
   busy = false
   autoSnap = true
   pending = null
+  queuedFeed=undefined
+  config=resumeSource(config)
   placeHistory(true)
   traffic=new Traffic(traffic.enabled,traffic.replay.match,traffic.replay.replace)
   driver.reset(defaults)
@@ -855,6 +906,41 @@ function slider(
 ) {
   return `<label class="slider" style="--c:${color ?? 'var(--accent)'}"><span class="row"><span>${label}</span><output id="${id}Val">${step < 1 ? num(v) : Math.round(v)}${unit}</output></span><input type="range" aria-label="${label}" min="${min}" max="${max}" step="${step}" value="${v}" id="${id}" style="--progress:${((v - min) / (max - min)) * 100}%"></label>`
 }
+// Offset one physical feed. Once intake has started the in-flight body
+// cannot be moved by the slider. Stage that change for the next piece.
+html('#feedControls',slider('feedOffset','Side offset',-maxFeedCm,maxFeedCm,0,' cm'))
+function feedValue(){
+  return queuedFeed ?? (config.feedError||0)
+}
+function showFeed() {
+  const cm=Math.round(feedValue()*100)
+  setRange(input('feedOffset'),cm)
+  $('#feedOffsetVal').textContent=cm+' cm'
+  $('#feedState').textContent=(queuedFeed===undefined?'':'Next · ')+(cm ? cm+' cm' : 'Centered')
+}
+function setFeed(cm:number) {
+  const feedError=clamp(cm,-maxFeedCm,maxFeedCm)/100
+  ahead.clear()
+  if(manual() && !driver.held && !config.loose){
+    config={...config,feedError}
+    queuedFeed=undefined
+    refreshPreview()
+  } else if(!manual() && !cycle.c.loose && cycle.req.mode!=='score' && t<cycle.intakeStart) {
+    // Reuse the current request, including its detour and traffic epoch.
+    // Only the contact and phases that follow it can change.
+    const next=plan({...cycle.c,feedError},cycle.req)
+    cycle=next
+    config={...config,feedError}
+    queuedFeed=undefined
+    setup()
+  } else queuedFeed=feedError
+  showFeed()
+  dirty=true
+}
+input('feedOffset').oninput=()=>{$('#feedOffsetVal').textContent=input('feedOffset').value+' cm';setRange(input('feedOffset'),+input('feedOffset').value)}
+input('feedOffset').onchange=()=>setFeed(+input('feedOffset').value)
+$('#offCenter').onclick=()=>setFeed(32)
+$('#centerFeed').onclick=()=>setFeed(0)
 function kinematics() {
   const f = fk(lab, config.piece),
     forward = mode === 'forward'
@@ -1145,6 +1231,7 @@ all('[data-tab]').forEach(
       keys.clear()
       if (tab === 'sim') {
         suspended = { cycle, config, t, playing, busy, loop, pending }
+        config=resumeSource(config)
         busy = false
         pending = null
       }
@@ -1166,7 +1253,7 @@ all('[data-tab]').forEach(
         t = saved.t
         resume = saved.playing
         setup()
-      } else if (cycle.req.mode !== 'cycle' || cycle.req.x !== undefined || cycle.req.exitSpeed !== undefined) {
+      } else if (cycle.missed || cycle.c.feedError || cycle.c.loose || cycle.req.mode !== 'cycle' || cycle.req.x !== undefined || cycle.req.exitSpeed !== undefined) {
         cycle = plan(config)
         t = 0
         setup()
@@ -1265,7 +1352,7 @@ function setTraffic(enabled:boolean){
     if(traffic.enabled && recording===traffic.replay.match && next.replay.mirror===traffic.replay.mirror) next.now=traffic.now
     else if(!manual()) next.now+=t
     if(manual())next.advance(0)
-    else cycle=next.start(cycle,t,!live&&loop&&t===0?match:undefined)
+    else cycle=next.start(cycle,t,!live&&loop&&t===0&&!cycle.missed&&!cycle.c.loose?match:undefined)
   }
   if(!manual()&&t===0) {
     if(!enabled)cycle=plan(cycle.c,{...cycle.req,predict:undefined,coordinate:undefined,lanes:undefined})
@@ -1345,10 +1432,11 @@ $('#guide').onclick = () =>
  <p>There are 27 scoring locations across the three sections. G toggles automatic selection of the closest compatible lane. Press 3 for high, 2 for mid or 1 for hybrid. P preloads a piece. I follows the intake, Y frames all nine columns and H restores the camera. Press ? for all shortcuts.</p>
  <h3>2. Try the equations</h3><p>In Kinematics, start with forward kinematics. Add up the joint angles to find tool pitch. Then switch to inverse kinematics and ask for a grip point. What would happen to stability if we took the other elbow solution?</p>
  <p>Lengths from the STEP assembly are ${num(L1)} m and ${num(L2)} m. The shoulder sits ${H.toFixed(3)} m above the carpet. X runs toward the grid, Y is up and Z crosses the lanes. Positive angles turn counterclockwise in side view.</p>
- <h3>3. Plan a route</h3><p>Swerve follows a continuous spline. The planner rounds the route around the field barriers and minimizes acceleration between samples. It tests different timings for the chassis turn while driving. A wide bend can keep full speed. A tight bend needs sideways acceleration equal to speed squared divided by radius, so the robot can use less acceleration to speed up. Inspect the speed chart in Dynamics and compare it with real match tracking. The planner slows the drive to respect speed, acceleration and motor limits. A pure sideways correction stays straight. As the robot brakes below ${BUMPER_EXIT_SPEED} m/s the arm starts its reach toward the predicted stop. The planner rechecks clearance and load on the combined motion. The base holds still for pickup contact and scoring. Small setbacks are preserved. If the pose is unreachable the chassis moves closer. Planning compares different wrist pitches and checks between poses. If a transfer is blocked, weighted A* searches nearby joint angles. The planner trims extra turns and rounds clear corners with cubic splines. Direct arm moves use smooth acceleration and braking ramps with a steady speed in between. It compares the time and joint travel needed to reach, place, release and fold. Once the piece lands, the base can leave while the arm finishes folding. For floor pickups, drive around the piece and press Space. The closest point on the pickup circle gives the approach heading. Swerve turns on the way and makes space if a corner would hit the piece. Find best pickup distance compares reaches at 1 cm intervals. It estimates arm time under load and adds a small penalty for total joint travel. This is a local search over candidate poses.</p>
- <h3>4. Follow a release</h3><p>In Dynamics, select Cone or Cube, then Replay release. Change exit speed while keeping the arm motion fixed. A cube can bounce and roll along a shelf. A cone can catch one edge of the pole, spin around the cap, or miss it. Drag the vertical speed chart to step through the collision. Look for a change of sign when the cube rebounds.</p>
- <h3>5. Take it to code</h3><p>Ask your coding agent to implement forward kinematics with SI units, then test the inverse by sending its answer back through the forward function. Include both elbow solutions and unreachable targets. On hardware, use measured encoder offsets, closed-loop control and tested velocity, acceleration and current limits.</p>
- <h3>Model limits</h3><p>The simulation uses simplified collision volumes, no-slip swerve kinematics, a one-axis cube intake and planar rigid-body impacts after release. The contact solver steps at 1 ms with estimated friction, rebound and cone damping. Spin is about the lane’s transverse axis. It omits lateral deflection and contact between neighboring pieces. Dynamics estimates joint loads, motor currents and stability with assumed masses and gear reductions. The height setting applies to the robot. The lab shows invalid poses for discussion. Detailed grip pressure, electrical transients, tipping after a wheel lifts and full game rules are outside the model. Never send these samples directly to motors.</p>
+ <h3>3. Plan a route</h3><p>Swerve follows a continuous spline. The planner rounds the route around the field barriers and minimizes acceleration between samples. It tests different timings for the chassis turn while driving. A wide bend can keep full speed. A tight bend needs sideways acceleration equal to speed squared divided by radius, so the robot can use less acceleration to speed up. Inspect the speed chart in Dynamics and compare it with real match tracking. The planner slows the drive to respect speed, acceleration and motor limits. A pure sideways correction stays straight. The shoulder can start opening on the final approach. The intake stays inside the bumpers until the robot is aligned and moving below ${BUMPER_EXIT_SPEED} m/s. The planner rechecks clearance and load on the combined motion. The base holds still for pickup contact and scoring. Small setbacks are preserved. If the pose is unreachable the chassis moves closer. Planning compares different wrist pitches and checks between poses. If a transfer is blocked, weighted A* searches nearby joint angles. The planner trims extra turns and rounds clear corners with cubic splines. Direct arm moves use smooth acceleration and braking ramps with a steady speed in between. It compares the time and joint travel needed to reach, place, release and fold. Once the piece lands, the base can leave while the arm finishes folding. For floor pickups, drive around the piece and press Space. The closest point on the pickup circle gives the approach heading. Swerve turns on the way and makes space if a corner would hit the piece. Find best pickup distance compares reaches at 1 cm intervals. It estimates arm time under load and adds a small penalty for total joint travel. This is a local search over candidate poses.</p>
+ <h3>4. Miss a feed</h3><p>In the simulator, press 7 to offset a feed by 32 cm. If contact has already begun, this applies to the next piece. Use Feed alignment in the driver station to try smaller offsets. The roller model checks overlap, compression and traction. An uncaught piece falls to the carpet. Auto replans from its resting position. In Live, press Space to retrieve it.</p>
+ <h3>5. Follow a release</h3><p>In Dynamics, select Cone or Cube, then Replay release. Change exit speed while keeping the arm motion fixed. A cube can bounce and roll along a shelf. A cone can catch one edge of the pole, spin around the cap, or miss it. Drag the vertical speed chart to step through the collision. Look for a change of sign when the cube rebounds.</p>
+ <h3>6. Take it to code</h3><p>Ask your coding agent to implement forward kinematics with SI units, then test the inverse by sending its answer back through the forward function. Include both elbow solutions and unreachable targets. On hardware, use measured encoder offsets, closed-loop control and tested velocity, acceleration and current limits.</p>
+ <h3>Model limits</h3><p>The simulation uses simplified collision volumes, no-slip swerve kinematics, a guided roller feed and planar rigid-body impacts after a miss or release. A damped spring and backlash model adds up to 1.4° of flex per joint, reduced at contact to model closed-loop alignment. The contact solver steps at 1 ms with estimated friction, rebound and cone damping. Spin is about the lane’s transverse axis. It omits lateral deflection and contact between neighboring pieces. Dynamics estimates joint loads, motor currents and stability with assumed masses and gear reductions. The height setting applies to the robot. The lab shows invalid poses for discussion. Detailed grip pressure, electrical transients, tipping after a wheel lifts and full game rules are outside the model. Never send these samples directly to motors.</p>
  <p>Based on the supplied Final Robot Assembly and FIRST’s <a href="https://www.firstinspires.org/resource-library/frc/archived-game-documentation#2023" target="_blank" rel="noreferrer">2023 field CAD</a> and <a href="https://firstfrc.blob.core.windows.net/frc2023/Manual/2023FRCGameManual.pdf#page=26" target="_blank" rel="noreferrer">game manual</a>. Each grid has nine columns at a 22″ pitch. The charge stations tilt with the position of the wheels using an estimated restoring force. The low chute feeds the cone down a 35° ramp into a waiting intake. On a shelf or the floor, the intake moves over the upright cone. The cone enters tip-first, flattens between the rollers and turns with the wrist. A cube feeds into the side pocket between a front roller and a rear roller. The chassis turns to keep the same intake face toward the piece. Intake view follows compression and release. The elastic response is illustrative.</p>`,
   )
 $('#close').onclick = () => dialog.close()
@@ -1371,6 +1459,7 @@ const shortcuts: [string, IconName, [string, string][]][] = [
       ['Toggle auto snap', 'G'],
       ['Cycle preferred routes', '4'],
       ['Toggle match traffic', '5'],
+      ['Offset one feed or center it', '7'],
       ['Aim at a node', '← ↑ ↓ →'],
       ['Run pickup and scoring', 'Enter'],
       ['Switch live drive and auto cycle', 'M'],
@@ -1512,6 +1601,7 @@ document.onkeydown = (e) => {
     menu.selectedIndex=(menu.selectedIndex+1)%menu.length
     menu.dispatchEvent(new Event('change'))
   }
+  else if (k === 'Digit7' && tab==='sim')setFeed(feedValue()?0:32)
   else if (k === 'Digit5' && tab==='sim') fire('#trafficOn')
   else if (k === 'KeyN') fire('#driveOn')
   else if (k === 'KeyB' || k === 'KeyT') fire(k === 'KeyB' ? '#labelsOn' : '#traceOn')
@@ -1546,7 +1636,10 @@ function update() {
   const id = idle ? updateTarget() : -1
   const intake = activeView === 'Intake' && !kin
   $('#nip').hidden = !intake
-  if(intake && !idle && t>=cycle.free) {
+  if(intake && !idle && cycle.missed && t>=cycle.capture!.drop) {
+    const body=cycle.capture!
+    html('#nip',`<div class="row">Missed feed <b>${t>=body.settled?'Located':t>=body.impact?'Impact':'Falling'}</b></div><span>${Math.round((t-body.drop)*1000)} ms since drop</span>`)
+  } else if(intake && !idle && t>=cycle.free) {
     const state=cycle.flight.at(t-cycle.free)
     html('#nip',`<div class="row">${t>=cycle.settled?(cycle.flight.scored?'Scored':'Missed'):'Released'}<b>${Math.round(1000*Math.min(t-cycle.free,cycle.flight.duration))} ms</b></div><span>Vertical speed · ${num(state.vy)} m/s</span>`)
   } else if (intake && config.piece === 'cube') {
@@ -1587,10 +1680,10 @@ function update() {
     const near=traffic.replay.teams[gaps.indexOf(gap)]
     $('#trafficState').textContent=near.team+' · '+(gap<0 ? 'Contact' : gap.toFixed(2)+' m gap')
   }
-  scene?.update(cycle, t, kin ? lab : undefined, idle, tab === 'power', id, tab==='sim'&&!idle&&!reducedMotion.matches,others)
+  const actual=scene?.update(cycle, t, kin ? lab : undefined, idle, tab === 'power', id, tab==='sim'&&!idle&&!reducedMotion.matches,others,simStep)
   if (idle) {
     const pos = driver.pose
-    metrics.forEach((m, i) => (m.textContent = degrees(idle.q[i])))
+    metrics.forEach((m, i) => (m.textContent = degrees(actual?.[i]??idle.q[i])))
     $('#driving').textContent = onStop
       ? 'Braking…'
       : driver.held
@@ -1625,7 +1718,7 @@ function update() {
   if (!kin) {
     const gap = Math.max(0, (GRID - q[3] - extent(sample.yaw)) / INCH)
     const pickup = t < cycle.driveStart || (!!cycle.req.roundTrip && t >= cycle.stowed)
-    const status = t >= cycle.total && !cycle.req.roundTrip ? 'Stowed' : terrainPose(q[3],q[4],sample.yaw).surface==='cable bump' ? 'Cable bump' : sample.phase.name
+    const status = cycle.missed && t>=cycle.capture!.drop ? 'Missed feed' : config.loose && t<cycle.grab ? 'Recovering '+config.piece : t >= cycle.total && !cycle.req.roundTrip ? 'Stowed' : terrainPose(q[3],q[4],sample.yaw).surface==='cable bump' ? 'Cable bump' : sample.phase.name
     const location =
       pickup &&
       config.source !== 'floor' &&
@@ -1642,7 +1735,7 @@ function update() {
       status + '  ·  ' + location + '  ·  ' + sample.speed.toFixed(2) + ' m/s'
   }
   if (tab === 'power') powerReadout()
-  metrics.forEach((m, i) => (m.textContent = degrees(q[i])))
+  metrics.forEach((m, i) => (m.textContent = degrees(actual?.[i]??q[i])))
   if (kin) {
     const f = fk(lab, config.piece)
     html(
@@ -1670,9 +1763,11 @@ function update() {
 }
 let last = 0
 function frame(now: number) {
+  simStep=0
   if (manual() && !dialog.open) {
     if (onStop) keys.clear()
     const dt=last?Math.min(.06,(now-last)/1000):0
+    simStep=dt
     if (driver.step(config, keys, dt,traffic.enabled ? traffic.predict : undefined)) dirty = true
     if(traffic.advance(dt))dirty=true
     if (
@@ -1686,9 +1781,10 @@ function frame(now: number) {
     }
   }
   if (playing) {
-    if (tab==='sim' && !live && loop && !pending && traffic.enabled && config.passage===cycle.c.passage && t<cycle.settled) ahead.prefetch(cycle,traffic,match)
+    if (tab==='sim' && !live && loop && !pending && queuedFeed===undefined && traffic.enabled && config.passage===cycle.c.passage && t<cycle.settled) ahead.prefetch(cycle,traffic,match)
     const dt = last ? Math.min(0.1, (now - last) / 1000) : 0
     if (tab === 'sim' && !live && !reducedMotion.matches) scene?.advanceOrbit(dt)
+    simStep=dt*speed
     const prev = t
     t += dt * speed
     // Start the next plan as the piece seats. A replay with looping off
@@ -1742,6 +1838,7 @@ function frame(now: number) {
   if(tab==='sim' && (playing || (manual() && !dialog.open)))scene?.advanceTour(last?Math.min(.1,(now-last)/1000):0)
   const rate=fps.sample(now,scene?.draw()??false)
   if(rate)$('#fps').textContent=rate
+  simStep=0
   last = now
   requestAnimationFrame(frame)
 }

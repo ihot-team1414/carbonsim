@@ -152,6 +152,10 @@ export class Driver {
     const cargo = this.held
       ? [x + (f.x - x) * cos(yaw), f.y - grip(c.piece), z + (f.x - x) * sin(yaw)]
       : (this.placed ?? feedPoint(c, 1))
+    if (!this.held && !this.placed && c.feedError) {
+      cargo[0] -= sin(startingYaw(c)) * c.feedError
+      cargo[2] += cos(startingYaw(c)) * c.feedError
+    }
     return {
       q,
       yaw,
