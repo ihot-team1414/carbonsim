@@ -1,3 +1,4 @@
+import { detour } from './passage'
 import { trafficRisk, type Robot, type Forecast } from './avoidance'
 import { DRIVE_ACCEL, clamp, extent, thrown, type Pose } from './kinematics'
 import { blocked, floorClear, type Plan } from './motion'
@@ -323,6 +324,7 @@ export class Passing {
   readonly changes: Response[] = []
   readonly intents: Intent[] = []
   private current?: Intent
+  private alternative?: Intent
   private next = 0
   private patience = 0
   private last?: Change
@@ -387,7 +389,11 @@ export class Passing {
           vz: measured.vz - (rate * (b[4] - a[4])) / (2 * h),
         }
       }
-      const chosen = maneuver(p, progress, rate, start, stop, heading, estimate, this.patience)
+      const route = detour(p, progress, rate, start, stop, estimate, interval, this.alternative)
+      if (route && route === this.current) return route.goal
+      this.alternative = route
+      const chosen =
+        route ?? maneuver(p, progress, rate, start, stop, heading, estimate, this.patience)
       if (chosen) {
         this.current = chosen
         this.intents.push(chosen)
@@ -398,6 +404,7 @@ export class Passing {
         return this.current.goal
     }
     this.current = undefined
+    this.alternative = undefined
     this.patience = 0
     return 1
   }
