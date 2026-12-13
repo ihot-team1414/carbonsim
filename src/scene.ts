@@ -7,6 +7,8 @@ import type { Robot } from './avoidance'
 import { createReflections } from './reflections'
 import type { Placement } from './match'
 import { Trails } from './trails'
+import { Predictions } from './predictions'
+import type { Estimate } from './perception'
 import type { RollingPlan } from './rolling'
 import type { Driver } from './drive'
 import { gamePiece, setCubePrintFrame } from './gamePiece'
@@ -97,6 +99,8 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
   const lights = createLighting(scene, renderer)
   const terrain = createTerrain(scene)
   const traffic = trafficModel(scene, zebraTeams)
+  const predictions = new Predictions(scene, zebraTeams)
+  let deckTilts: number[] = []
   let otherTilts: number[] = []
   const base = group(scene),
     mount = group(base, 0, H),
@@ -493,7 +497,8 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
       camera.position.copy(control.target).addScaledVector(dir.normalize(), radius)
     }
     const ground = terrainPose(focus ? FIELD_CENTER_X : q[3], q[4], yaw)
-    terrain.update(ground.tilts.map((a, i) => a || otherTilts[i] || 0))
+    deckTilts = ground.tilts.map((a, i) => a || otherTilts[i] || 0)
+    terrain.update(deckTilts)
     const road = roadInput(q[3], q[4], yaw, focus ? 0 : runSeed)
     base.rotation.set(
       ground.roll + roadGain * road.roll,
@@ -635,6 +640,7 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
     animate = false,
     others?: Robot[],
     route?: RollingPlan,
+    estimate?: Estimate,
   ) {
     othersNow = others
     traffic.group.visible = !!others
@@ -802,6 +808,7 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
           )
         : 0,
     )
+    predictions.show(visible ? estimate : undefined, deckTilts)
     const activeSection = live && active >= 0 ? Math.floor((active % 9) / 3) - 1 : plan.c.section
     sections.forEach(
       (bay, i) => (bay.visible = !focus && (view !== 'Side' || i - 1 === activeSection)),
@@ -928,7 +935,10 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
         advanceTour(0)
       } else if (recent) joints(pose, -base.rotation.y)
     },
-    roster: traffic.roster,
+    roster(teams: typeof zebraTeams) {
+      traffic.roster(teams)
+      predictions.roster(teams)
+    },
     landing: (plan?: Plan, t = 0) => {
       falling.cone.visible = falling.cube.visible = false
       if (!plan || t >= plan.settled || focus || compare || dynamicsOn) return

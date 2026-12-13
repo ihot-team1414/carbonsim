@@ -83,6 +83,9 @@
               <label id="trafficLayer" title="Drive with five robots from the 2023 championship">
                 Match traffic <kbd>5</kbd><input id="trafficOn" type="checkbox" />
               </label>
+              <label id="predictionLayer" title="Dashed paths show camera predictions. Shading shows uncertainty.">
+                Traffic predictions <kbd>0</kbd><input id="predictionsOn" type="checkbox" />
+              </label>
               <div class="speed-scale"><span>0</span><i></i><span></span></div>
             </div>
             <div class="menu-help">
@@ -172,6 +175,11 @@
             <div class="heading trafficHeading">
               <h3>Passing assist <kbd>9</kbd></h3>
               <button id="assist" aria-label="Passing assist" aria-pressed="true"><span class="switch"></span></button>
+            </div>
+            <div class="heading trafficHeading" title="Dashed paths lead to predicted bumper positions. Wider shading means more uncertainty.">
+              <h3>Predictions <kbd>0</kbd></h3>
+              <span id="predictionState"></span>
+              <button id="predictions" aria-label="Show traffic predictions" aria-pressed="true"><span class="switch"></span></button>
             </div>
             <div class="replaySelects">
               <label>Replay<select id="matchSelect" aria-label="Replay match"></select><i data-icon="CaretDown"></i></label>

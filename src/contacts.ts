@@ -14,7 +14,14 @@ import {
 } from './kinematics'
 import { fieldClear, fitField } from './navigation'
 import { driveDemand, dynamics, swerve, weights, type Twist } from './physics'
-import { forecast, framePeriod, Perception, type CameraMemory, type Estimate } from './perception'
+import {
+  decisionPeriod,
+  forecast,
+  framePeriod,
+  Perception,
+  type CameraMemory,
+  type Estimate,
+} from './perception'
 import { Passing, progressRate, type Response } from './passing'
 import { revise } from './rolling'
 import type { Plan } from './motion'
@@ -132,6 +139,7 @@ export type Continuation = {
 // All state needed to replay the solve without observing the tape again.
 export type ContactData = {
   initial?: Continuation
+  opening?: CameraMemory
   chuteRelease?: number
   intents?: Passing['intents']
   changes?: Response[]
@@ -348,8 +356,10 @@ export class LiveContact {
   private world = new World()
   private current?: Frame
   private vision = new Perception()
+  estimate?: Estimate
   prediction(now: number) {
-    return forecast(this.vision.snapshot(now).tracks)
+    this.estimate = this.vision.snapshot(now)
+    return forecast(this.estimate.tracks)
   }
   get last() {
     return this.current?.last
@@ -557,6 +567,14 @@ export function restoreContact(original: Plan, data: ContactData) {
   }
   const capture = p.capture
   const revisions: Plan[] = [original]
+  // Recreate the camera from the same exposures as the pilot, including
+  // the pre-roll. A scrub never queries the recording or the live tracker.
+  function cameraThrough(index: number) {
+    const sensor = new Perception(p.c.seed, data.initial?.camera ?? data.opening)
+    for (let i = max(0, index - 155); i <= index; i++) sensor.record(start + i * step, frames[i])
+    return sensor
+  }
+  let displayed: Estimate | undefined
   const plan: Plan = {
     ...p,
     observedAt(t) {
@@ -575,13 +593,20 @@ export function restoreContact(original: Plan, data: ContactData) {
         since: intent ? t - intent.time : undefined,
       }
     },
+    estimateAt(t) {
+      if (t < start) return
+      const stride = Math.round(decisionPeriod / step)
+      const i = stride * Math.floor(min(frames.length - 1, (t - start) / step + 1e-8) / stride)
+      const time = start + i * step
+      // Steering runs immediately before this tick's physics and exposure.
+      if (displayed?.time !== time) displayed = cameraThrough(i - 1).snapshot(time)
+      return displayed
+    },
     historyAt(t) {
       const current = sample(t)
       if (!current) return
-      const sensor = new Perception(p.c.seed, data.initial?.camera)
       const index = min(frames.length - 1, Math.floor((t - start) / step + 1e-9))
-      for (let i = max(0, index - 155); i <= index; i++) sensor.record(start + i * step, frames[i])
-      return { camera: sensor.memory(t), peers: current.peers }
+      return { camera: cameraThrough(index).memory(t), peers: current.peers }
     },
     sample: resolved,
     phases,
@@ -678,6 +703,7 @@ export function observedDrive(
     const s = base.sample(max(0, t))
     sensor.record(t, { own: { x: s.q[3], z: s.q[4], yaw: s.yaw }, peers: worldAt(t) })
   }
+  const opening = initial ? undefined : sensor.memory(from, 0)
   let progress = from,
     rate = 1,
     maxOffset = 0,
@@ -834,6 +860,7 @@ export function observedDrive(
     return
   const data: ContactData = {
     initial,
+    opening,
     chuteRelease,
     from,
     start: from,

@@ -4,7 +4,7 @@ import { blocked, floorClear, type Plan } from './motion'
 import { sweptClear } from './approach'
 import { clearSegment, fieldClear } from './navigation'
 import { terrainPose } from './terrain'
-import { forecast, horizon, type Estimate } from './perception'
+import { decisionPeriod, forecast, horizon, type Estimate } from './perception'
 import { RollingPlan, type Change } from './rolling'
 
 const { hypot, max, min, abs, sqrt } = Math
@@ -354,7 +354,7 @@ export class Passing {
   }
   update(now: number, progress: number, rate: number, observe: () => Estimate, measured?: Robot) {
     if (now + 1e-8 < this.next) return this.current?.goal ?? 1
-    this.next = now + 0.1
+    this.next = now + decisionPeriod
     const estimate = observe()
     const d = this.offset(now)
     const deviated = abs(d.x) + abs(d.z) + abs(d.vx) + abs(d.vz) > 1e-7

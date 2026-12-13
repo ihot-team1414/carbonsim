@@ -12,6 +12,7 @@ import { RollingPlan } from './rolling'
 import { Traffic, matchLabel } from './traffic'
 import { openingTime } from './opening'
 import { clearance } from './avoidance'
+import { horizon } from './perception'
 import { zebraMatches } from './zebra'
 import { driveProfile, moveProfile, impactProfile, moveImpact } from './profile'
 import {
@@ -109,6 +110,7 @@ runLink.searchParams.delete('seed')
 runLink.searchParams.delete('t')
 $<HTMLAnchorElement>('#shuffleRun').href = runLink.href
 let assist = query.get('assist') !== '0'
+input('predictionsOn').checked = query.get('predictions') !== '0'
 let bumpers = new LiveContact()
 let impacts: ReturnType<typeof observedDrive>
 let queuedFeed: number | undefined
@@ -269,6 +271,7 @@ function showTraffic() {
   )
   teamSelect.value = String(replace)
   input('trafficOn').checked = traffic.enabled
+  $('#predictionLayer').hidden = tab !== 'sim' || !traffic.enabled
   $('#trafficToggle').classList.toggle('on', traffic.enabled)
   $('#trafficToggle').setAttribute('aria-pressed', String(traffic.enabled))
   $('#mirrored').hidden = !mirror
@@ -1589,6 +1592,9 @@ function layers() {
     input('driveOn').checked,
   )
   $('#trafficLayer').hidden = tab !== 'sim'
+  $('#predictionLayer').hidden = tab !== 'sim' || !traffic.enabled
+  $('#predictions').classList.toggle('on', input('predictionsOn').checked)
+  $('#predictions').setAttribute('aria-pressed', String(input('predictionsOn').checked))
   $('#director').hidden = tab !== 'sim'
   $('#traceLabel').textContent = tab === 'plan' ? 'Roller comparison' : 'Game piece path'
   $('.speed-scale').hidden = tab === 'kin' || !input('driveOn').checked
@@ -1743,6 +1749,8 @@ all('#speeds button').forEach(
 input('labelsOn').onchange = layers
 input('traceOn').onchange = layers
 input('driveOn').onchange = layers
+input('predictionsOn').onchange = layers
+$('#predictions').onclick = () => input('predictionsOn').click()
 function setTraffic(enabled: boolean) {
   const recording = zebraMatches.find((m) => m.match === matchSelect.value)!
   const team =
@@ -1862,7 +1870,7 @@ $('#guide').onclick = () =>
  <p>Match traffic starts on. Press <b>5</b> to toggle it. Open Camera to follow a team, park the camera or roam across the field. Press <b>6</b> to cycle through those options or <b>H</b> to return to 1414. Choose a 2023 championship match and a team to replace in the driver station. Selecting a red team mirrors the field so 1414 keeps its familiar controls. The other robots have estimated headings and representative mechanisms. Their tracks run forward and backward in a loop. Passing assist estimates positions and velocities from delayed, noisy camera frames. It checks possible paths and speeds every tenth of a second. Turns, blind spots and unexpected stops can fool it. The five replay robots follow their recorded routes. Bumper contact can push both robots off course and make them spin. Auto steers back toward the dock and checks alignment before gripping or scoring. Press <b>9</b> to turn off passing assist. In Live this gives you direct control. Auto finishes the current maneuver from its measured position and still responds to physical impacts. The nearest bumper gap appears below the grid.</p>
  <h3>1. Pick a target</h3><p>The high and middle rows have cone poles on both sides and a cube shelf in the center. Either piece fits a hybrid bay.</p>
  <p>The rounded ribbon traces the chassis. The fading 3D trail follows the game piece. Both use color to show speed, from cyan at rest toward red at ${speedLabel}. Press N for the drivetrain path and T for the game piece path.</p>
- <p>Try Auto cycle with a far corner pole. Open the camera menu and select Top. Watch the robot change lanes as you scrub the timeline. The menu also has the speed scale and layer switches.</p>
+ <p>In Auto cycle, open Camera and select Top. Press <b>0</b> to toggle traffic predictions. Each dashed line shows where 1414 expects a robot to move. The shaded band shows uncertainty. The outline shows its predicted bumper position and heading in 1.6 seconds. A stationary robot has just an outline. Blind spots can hide a robot entirely. Pause and scrub to compare a prediction with what happened next.</p>
  <p>There are 27 scoring locations across the three sections. G toggles automatic selection of the closest compatible lane. Press 3 for high, 2 for mid or 1 for hybrid. P preloads a piece. I follows the intake, Y frames all nine columns and H restores the camera. Press ? for all shortcuts.</p>
  <h3>2. Try the equations</h3><p>In Kinematics, start with forward kinematics. Add up the joint angles to find tool pitch. Then switch to inverse kinematics and ask for a grip point. What would happen to stability if we took the other elbow solution?</p>
  <p>Lengths from the STEP assembly are ${num(L1)} m and ${num(L2)} m. The shoulder sits ${H.toFixed(3)} m above the carpet. X runs toward the grid, Y is up and Z crosses the lanes. Positive angles turn counterclockwise in side view.</p>
@@ -1896,6 +1904,7 @@ const shortcuts: [string, IconName, [string, string][]][] = [
       ['Cycle preferred routes', '4'],
       ['Toggle match traffic', '5'],
       ['Toggle passing assist', '9'],
+      ['Toggle traffic predictions', '0'],
       ['Offset one feed or center it', '7'],
       ['Collect nearest dropped piece in Live', '8'],
       ['Aim at a node', '← ↑ ↓ →'],
@@ -2040,6 +2049,7 @@ document.onkeydown = (e) => {
     menu.dispatchEvent(new Event('change'))
   } else if (k === 'Digit7' && tab === 'sim') setFeed(Math.abs(feedValue()) >= 17 ? 0 : 32)
   else if (k === 'Digit9' && tab === 'sim' && traffic.enabled) fire('#assist')
+  else if (k === 'Digit0' && tab === 'sim' && traffic.enabled) fire('#predictionsOn')
   else if (k === 'Digit5' && tab === 'sim') fire('#trafficOn')
   else if (k === 'KeyN') fire('#driveOn')
   else if (k === 'KeyB' || k === 'KeyT') fire(k === 'KeyB' ? '#labelsOn' : '#traceOn')
@@ -2137,7 +2147,12 @@ function update() {
   const recorded = tab === 'sim' ? (idle ? traffic.poses : traffic.sample(t)) : undefined
   const physical = idle ? bumpers : impacts?.sample(t)
   const others = recorded && (physical?.peers ?? recorded)
+  const showPredictions = others && input('predictionsOn').checked
+  const estimate = showPredictions ? (idle ? bumpers.estimate : cycle.estimateAt?.(t)) : undefined
   if (others) {
+    $('#predictionState').textContent = showPredictions
+      ? (estimate?.tracks.length ?? 0) + ' tracked · ' + horizon + ' s'
+      : ''
     const chassis = idle ?? sample
     const base = { x: chassis.q[3], z: chassis.q[4], yaw: chassis.yaw }
     const gaps = others.map((b) => clearance(base, b)),
@@ -2159,6 +2174,7 @@ function update() {
     tab === 'sim' && !idle && !reducedMotion.matches,
     others,
     followRoute,
+    estimate,
   )
   if (idle) {
     const pos = driver.pose
@@ -2283,11 +2299,12 @@ function frame(now: number) {
     // Keep the arm ringing after the last wheel stops, even on an empty
     // field. A settled Live scene returns to idle rendering.
     const settling = scene?.settling
+    const prediction = traffic.enabled ? bumpers.prediction(traffic.now) : undefined
     const moving = driver.step(
       config,
       keys,
       dt,
-      traffic.enabled && assist ? bumpers.prediction(traffic.now) : undefined,
+      assist ? prediction : undefined,
       traffic.enabled || settling || keys.size || vx || vz || omega
         ? (elapsed, h) => {
             if (traffic.enabled)
@@ -2416,6 +2433,7 @@ createScene($('#scene'), seed)
     })
     layers()
     if (tab === 'kin') kinematics()
+    if (tab === 'sim' && query.get('view') === 'top') view('Top')
     if (tab === 'sim' && !live && !reducedMotion.matches && !playing) toggle()
     update()
     scene.draw()

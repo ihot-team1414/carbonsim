@@ -27,12 +27,15 @@ Press **Backslash**, then open **Feed alignment**. **Replay seed** starts the sa
 | [Fresh throw](https://carbon.ihot1414.com/?start=toss&traffic=0) | Wide shot of the incoming cube, carpet impacts and side grip |
 | [Follow a deflection](https://carbon.ihot1414.com/?start=toss&seed=23) | At 1.30 s, team 125 clips a bouncing cube. The new pickup line follows the camera update at 1.43 s. |
 | [Replay 1414](https://carbon.ihot1414.com/?seed=1414) | Same opening and throw sequence, with five replay robots |
+| [See the driver's predictions at ¼×](https://carbon.ihot1414.com/?seed=0&view=top&t=2.2&speed=0.25) | Watch 3655 cross the planned route. Pause and use **0** to toggle the camera forecasts. |
 | [Bumper contact at ¼×](https://carbon.ihot1414.com/?assist=0&seed=0&t=2.25&speed=0.25) | Watch the elbow rebound when 3655 hits the loaded robot at 2.70 s. |
 | [Missed chute feed](https://carbon.ihot1414.com/?feed=32&traffic=0&seed=0) | A 32 cm miss, a second approach to the fallen cone and one score |
 | [Calibration](https://carbon.ihot1414.com/?seed=0) | Fixed overhead throw, centered feeds, zero grid setback, smooth carpet and calibrated roller speed |
 | [Chute comparison](https://carbon.ihot1414.com/?seed=0&toss=0) | Both pieces use the single substation |
 
 To share a moment from the opening lap, add `&t=2.25&speed=0.25` to a seeded link. Time is in simulated seconds. Use any speed in the playback menu. **Replay seed** keeps the timestamp and **Shuffle run** starts at the beginning.
+
+**Traffic predictions** shows what 1414 can see. Each dashed line follows a tracked robot to its estimated position 1.6 seconds ahead. The arrow points along its movement and the outlined bumper shows its estimated heading, which can differ on a swerve drive. Wider shading means more uncertainty. The track fades and disappears if the camera loses sight of the robot. Rewinding restores the estimate available at that decision. Use `&predictions=0` to hide the overlay without changing the drive.
 
 ## How the robot sees traffic
 
@@ -58,6 +61,7 @@ The arm uses five damped springs. Shoulder, elbow and wrist flex by up to 2° ea
 | 1 / 2 / 3 | Hybrid, middle, high |
 | 4 / 5 / 6 | Cycle preferred routes, toggle traffic, cycle camera subjects |
 | 7 / 8 / 9 | Offset or center a feed, recover a dropped piece in Live, toggle passing assist |
+| 0 | Toggle traffic predictions |
 | G, arrow keys | Toggle nearest-node selection, aim manually |
 | Space, Enter | Intake or score, run the selected node including pickup if needed |
 | M, R | Switch Live and Auto, reset idle Live or rewind playback |

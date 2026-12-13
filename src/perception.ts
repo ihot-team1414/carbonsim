@@ -9,6 +9,7 @@ import { draw } from './variation'
 export const framePeriod = 1 / 20
 export const latency = 0.08
 export const horizon = 1.6
+export const decisionPeriod = 0.1
 const history = 12
 const coast = 0.3
 const { abs, atan2, cos, exp, hypot, min, max, sin } = Math
@@ -146,7 +147,7 @@ function estimate(index: number, samples: Reading[], now: number): Track | undef
 export function forecast(tracks: readonly Track[], time = 0): Forecast {
   return (at) => {
     const dt = max(0, at - time)
-    if (dt > horizon) return []
+    if (dt > horizon + 1e-9) return []
     const coast = min(dt, 0.65)
     const gain = exp(-1.6 * (dt - coast))
     const travel = coast + (1 - gain) / 1.6
@@ -177,14 +178,14 @@ export class Perception {
 
   // Keep the noisy readings (including undelivered exposures) on the
   // camera clock when a new drive resets its local clock to zero.
-  memory(at: number): CameraMemory {
+  memory(at: number, origin = at): CameraMemory {
     const tick = Math.floor((at + this.elapsed) / framePeriod + 1e-9)
     return {
       seed: this.seed,
-      elapsed: this.elapsed + at,
+      elapsed: this.elapsed + origin,
       frames: [...this.frames]
         .filter(([i]) => i <= tick && i >= tick - history - 3)
-        .map(([i, frame]) => [i, frame.map((r) => r && { ...r, time: r.time - at })]),
+        .map(([i, frame]) => [i, frame.map((r) => r && { ...r, time: r.time - origin })]),
     }
   }
 

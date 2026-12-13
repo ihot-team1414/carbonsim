@@ -630,7 +630,8 @@ h3 kbd {
 .routeHeading .selectWrap { width:calc(50% - 4px) }
 .trafficHeading {margin:2px 0 0}
 .trafficHeading h3 {margin:0}
-#assist,#cubeFeed,#trafficToggle {padding:0;width:28px;height:27px}
+#assist,#predictions,#cubeFeed,#trafficToggle {padding:0;width:28px;height:27px}
+#predictionState {margin-left:auto;color:var(--secondary);font-size:11px}
 .replaySelects {display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}
 .replaySelects label {display:grid;position:relative;gap:6px;font-size:11px;color:var(--secondary)}
 .selectWrap .icon,.replaySelects .icon {position:absolute;right:11px;bottom:10px;width:13px;height:13px;pointer-events:none}

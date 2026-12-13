@@ -129,6 +129,10 @@ export function playback(stages: Stage[]): Run {
       const s = active(t)
       return s.plan.historyAt?.(local(s, t))
     },
+    estimateAt(t) {
+      const s = active(t)
+      return s.plan.estimateAt?.(local(s, t))
+    },
   }
   const source = stages.findLast((s) => s.response)?.response
   const firstHit = stages.find((s) => s.response?.first && s.response.first.time <= s.plan.total)
