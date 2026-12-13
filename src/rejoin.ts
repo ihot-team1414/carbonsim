@@ -55,6 +55,7 @@ export function rejoin(p: Plan, board?: Match) {
   const released = !!p.incoming && !end.held && p.total >= p.feedStart
   const req: Request = {
     mode: end.held ? 'score' : p.req.mode,
+    printFrame: end.held ? p.printFrame : undefined,
     x,
     z,
     yaw,

@@ -59,7 +59,9 @@ function driveSeconds(a: Base, b: Base, passage: Config['passage']) {
     path?.minTime ?? Math.max(0.35, (1.875 * d) / DRIVE_SPEED, Math.sqrt((d * 5.774) / DRIVE_ACCEL))
   )
 }
-export type Placement = Config & { landing?: { cargo: number[]; roll: number } }
+export type Placement = Config & {
+  landing?: { cargo: number[]; roll: number; printFrame?: Plan['printFrame'] }
+}
 export class Match {
   scores = new Map<number, Placement>()
   get links() {
@@ -83,7 +85,7 @@ export class Match {
     if (!Number.isFinite(p.settled) || !p.flight.scored) return
     if (this.scores.has(idOf(p.c))) return
     const { cargo, roll } = p.sample(p.settled)
-    this.scores.set(idOf(p.c), { ...p.c, landing: { cargo, roll } })
+    this.scores.set(idOf(p.c), { ...p.c, landing: { cargo, roll, printFrame: p.printFrame } })
   }
   // Reserve the target for the planner without awarding a point before
   // the free body has actually come to rest.
@@ -171,8 +173,12 @@ export class Match {
     return null
   }
 }
-export function fromBase(c: Config, base: Base, held = false) {
-  return plan(c, { mode: held ? 'score' : 'cycle', ...base })
+export function fromBase(c: Config, base: Base, held = false, printFrame?: Plan['printFrame']) {
+  return plan(c, {
+    mode: held ? 'score' : 'cycle',
+    ...base,
+    printFrame: held ? printFrame : undefined,
+  })
 }
 export function endBase(p: Plan): Base {
   const { q, yaw } = p.sample(p.total)
@@ -317,6 +323,7 @@ export function redirect(p: Plan, t: number, c: Config, mode: Request['mode']): 
   const brake = stopBeforeRedirect(p, t)
   return plan(c, {
     mode: state.held ? 'score' : mode,
+    printFrame: state.held ? p.printFrame : undefined,
     throwElapsed: released ? t - p.feedStart : undefined,
     x: state.q[3],
     z: state.q[4],

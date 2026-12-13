@@ -2,7 +2,7 @@ import { Euler, Quaternion, Vector3 } from 'three'
 import { cubeContact } from './cubeContact'
 import { cubeTumble, reach, support } from './cubeTumble'
 import { FIELD_MAX_Z, GRID, HIGH_X, LOW_X } from './fieldLayout'
-import { clamp, cubeExtent, grip, RAD, smooth } from './kinematics'
+import { clamp, cubeExtent, grip, RAD, smooth, type PrintFrame } from './kinematics'
 import { draw } from './variation'
 
 const half = grip('cube')
@@ -12,6 +12,17 @@ const corner = { x: -10.234, z: 3.9856 }
 
 function tuple(q: Quaternion): [number, number, number, number] {
   return [q.x, q.y, q.z, q.w]
+}
+
+// The local roller axes label the nearest flat side as the grip face.
+// Undo both relabelings for the print so a redirection or a top-up
+// landing cannot teleport the logo onto a different side of the cube.
+function printFrame(face = new Quaternion()) {
+  const inverse = face.clone().invert()
+  return (offset: number): PrintFrame => {
+    const turn = new Quaternion(0, Math.sin(offset / 2), 0, Math.cos(offset / 2))
+    return Object.freeze(tuple(turn.multiply(inverse)))
+  }
 }
 
 // Preserve the original planar seed-zero experiment and its exact timing.
@@ -53,7 +64,7 @@ function calibration() {
       quaternion: tuple(new Quaternion().setFromEuler(new Euler(0, -Math.PI, roll, 'YZX'))),
     }
   }
-  return Object.freeze({ landing, duration, impact, at })
+  return Object.freeze({ landing, duration, impact, at, printFrame: printFrame() })
 }
 export const cubeThrow = calibration()
 export const cubeLanding = cubeThrow.landing
@@ -132,7 +143,7 @@ function replay(flight: Tumble): typeof cubeThrow {
       quaternion: tuple(orientation),
     }
   }
-  return Object.freeze({ landing, duration, impact, at })
+  return Object.freeze({ landing, duration, impact, at, printFrame: printFrame(face) })
 }
 
 // Between impulses the horizontal path is a straight line. Check its end

@@ -8,7 +8,7 @@ import type { Placement } from './match'
 import { Trails } from './trails'
 import type { RollingPlan } from './rolling'
 import type { Driver } from './drive'
-import { gamePiece } from './gamePiece'
+import { gamePiece, setCubePrintFrame } from './gamePiece'
 import {
   feedPoint,
   thrown,
@@ -213,6 +213,7 @@ export async function createScene(host: HTMLElement) {
   const settled = group(scene)
   const loosePieces = group(scene)
   const cargo = { cone: gamePiece(scene, 'cone'), cube: gamePiece(scene, 'cube') }
+  let cargoPrint: Plan['printFrame'], fallingPrint: Plan['printFrame']
   // Separate meshes keep the next piece on its shelf while the active
   // game piece deforms in the rollers or comes to rest on the grid.
   const waiting = { cone: gamePiece(scene, 'cone'), cube: gamePiece(scene, 'cube') }
@@ -814,6 +815,8 @@ export async function createScene(host: HTMLElement) {
     cone.rotation.set(0, -data.cargoYaw, data.roll, 'YXZ')
     if (p === 'cone') cone.userData.compress(data.insertion)
     else {
+      const frame = live ? live.printFrame : plan.printFrame
+      if (frame !== cargoPrint) setCubePrintFrame(cargo.cube, (cargoPrint = frame))
       const face = 'face' in data ? data.face : 0
       cargo.cube.rotation.set(0, face - data.cargoYaw, 0)
       cargo.cube.userData.grip(data.insertion, data.roll, 'bank' in data ? data.bank : 0, face)
@@ -918,6 +921,8 @@ export async function createScene(host: HTMLElement) {
       if (!plan || t >= plan.settled || focus || compare || dynamicsOn) return
       const s = plan.sample(t)
       const piece = falling[plan.c.piece]
+      if (plan.c.piece === 'cube' && plan.printFrame !== fallingPrint)
+        setCubePrintFrame(piece, (fallingPrint = plan.printFrame))
       piece.visible = true
       piece.position.fromArray(s.cargo)
       const pivot = plan.c.piece === 'cube' ? piece.children[0] : piece
@@ -931,7 +936,10 @@ export async function createScene(host: HTMLElement) {
         copy.visible = true
         copy.position.set(loose.x, loose.y, loose.z)
         copy.rotation.set(0, -loose.yaw, piece === 'cone' ? loose.roll : 0, 'YXZ')
-        if (piece === 'cube') copy.children[0].rotation.z = loose.roll
+        if (piece === 'cube') {
+          setCubePrintFrame(copy, loose.printFrame)
+          copy.children[0].rotation.z = loose.roll
+        }
         loosePieces.add(copy)
       }
     },
@@ -945,6 +953,7 @@ export async function createScene(host: HTMLElement) {
         copy.visible = true
         copy.position.fromArray(c.landing?.cargo ?? [v.x, v.rest, v.z])
         copy.rotation.set(0, 0, 0)
+        if (c.piece === 'cube') setCubePrintFrame(copy, c.landing?.printFrame)
         const pivot = c.piece === 'cube' ? copy.children[0] : copy
         pivot.rotation.z = c.landing?.roll ?? 0
         settled.add(copy)

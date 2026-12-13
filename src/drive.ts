@@ -22,6 +22,7 @@ import {
   feedPoint,
   fk,
   type Config,
+  type PrintFrame,
   thrown,
 } from './motion'
 import { swerve, chassis, stop, origin, weights, type Twist } from './physics'
@@ -33,6 +34,7 @@ export class Driver {
   twist = { ...stop }
   moved = false
   held = false
+  printFrame?: PrintFrame
   placed: number[] | null = null
   placedRoll = 0
   wheels = swerve(stop, 0)
@@ -40,6 +42,7 @@ export class Driver {
     this.moved = false
     this.pose = startingBase(c)
     this.held = false
+    this.printFrame = undefined
     this.placed = null
     this.halt()
   }
@@ -189,6 +192,7 @@ export class Driver {
       insertion: this.held ? 1 : 0,
       wheels: this.wheels,
       held: this.held,
+      printFrame: this.held ? this.printFrame : c.loose?.printFrame,
     }
   }
 }

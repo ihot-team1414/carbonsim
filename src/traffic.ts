@@ -133,13 +133,18 @@ function movingCycle(p: Plan, match: Match, predict: Forecast, routing: Routing)
     // Losing a link is worth several seconds. Charge lost tuck overlap as
     // well as explicit launch holds, so a slower rolling pass can still win.
     let price = pace(candidate) + 0.6 * (gain - match.gain(c).total)
-    for (const ph of [pickup, drive])
-      if (ph?.avoidance?.fromRest) price += 1.8 * ph.avoidance.delay
+    for (const ph of [pickup, drive]) {
+      if (!ph?.avoidance?.fromRest) continue
+      const curve = ph.detour?.curve
+      price += 1.8 * (ph.avoidance.delay - (curve?.kind === 'spline' ? curve.delay : 0))
+    }
     let i = 0
     const gap = pathGap(candidate, (t) => (frames[i++] ??= predict(t)), 0)
-    const outbound = pickup && (gap.min < 0.015
-      ? gap.time < candidate.grab + 0.5
-      : (pickup.avoidance?.delay ?? 0) >= (drive?.avoidance?.delay ?? 0))
+    const outbound =
+      pickup &&
+      (gap.min < 0.015
+        ? gap.time < candidate.grab + 0.5
+        : (pickup.avoidance?.delay ?? 0) >= (drive?.avoidance?.delay ?? 0))
     const leg = outbound ? 'To pickup' : 'Drive'
     if (price >= cost || gap.min < -0.4) return leg
     if (gap.min < 0.015) {
@@ -170,7 +175,9 @@ function movingCycle(p: Plan, match: Match, predict: Forecast, routing: Routing)
     o.seconds + occupancy(o.config) - 0.6 * o.gain.total
   choices.sort((a, b) => priority(a) - priority(b))
   const swap = choices.find((o) => o.config.piece !== p.c.piece)?.config
-  const same = choices.find((o) => o.config.piece === p.c.piece && idOf(o.config) % 9 !== idOf(p.c) % 9)?.config
+  const same = choices.find(
+    (o) => o.config.piece === p.c.piece && idOf(o.config) % 9 !== idOf(p.c) % 9,
+  )?.config
   const options = first === 'To pickup' ? [swap] : [same, swap]
   const routes: [Plan['c'], string][] = [[p.c, first ?? 'To pickup']]
   for (const c of options) {
@@ -196,8 +203,7 @@ function movingCycle(p: Plan, match: Match, predict: Forecast, routing: Routing)
     for (const [c, leg] of routes) {
       // A brush on the way out can be followed by a second, worse hit
       // on the way back. Change that crossing before delaying the pickup.
-      if (p.c.passage === 'auto' && leg === 'To pickup')
-        probe(c, { ...p.req.lanes, Drive: 3 })
+      if (p.c.passage === 'auto' && leg === 'To pickup') probe(c, { ...p.req.lanes, Drive: 3 })
       if (done()) return best
       probe(c, p.req.lanes, 1.08, 1.65)
       if (done()) return best
@@ -236,30 +242,42 @@ export class Traffic {
     if (!this.enabled) return p
     const epoch = this.now - cursor
     const predict: Forecast = (t) => this.replay.at(epoch + t)
-    // Node alternatives share their entire pickup leg. Reuse that solution
-    // within this search only. A different lane, piece or departure window
-    // needs a new trajectory, even for the same loading station.
-    const pickups = new Map<string, Phase>()
-    const routing: Routing = (lanes, limit = Infinity, maxWait) => {
-      const solve = routeTraffic(predict, cursor, 0, limit, maxWait)
-      return (leg, c, clear, rest) => {
-        if (cursor || leg.name !== 'To pickup') return solve(leg, c, clear, rest)
-        const key = [c.source, c.piece, c.distance, lanes?.[leg.name], leg.start, leg.end, maxWait].join('/')
-        const cached = pickups.get(key)
-        if (cached) return cached
-        const route = solve(leg, c, clear, rest)
-        if (maxWait !== undefined || !Number.isFinite(limit) || route.detour) pickups.set(key, route)
-        return route
-      }
-    }
     const scoring = Number.isFinite(p.settled) && !p.missed && p.flight.scored
     // A redirected throw is committed to its original piece and target.
     const choose =
       !cursor && scoring && !p.c.loose && p.req.throwElapsed === undefined && p.req.mode === 'cycle'
         ? auto
         : undefined
-    // Seed zero retains the repeatable, contact-free teaching calibration.
-    if (choose && p.c.seed) {
+    // Run every seeded Auto search, including the last-resort ones, on
+    // one standing-start budget. Seed zero retains the teaching calibration.
+    const maxHold = choose && p.c.seed ? 1.08 : undefined
+    const route = (extra = 0, limit = Infinity, wait = maxHold) =>
+      routeTraffic(predict, cursor, extra, limit, wait)
+    // Node alternatives share their entire pickup leg. Reuse that solution
+    // within this search only. A different lane, piece or departure window
+    // needs a new trajectory, even for the same loading station.
+    const pickups = new Map<string, Phase>()
+    const routing: Routing = (lanes, limit = Infinity, maxWait) => {
+      const solve = route(0, limit, maxWait)
+      return (leg, c, clear, rest) => {
+        if (cursor || leg.name !== 'To pickup') return solve(leg, c, clear, rest)
+        const key = [
+          c.source,
+          c.piece,
+          c.distance,
+          lanes?.[leg.name],
+          leg.start,
+          leg.end,
+          maxWait,
+        ].join('/')
+        const cached = pickups.get(key)
+        if (cached) return cached
+        const path = solve(leg, c, clear, rest)
+        if (maxWait !== undefined || !Number.isFinite(limit) || path.detour) pickups.set(key, path)
+        return path
+      }
+    }
+    if (choose && maxHold !== undefined) {
       const early = movingCycle(p, choose, predict, routing)
       if (early) {
         this.epoch = epoch
@@ -417,7 +435,7 @@ export class Traffic {
               ...p.req,
               predict,
               lanes: next.req.lanes,
-              coordinate: routeTraffic(predict, 0, extra, Math.max(2.15, extra)),
+              coordinate: route(extra, Math.max(2.15, extra)),
             })
             const price = pace(other)
             if (price >= cost) continue
@@ -457,7 +475,7 @@ export class Traffic {
             const other = plan(p.c, {
               ...p.req,
               predict,
-              coordinate: routeTraffic(predict, 0, delay),
+              coordinate: route(delay),
             })
             const score = check(other)
             if (score.min > gap.min) {
@@ -481,13 +499,15 @@ export class Traffic {
         const base = { x: q[3], z: q[4], yaw }
         let checked = 0
         for (const wait of [0.15, 0.32, 0.62, 1.24, 1.86, 2.48, 3.1, 3.72, 4.34, 4.96, 5.58]) {
+          const hold = p.req.brake
+          const end = wait + (hold?.phase.end ?? 0)
+          if (maxHold !== undefined && end > maxHold) break
           let open = true
           for (let d = checked; d <= wait + 0.01; d += 0.04)
             if (trafficRisk(base, this.replay.at(epoch + d)) < 0.03) open = false
           if (!open) break
           checked = wait
-          const hold = p.req.brake
-          const brake = yieldBrake(hold, q, yaw, wait + (hold?.phase.end ?? 0))
+          const brake = yieldBrake(hold, q, yaw, end)
           // Waiting at the previous node changes which pickup is open.
           // Check a different piece before spending the window trying
           // more lanes to a station that may be completely occupied.
@@ -501,7 +521,7 @@ export class Traffic {
                 ...p.req,
                 predict,
                 brake,
-                coordinate: routeTraffic(predict),
+                coordinate: route(0, Infinity, maxHold === undefined ? undefined : 0),
                 lanes: lane ? { 'To pickup': lane } : p.req.lanes,
               })
               const score = check(other)
@@ -522,13 +542,29 @@ export class Traffic {
       // Commit only before launch, and restore the driver's preference
       // after the score. A requested pickup or active throw is never swapped.
       const impact = choose && gap.min < 0.015 ? contactReplay(next, predict) : undefined
-      if (choose && impact && (!impact.aligned || impact.maxOffset > 0.6 || impact.plan.total - next.total > 1.2)) {
+      if (
+        choose &&
+        impact &&
+        (!impact.aligned || impact.maxOffset > 0.6 || impact.plan.total - next.total > 1.2)
+      ) {
         const alternatives = targets()
           .filter((o) => o.config.piece === 'cone')
           .slice(0, 3)
         let best = Infinity
-        search: for (const lane of [3, 4, 2]) {
-          for (const delay of [0.88, 0, 3.5, 0.36, 1.65]) {
+        let recoverable = false
+        // Compare a quick through passage with a later arrival on the
+        // automatic return lane before settling for a glancing impact.
+        const shelf = [
+          { delay: 0.88, through: true },
+          { delay: 2.15 },
+          { delay: 0 },
+          { delay: 3.5 },
+          { delay: 0.36 },
+          { delay: 1.65 },
+        ]
+        search: for (const [i, { delay, through }] of shelf.entries()) {
+          if (recoverable && i >= 2) break
+          for (const lane of [3, 2, 4]) {
             for (const { config } of alternatives) {
               if (config.source !== 'low') continue
               try {
@@ -537,18 +573,25 @@ export class Traffic {
                   {
                     ...p.req,
                     predict,
-                    lanes: delay === 0.88 ? { 'To pickup': lane, Drive: lane } : { 'To pickup': lane },
-                    coordinate: routeTraffic(predict, 0, delay, 4.4, delay === 0.88 ? 0.12 : undefined),
+                    lanes: through ? { 'To pickup': lane, Drive: lane } : { 'To pickup': lane },
+                    coordinate: route(delay, Infinity, through ? 0.12 : maxHold),
                   },
                 )
+                if (!alternate.flight.scored || !Number.isFinite(alternate.settled)) continue
+                if (check(alternate).min >= 0.015) {
+                  next = alternate
+                  break search
+                }
                 const response = contactReplay(alternate, predict)
                 if (response && (!response.aligned || response.maxOffset > 0.75)) continue
-                const price = finish(response?.plan ?? alternate) + 2 * (response?.maxOffset ?? 0)
+                const lag = response ? response.plan.total - alternate.total : 0
+                const price =
+                  finish(response?.plan ?? alternate) + 2 * (response?.maxOffset ?? 0) + lag
                 if (price < best) {
                   next = alternate
                   best = price
                 }
-                if (!response || (response.maxOffset < 0.35 && response.plan.total - alternate.total < 2.5)) break search
+                if ((response?.maxOffset ?? 0) < 0.35 && lag < 2.5) recoverable = true
               } catch {
                 /* Keep searching for a reachable shelf approach. */
               }

@@ -5,7 +5,7 @@ import { draw } from './variation'
 type Point = [number, number]
 type Box = [number, number, number, number]
 // Keep the scoring and loading lanes on opposite sides of the 2023 barriers.
-// In free drive the stations are traversable. Pickup routes prefer flat carpet.
+// Calibration prefers flat carpet. A seeded drive can also time a ramp crossing.
 const mirror = (x: number) => 2 * FIELD_CENTER_X - x
 export const otherGrid = mirror(GRID)
 const fixed: Box[] = [
@@ -172,7 +172,7 @@ function racingLine(controls: Point[], seed: number, scale: number) {
 // Fair the whole visibility route before timing it. Only the two contact
 // poses are interpolated. Other vertices specify which side of an obstacle
 // to pass on, never a waypoint velocity.
-function fairRoute(pts: Point[], blocks: Box[], seed: number, scale: number) {
+function fairRoute(pts: Point[], blocks: Box[], seed: number, scale: number, passes: number) {
   const controls: Point[] = [pts[0]]
   for (let i = 1; i < pts.length; i++) {
     const a = pts[i - 1],
@@ -184,6 +184,10 @@ function fairRoute(pts: Point[], blocks: Box[], seed: number, scale: number) {
   // Give each control a convex set on the chosen side of each block.
   // A diagonal separating plane lets it move outward around a corner.
   const n = controls.length - 1
+  const corner = BUMPER * (Math.SQRT2 - 1)
+  // Pick a line 1–9 cm inside the cable-side wall even at maximum yaw.
+  // Hugging that wall more closely can force the robot to turn in place.
+  const cableMargin = seed ? corner + 0.01 + 0.08 * draw(seed, 84) : 0
   const planes = controls.map(([x, z], i) => {
     const bounds: Array<[number, number, number]> = []
     for (const [x0, x1, z0, z1] of blocks) {
@@ -206,7 +210,7 @@ function fairRoute(pts: Point[], blocks: Box[], seed: number, scale: number) {
     // Leave room to rotate on the run. Release this margin over the
     // last six controls at either end for docking flush with the wall.
     const turn = seed ? Math.min(1, i / 6, (n - i) / 6) : 0
-    return { bounds, radius: BUMPER * (1 + (Math.SQRT2 - 1) * turn) }
+    return { bounds, radius: BUMPER + corner * turn, cable: BUMPER + cableMargin * turn }
   })
   // Choose separating planes from the visible route before varying the
   // line, so even a wide entry stays on the requested side of each rail.
@@ -214,7 +218,7 @@ function fairRoute(pts: Point[], blocks: Box[], seed: number, scale: number) {
   // Projected Gauss-Seidel on sum ||P[i-1]-2P[i]+P[i+1]||².
   // Less tension favors a wider radius over taking the shortest corner.
   const tension = seed ? 0.012 + 0.086 * draw(seed, 81) : 0.08
-  for (let k = 0; k < 100 && (pts.length > 2 || seed); k++) {
+  for (let k = 0; k < passes && (pts.length > 2 || seed); k++) {
     for (let j = 1; j < n; j++) {
       const i = k % 2 ? j : n - j
       const a = controls[i - 1],
@@ -229,9 +233,9 @@ function fairRoute(pts: Point[], blocks: Box[], seed: number, scale: number) {
             (left ? controls[i - 2][d] : 0) -
             (right ? controls[i + 2][d] : 0)) /
           (4 + 2 * tension + left + right)
-      const { radius: r, bounds } = planes[i]
+      const { radius: r, cable, bounds } = planes[i]
       p[0] = Math.max(HIGH_X + Math.max(0.451, r), Math.min(GRID - r, p[0]))
-      p[1] = Math.max(FIELD_MIN_Z + r, Math.min(FIELD_MAX_Z - r, p[1]))
+      p[1] = Math.max(FIELD_MIN_Z + cable, Math.min(FIELD_MAX_Z - r, p[1]))
       for (const [x, z, c] of bounds) {
         const miss = c - p[0] * x - p[1] * z
         if (miss > 0) {
@@ -274,18 +278,18 @@ function fairRoute(pts: Point[], blocks: Box[], seed: number, scale: number) {
 // A traffic search can time the same drive repeatedly with different
 // forecasts and arm moves. Reuse only the static field spline. The caller
 // still solves the heading, avoidance and motor loads on every attempt.
-const recent = new Map<string, ReturnType<typeof timedPath>>()
+const recentLines = new Map<string, ReturnType<typeof timedPath>>()
 export function lanePath(a: Pose, b: Pose, straight = false, choice = 0, seed = 0) {
   const from: Point = [a[3], a[4]],
     to: Point = [b[3], b[4]]
   const key = seed ? [...from, ...to, straight, choice, seed].join('/') : ''
-  let line = key ? recent.get(key) : undefined
+  let line = key ? recentLines.get(key) : undefined
   if (!line) {
     line = selectLine(from, to, straight, choice, seed)
     if (!line) return
     if (key) {
-      if (recent.size >= 32) recent.delete(recent.keys().next().value!)
-      recent.set(key, line)
+      if (recentLines.size >= 32) recentLines.delete(recentLines.keys().next().value!)
+      recentLines.set(key, line)
     }
   }
   const { at, speed, minTime } = line
@@ -305,16 +309,31 @@ function selectLine(from: Point, to: Point, straight: boolean, choice: number, s
   // Compare the actual curvature-limited times. The shortest polyline can
   // lose a race when it needs a tight turn to reach the scoring column.
   const candidates: (typeof reference)[] = []
+  const budget = reference.minTime * 1.045
+  const atPace = (p: typeof reference) => p.crossing >= 2.8
   function consider(guide: Point[], obstacles: Box[], scale = 1) {
-    const path = timedPath(guide, obstacles, seed, scale)
-    if (path.minTime <= reference.minTime * 1.045) candidates.push(path)
+    let path = timedPath(guide, obstacles, seed, scale)
+    // Give a close alternative a second pass if every crossing so far
+    // requires heavy braking. Admit it only if it then meets both targets.
+    const over = path.minTime > budget
+    if (over && (choice || path.minTime > budget * 1.05 || candidates.some(atPace))) return
+    if (over || !atPace(path)) {
+      const wider = timedPath(guide, obstacles, seed, scale, 500)
+      if (wider.minTime <= path.minTime && wider.crossing > path.crossing) path = wider
+    }
+    if (path.minTime <= budget && (!over || atPace(path))) candidates.push(path)
   }
   const lanes = !choice && canChooseLane(from[0], to[0]) ? [2, 3, 4] : [choice]
   for (const lane of lanes) {
     // When cutting diagonally onto a ramp, allow for the rotating corner
     // of the bumper as the time spline rounds the end of a guard.
+    const ramp = lane === 4 || lane === 1
+    if (lane === choice && !ramp) {
+      consider(pts, blocks)
+      continue
+    }
     const obstacles: Box[] = []
-    const guide = corridor(from, to, obstacles, lane, lane === 4 || lane === 1 ? 0.78 : 0.68)
+    const guide = corridor(from, to, obstacles, lane, ramp ? 0.78 : 0.68)
     if (guide) consider(guide, obstacles)
   }
   // Tighten an expensive entry before falling back to the calibrated line.
@@ -322,7 +341,9 @@ function selectLine(from: Point, to: Point, straight: boolean, choice: number, s
   if (!candidates.length) return reference
   const fastest = Math.min(...candidates.map((p) => p.minTime))
   const close = candidates.filter((p) => p.minTime <= 1.11 * fastest)
-  return close[Math.floor(draw(seed, 85) * close.length)]
+  const quick = close.filter(atPace)
+  const options = quick.length ? quick : close
+  return options[Math.floor(draw(seed, 85) * options.length)]
 }
 
 // The 2023 Einstein uninterrupted crossings peak at 4.33 m/s (median)
@@ -330,10 +351,10 @@ function selectLine(from: Point, to: Point, straight: boolean, choice: number, s
 // Budget acceleration as a vector. v² k is the normal component, leaving
 // sqrt(a² - (v² k)²) to speed up or slow down. A turn carries full speed
 // whenever its radius permits it. A tight bend uses the available traction.
-function timedPath(pts: Point[], blocks: Box[], seed = 0, scale = 1) {
+function timedPath(pts: Point[], blocks: Box[], seed = 0, scale = 1, passes = 100) {
   const dt = 0.02,
     acc = 5.25
-  const nodes = fairRoute(pts, blocks, seed, scale)
+  const nodes = fairRoute(pts, blocks, seed, scale, passes)
   for (const k of nodes) k.v = Math.min(4.62, Math.sqrt((0.94 * acc) / Math.max(1e-7, k.curvature)))
   nodes[0].v = nodes.at(-1)!.v = 0
   function advance(i: number, j: number) {
@@ -354,9 +375,17 @@ function timedPath(pts: Point[], blocks: Box[], seed = 0, scale = 1) {
   for (let i = 1; i < nodes.length; i++)
     nodes[i].time =
       nodes[i - 1].time + (2 * nodes[i].d) / Math.max(0.01, nodes[i].v + nodes[i - 1].v)
+  // Use the same seven-metre band as the pace benchmark. A nearby thrown
+  // cube can put either launch or braking inside that band.
+  let crossing = Infinity
+  const finish = nodes.at(-1)!.time
+  if (seed)
+    for (const q of nodes)
+      if (q.time > 0.8 && q.time < finish - 0.8 && q.x >= -9.5 && q.x <= -2.5)
+        crossing = Math.min(crossing, q.v)
   const samples: Point[] = []
   let j = 1
-  const ticks = Math.ceil(nodes.at(-1)!.time / dt)
+  const ticks = Math.ceil(finish / dt)
   for (let i = 0; i <= ticks; i++) {
     const t = i * dt
     while (j < nodes.length - 1 && nodes[j].time < t) j++
@@ -450,5 +479,5 @@ function timedPath(pts: Point[], blocks: Box[], seed = 0, scale = 1) {
       [u, v] = at((i + 1) / count, true)
     minTime = Math.max(minTime, count * Math.sqrt(Math.hypot(x - u, z - v) / 5.68))
   }
-  return { at, speed, minTime }
+  return { at, speed, minTime, crossing }
 }

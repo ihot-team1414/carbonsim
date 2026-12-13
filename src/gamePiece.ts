@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { group, physical, mesh, box, noise, texture, type Parent } from './model'
+import { group, physical, mesh, box, texture, type Parent } from './model'
 import {
   CONE_HEIGHT,
   CUBE_FEED,
@@ -9,6 +9,7 @@ import {
   ROLLER_RADIUS,
   REAR_RADIUS,
   type Piece,
+  type PrintFrame,
 } from './kinematics'
 import { REAR_HALF_SPACING, squeeze } from './intake'
 
@@ -123,24 +124,80 @@ function cone(g: T.Group) {
     for (const z of [-0.087, 0.087]) box(g, rim, x, 0.004, z, 0.03, 0.008, 0.03, 0.004)
 }
 
-function vinyl() {
-  const grain = noise(256)
-  grain.repeat.set(3, 3)
-  const logo = texture(512, 512, (ctx) => {
-    ctx.fillStyle = '#773bc3'
-    ctx.fillRect(0, 0, 512, 512)
-    // Shallow heat welds set in from the rounded shoulders of each panel.
-    for (const [inset, color] of [
-      [55, '#8347cd'],
-      [57, '#6330ae'],
-      [61, '#6936b5'],
-      [63, '#854acd'],
-    ] as const) {
-      ctx.strokeStyle = color
+const half = 0.121
+const bell = (u: number) => Math.exp(-u * u)
+export const vinylColor = 0x5140bd
+
+// Across a weld the two panels turn down into a narrow trough. The vinyl
+// puckers where the long edge is drawn tight toward the corners.
+function weld(distance: number, along: number) {
+  const wave = along * (1 - 0.38 * distance) + 0.025 * Math.sin(17 * along + 3 * distance)
+  const folds = Math.sin(41 * wave) + 0.58 * Math.sin(99 * wave + 1.8)
+  const tension = 0.14 + 0.76 * along * along + 0.4 * bell((along - 0.16) / 0.13)
+  return (
+    -0.005 * bell(distance / 0.031) +
+    0.0013 * bell((distance - 0.054) / 0.022) +
+    0.0022 * folds * bell((distance - 0.135) / 0.145) * tension
+  )
+}
+
+function vinylMaps() {
+  const size = 256
+  const height = new Float32Array(size * size)
+  const normals = new Uint8ClampedArray(size * size * 2)
+  const finish = new Uint8Array(size * size * 2)
+  let seed = 2023
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const i = y * size + x
+      const u = (2 * x + 1) / size - 1
+      const v = (2 * y + 1) / size - 1
+      const edge = 1 - Math.max(Math.abs(u), Math.abs(v))
+      const ripple = Math.sin(9 * u + 4 * v) * Math.cos(7 * v - 2 * u)
+      const crease = bell((u + 0.67 * v - 0.98) / 0.045) * bell((v - 0.68) / 0.31)
+      seed = (seed * 16807) % 2147483647
+      const grain = seed / 2147483647 - 0.5
+      // A broad, slightly lopsided crown breaks up the reflection of the
+      // light banks even when a whole panel is only a few dozen pixels wide.
+      height[i] =
+        (0.169 + 0.017 * u - 0.022 * v) * (1 - u * u) * (1 - v * v) +
+        0.0049 * ripple - 0.0038 * crease + 0.00023 * grain +
+        weld(1 - Math.abs(u), v) + weld(1 - Math.abs(v), -u)
+      const rub = bell((u - 0.56) / 0.24) * bell((v + 0.41 + u * 0.4) / 0.21)
+      finish[2 * i + 1] = 147 + 12 * ripple + 34 * grain + 51 * rub + 23 * bell(edge / 0.15)
+    }
+  }
+  // Differentiate in panel space once. Mipmaps average the fine creases
+  // away in wide shots, without screen-space bump shimmer during a roll.
+  for (let i = 0; i < height.length; i++) {
+    const x = i % size
+    const dx = height[x ? i - 1 : i] - height[x < size - 1 ? i + 1 : i]
+    const dy = height[i < size ? i : i - size] - height[i + size < height.length ? i + size : i]
+    normals[2 * i] = 128 + 127 * dx * (size / 4)
+    normals[2 * i + 1] = 128 + 127 * dy * (size / 4)
+  }
+  const normalMap = new T.DataTexture(new Uint8Array(normals.buffer), size, size, T.RGFormat)
+  const roughnessMap = new T.DataTexture(finish, size, size, T.RGFormat)
+  for (const data of [normalMap, roughnessMap]) {
+    data.wrapS = T.RepeatWrapping
+    data.repeat.x = 2
+    data.magFilter = T.LinearFilter
+    data.minFilter = T.LinearMipmapLinearFilter
+    data.generateMipmaps = true
+    data.anisotropy = 4
+    data.needsUpdate = true
+  }
+  // A single atlas keeps the printed and plain panels in one draw.
+  const map = texture(1024, 512, (ctx) => {
+    ctx.fillStyle = '#' + vinylColor.toString(16)
+    ctx.fillRect(0, 0, 1024, 512)
+    for (const x of [0, 512]) {
+      ctx.strokeStyle = 'rgba(24, 8, 72, .22)'
+      ctx.lineWidth = 6
+      ctx.strokeRect(x, 0, 512, 512)
+      ctx.strokeStyle = 'rgba(203, 182, 255, .11)'
       ctx.lineWidth = 2
-      ctx.beginPath()
-      ctx.roundRect(inset, inset, 512 - 2 * inset, 512 - 2 * inset, 44)
-      ctx.stroke()
+      ctx.strokeRect(x + 7, 7, 498, 498)
     }
     ctx.translate(146, 146)
     ctx.scale(0.86, 0.86)
@@ -162,11 +219,72 @@ function vinyl() {
     ctx.fillText('FIRST', 128, 235)
   })
 
-  return physical(0xffffff, 0, 0.38, { map: logo, bumpMap: grain, bumpScale: 0.00009 })
+  return { map, normalMap, roughnessMap }
 }
 
-const half = 0.121
-const bell = (u: number) => Math.exp(-u * u)
+let maps: ReturnType<typeof vinylMaps> | undefined
+function vinyl() {
+  if (typeof document === 'undefined') return physical(vinylColor, 0, 0.52)
+  return physical(0xffffff, 0, 0.52, (maps ??= vinylMaps()))
+}
+
+// Project the original flat panels into the print frame before any rounding
+// or roller dents. The two marks face ±Z, both with their tops toward +Y.
+const flat = new T.BoxGeometry(0.242, 0.242, 0.242, 32, 48, 32)
+const layouts = new Map<number, T.BufferAttribute>()
+const identity: PrintFrame = [0, 0, 0, 1]
+const rotation = new T.Quaternion()
+const inverse = new T.Matrix4()
+function panelUV(frame: PrintFrame = identity) {
+  inverse.makeRotationFromQuaternion(rotation.fromArray(frame)).transpose()
+  // Each cube symmetry is a signed permutation. Rounding removes residual
+  // floating point error and gives q and -q the same cache entry.
+  let key = 0
+  for (let i = 0; i < 16; i++) {
+    const axis = Math.round(inverse.elements[i])
+    inverse.elements[i] = axis
+    key = key * 3 + axis + 1
+  }
+  const cached = layouts.get(key)
+  if (cached) return cached
+  const { position, normal } = flat.attributes
+  const uv = new T.BufferAttribute(new Float32Array(2 * position.count), 2)
+  const p = new T.Vector3(), n = new T.Vector3()
+  for (let i = 0; i < position.count; i++) {
+    p.fromBufferAttribute(position, i).applyMatrix4(inverse).divideScalar(half)
+    n.fromBufferAttribute(normal, i).applyMatrix4(inverse)
+    const u = n.z ? n.z * p.x : n.x ? -p.z : p.z
+    const v = n.z ? p.y : n.x ? n.x * p.y : n.y * p.x
+    uv.setXY(i, (n.z ? 0.25 : 0.75) + 0.25 * u, 0.5 + 0.5 * v)
+  }
+  layouts.set(key, uv)
+  return uv
+}
+
+// A caught cube can exchange local axes as it enters the rollers. Change
+// just its UVs. Resting clones share vertex buffers but can face independently.
+const printViews = new WeakMap<object, Map<T.BufferAttribute, T.BufferGeometry>>()
+export function setCubePrintFrame(cube: T.Group, frame?: PrintFrame) {
+  const skin = cube.children[0].children[0] as T.Mesh
+  const source = skin.geometry
+  const uv = panelUV(frame)
+  if (source.attributes.uv === uv) return
+  const { position, normal } = source.attributes
+  let views = printViews.get(position)
+  if (!views) printViews.set(position, (views = new Map()))
+  let view = views.get(uv)
+  if (!view) {
+    view = new T.BufferGeometry()
+    view.setIndex(source.index)
+    view.setAttribute('position', position)
+    view.setAttribute('normal', normal)
+    view.setAttribute('uv', uv)
+    view.boundingSphere = source.boundingSphere
+    view.groups = source.groups
+    views.set(uv, view)
+  }
+  skin.geometry = view
+}
 
 // Keep separate UVs for the printed panels but share shading across the
 // rounded edges, including the three-way junctions at the corners.
@@ -198,7 +316,7 @@ function panelNormals(geometry: T.BoxGeometry) {
 }
 
 export function cubeSkin() {
-  const geometry = new T.BoxGeometry(0.242, 0.242, 0.242, 32, 48, 32)
+  const geometry = flat.clone()
   const pos = geometry.attributes.position
   const updateNormals = panelNormals(geometry)
   const point = new T.Vector3(),
@@ -289,6 +407,7 @@ export function gamePiece(parent: Parent, p: Piece) {
     const pivot = group(g, 0, half)
     const { geometry, deform } = cubeSkin()
     mesh(pivot, geometry, vinyl())
+    setCubePrintFrame(g)
     g.userData.grip = (insertion: number, roll: number, bank = 0, face = 0) => {
       pivot.rotation.set(bank, -face, roll, 'ZXY')
       deform(insertion)

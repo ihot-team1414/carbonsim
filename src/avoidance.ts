@@ -288,7 +288,11 @@ export function routeTraffic(
       if (!rest || (cursor > 0 && cursor > rest.start - 0.84)) return false
       const q = rest.at(rest.start)
       const origin = { x: q[3], z: q[4], yaw: rest.yaw(rest.start) }
-      while (departure * dt <= (maxWait ?? 4.4) && rest.end + departure * dt - leg.end <= min(limit, until)) {
+      // Include the preceding retract at the grid, or the lost tuck
+      // overlap when leaving pickup. Neither earns a fresh wait budget.
+      const spent = leg.name === 'To pickup' ? rest.start : rest.end - leg.end
+      const cap = maxWait === undefined ? 4.4 : max(0, maxWait - spent)
+      while (departure * dt <= cap && rest.end + departure * dt - leg.end <= min(limit, until)) {
         const i = departure++
         const delay = i * dt
         if (trafficRisk(origin, frame(i)) < 0.05) {

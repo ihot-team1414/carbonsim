@@ -1,6 +1,8 @@
 // Metres, seconds, degrees. Joint angles are RELATIVE to the previous link.
 // x points toward the grid, y is up, z runs across the scoring lanes.
 export type Piece = 'cone' | 'cube'
+// Rotation of the original printed panels in the local roller frame.
+export type PrintFrame = readonly [number, number, number, number]
 export type Config = {
   piece: Piece
   row: number
@@ -23,6 +25,7 @@ export type Config = {
     z: number
     yaw: number
     roll: number
+    printFrame?: PrintFrame
     origin: 'floor' | 'high' | 'low'
   }
   passage?: 'auto' | 'bump' | 'clear' | 'station'

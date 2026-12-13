@@ -2,6 +2,7 @@ import * as T from 'three'
 import { gunzipSync } from 'three/addons/libs/fflate.module.js'
 import { fixtures, geometry } from './fieldCad'
 import { fieldMaterial } from './fieldMaterials'
+import { vinylColor } from './gamePiece'
 import { FIELD_CENTER_X as cx, FIELD_CENTER_Z as cz } from './fieldLayout'
 
 const blue = 0x0854d4,
@@ -27,7 +28,7 @@ function readFixtures() {
     white: fieldMaterial('plastic', white),
     ramp: fieldMaterial('ramp', blue),
     tray: fieldMaterial('plastic', 0x26282e),
-    cube: standard(0x9225bb, 0.02, 0.36),
+    cube: standard(vinylColor, 0, 0.36),
     cone: standard(0xffc219, 0.02, 0.48),
   }
   const bytes = gunzipSync(Uint8Array.from(atob(geometry), (c) => c.charCodeAt(0)))

@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 import { stations } from '../src/fieldLayout'
+import { intercept } from '../src/intercept'
 import {
   BUMPER,
   DRIVE_ACCEL,
@@ -16,6 +17,7 @@ import {
   type Pose,
 } from '../src/motion'
 import { fieldClear, lanePath } from '../src/navigation'
+import { draw, offset } from '../src/variation'
 
 type Line = NonNullable<ReturnType<typeof lanePath>>
 const seeds = Array.from({ length: 32 }, (_, i) => i + 1)
@@ -36,7 +38,8 @@ function cross(line: Line, x: number) {
     hi = 1
   for (let i = 0; i < 24; i++) {
     const t = (lo + hi) / 2
-    if (line.interpolate(t)[3] < x === forward) lo = t
+    const left = line.interpolate(t)[3] < x
+    if (left === forward) lo = t
     else hi = t
   }
   return line.interpolate((lo + hi) / 2)[4]
@@ -54,6 +57,7 @@ function checkDrive(line: Line, a: Pose, b: Pose) {
   let prev = line.interpolate(0),
     before = prev,
     peak = 0,
+    crossing = Infinity,
     acceleration = 0
   for (let i = 1; i <= n; i++) {
     const q = line.interpolate(i / n)
@@ -61,7 +65,10 @@ function checkDrive(line: Line, a: Pose, b: Pose) {
     const ax = q[3] - 2 * prev[3] + before[3]
     const az = q[4] - 2 * prev[4] + before[4]
     acceleration = Math.max(acceleration, Math.hypot(ax, az) / dt ** 2)
-    peak = Math.max(peak, line.speed(i / n) / line.minTime)
+    const speed = line.speed(i / n) / line.minTime
+    peak = Math.max(peak, speed)
+    if (q[3] >= -9.5 && q[3] <= -2.5 && i * dt > 0.9 && (n - i) * dt > 0.9)
+      crossing = Math.min(crossing, speed)
     before = prev
     prev = q
   }
@@ -72,6 +79,7 @@ function checkDrive(line: Line, a: Pose, b: Pose) {
   expect(line.speed(0) + line.speed(1)).toBeLessThan(1e-8)
   expect(peak).toBeGreaterThan(4.3)
   expect(peak).toBeLessThan(DRIVE_SPEED)
+  expect(crossing).toBeGreaterThan(2.65)
   expect(acceleration).toBeLessThan(DRIVE_ACCEL)
 }
 
@@ -87,18 +95,23 @@ test('zero keeps the calibrated drive and independent solves reproduce a seeded 
       line.speed(i / 80),
     ])
   const first = sample(lanePath(chute, end, false, 0, 1414)!)
-  lanePath(shelf, dock(-1, 0), false, 2, 77)
+  const other: Pose = [110, -150, 140, chute[3], chute[4]]
+  expect(lanePath(other, end, false, 0, 1414)!.interpolate(0.5).slice(0, 3)).toEqual(
+    other.slice(0, 3),
+  )
+  // Evict this leg before reconstructing it in a different solve order.
+  for (const seed of seeds) lanePath(folded(-10, 4), folded(-3, 4), false, 0, seed)
   expect(sample(lanePath(chute, end, false, 0, 0)!)).toEqual(sample(reference))
   expect(sample(lanePath(structuredClone(chute), end, false, 0, 1414)!)).toEqual(first)
   expect(first).not.toEqual(sample(reference))
-  expect(lanePath(folded(-10, 4), folded(-3, 4), true, 0, 1414)).toBeUndefined()
+  expect(lanePath(folded(-10, 4), folded(-3, 4), true, 0, 32)).toBeUndefined()
   expect(lanePath(dock(0, 0), end, false, 0, 1414)).toBeUndefined()
 })
 
-for (const [label, a, b, straight] of [
-  ['low cone to grid', chute, dock(0, 2), false],
+for (const [label, a, b, straight, alternative] of [
+  ['low cone to grid', chute, dock(0, 2), false, 'clear'],
   ['grid to thrown cube', dock(1, 1), landing, true],
-  ['high shelf to far grid', shelf, dock(-1, 0), false],
+  ['high shelf to far grid', shelf, dock(-1, 0), false, 'bump'],
   ['open carpet', folded(-10.2, 3.7), folded(-3, 3.7), false],
 ] as const) {
   test(`${label} varies its line at speed with the same two stops`, () => {
@@ -114,13 +127,26 @@ for (const [label, a, b, straight] of [
       total += line.minTime
     }
     expect(total / lines.length).toBeLessThan(calibration.minTime * 1.025)
-    if (a === chute || a === shelf) {
+    if (alternative) {
       const z = lines.map((p) => cross(p, stations[0].x))
       expect(z.filter((v) => Math.abs(v) < 0.8).length).toBeGreaterThan(3)
-      expect(z.filter((v) => (a === chute ? v > 1.8 : v < -1.8)).length).toBeGreaterThan(3)
+      expect(
+        z.filter((v) => (alternative === 'clear' ? v > 1.8 : v < -1.8)).length,
+      ).toBeGreaterThan(3)
     }
   })
 }
+
+test('a diagonal return from a short throw can use a faster crossing', () => {
+  const c = { ...defaults, seed: 1508454715, piece: 'cube', toss: true } as const
+  const base = { x: GRID - BUMPER - 0.064 * draw(c.seed, 4) ** 2, z: laneZ(-1, 0), yaw: 0 }
+  const { x, z } = intercept(c.seed, base, offset(c))
+  const pickup = folded(x, z)
+  const grid = folded(base.x, base.z)
+  const line = lanePath(pickup, grid, false, 0, (c.seed ^ 0x381ac747) >>> 0)!
+  checkDrive(line, pickup, grid)
+  expect(line.minTime).toBeLessThanOrEqual(lanePath(pickup, grid)!.minTime)
+})
 
 test('an explicit passage keeps its side while turn-in and approach vary within it', () => {
   for (const [lane, end] of [
@@ -142,6 +168,7 @@ test('an explicit passage keeps its side while turn-in and approach vary within 
     )
     expect(spread(entry)).toBeGreaterThan(0.15)
     expect(spread(turn)).toBeGreaterThan(0.05)
+    expect(spread(lines.map((p) => cross(p, stations[0].x)))).toBeGreaterThan(0.04)
     expect(spread(lines.map((p) => cross(p, -5)))).toBeGreaterThan(0.6)
   }
 })

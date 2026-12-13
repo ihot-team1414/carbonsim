@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import * as T from 'three'
-import { cubeSkin, gamePiece } from '../src/gamePiece'
+import { cubeSkin, gamePiece, setCubePrintFrame } from '../src/gamePiece'
 import { REAR_HALF_SPACING } from '../src/intake'
 import {
   CONE_HEIGHT,
@@ -122,4 +122,56 @@ test('the cube makes separate side contacts and recovers its exact panel shape a
   expect(position.array).toEqual(held)
   deform(0)
   expect(position.array).toEqual(rest)
+})
+
+test('each cube symmetry carries both prints upright without moving the skin or another clone', () => {
+  const cube = gamePiece(new T.Group(), 'cube')
+  const pivot = cube.children[0]
+  const skin = pivot.children[0] as T.Mesh
+  const original = skin.geometry
+  const copy = cube.clone()
+  const other = copy.children[0].children[0] as T.Mesh
+  const axes = [new T.Vector3(1, 0, 0), new T.Vector3(0, 1, 0), new T.Vector3(0, 0, 1)]
+  axes.push(...axes.map((axis) => axis.clone().negate()))
+  const layouts = new Set()
+  for (const front of axes) {
+    for (const up of axes) {
+      if (front.dot(up)) continue
+      const right = new T.Vector3().crossVectors(up, front)
+      const q = new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(right, up, front))
+      setCubePrintFrame(copy, q.toArray())
+      const { uv, position, normal } = other.geometry.attributes
+      layouts.add(uv)
+      expect(position).toBe(original.attributes.position)
+      expect(normal).toBe(original.attributes.normal)
+      expect(other.geometry.index).toBe(original.index)
+      expect(skin.geometry).toBe(original)
+
+      // The upper-right quadrant of the printed atlas tile must land at
+      // the same physical point on each face when seen from outside.
+      const sides: number[] = []
+      for (let i = 0; i < uv.count; i++) {
+        if (uv.getX(i) !== 0.375 || uv.getY(i) !== 0.75) continue
+        const p = new T.Vector3().fromBufferAttribute(position, i)
+        const side = Math.sign(p.dot(front))
+        sides.push(side)
+        expect(p.dot(up)).toBeCloseTo(0.0605, 6)
+        expect(p.dot(right)).toBeCloseTo(0.0605 * side, 6)
+        expect(p.dot(front) * side).toBeGreaterThan(0.11)
+      }
+      expect(sides.sort()).toEqual([-1, 1])
+      setCubePrintFrame(copy, [-q.x, -q.y, -q.z, -q.w])
+      expect(other.geometry.attributes.uv).toBe(uv)
+    }
+  }
+  expect(layouts.size).toBe(24)
+  setCubePrintFrame(copy)
+  expect(other.geometry).toBe(original)
+
+  cube.userData.grip(0.85, 0.7, -0.22, 0.31)
+  const held = original.attributes.position.array.slice()
+  setCubePrintFrame(cube, [0, Math.SQRT1_2, 0, Math.SQRT1_2])
+  expect(pivot.rotation.toArray()).toEqual([-0.22, -0.31, 0.7, 'ZXY'])
+  expect(skin.geometry.attributes.position.array).toEqual(held)
+  expect(skin.geometry.boundingSphere).toBe(original.boundingSphere)
 })

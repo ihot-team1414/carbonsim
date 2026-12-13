@@ -718,7 +718,7 @@ function change(partial: Partial<Config>, reset = false, exitSpeed = cycle.req.e
     const autoCycle = tab === 'sim' && !live
     const resume = autoCycle && playing
     const result = autoCycle
-      ? fromBase(next, driver.pose, driver.held)
+      ? fromBase(next, driver.pose, driver.held, driver.printFrame)
       : plan(next, { mode: 'cycle', exitSpeed: tab === 'power' ? exitSpeed : undefined })
     if (config.piece !== next.piece || config.source !== next.source || config.side !== next.side) {
       driver.placed = null
@@ -780,7 +780,17 @@ function command(
     const target = kind === 'pickup' ? next : match.next(next)
     if (!target) throw Error('There are no open nodes for this piece. Unload or reset the grid.')
     Object.assign(next, target)
-    const result = plan({ ...next, gap, lateral: 0 }, { mode: kind, x, z, yaw, brake })
+    const result = plan(
+      { ...next, gap, lateral: 0 },
+      {
+        mode: kind,
+        x,
+        z,
+        yaw,
+        brake,
+        printFrame: kind === 'score' ? driver.printFrame : undefined,
+      },
+    )
     if (kind !== 'score') {
       scene.resetPiece()
       if (!next.loose) queuedFeed = undefined
@@ -803,6 +813,7 @@ function rememberRobot(rolling = false) {
   driver.moved = true
   driver.pose = { x: s.q[3], z: s.q[4], yaw: s.yaw }
   driver.held = s.held
+  driver.printFrame = s.held ? cycle.printFrame : undefined
   if (cycle.c.loose && (s.held || t >= cycle.drop)) dropped.delete(cycle.c.loose)
   driver.placed = null
   driver.halt()
@@ -883,7 +894,7 @@ function finish(overshoot: number) {
     if (driver.held && (pending || !live)) {
       // A pickup was already committed when the request arrived.
       const queued = pending
-      run(fromBase(match.next(config) ?? config, driver.pose, true), overshoot)
+      run(fromBase(match.next(config) ?? config, driver.pose, true, driver.printFrame), overshoot)
       pending = queued
       controls()
       return
@@ -1071,7 +1082,7 @@ function useLive(value: boolean) {
       let next = busy
         ? null
         : driver.held && n
-          ? fromBase(n, base, true)
+          ? fromBase(n, base, true, driver.printFrame)
           : config.loose && n
             ? fromBase(n, base)
             : match.auto(config, base)
@@ -1158,6 +1169,7 @@ $('#preload').onclick = () => {
   scene?.resetPiece()
   if (config.loose) config = resumeSource(config)
   driver.held = !driver.held
+  driver.printFrame = undefined
   refreshPreview()
   controls()
   dirty = true

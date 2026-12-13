@@ -11,6 +11,7 @@ import {
   type Config,
   type Pose,
   type Piece,
+  type PrintFrame,
   H,
   HAND,
   BUMPER,
@@ -897,6 +898,7 @@ export function brakeTail(
   }
 }
 export type Request = {
+  printFrame?: PrintFrame
   predict?: (t: number) => import('./physics').Base[]
   lanes?: Record<string, number>
   coordinate?: (
@@ -1487,6 +1489,7 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }) {
   return {
     c,
     incoming,
+    printFrame: incoming?.printFrame(faceOffset) ?? req.printFrame ?? c.loose?.printFrame,
     capture,
     missed,
     phases,
