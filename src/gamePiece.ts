@@ -2,9 +2,11 @@ import * as T from 'three'
 import { group, physical, mesh, box, texture, type Parent } from './model'
 import {
   CONE_HEIGHT,
+  CONE_REACH,
   CUBE_FEED,
   CUBE_GAP,
   CUBE_OFFSET,
+  HAND,
   ROLLER_HALF_SPACING,
   ROLLER_RADIUS,
   REAR_RADIUS,
@@ -15,6 +17,7 @@ import { REAR_HALF_SPACING, squeeze } from './intake'
 
 const TAU = Math.PI * 2
 const sides = 48
+const bell = (u: number) => Math.exp(-u * u)
 
 function cone(g: T.Group) {
   // Trace both sides of the same wall, including the rolled open tip. The
@@ -52,18 +55,25 @@ function cone(g: T.Group) {
   const pos = new T.BufferAttribute(new Float32Array(sides * rings.length * 3), 3)
   const color = new T.BufferAttribute(new Float32Array(pos.array.length), 3)
   const indices: number[] = []
-  rings.forEach(({ light }, j) => {
+  rings.forEach(({ y, light }, j) => {
+    // The rubber is dullest around the molded foot. Bake the slight
+    // variations into the ring samples so they follow the squeeze.
+    const foot = bell((y - 0.028) / 0.012)
     for (let i = 0; i < sides; i++) {
       const a = j * sides + i,
         b = j * sides + ((i + 1) % sides)
-      color.setXYZ(a, light, light, light)
+      const angle = (TAU * i) / sides
+      const rub = bell((y - (CONE_REACH - HAND) - 0.012 * Math.sin(3 * angle)) / 0.026)
+      const wear = 0.5 + 0.26 * Math.sin(5 * angle + 53 * y) + 0.24 * Math.sin(13 * angle - 123 * y)
+      const shade = light * (1 - 0.19 * foot - 0.12 * rub * wear)
+      color.setXYZ(a, shade, shade * (1 - 0.06 * foot), shade)
       if (j) indices.push(a - sides, a, b - sides, b - sides, a, b)
     }
   })
   shell.setIndex(indices)
   shell.setAttribute('position', pos)
   shell.setAttribute('color', color)
-  mesh(g, shell, physical(0xffbf08, 0, 0.39, { vertexColors: true }))
+  mesh(g, shell, physical(0xffc509, 0, 0.54, { vertexColors: true }))
 
   let previous = -1
   g.userData.compress = (insertion: number) => {
@@ -92,8 +102,8 @@ function cone(g: T.Group) {
   }
   g.userData.compress(0)
 
-  const yellow = physical(0xffbb08, 0, 0.44),
-    rim = physical(0xe89b09, 0, 0.49)
+  const yellow = physical(0xffc20b, 0, 0.57),
+    rim = physical(0xe89b09, 0, 0.54)
   const shape = new T.Shape()
   shape.moveTo(-0.099, -0.104)
   shape.lineTo(0.099, -0.104)
@@ -125,7 +135,6 @@ function cone(g: T.Group) {
 }
 
 const half = 0.121
-const bell = (u: number) => Math.exp(-u * u)
 export const vinylColor = 0x5140bd
 
 // Across a weld the two panels turn down into a narrow trough. The vinyl

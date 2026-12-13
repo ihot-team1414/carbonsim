@@ -40,7 +40,7 @@ import {
 } from './kinematics'
 export * from './kinematics'
 const { hypot, cos, sin, atan2, abs, max, min } = Math
-import { fieldClear, lanePath, preferredLane } from './navigation'
+import { fieldClear, lanePath, preferredLane, restoreLine, type DriveSpline } from './navigation'
 import {
   GRID,
   HIGH_X,
@@ -938,7 +938,36 @@ export function withdrawFrom(q: Pose, yaw: number, c: Config, loaded: boolean): 
   return { phase, final, vx: 0, vz: 0, omega: 0 }
 }
 
-export function plan(c: Config, req: Request = { mode: 'cycle' }) {
+type Turn = { span: number; offset: number; seconds: number }
+type Timing = { name: string; seconds: number; duration: number; peak: number }
+type PreparedDrive = { line?: DriveSpline; turn?: Turn }
+// A trusted worker already checked this exact request. Transfer the selected
+// spline, turn window, joint poses and motor timings, never samples or code.
+// This is separate from Request so a redirect cannot inherit stale timings.
+export type PreparedMotion = {
+  key: string
+  score: Omit<ReturnType<typeof score>, 'flight'> & { bx: number }
+  drives: PreparedDrive[]
+  timings: Timing[]
+}
+export function plan(c: Config, req: Request = { mode: 'cycle' }, prepared?: PreparedMotion) {
+  const key = JSON.stringify([
+    c,
+    req.mode,
+    req.x,
+    req.z,
+    req.yaw,
+    req.roundTrip,
+    req.throwElapsed,
+    req.exitSpeed,
+    req.lanes,
+    req.brake?.phase.name,
+    req.brake?.phase.end,
+    req.brake?.final,
+  ])
+  const saved = prepared?.key === key ? prepared : undefined
+  const drives: PreparedDrive[] = [],
+    timings: Timing[] = []
   const p = c.piece,
     goal = target(c),
     h = grip(p)
@@ -959,6 +988,10 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }) {
   let bearing = auto ? pickupYaw : (req.yaw ?? 0)
   let bx = GRID - BUMPER - c.gap
   let result: ReturnType<typeof score> | undefined
+  if (saved) {
+    bx = saved.score.bx
+    result = { ...saved.score, flight: releaseMotion(p, c.row, goal, fk(saved.score.place, p)) }
+  }
   // Close excessive standoff in 1 cm steps only if the arm cannot solve at the actual stop.
   while (!result) {
     try {
@@ -994,7 +1027,12 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }) {
     const start = total
     const startYaw = bearing
     const yawAt = (s: number) => startYaw + turn * turnAt(s)
-    const { duration, peak } = retime(c, loaded, interpolate, seconds, yawAt)
+    const timed = saved?.timings[timings.length]
+    const { duration, peak } =
+      timed?.name === name && timed.seconds === seconds
+        ? timed
+        : retime(c, loaded, interpolate, seconds, yawAt)
+    timings.push({ name, seconds, duration, peak })
     bearing += turn
     total += duration
     const fraction = (t: number) => clamp((t - start) / duration, 0, 1)
@@ -1025,137 +1063,154 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }) {
       c.seed && (name === 'Drive' || name === 'To pickup' || name === 'Return')
         ? (c.seed ^ (loaded ? 0x381ac747 : 0xc3d82359)) >>> 0 || 1
         : 0
-    const path =
-      lanePath(from, to, avoidPiece, lane, line) ?? fitDrive(from, to, c, loaded, avoidPiece)
-    const duration = max(0.32, (1.875 * abs(delta)) / 4.3, Math.sqrt((5.774 * abs(delta)) / 8))
-    // Leave time to clear walls before rotating and to brake after squaring up.
-    const window = abs(delta) > 1e-7 ? min(1, max(0.22, (1.04 * duration) / path.minTime)) : 1
-    const options: { turn: (s: number) => number; seconds: number; cost: number }[] = []
-    const checks = Math.max(180, Math.ceil(path.minTime * 320))
-    const mass = weights(c, loaded).reduce((a, b) => a + b)
-    // Choose the independent swerve heading profile while the chassis
-    // translates. A brief early rotation can use spare wheel speed during
-    // launch. Delay or widen it where the divider crowds the bumper.
-    for (const span of new Set(
-      abs(delta) < 1e-7 ? [1] : [window, 0.5, 0.73, 0.86, 0.38, 0.28, 1],
-    )) {
-      for (const offset of [0, 0.045, 0.12, 0.22, 0.32, 0.42, 0.52, 0.62, 0.7]) {
-        if (span + offset > 1.001) continue
-        const turn = (s: number) => smooth(clamp((s - offset) / span, 0, 1))
-        const seconds = max(path.minTime, duration / span)
-        // Finishing the turn early lets deployment overlap final braking.
-        const retracting = ['Tuck', 'Retract'].includes(phases.at(-1)?.name ?? '')
-        const cost =
-          seconds * (1 + 0.013 * (span + offset)) +
-          max(0, 0.78 - seconds * (1 - span - offset)) +
-          (retracting ? max(0, 0.42 - seconds * offset) : 0)
-        options.push({ turn, seconds, cost })
+    const known = saved?.drives[drives.length]
+    const laneCurve = known
+      ? known.line && restoreLine(from, known.line)
+      : lanePath(from, to, avoidPiece, lane, line)
+    const path = laneCurve ?? fitDrive(from, to, c, loaded, avoidPiece)
+    const turnAt = (span: number, offset: number) => (s: number) =>
+      smooth(clamp((s - offset) / span, 0, 1))
+    function chooseTurn(): Turn | undefined {
+      const duration = max(0.32, (1.875 * abs(delta)) / 4.3, Math.sqrt((5.774 * abs(delta)) / 8))
+      // Leave time to clear walls before rotating and to brake after squaring up.
+      const window = abs(delta) > 1e-7 ? min(1, max(0.22, (1.04 * duration) / path.minTime)) : 1
+      const options: (Turn & { turn: (s: number) => number; cost: number })[] = []
+      const checks = Math.max(180, Math.ceil(path.minTime * 320))
+      const mass = weights(c, loaded).reduce((a, b) => a + b)
+      // Choose the independent swerve heading profile while the chassis
+      // translates. A brief early rotation can use spare wheel speed during
+      // launch. Delay or widen it where the divider crowds the bumper.
+      for (const span of new Set(
+        abs(delta) < 1e-7 ? [1] : [window, 0.5, 0.73, 0.86, 0.38, 0.28, 1],
+      )) {
+        for (const offset of [0, 0.045, 0.12, 0.22, 0.32, 0.42, 0.52, 0.62, 0.7]) {
+          if (span + offset > 1.001) continue
+          const turn = turnAt(span, offset)
+          const seconds = max(path.minTime, duration / span)
+          // Finishing the turn early lets deployment overlap final braking.
+          const retracting = ['Tuck', 'Retract'].includes(phases.at(-1)?.name ?? '')
+          const cost =
+            seconds * (1 + 0.013 * (span + offset)) +
+            max(0, 0.78 - seconds * (1 - span - offset)) +
+            (retracting ? max(0, 0.42 - seconds * offset) : 0)
+          options.push({ turn, seconds, cost, span, offset })
+        }
       }
-    }
-    if (abs(delta) > 1e-7 && path.minTime > 1.5) {
-      // Screen candidates with the same voltage and torque model used
-      // for the final high-resolution time scaling pass.
-      const count = 44
-      const samples = Array.from({ length: count + 1 }, (_, i) => path.interpolate(i / count))
-      for (const option of options) {
-        const dt = option.seconds / count
-        let peak = 0
-        for (let i = 1; i < count; i++) {
-          const q = samples[i],
-            a = samples[i - 1],
-            b = samples[i + 1]
-          const angle = bearing + delta * option.turn(i / count)
-          if (!fieldClear(q[3], q[4], extent(angle))) {
-            peak = Infinity
+      if (abs(delta) > 1e-7 && path.minTime > 1.5) {
+        // Screen candidates with the same voltage and torque model used
+        // for the final high-resolution time scaling pass.
+        const count = 44
+        const samples = Array.from({ length: count + 1 }, (_, i) => path.interpolate(i / count))
+        for (const option of options) {
+          const dt = option.seconds / count
+          let peak = 0
+          for (let i = 1; i < count; i++) {
+            const q = samples[i],
+              a = samples[i - 1],
+              b = samples[i + 1]
+            const angle = bearing + delta * option.turn(i / count)
+            if (!fieldClear(q[3], q[4], extent(angle))) {
+              peak = Infinity
+              break
+            }
+            const u = bearing + delta * option.turn((i - 1) / count),
+              v = bearing + delta * option.turn((i + 1) / count)
+            const twist = {
+              vx: (b[3] - a[3]) / (2 * dt),
+              vz: (b[4] - a[4]) / (2 * dt),
+              omega: (v - u) / (2 * dt),
+            }
+            const wheels = swerve(
+              twist,
+              angle,
+              (a[3] + b[3] - 2 * q[3]) / dt ** 2,
+              (a[4] + b[4] - 2 * q[4]) / dt ** 2,
+              mass,
+              (u + v - 2 * angle) / dt ** 2,
+            )
+            for (const w of wheels) peak = max(peak, w.usage)
+          }
+          option.cost *= max(1, peak / 0.975)
+        }
+        options.sort((a, b) => a.cost - b.cost)
+      }
+      const positions =
+        options.length > 1
+          ? Array.from({ length: checks + 1 }, (_, i) => path.interpolate(i / checks))
+          : null
+      for (const { turn, seconds, cost, span, offset } of options) {
+        if (!Number.isFinite(cost)) continue
+        let valid = true
+        for (let i = 0; i <= checks; i++) {
+          const u = i / checks,
+            q = positions?.[i] ?? path.interpolate(u),
+            a = bearing + delta * turn(u)
+          // Reserve a few millimetres between the sampled rotating corners
+          // and the guards. Roll the margin off at the exact docking poses.
+          const margin =
+            line && abs(delta) > 1e-7
+              ? 0.004 *
+                min(
+                  1,
+                  hypot(q[3] - from[3], q[4] - from[4]) / 0.3,
+                  hypot(q[3] - to[3], q[4] - to[4]) / 0.3,
+                )
+              : 0
+          if (
+            !fieldClear(q[3], q[4], extent(a) + margin) ||
+            (avoidPiece && !floorClear(c, q[3], q[4], a))
+          ) {
+            valid = false
             break
           }
-          const u = bearing + delta * option.turn((i - 1) / count),
-            v = bearing + delta * option.turn((i + 1) / count)
-          const twist = {
-            vx: (b[3] - a[3]) / (2 * dt),
-            vz: (b[4] - a[4]) / (2 * dt),
-            omega: (v - u) / (2 * dt),
-          }
-          const wheels = swerve(
-            twist,
-            angle,
-            (a[3] + b[3] - 2 * q[3]) / dt ** 2,
-            (a[4] + b[4] - 2 * q[4]) / dt ** 2,
-            mass,
-            (u + v - 2 * angle) / dt ** 2,
-          )
-          for (const w of wheels) peak = max(peak, w.usage)
         }
-        option.cost *= max(1, peak / 0.975)
+        if (valid) return { span, offset, seconds }
       }
-      options.sort((a, b) => a.cost - b.cost)
     }
-    const positions =
-      options.length > 1
-        ? Array.from({ length: checks + 1 }, (_, i) => path.interpolate(i / checks))
-        : null
-    for (const { turn, seconds, cost } of options) {
-      if (!Number.isFinite(cost)) continue
-      let valid = true
-      for (let i = 0; i <= checks; i++) {
-        const u = i / checks,
-          q = positions?.[i] ?? path.interpolate(u),
-          a = bearing + delta * turn(u)
-        // Reserve a few millimetres between the sampled rotating corners
-        // and the guards. Roll the margin off at the exact docking poses.
-        const margin =
-          line && abs(delta) > 1e-7
-            ? 0.004 *
-              min(
-                1,
-                hypot(q[3] - from[3], q[4] - from[4]) / 0.3,
-                hypot(q[3] - to[3], q[4] - to[4]) / 0.3,
-              )
-            : 0
-        if (
-          !fieldClear(q[3], q[4], extent(a) + margin) ||
-          (avoidPiece && !floorClear(c, q[3], q[4], a))
-        ) {
-          valid = false
-          break
-        }
+    const turn = known ? known.turn : chooseTurn()
+    drives.push({ line: laneCurve?.data, turn })
+    if (!turn) return false
+    schedule(
+      name,
+      loaded,
+      path.interpolate,
+      turn.seconds,
+      path.speed,
+      delta,
+      turnAt(turn.span, turn.offset),
+    )
+    const rest = phases.at(-1)!
+    const prior = phases.at(-2)
+    if (prior) {
+      const joined = joinDrive(
+        c,
+        prior,
+        phases.at(-1)!,
+        (q, yaw) =>
+          !blocked(q, c, loaded, true, 0.002) && (!avoidPiece || floorClear(c, q[3], q[4], yaw)),
+        DRIVE_SPEED,
+        DRIVE_ACCEL,
+        BUMPER_EXIT_SPEED,
+      )
+      if (joined) {
+        phases.splice(-2, 2, joined.first, joined.second)
+        total -= joined.overlap
       }
-      if (!valid) continue
-      schedule(name, loaded, path.interpolate, seconds, path.speed, delta, turn)
-      const rest = phases.at(-1)!
-      const prior = phases.at(-2)
-      if (prior) {
-        const joined = joinDrive(
-          c,
-          prior,
-          phases.at(-1)!,
-          (q, yaw) =>
-            !blocked(q, c, loaded, true, 0.002) && (!avoidPiece || floorClear(c, q[3], q[4], yaw)),
-          DRIVE_SPEED,
-          DRIVE_ACCEL,
-          BUMPER_EXIT_SPEED,
-        )
-        if (joined) {
-          phases.splice(-2, 2, joined.first, joined.second)
-          total -= joined.overlap
-        }
-      }
-      if (req.coordinate) {
-        const leg = phases.at(-1)!
-        const safer = req.coordinate(
-          leg,
-          c,
-          (q, yaw) =>
-            fieldClear(q[3], q[4], extent(yaw)) && (!avoidPiece || floorClear(c, q[3], q[4], yaw)),
-          rest,
-        )
-        if (prior && safer.avoidance?.fromRest) phases[phases.length - 2] = prior
-        phases[phases.length - 1] = safer
-        total = safer.end
-      }
-      return true
     }
-    return false
+    if (req.coordinate) {
+      const leg = phases.at(-1)!
+      const safer = req.coordinate(
+        leg,
+        c,
+        (q, yaw) =>
+          fieldClear(q[3], q[4], extent(yaw)) && (!avoidPiece || floorClear(c, q[3], q[4], yaw)),
+        rest,
+      )
+      if (prior && safer.avoidance?.fromRest) phases[phases.length - 2] = prior
+      phases[phases.length - 1] = safer
+      total = safer.end
+    }
+    return true
   }
   function blend() {
     const drive = phases.at(-2),
@@ -1488,6 +1543,12 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }) {
   }
   return {
     c,
+    prepared: {
+      key,
+      score: { bx, place, pre, withdraw, tests, feasible },
+      drives,
+      timings,
+    } satisfies PreparedMotion,
     incoming,
     printFrame: incoming?.printFrame(faceOffset) ?? req.printFrame ?? c.loose?.printFrame,
     capture,

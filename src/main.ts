@@ -580,12 +580,9 @@ function resolveBumpers() {
         /* A corner or a guard can make the direct route infeasible. */
       }
     }
-    const checkedRoute = checkRoute(
-      cycle,
-      at,
-      t > 0.1 ? t : 0,
-      !live && loop && !pending ? nextBoard() : undefined,
-    )
+    const checkedRoute =
+      (assist && t <= 0.1 ? ahead.checked(cycle, traffic) : undefined) ??
+      checkRoute(cycle, at, t > 0.1 ? t : 0, !live && loop && !pending ? nextBoard() : undefined)
     impacts = checkedRoute.impacts
     cycle = checkedRoute.plan
     config = cycle.c

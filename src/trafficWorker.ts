@@ -1,7 +1,8 @@
 import { nextDelivery } from './variation'
 import { type Detour } from './avoidance'
+import { contactReplay, type ContactData } from './contacts'
 import { Match, departure, type Placement } from './match'
-import { plan, type Config } from './motion'
+import { plan, type Config, type Plan } from './motion'
 import { type Base } from './physics'
 import { Traffic, pathGap } from './traffic'
 import { zebraMatches } from './zebra'
@@ -18,14 +19,81 @@ export type Job = {
 }
 export type Result = {
   config: Config
+  prepared: Plan['prepared']
   lanes?: Record<string, number>
   routes: Record<string, Detour>
   yieldEnd?: number
   total: number
   settled: number
   gap: number
+  // null is a checked, clear route. A blocked dock still needs checkRoute.
+  contact: PackedContact | null | undefined
 }
 export type Reply = { id: number; result?: Result }
+
+type Frame = ContactData['frames'][number]
+type PackedContact = Omit<ContactData, 'times' | 'frames'> & {
+  peers: number
+  samples: Float64Array<ArrayBuffer>
+  events: { index: number; last: Frame['last']; split: Frame['split'] }[]
+}
+
+// Transfer the 180 Hz clock and all six rigid bodies in one buffer. Only
+// new impulses and split corner contacts need structured-cloned objects.
+export function packContact({ frames, times, ...data }: ContactData): PackedContact {
+  const peers = frames[0].peers.length
+  const samples = new Float64Array(frames.length * (1 + 8 * (1 + peers)))
+  const events: PackedContact['events'] = []
+  let offset = 0
+  function write(b: Frame['own']) {
+    samples[offset++] = b.x
+    samples[offset++] = b.z
+    samples[offset++] = b.yaw
+    samples[offset++] = b.vx
+    samples[offset++] = b.vz
+    samples[offset++] = b.omega
+    samples[offset++] = b.mass
+    samples[offset++] = b.half
+  }
+  for (let i = 0; i < frames.length; i++) {
+    const { own, peers, last, split } = frames[i]
+    samples[offset++] = times[i]
+    write(own)
+    for (const peer of peers) write(peer)
+    if (split || last !== frames[i - 1]?.last) events.push({ index: i, last, split })
+  }
+  return { ...data, peers, samples, events }
+}
+
+export function unpackContact({ peers, samples, events, ...data }: PackedContact): ContactData {
+  let offset = 0,
+    event = 0,
+    last: Frame['last']
+  function read() {
+    return {
+      x: samples[offset++],
+      z: samples[offset++],
+      yaw: samples[offset++],
+      vx: samples[offset++],
+      vz: samples[offset++],
+      omega: samples[offset++],
+      mass: samples[offset++],
+      half: samples[offset++],
+    }
+  }
+  const frames: Frame[] = [],
+    times: number[] = []
+  while (offset < samples.length) {
+    const mark = events[event]?.index === frames.length ? events[event++] : undefined
+    if (mark) last = mark.last
+    times.push(samples[offset++])
+    const frame: Frame = { own: read(), peers: [], last }
+    for (let j = 0; j < peers; j++) frame.peers.push(read())
+    if (mark?.split) frame.split = mark.split
+    frames.push(frame)
+  }
+  return { ...data, frames, times }
+}
 
 export function solve(job: Job): Result | undefined {
   const recording = zebraMatches.find((m) => m.match === job.recording)
@@ -48,14 +116,22 @@ export function solve(job: Job): Result | undefined {
   const p = traffic.start(raw, 0, match)
   const routes: Record<string, Detour> = {}
   for (const phase of p.phases) if (phase.detour) routes[phase.name] = phase.detour
+  // Even a positive 20 ms gap can require fine collision integration.
+  // Do the full check here so a clean pass costs nothing at handoff.
+  let contact: Result['contact'] = null
+  contactReplay(p, traffic.predict, 0, (data) => {
+    contact = data.unaligned === Infinity ? packContact(data) : undefined
+  })
   return {
     config: p.c,
+    prepared: p.prepared,
     lanes: p.req.lanes,
     routes,
     yieldEnd: p.req.brake?.phase.name === 'Yield' ? p.req.brake.phase.end : undefined,
     total: p.total,
     settled: p.settled,
     gap: pathGap(p, traffic.replay.at, job.epoch).min,
+    contact,
   }
 }
 
@@ -70,6 +146,8 @@ if (
     } catch {
       /* Auto will fall back to synchronous planning. */
     }
-    self.postMessage({ id: data.id, result } satisfies Reply)
+    self.postMessage({ id: data.id, result } satisfies Reply, {
+      transfer: result?.contact ? [result.contact.samples.buffer] : [],
+    })
   }
 }

@@ -35,18 +35,20 @@ export function fieldClear(x: number, z: number, r: number) {
   return boxClear(x - e, x + e, z - e, z + e)
 }
 // Nearest valid centre for a swerve chassis beside a wall or rail.
-export function fitField(p:{x:number;z:number},r:number) {
-  p.x=Math.max(HIGH_X+r,Math.min(GRID-r,p.x))
-  p.z=Math.max(FIELD_MIN_Z+r,Math.min(FIELD_MAX_Z-r,p.z))
-  for(const [a,b,c,d] of fixed){
-    if(p.x<=a-r||p.x>=b+r||p.z<=c-r||p.z>=d+r)continue
+export function fitField(p: { x: number; z: number }, r: number) {
+  p.x = Math.max(HIGH_X + r, Math.min(GRID - r, p.x))
+  p.z = Math.max(FIELD_MIN_Z + r, Math.min(FIELD_MAX_Z - r, p.z))
+  for (const [a, b, c, d] of fixed) {
+    if (p.x <= a - r || p.x >= b + r || p.z <= c - r || p.z >= d + r) continue
     // Round an outside corner by distributing corrections across both
     // faces. A hard nearest-face switch can jump across the corner.
-    const u=Math.min(p.x-a+r,b+r-p.x),v=Math.min(p.z-c+r,d+r-p.z)
-    const wx=Math.min(1,Math.exp((v-u)*22)),wz=Math.min(1,Math.exp((u-v)*22))
-    const dist=Math.min(u,v)
-    p.x+=(p.x<(a+b)/2?-1:1)*dist*wx
-    p.z+=(p.z<(c+d)/2?-1:1)*dist*wz
+    const u = Math.min(p.x - a + r, b + r - p.x),
+      v = Math.min(p.z - c + r, d + r - p.z)
+    const wx = Math.min(1, Math.exp((v - u) * 22)),
+      wz = Math.min(1, Math.exp((u - v) * 22))
+    const dist = Math.min(u, v)
+    p.x += (p.x < (a + b) / 2 ? -1 : 1) * dist * wx
+    p.z += (p.z < (c + d) / 2 ? -1 : 1) * dist * wz
   }
 }
 const length = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1])
@@ -73,8 +75,7 @@ function intersects(p: Point, q: Point, box: Box) {
 function canChooseLane(fromX: number, toX: number) {
   const { x, halfLength } = stations[0]
   return (
-    Math.min(fromX, toX) < x - halfLength - 0.65 &&
-    Math.max(fromX, toX) > x + halfLength + 0.65
+    Math.min(fromX, toX) < x - halfLength - 0.65 && Math.max(fromX, toX) > x + halfLength + 0.65
   )
 }
 export function preferredLane(fromX: number, toX: number, passage: Config['passage']) {
@@ -85,21 +86,26 @@ export function preferredLane(fromX: number, toX: number, passage: Config['passa
 // Visibility graph on the corners of the inflated obstacles. Endpoints
 // already aboard a station may drive off it. Walls are never optional.
 function corridor(a: Point, b: Point, blocks: Box[], choice: number, guardRadius = 0.68) {
-  const barriers=choice===1||choice===4?[...fixed]:[...fixed,...decks]
-  if(choice===4){
+  const barriers = choice === 1 || choice === 4 ? [...fixed] : [...fixed, ...decks]
+  if (choice === 4) {
     // The side guards leave a straight channel between the two ramps.
     // Close the lateral passages only in the search graph, never in Live.
-    const s=stations[0]
-    for(const sign of [-1,1]){
-      const edge=s.z+sign*s.halfWidth
-      barriers.push([s.x-.62,s.x+.62,sign<0?FIELD_MIN_Z:edge,sign<0?edge:FIELD_MAX_Z])
+    const s = stations[0]
+    for (const sign of [-1, 1]) {
+      const edge = s.z + sign * s.halfWidth
+      barriers.push([
+        s.x - 0.62,
+        s.x + 0.62,
+        sign < 0 ? FIELD_MIN_Z : edge,
+        sign < 0 ? edge : FIELD_MAX_Z,
+      ])
     }
   }
-  if(choice===2 || choice===3){
-    const s=stations[0]
+  if (choice === 2 || choice === 3) {
+    const s = stations[0]
     // Close one passage in the visibility graph to expose a different
     // homotopy around the blue charge station. Leave pickup unchanged.
-    barriers.push([s.x-.1,s.x+.1,choice===2?0:-3,choice===2?5.3:0])
+    barriers.push([s.x - 0.1, s.x + 0.1, choice === 2 ? 0 : -3, choice === 2 ? 5.3 : 0])
   }
   for (const box of barriers) {
     const [x, y, z, w] = box
@@ -275,6 +281,35 @@ function fairRoute(pts: Point[], blocks: Box[], seed: number, scale: number, pas
   return nodes
 }
 
+// A worker can transfer the actual cubic controls rather than a sampled
+// polyline. Use the same basis for both playback and the acceleration check.
+export type DriveSpline = { controls: Point[]; minTime: number }
+function spline(controls: Point[]) {
+  const count = controls.length - 3
+  function at(s: number, derivative = false): Point {
+    const i = Math.min(count - 1, Math.floor(count * s)),
+      u = count * s - i,
+      v = 1 - u
+    const h = derivative
+      ? [-3 * v * v, -12 * u + 9 * u * u, 12 * v - 9 * v * v, 3 * u * u]
+      : [v ** 3, 4 - 6 * u * u + 3 * u ** 3, 4 - 6 * v * v + 3 * v ** 3, u ** 3]
+    let x = 0,
+      z = 0
+    for (let k = 0; k < 4; k++) {
+      x += h[k] * controls[i + k][0]
+      z += h[k] * controls[i + k][1]
+    }
+    return [x / 6, z / 6]
+  }
+  const speed = (s: number) => Math.hypot(...at(s, true)) * count
+  return { at, speed }
+}
+export function restoreLine(a: Pose, data: DriveSpline) {
+  const { at, speed } = spline(data.controls)
+  const interpolate = (s: number): Pose => [a[0], a[1], a[2], ...at(s)]
+  return { interpolate, speed, minTime: data.minTime, data }
+}
+
 // A traffic search can time the same drive repeatedly with different
 // forecasts and arm moves. Reuse only the static field spline. The caller
 // still solves the heading, avoidance and motor loads on every attempt.
@@ -292,9 +327,9 @@ export function lanePath(a: Pose, b: Pose, straight = false, choice = 0, seed = 
       recentLines.set(key, line)
     }
   }
-  const { at, speed, minTime } = line
+  const { at, speed, minTime, controls } = line
   const interpolate = (s: number): Pose => [a[0], a[1], a[2], ...at(s)]
-  return { interpolate, speed, minTime }
+  return { interpolate, speed, minTime, data: { controls, minTime } }
 }
 
 function selectLine(from: Point, to: Point, straight: boolean, choice: number, seed: number) {
@@ -431,22 +466,7 @@ function timedPath(pts: Point[], blocks: Box[], seed = 0, scale = 1, passes = 10
       }
     }
   const count = controls.length - 3
-  function at(s: number, derivative = false): Point {
-    const i = Math.min(count - 1, Math.floor(count * s)),
-      u = count * s - i,
-      v = 1 - u
-    const h = derivative
-      ? [-3 * v * v, -12 * u + 9 * u * u, 12 * v - 9 * v * v, 3 * u * u]
-      : [v ** 3, 4 - 6 * u * u + 3 * u ** 3, 4 - 6 * v * v + 3 * v ** 3, u ** 3]
-    let x = 0,
-      z = 0
-    for (let k = 0; k < 4; k++) {
-      x += h[k] * controls[i + k][0]
-      z += h[k] * controls[i + k][1]
-    }
-    return [x / 6, z / 6]
-  }
-  const speed = (s: number) => Math.hypot(...at(s, true)) * count
+  const { at, speed } = spline(controls)
   let minTime = count * dt
   for (let i = 0; i < count; i++) {
     // Every point on a cubic span lies inside its four controls' convex
@@ -479,5 +499,5 @@ function timedPath(pts: Point[], blocks: Box[], seed = 0, scale = 1, passes = 10
       [u, v] = at((i + 1) / count, true)
     minTime = Math.max(minTime, count * Math.sqrt(Math.hypot(x - u, z - v) / 5.68))
   }
-  return { at, speed, minTime, crossing }
+  return { at, speed, minTime, crossing, controls }
 }
