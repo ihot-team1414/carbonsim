@@ -25,6 +25,7 @@ export type Config = {
     z: number
     yaw: number
     roll: number
+    bank?: number
     printFrame?: PrintFrame
     origin: 'floor' | 'high' | 'low'
   }

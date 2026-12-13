@@ -3,6 +3,7 @@ import { type observedDrive, LiveContact } from './contacts'
 import { checkRoute, rejoin, retryThrow } from './rejoin'
 import { switchField } from './switching'
 import { pendingThrow } from './throwTraffic'
+import { FloorCubes } from './cubeFloor'
 import { draw, nextDelivery, offset } from './variation'
 import { MAX_FEED_ERROR } from './capture'
 import { recoverPiece, resumeSource } from './recovery'
@@ -299,12 +300,14 @@ let takeOverWhenFolded = false
 let pending: Config | null = null
 // Live operators may leave a miss, take a different source and return.
 // The landing object is also its identity across plan changes.
-const dropped = new Map<NonNullable<Config['loose']>, Config>()
+const floorCubes = new FloorCubes()
+const { dropped } = floorCubes
 function nearestDrop() {
   const { x, z } = driver.pose
   let nearest: Config | undefined,
     distance = Infinity
   for (const [pose, c] of dropped) {
+    if (floorCubes.lost(pose)) continue
     const d = Math.hypot(x - pose.x, z - pose.z)
     if (d < distance) {
       distance = d
@@ -363,10 +366,17 @@ const landed = () =>
     ? idOf(cycle.c)
     : -1
 let displayedLanding = -1
+let automaticPlan: Plan | undefined
+let displayedNode = -1
 function updateTarget() {
   const idle = manual()
-  const n = idle ? selected() : config
+  const n = idle
+    ? selected()
+    : automaticPlan === cycle
+      ? (cycle.observedAt?.(t).plan.c ?? config)
+      : config
   const id = nodeId(n.row, n.section, n.col)
+  displayedNode = id
   $('#destination').textContent = nodeTitle(n)
   setActive('[data-id]', (b) => Number(b.dataset.id) === id)
   setActive('[data-row]', (b) => Number(b.dataset.row) === n.row)
@@ -388,10 +398,11 @@ function updateTarget() {
       ? `Pick a source to redirect. The robot keeps scoring on open nodes. Space pauses. L toggles the loop.`
       : 'The arm stays tucked through turns and starts reaching as the drivetrain slows.'
   if (!live && tab === 'sim') {
-    const gain = match.gain(config)
+    const gain = match.gain(n)
+    const planned = (cycle.observedAt?.(t).plan.total ?? cycle.total).toFixed(1)
     $('#simNote').textContent = gain.bonus
-      ? `+${gain.total} pts · ${gain.place} for placement and 5 for a new link. ${cycle.total.toFixed(1)} s planned.`
-      : `+${gain.place} pts · ${cycle.total.toFixed(1)} s planned. Auto compares points per second at open nodes.`
+      ? `+${gain.total} pts · ${gain.place} for placement and 5 for a new link. ${planned} s planned.`
+      : `+${gain.place} pts · ${planned} s planned. Auto compares points per second at open nodes.`
   }
   if (
     tab === 'sim' &&
@@ -402,13 +413,24 @@ function updateTarget() {
   )
     $('#simNote').textContent =
       'The human player throws the cube to the edge of the loading zone. The robot meets it on the carpet.'
-  if (tab === 'sim' && config.loose && !driver.held) {
+  if (idle && floorCubes.lost(config.loose)) {
+    $('#simNote').textContent = 'The cube was pinned. Press Space for another feed.'
+  } else if (tab === 'sim' && config.loose && !driver.held) {
     $('#simNote').textContent = idle
       ? 'Loose ' + config.piece + ' located. Press Space to collect it from the carpet.'
       : 'Recovering the fallen ' + config.piece + ' from its landing position.'
   } else if (tab === 'sim' && !idle && cycle.missed) {
     $('#simNote').textContent =
       'Checking roller alignment. A missed feed stays on the carpet until collected.'
+  }
+  if (!idle && automaticPlan === cycle && id !== idOf(cycle.observedAt?.(0).plan.c ?? cycle.c)) {
+    const gain = match.gain(n)
+    $('#simNote').textContent =
+      'Traffic reroute · ' +
+      nodeTitle(n) +
+      ' · +' +
+      gain.total +
+      (gain.bonus ? ' pts including a link' : ' pts')
   }
   if (pending)
     $('#simNote').textContent =
@@ -522,10 +544,7 @@ function controls() {
   $('#assist').classList.toggle('on', assist)
   routeSelect.value = config.passage ?? 'auto'
   const idle = manual()
-  $('#findPiece').hidden = !idle || driver.held || !dropped.size
-  scene?.dropped(
-    [...dropped.values()].filter((c) => c.loose !== config.loose || (driver.held && idle)),
-  )
+  $('#findPiece').hidden = !idle || driver.held || !nearestDrop()
   $('#pilot').hidden = !idle
   $('.transport').hidden = idle || tab === 'kin'
   $('#graph').hidden = idle || tab === 'kin'
@@ -569,12 +588,22 @@ function resolveBumpers() {
   impacts = undefined
   bumpers = new LiveContact()
   if (traffic.enabled) {
+    const auto = automaticPlan === cycle
     const checkedRoute =
       (assist && t <= 0.1 ? ahead.checked(cycle, traffic) : undefined) ??
-      checkRoute(cycle, traffic.world(), t > 0.1 ? t : 0, assist, undefined, continuation)
+      checkRoute(
+        cycle,
+        traffic.world(),
+        t > 0.1 ? t : 0,
+        assist,
+        undefined,
+        continuation,
+        auto ? nextBoard() : undefined,
+      )
     impacts = checkedRoute.impacts
     cycle = checkedRoute.plan
-    config = cycle.c
+    if (auto) automaticPlan = cycle
+    config = cycle.observedAt?.(t).plan.c ?? cycle.c
   }
   continuation = undefined
   checked = cycle
@@ -603,6 +632,16 @@ function setup() {
       manual() || traffic.enabled || cycle.observedAt || !cycle.c.seed
         ? undefined
         : new RollingPlan(cycle, t > 0.1 ? t : 0)
+    if (!manual()) {
+      // The empty-field tracker can revise the approach as the cube rolls.
+      // Use its executed path for contact with other pieces on the carpet.
+      const route = steering
+      const physical =
+        route && dropped.size
+          ? { ...cycle, sample: (t: number) => route.current.plan.sample(t) }
+          : cycle
+      floorCubes.start(physical, impacts, traffic.enabled ? traffic.world() : undefined)
+    }
   }
   controls()
   const markers = cycle.phases.filter(
@@ -733,11 +772,19 @@ function command(
   if (!manual() || !scene || onStop) return
   const { x, z, yaw } = driver.pose
   const { vx, vz, omega } = driver.twist
-  const next = {
+  let next = {
     ...(partial.piece && partial.piece !== config.piece && config.loose
       ? resumeSource(config)
       : config),
     ...partial,
+  }
+  if (kind !== 'score' && floorCubes.lost(next.loose)) next = resumeSource(next)
+  // Keep integrating a struck cube through runout before starting a
+  // stationary pickup. Its measured resting face is the new target.
+  if (kind !== 'score' && floorCubes.moving(next.loose)) {
+    keys.clear()
+    onStop = () => command(kind, partial, snapAfterStop)
+    return
   }
   if (kind !== 'score' && !next.loose && queuedFeed !== undefined) next.feedError = queuedFeed
   if (next.piece !== config.piece && !next.loose) next.distance = minReach(next.piece)
@@ -790,6 +837,7 @@ function command(
   }
 }
 function rememberRobot(rolling = false) {
+  floorCubes.seek(t)
   const s = cycle.sample(t)
   driver.moved = true
   driver.pose = { x: s.q[3], z: s.q[4], yaw: s.yaw }
@@ -814,7 +862,7 @@ function rememberRobot(rolling = false) {
 function driverHistory(next: Plan) {
   if (!traffic.enabled || manual()) return
   const memory = cycle.historyAt?.(t)
-  if (memory && next.incoming && next.feedStart <= 0) memory.cube = pendingThrow(cycle, t)
+  if (memory && next.feedStart <= 0) memory.cube = pendingThrow(cycle, t)
   return memory
 }
 function run(result: typeof cycle, elapsed = 0, play = true, automatic = false, prepared = false) {
@@ -838,6 +886,7 @@ function run(result: typeof cycle, elapsed = 0, play = true, automatic = false, 
       )
   config = cycle.c
   aim = { row: config.row, section: config.section, col: config.col }
+  automaticPlan = automatic && !live ? cycle : undefined
   busy = live
   seek(elapsed)
   setup()
@@ -860,7 +909,7 @@ function finish(overshoot: number) {
   try {
     if (impacts?.plan === cycle && !impacts.aligned) {
       const queued = pending
-      const auto = !live && loop && !queued
+      const auto = automaticPlan === cycle && !live && loop && !queued
       run(rejoin(cycle, auto ? nextBoard() : undefined), overshoot, true, auto)
       pending = queued
       controls()
@@ -868,19 +917,31 @@ function finish(overshoot: number) {
     }
     if (cycle.lostThrow) {
       const queued = pending
-      const next = retryThrow(cycle)
+      let next = retryThrow(cycle)
       // The original cube stays on the carpet if it stopped in bounds.
       const flight = cycle.req.deflection
+      if (cycle.c.loose && next.req.deflection !== flight) {
+        dropped.delete(cycle.c.loose)
+        next = plan(resumeSource(cycle.c), next.req)
+      }
       if (flight && !flight.lost && next.req.deflection !== flight) {
         const {
           cargo: [x, y, z],
           cargoYaw: yaw,
           roll,
         } = cycle.sample(t)
-        const loose = { x, y, z, yaw, roll, printFrame: cycle.printFrame, origin: cycle.c.source }
+        const loose = {
+          x,
+          y,
+          z,
+          yaw,
+          roll,
+          printFrame: cycle.printFrame,
+          origin: cycle.c.loose?.origin ?? cycle.c.source,
+        }
         dropped.set(loose, { ...cycle.c, loose, source: 'floor', feedError: 0 })
       }
-      run(next, overshoot)
+      run(next, overshoot, true, automaticPlan === cycle)
       pending = queued
       controls()
       return
@@ -890,6 +951,7 @@ function finish(overshoot: number) {
       // roll, in the same field frame for the next approach.
       const fallen = recoverPiece(cycle)
       config = { ...fallen, passage: config.passage }
+      if (cycle.c.loose) dropped.delete(cycle.c.loose)
       if (fallen.loose) dropped.set(fallen.loose, config)
       if (cycle.c.loose) throw Error('The grip is still open. Reposition in Live and try again.')
       if (live && !pending) {
@@ -1084,12 +1146,13 @@ function useLive(value: boolean) {
       const { vx, vz, omega } = driver.twist
       const { x, z, yaw } = driver.pose
       const brake = !busy && !omega ? brakeTail(config, x, z, yaw, vx, vz, driver.held) : undefined
-      if (!busy && (vx || vz || omega) && !brake) {
+      if (!busy && (((vx || vz || omega) && !brake) || floorCubes.moving(config.loose))) {
         onStop = () => useLive(false)
         dirty = true
         return
       }
       if (!busy && match.scores.size === 27) placeHistory(true)
+      if (!busy && floorCubes.lost(config.loose)) config = resumeSource(config)
       const n = match.next({ ...config, ...selected() })
       const base = brake ? { x: brake.final[3], z: brake.final[4], yaw } : driver.pose
       let next = busy
@@ -1121,10 +1184,22 @@ function useLive(value: boolean) {
 // prefix, camera queue and odometry just like a change of traffic.
 function replaceRemaining(field: Traffic, same: boolean, command?: Plan) {
   const world = field.enabled ? field.world() : () => []
-  const changed = switchField(cycle, t, world, assist, same, impacts, command)
+  const auto = automaticPlan === cycle && !command
+  const changed = switchField(
+    cycle,
+    t,
+    world,
+    assist,
+    same,
+    impacts,
+    command,
+    auto ? nextBoard() : undefined,
+  )
   steering = undefined
   checked = cycle = changed.plan
+  if (auto) automaticPlan = cycle
   impacts = changed.impacts
+  floorCubes.start(cycle, impacts, field.enabled ? world : undefined, t)
   continuation = undefined
 }
 function editCommand(command: Plan) {
@@ -1194,7 +1269,7 @@ $('#defaults').onclick = () => {
   pending = null
   queuedFeed = undefined
   config = resumeSource(config)
-  dropped.clear()
+  floorCubes.reset()
   placeHistory(true)
   bumpers = new LiveContact()
   traffic = new Traffic(traffic.enabled, traffic.replay.match, traffic.replay.replace)
@@ -1774,6 +1849,7 @@ function setTraffic(enabled: boolean) {
     next.start(cycle, t)
     replaceRemaining(next, same)
   } else if (tab === 'sim') {
+    const auto = automaticPlan === cycle
     const first = cycle.observedAt?.(0).plan ?? cycle
     const raw = plan(first.c, { ...first.req, predict: undefined, lanes: undefined })
     cycle = next.start(
@@ -1783,6 +1859,7 @@ function setTraffic(enabled: boolean) {
       assist,
     )
     config = cycle.c
+    if (auto) automaticPlan = cycle
     checked = undefined
     // A completed replay has no remaining drive to splice. Rebuild
     // from its opening, then return to the end on the new clock.
@@ -1868,14 +1945,14 @@ $('#guide').onclick = () =>
  <p>Drive with <b>WASD</b>, turn with <b>Q/E</b>, and hold Shift for fine adjustments. Choose Intake for a guided pickup, then drive with the piece folded inside the bumpers. Select a scoring location in the scene or the sidebar. If empty, selecting a node runs pickup and scoring together. Auto cycle starts from the current pose and fills the grid, choosing another open node after each score. Select a source while driving to replan. Auto ranks open nodes by points per estimated second, including travel, pickup and placement. Using TELEOP values, high, middle and hybrid score 5, 3 and 2 points. Three consecutive nodes on a row make a 5-point link. Each piece can count once. A piece in the rollers is scored before changing sources. Press L to stop repeating after a lap.</p>
  <p>Drag to orbit, scroll to zoom, and right-drag to pan. The far end has a double substation with a cone and cube on separate shelves. The low chute is on the long side wall. In Live drive, approach either charge station end-on to climb. The black cable protector beside it lifts each axle in turn. Press <b>4</b> to cycle through Auto, Bump side, Clear side and Over station. The chosen route applies to trips across the blue community. Traffic can still force a detour. Choose a piece with C and a source with X. The shoulder can unfold on a clear approach. It waits until the rear wheels leave the charge station. If another robot closes in, the arm can pull back while the chassis keeps steering. Overhead arm transfers are locked out.</p>
  <p>Match traffic starts on. Press <b>5</b> to toggle it. Open Camera to follow a team, park the camera or roam across the field. Press <b>6</b> to cycle through those options or <b>H</b> to return to 1414. Choose a 2023 championship match and a team to replace in the driver station. Selecting a red team mirrors the field so 1414 keeps its familiar controls. The other robots have estimated headings and representative mechanisms. Their tracks run forward and backward in a loop. Passing assist estimates positions and velocities from delayed, noisy camera frames. It checks possible paths and speeds every tenth of a second. With the route set to Auto, a blocked lane can send 1414 through a different passage. Press <b>0</b> to show or hide each tracked robot’s estimated path and bumper position 1.6 seconds ahead. Turns, blind spots and unexpected stops can fool it. The five replay robots follow their recorded routes. Bumper contact can push both robots off course and make them spin. Auto steers back toward the dock and checks alignment before gripping or scoring. Press <b>9</b> to turn off passing assist. In Live this gives you direct control. Auto finishes the current maneuver from its measured position and still responds to physical impacts. The nearest bumper gap appears below the grid.</p>
- <h3>1. Pick a target</h3><p>The high and middle rows have cone poles on both sides and a cube shelf in the center. Either piece fits a hybrid bay.</p>
+ <h3>1. Pick a target</h3><p>The high and middle rows have cone poles on both sides and a cube shelf in the center. Either piece fits a hybrid bay. When traffic blocks a scoring route in Auto, 1414 can change its destination while carrying the piece. It weighs the drive, clearance, link bonus and the next trip out. A node you select stays fixed.</p>
  <p>The rounded ribbon traces the chassis. The fading 3D trail follows the game piece. Both use color to show speed, from cyan at rest toward red at ${speedLabel}. Press N for the drivetrain path and T for the game piece path.</p>
  <p>In Auto cycle, open Camera and select Top. Press <b>0</b> to toggle traffic predictions. Each dashed line shows where 1414 expects a robot to move. The shaded band shows uncertainty. The outline shows its predicted bumper position and heading in 1.6 seconds. A stationary robot has just an outline. Blind spots can hide a robot entirely. Pause and scrub to compare a prediction with what happened next.</p>
  <p>There are 27 scoring locations across the three sections. G toggles automatic selection of the closest compatible lane. Press 3 for high, 2 for mid or 1 for hybrid. P preloads a piece. I follows the intake, Y frames all nine columns and H restores the camera. Press ? for all shortcuts.</p>
  <h3>2. Try the equations</h3><p>In Kinematics, start with forward kinematics. Add up the joint angles to find tool pitch. Then switch to inverse kinematics and ask for a grip point. What would happen to stability if we took the other elbow solution?</p>
  <p>Lengths from the STEP assembly are ${num(L1)} m and ${num(L2)} m. The shoulder sits ${H.toFixed(3)} m above the carpet. X runs toward the grid, Y is up and Z crosses the lanes. Positive angles turn counterclockwise in side view.</p>
- <h3>3. Plan a route</h3><p>Swerve follows a continuous spline. The planner rounds the route around the field barriers and minimizes acceleration between samples. It tests different timings for the chassis turn while driving. A wide bend can keep full speed. A tight bend needs sideways acceleration equal to speed squared divided by radius, so the robot can use less acceleration to speed up. Inspect the speed chart in Dynamics and compare it with real match tracking. The planner slows the drive to respect speed, acceleration and motor limits. A pure sideways correction stays straight. The shoulder can start opening several metres before the stop. As the chassis turns and slows, the wrist can reach farther beyond the bumpers. The planner checks the path of the arm and piece against the field and nearby robots, including while the base tilts on the station. It also checks motor loads and wheel support. The base stops for pickup contact and scoring. Small setbacks are preserved. If the pose is unreachable the chassis moves closer. Planning compares different wrist pitches and checks between poses. If a transfer is blocked, weighted A* searches nearby joint angles. The planner trims extra turns and rounds clear corners with cubic splines. Direct arm moves use smooth acceleration and braking ramps with a steady speed in between. It compares the time and joint travel needed to reach, place, release and fold. Once the rollers clear, the base can leave while the arm finishes folding. Points count when the piece settles. For floor pickups, drive around the piece and press Space. The closest point on the pickup circle gives the approach heading. Swerve turns on the way and makes space if a corner would hit the piece. Find best pickup distance compares reaches at 1 cm intervals. It estimates arm time under load and adds a small penalty for total joint travel. This is a local search over candidate poses.</p>
- <h3>4. Follow the throw</h3><p>Cones arrive tip-first at the low chute. The human player feeds cubes through the side chute. Watch a cube spin, bounce and rock on the carpet. Another robot can knock it away even after it stops. The planner checks the landing and adjusts the approach from observed positions. The speed ribbon changes ahead of the robot. Each delivery varies. Open Feed alignment and use Replay seed to repeat the run or Shuffle run to start a new one. Switch off Throw cubes downfield to compare a chute pickup.</p><p>In the simulator, press 7 to offset a feed by 32 cm. If contact has already begun, this applies to the next piece. Use Feed alignment in the driver station to try smaller offsets. The roller model checks overlap, compression and traction. An uncaught piece falls to the carpet. Auto replans from its resting position. In Live, press Space to retrieve it.</p>
+ <h3>3. Plan a route</h3><p>Swerve follows a continuous spline. The planner rounds the route around the field barriers and minimizes acceleration between samples. It tests different timings for the chassis turn while driving. A wide bend can keep full speed. A tight bend needs sideways acceleration equal to speed squared divided by radius, so the robot can use less acceleration to speed up. Inspect the speed chart in Dynamics and compare it with real match tracking. The planner slows the drive to respect speed, acceleration and motor limits. A pure sideways correction stays straight. The shoulder can start opening several metres before the stop. As the chassis turns and slows, the wrist can reach farther beyond the bumpers. The arm waits for all four wheels to clear the ramps. The controller checks the projected path of the gripper and piece against the field and nearby robots. It can brake and fold back if the gap closes. It also checks motor loads and wheel support. The base stops for pickup contact and scoring. Small setbacks are preserved. If the pose is unreachable the chassis moves closer. Planning compares different wrist pitches and checks between poses. If a transfer is blocked, weighted A* searches nearby joint angles. The planner trims extra turns and rounds clear corners with cubic splines. Direct arm moves use smooth acceleration and braking ramps with a steady speed in between. It compares the time and joint travel needed to reach, place, release and fold. Once the rollers clear, the base can leave while the arm finishes folding. Points count when the piece settles. For floor pickups, drive around the piece and press Space. The closest point on the pickup circle gives the approach heading. Swerve turns on the way and makes space if a corner would hit the piece. Find best pickup distance compares reaches at 1 cm intervals. It estimates arm time under load and adds a small penalty for total joint travel. This is a local search over candidate poses.</p>
+ <h3>4. Follow the throw</h3><p>Cones arrive tip-first at the low chute. The human player feeds cubes through the side chute. Watch a cube spin, bounce and rock on the carpet. Any robot can knock a loose cube away, even after it stops. In Live, try nudging a floor cube with the bumper. Let it settle and press Space to collect it. The planner checks the landing and adjusts the approach from observed positions. The speed ribbon changes ahead of the robot. Each delivery varies. Open Feed alignment and use Replay seed to repeat the run or Shuffle run to start a new one. Switch off Throw cubes downfield to compare a chute pickup.</p><p>In the simulator, press 7 to offset a feed by 32 cm. If contact has already begun, this applies to the next piece. Use Feed alignment in the driver station to try smaller offsets. The roller model checks overlap, compression and traction. An uncaught piece falls to the carpet. Auto replans from its resting position. In Live, press Space to retrieve it.</p>
  <p>Try a loaded reversal in Live drive. Press <b>P</b> to preload, drive sideways, then brake. Watch the elbow keep moving and swing back. Compare this with a cable crossing. In Auto, slow the replay to ¼× and watch the joint angles as the chassis stops.</p>
  <h3>5. Follow a release</h3><p>In Dynamics, select Cone or Cube, then Replay release. Change exit speed while keeping the arm motion fixed. A cube can bounce and roll along a shelf. A cone can catch one edge of the pole, spin around the cap, or miss it. Drag the vertical speed chart to step through the collision. Look for a change of sign when the cube rebounds.</p>
  <h3>6. Take it to code</h3><p>Ask your coding agent to implement forward kinematics with SI units, then test the inverse by sending its answer back through the forward function. Include both elbow solutions and unreachable targets. On hardware, use measured encoder offsets, closed-loop control and tested velocity, acceleration and current limits.</p>
@@ -2085,9 +2162,23 @@ function update() {
   const kin = tab === 'kin',
     sample = cycle.sample(t),
     q = kin ? lab : sample.q
-  const idle = manual() ? driver.sample(config) : undefined
+  const idle = manual() ? driver.sample(config, floorCubes.lost(config.loose)) : undefined
+  if (tab === 'sim' && !idle) floorCubes.seek(t)
+  const active = idle ? (driver.held ? undefined : config.loose) : cycle.c.loose
+  scene?.dropped(
+    [...dropped.values()].filter((c) => c.loose !== active && !floorCubes.lost(c.loose)),
+  )
   const observed = idle ? undefined : cycle.observedAt?.(t)
   const command = observed?.plan ?? cycle
+  if (
+    automaticPlan === cycle &&
+    !idle &&
+    tab === 'sim' &&
+    (displayedNode !== idOf(command.c) || idOf(config) !== idOf(command.c))
+  ) {
+    config = { ...config, ...nodeInfo(idOf(command.c)) }
+    updateTarget()
+  }
   const id = idle ? updateTarget() : -1
   const intake = activeView === 'Intake' && !kin
   $('#nip').hidden = !intake
@@ -2242,7 +2333,10 @@ function update() {
             ? 'Low chute'
             : 'Double shelf'
         : !pickup && gap < 80
-          ? gap.toFixed(1) + '″ gap  ·  ' + ((q[4] - cycle.goal.z) / INCH).toFixed(1) + '″ off lane'
+          ? gap.toFixed(1) +
+            '″ gap  ·  ' +
+            ((q[4] - command.goal.z) / INCH).toFixed(1) +
+            '″ off lane'
           : pickup
             ? Math.hypot(q[3] - command.pick[3], q[4] - command.pick[4]).toFixed(2) + ' m to pickup'
             : (gap * INCH).toFixed(2) + ' m to grid'
@@ -2253,17 +2347,32 @@ function update() {
       observed.drive !== undefined &&
       observed.drive - observed.arm > 0.065 &&
       ['Deploy', 'Approach', 'Place', 'Yield'].includes(sample.phase.name)
-    const route = pass?.passage
-      ? 'Changing lane'
-      : pass && pass.goal < 0.15 && sample.speed < 0.35
-        ? 'Yielding'
-        : pass &&
-            (pass.goal < 0.96 || pass.knots.slice(0, 17).some((k) => Math.hypot(k.x, k.z) > 0.045))
-          ? 'Adjusting pass'
-          : deflection || (adjustment && t - adjustment.from < 0.66)
-            ? 'Tracking throw'
-            : location
-    const event = deflection ? 'Cube deflected' : guarding ? 'Guarding arm' : status
+    const changedTarget =
+      automaticPlan === cycle &&
+      sample.held &&
+      observed &&
+      observed.elapsed < 0.95 &&
+      idOf(command.c) !== idOf(cycle.observedAt!(0).plan.c)
+    const route = changedTarget
+      ? nodeTitle(command.c)
+      : pass?.passage
+        ? 'Changing lane'
+        : pass && pass.goal < 0.15 && sample.speed < 0.35
+          ? 'Yielding'
+          : pass &&
+              (pass.goal < 0.96 ||
+                pass.knots.slice(0, 17).some((k) => Math.hypot(k.x, k.z) > 0.045))
+            ? 'Adjusting pass'
+            : deflection || (adjustment && t - adjustment.from < 0.66)
+              ? 'Tracking throw'
+              : location
+    const event = deflection
+      ? 'Cube deflected'
+      : guarding
+        ? 'Guarding arm'
+        : changedTarget
+          ? 'New target'
+          : status
     $('#status').textContent = event + '  ·  ' + route + '  ·  ' + sample.speed.toFixed(2) + ' m/s'
   }
   if (tab === 'power') powerReadout()
@@ -2302,21 +2411,25 @@ function frame(now: number) {
     // Keep the arm ringing after the last wheel stops, even on an empty
     // field. A settled Live scene returns to idle rendering.
     const settling = scene?.settling
+    const rolling = floorCubes.rolling
+    const previous = config
     const prediction = traffic.enabled ? bumpers.prediction(traffic.now) : undefined
     const moving = driver.step(
       config,
       keys,
       dt,
       assist ? prediction : undefined,
-      traffic.enabled || settling || keys.size || vx || vz || omega
+      traffic.enabled || settling || rolling || keys.size || vx || vz || omega
         ? (elapsed, h) => {
             if (traffic.enabled)
               bumpers.advance(driver, config, traffic.replay.at, traffic.now + elapsed, h)
+            config = floorCubes.live(driver, config, h, traffic.enabled ? bumpers.peers : undefined)
             scene?.driveArm(driver, config, h)
           }
         : undefined,
     )
-    if (moving || settling || scene?.settling) dirty = true
+    if (config !== previous || (rolling && !floorCubes.rolling)) controls()
+    if (moving || settling || rolling || scene?.settling) dirty = true
     if (traffic.advance(dt)) dirty = true
     if (
       onStop &&

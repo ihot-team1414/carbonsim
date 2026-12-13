@@ -107,7 +107,7 @@ export class Driver {
         nz = z
       }
     }
-    if (!this.held && !this.placed && c.source === 'floor') {
+    if (!this.held && !this.placed && c.source === 'floor' && c.piece === 'cone') {
       if (!floorClear(c, nx, nz, heading)) {
         if (floorClear(c, x, nz, heading)) nx = x
         else if (floorClear(c, nx, z, heading)) nz = z
@@ -135,7 +135,7 @@ export class Driver {
     this.moved = true
     this.pose = { x: nx, z: nz, yaw: Math.atan2(sin(heading), cos(heading)) }
   }
-  sample(c: Config) {
+  sample(c: Config, lost = false) {
     const { x, z, yaw } = this.pose
     const q = folded(x, z),
       f = fk(q, c.piece)
@@ -153,8 +153,11 @@ export class Driver {
       speed: hypot(this.twist.vx, this.twist.vz),
       moved: this.moved,
       placed: !!this.placed,
+      awaitingThrow: thrown(c) && !this.held,
+      lost: lost && !this.held,
       cargo,
       cargoYaw: this.held ? yaw : this.placed ? 0 : startingYaw(c),
+      bank: !this.held && !this.placed ? (c.loose?.bank ?? 0) : 0,
       rollerAngle: this.held ? feedLength(c.piece) / ROLLER_RADIUS : 0,
       roll: this.held
         ? objectRoll(c.piece, f.pitch)

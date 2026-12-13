@@ -12,6 +12,19 @@ const { hypot, min, max } = Math
 // Neither operation rewinds the delivery clock or a released game piece.
 export type ReachClocks = { drive: number; arm: number }
 
+// A shove or a recovery turn can point the chassis back onto a ramp,
+// even when every remaining sample of the original path is on carpet.
+// Check the measured direction of travel as well as the commanded path.
+export function approachingRamp(own: Robot) {
+  if (hypot(own.vx, own.vz) < 0.05) return false
+  for (let i = 1; i <= 6; i++) {
+    const t = i * 0.1
+    if (terrainPose(own.x + t * own.vx, own.z + t * own.vz, own.yaw).surface === 'charge station')
+      return true
+  }
+  return false
+}
+
 function conflict(
   p: Plan,
   phase: Phase,
@@ -34,6 +47,8 @@ function conflict(
   // Don't carry an open tool through a lane change, turn back toward
   // another robot with the wrist out, or reach from a displaced chassis.
   if (
+    (distance > 0.1 && closing < -0.08) ||
+    (distance > 0.18 && clocks.drive >= stop - 0.06 && hypot(d.x, d.z) > 0.18) ||
     (phase.name === 'Deploy' && distance < 0.62 && (direction > 0.022 || error > 0.09)) ||
     (error > 0.18 && (distance > 0.9 || direction > 0.12 || closing < 0.4)) ||
     (view.tracks.length && distance > 1.04 && closing < 0.72) ||
@@ -45,7 +60,8 @@ function conflict(
   // A lane change can put a formerly flat approach on a rocking deck.
   // Use our own wheel positions and the current steering command here.
   // The original spline's terrain check no longer describes that path.
-  if (terrainPose(own.x, own.z, own.yaw).surface === 'charge station') return true
+  if (terrainPose(own.x, own.z, own.yaw).surface === 'charge station' || approachingRamp(own))
+    return true
   // Check the moving front edge through the next brake and handoff. Use
   // the proposed swerve rather than the old route under the swerve.
   const near = distance < 0.55
@@ -137,8 +153,9 @@ export class ReachGuard {
     // A bumper impulse is felt through odometry before the camera
     // catches up. Wait for two new exposures before resuming.
     const struck = lastImpact !== undefined && now - lastImpact < 0.18
+    const braking = current.arm > current.drive + 1e-10
     const blocked =
-      struck || now < this.waitUntil || (displaced && (!pilot || current.drive < stop))
+      braking || struck || now < this.waitUntil || (displaced && (!pilot || current.drive < stop))
     if (!this.clocks) {
       this.armRate = rate
       if (!blocked) return advance
@@ -154,9 +171,12 @@ export class ReachGuard {
     const join = current.drive >= stop ? maxRate : rate + min(8 * room, Math.sqrt(3.4 * room))
     const retry = min(maxRate, join, 1 + 6 * max(0, phase.end - current.arm - 0.15))
     const out = toolFront(phase.at(min(phase.end, current.arm)), p.c, phase.loaded) - BUMPER
-    const desired = blocked ? (out > -0.12 ? -0.84 : 0) : retry
+    const desired = blocked ? (braking || out > -0.12 ? -0.84 : 0) : retry
     if (blocked && current.arm <= phase.start + 0.012 && this.armRate > 0) this.armRate = 0
-    const speed = this.armRate + clamp(desired - this.armRate, -5.5 * dt, 4.5 * dt)
+    // Leave the wrist motor enough voltage to turn at the requested
+    // speed. The available acceleration falls as the back EMF rises.
+    const ramp = phase.loaded ? clamp((this.armRate - 0.65) / 0.28, 0, 1) : 0
+    const speed = this.armRate + clamp(desired - this.armRate, -5.5 * dt, (4.5 - 3.25 * ramp) * dt)
     const delta = (this.armRate + speed) / 2
     this.armRate = speed
     const arm = max(phase.start, current.arm + delta * dt)
@@ -164,7 +184,11 @@ export class ReachGuard {
       this.clocks = undefined
       return min(advance, arm)
     }
-    this.clocks = { drive, arm: min(drive, arm, blocked || displaced ? max(t, end - dt) : end) }
-    return max(t, this.clocks.arm)
+    // A bumper can stop drive progress in one tick. A moving wrist
+    // still needs its braking distance. No grip or drop may move ahead
+    // of the chassis while the shoulder brakes and starts to withdraw.
+    const limit = braking || (blocked && displaced) ? end : drive
+    this.clocks = { drive, arm: min(limit, arm, blocked || displaced ? max(t, end - dt) : end) }
+    return max(t, min(drive, this.clocks.arm))
   }
 }

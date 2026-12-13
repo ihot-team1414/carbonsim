@@ -1,6 +1,6 @@
 import { Quaternion, Vector3 } from 'three'
 import type { cubeBumpers, Surface } from './cubeBumpers'
-import { FIELD_MAX_Z } from './fieldLayout'
+import { FIELD_MAX_Z, FIELD_MIN_Z, GRID, HIGH_X } from './fieldLayout'
 import { grip } from './kinematics'
 
 const { abs, min, max, sqrt, sin, cos } = Math
@@ -15,7 +15,10 @@ export const core = 0.082,
   radius = half - core,
   reach = radius + sqrt(3) * core
 const floor = new Vector3(0, 1, 0),
-  rail = new Vector3(0, 0, -1)
+  rail = new Vector3(0, 0, -1),
+  nearRail = new Vector3(0, 0, 1),
+  grid = new Vector3(-1, 0, 0),
+  back = new Vector3(1, 0, 0)
 const corners: Vector3[] = []
 for (const x of [-core, core])
   for (const y of [-core, core]) for (const z of [-core, core]) corners.push(new Vector3(x, y, z))
@@ -100,31 +103,14 @@ type Moving = {
   lost?: (frames: State[], impact: number) => void
 }
 
-export function cubeTumble(
-  input: Release,
-  inBounds?: (from: Vector3, to: Vector3) => boolean,
-  moving?: Moving,
-) {
+// Shared by cached flights and by independent cubes left on the field.
+// One step evaluates only the supplied physical poses at the end of that
+// interval. Callers choose when to sample, record, sleep or wake the body.
+export function cubeBody(input: Release, quiet = 0) {
   const p = input.p.clone(),
     v = input.v.clone(),
     q = input.q.clone(),
     spin = input.spin.clone()
-  let time = moving?.start ?? 0,
-    impact = Infinity,
-    quiet = 0
-  const frames: State[] = []
-  function save() {
-    frames.push({ time, p: p.clone(), q: q.clone(), v: v.clone(), spin: spin.clone() })
-  }
-  function lost() {
-    if (moving?.lost) {
-      if (frames.at(-1)?.time !== time) save()
-      moving.lost(frames, impact)
-    }
-    return undefined
-  }
-  // A replay edit may resume in free motion between impulses.
-  if (!moving || moving.continuing) save()
   const contacts: Contact[] = []
   const vertex = new Vector3()
   function contact(n: Vector3, depth: number, surface?: Surface) {
@@ -156,10 +142,6 @@ export function cubeTumble(
       surface,
     })
   }
-  // A sustained push has many impulses but only one onset. Require
-  // separation and a fresh impulse to count a second blow by the same peer.
-  const last: number[] = []
-  let horizon = 0
   function pad(surface: Surface) {
     // Adjacent edges of the rounded core often report the same corner.
     for (const c of contacts)
@@ -172,6 +154,103 @@ export function cubeTumble(
     vertex.copy(surface.vertex)
     contact(surface.normal, surface.depth, surface)
   }
+  function advance(
+    time: number,
+    step: number,
+    probe?: Moving['probe'],
+    inBounds?: (from: Vector3, to: Vector3) => boolean,
+    previous?: Vector3,
+  ) {
+    p.addScaledVector(v, step)
+    p.y -= (gravity * step ** 2) / 2
+    if (inBounds && !inBounds(previous!, p)) return -Infinity
+    v.y -= gravity * step
+    rotate(q, spin, step)
+    contacts.length = 0
+    for (const corner of corners) {
+      vertex.copy(corner).applyQuaternion(q)
+      contact(floor, radius - p.y - vertex.y)
+      if (probe) {
+        const near = FIELD_MIN_Z - (p.z + vertex.z - radius)
+        const front = p.x + vertex.x + radius - GRID
+        const rear = HIGH_X - (p.x + vertex.x - radius)
+        if (max(near, front, rear) > 0.012 || (near >= 0 && p.y + vertex.y > 0.508))
+          return -Infinity
+        contact(nearRail, near)
+        contact(grid, front)
+        contact(back, rear)
+      }
+      if (p.z + vertex.z + radius >= FIELD_MAX_Z) {
+        // Reject a throw over the 20-inch rail instead of bouncing off air.
+        if (p.y + vertex.y > 0.508) return -Infinity
+        contact(rail, p.z + vertex.z + radius - FIELD_MAX_Z)
+      }
+    }
+    const gap = probe?.(time, p, q, pad) ?? Infinity
+    // A cube pinned between two prescribed bodies can have no rigid
+    // solution. Reject incompatible constraints before they add energy.
+    if (
+      probe &&
+      (gap < -0.015 ||
+        p.z + support(q, true) > FIELD_MAX_Z + 0.012 ||
+        p.y < support(q) - 0.012 ||
+        (!step && !contacts.some((c) => c.surface)))
+    )
+      return -Infinity
+    for (let pass = 0; pass < 8; pass++) for (const c of contacts) solve(c, v, spin)
+    if (probe && v.lengthSq() + inertia * spin.lengthSq() > 16 ** 2) return -Infinity
+    // A temporary balance on one shoulder is not a sleeping cube.
+    quiet =
+      contacts.length &&
+      v.lengthSq() + spin.lengthSq() * half ** 2 < 0.0001 &&
+      support(q) - half < 0.0001 &&
+      (!probe || p.y < half + 0.0002)
+        ? quiet + 1
+        : 0
+    return gap
+  }
+  return {
+    p,
+    q,
+    v,
+    spin,
+    contacts,
+    advance,
+    get quiet() {
+      return quiet
+    },
+    get sleeping() {
+      return quiet >= quietFrames
+    },
+  }
+}
+
+export function cubeTumble(
+  input: Release,
+  inBounds?: (from: Vector3, to: Vector3) => boolean,
+  moving?: Moving,
+) {
+  const body = cubeBody(input)
+  const { p, v, q, spin, contacts } = body
+  let time = moving?.start ?? 0,
+    impact = Infinity
+  const frames: State[] = []
+  function save() {
+    frames.push({ time, p: p.clone(), q: q.clone(), v: v.clone(), spin: spin.clone() })
+  }
+  function lost() {
+    if (moving?.lost) {
+      if (frames.at(-1)?.time !== time) save()
+      moving.lost(frames, impact)
+    }
+    return undefined
+  }
+  // A replay edit may resume in free motion between impulses.
+  if (!moving || moving.continuing) save()
+  // A sustained push has many impulses but only one onset. Require
+  // separation and a fresh impulse to count a second blow by the same peer.
+  const last: number[] = []
+  let horizon = 0
   while (time < (moving ? moving.start + 7 : 4)) {
     // Advance directly to the bounding sphere's first possible contact.
     // Only the last few centimetres need the millisecond solver.
@@ -181,45 +260,12 @@ export function cubeTumble(
     const step =
       moving && !frames.length ? 0 : max(dt, min(fall, side, moving ? horizon : Infinity))
     time += step
-    p.addScaledVector(v, step)
-    p.y -= (gravity * step ** 2) / 2
-    if (inBounds && !inBounds(frames[frames.length - 1]?.p ?? input.p, p)) return lost()
-    v.y -= gravity * step
-    rotate(q, spin, step)
-    contacts.length = 0
-    for (const corner of corners) {
-      vertex.copy(corner).applyQuaternion(q)
-      contact(floor, radius - p.y - vertex.y)
-      if (p.z + vertex.z + radius >= FIELD_MAX_Z) {
-        // Reject a throw over the 20-inch rail instead of bouncing off air.
-        if (p.y + vertex.y > 0.508) return lost()
-        contact(rail, p.z + vertex.z + radius - FIELD_MAX_Z)
-      }
-    }
-    if (moving) {
-      const gap = moving.probe(time, p, q, pad)
-      // The peer clocks are prescribed. If they crush the cube into a
-      // wall or each other, no rigid-body continuation is possible.
-      if (
-        gap < -0.015 ||
-        p.z + support(q, true) > FIELD_MAX_Z + 0.012 ||
-        p.y < support(q) - 0.012 ||
-        (!frames.length && !contacts.some((c) => c.surface))
-      )
-        return lost()
-      horizon = min(0.025, gap / 24)
-    }
-    if (!contacts.length) {
-      quiet = 0
-      continue
-    }
+    const gap = body.advance(time, step, moving?.probe, inBounds, frames.at(-1)?.p ?? input.p)
+    if (gap === -Infinity) return lost()
+    horizon = min(0.025, gap / 24)
+    if (!contacts.length) continue
     if (impact === Infinity && contacts.some((c) => c.n === floor)) impact = time
-    for (let pass = 0; pass < 8; pass++) for (const c of contacts) solve(c, v, spin)
-
     if (moving) {
-      // Reject incompatible constraints instead of feeding their excess
-      // energy into another rebound. Include rotation in the speed bound.
-      if (v.lengthSq() + inertia * spin.lengthSq() > 16 ** 2) return lost()
       for (const c of contacts) {
         if (!c.surface || !c.load) continue
         const { index } = c.surface
@@ -228,19 +274,12 @@ export function cubeTumble(
         last[index] = time
       }
     }
-    // A temporary balance on one shoulder is not a sleeping cube.
-    quiet =
-      v.lengthSq() + spin.lengthSq() * half ** 2 < 0.0001 &&
-      support(q) - half < 0.0001 &&
-      (!moving || p.y < half + 0.0002)
-        ? quiet + 1
-        : 0
     save()
-    if (quiet >= quietFrames) break
+    if (body.sleeping) break
   }
-  if (quiet < quietFrames) return lost()
+  if (!body.sleeping) return lost()
   const duration = time,
-    quietStart = frames[frames.length - quiet].time
+    quietStart = frames[frames.length - quietFrames].time
   function before(t: number) {
     let lo = 0,
       hi = frames.length

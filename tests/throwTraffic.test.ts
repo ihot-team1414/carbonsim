@@ -45,7 +45,7 @@ function priorDock(
     traffic.now = epoch
     const raw = next.auto(nextDelivery(prev.c), endBase(prev, handoff), departure(prev, handoff))!
     const nominal = traffic.start(raw, 0, next)
-    return { nominal, ...checkRoute(nominal, traffic.world()) }
+    return { nominal, ...checkRoute(nominal, traffic.world(), 0, true, undefined, undefined, next) }
   }
   return { prev, board, handoff, next, traffic, run }
 }
@@ -79,6 +79,8 @@ test('SF8 wakes a resting cube, the worker transfers the rebound and a new goal 
     const raw = ahead.take(prev, traffic, next)!
     const p = ahead.checked(raw, traffic)!.plan
     const { nominal, plan: reference, stages } = run()
+    expect(p.c).toEqual(reference.c)
+    expect(p.free).toBe(reference.free)
     const flight = p.req.deflection!
     expect(p.c.seed).toBe(203310021)
     expect(flight.data).toEqual(reference.req.deflection!.data)

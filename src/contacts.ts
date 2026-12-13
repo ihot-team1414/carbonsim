@@ -24,7 +24,8 @@ import {
   type Estimate,
 } from './perception'
 import { interval, Passing, progressRate, type Response } from './passing'
-import { ReachGuard, type ReachClocks } from './reachGuard'
+import { approachingRamp, ReachGuard, type ReachClocks } from './reachGuard'
+import type { Scoring } from './scoring'
 import { revise } from './rolling'
 import type { Plan } from './motion'
 import type { Driver } from './drive'
@@ -740,6 +741,7 @@ export function observedDrive(
   sink?: (data: ContactData) => void,
   initial?: Continuation,
   until = Infinity,
+  scoring?: Scoring,
 ) {
   const world = new World(initial?.peers, initial?.own)
   const sensor = new Perception(base.c.seed, initial?.camera)
@@ -768,6 +770,22 @@ export function observedDrive(
     changed = false,
     tracker = new DockTracker()
   let estimate: Estimate | undefined
+  function recording(): ContactData {
+    return {
+      initial,
+      opening,
+      chuteRelease,
+      from,
+      start: from,
+      times,
+      frames,
+      changes: pilot?.changes,
+      intents: pilot?.intents,
+      unaligned,
+      maxOffset,
+      last: world.last,
+    }
+  }
   for (let i = 0; ; i++) {
     const now = from + i * step
     const observe = () => {
@@ -809,18 +827,25 @@ export function observedDrive(
       if (abs(d.x) + abs(d.z) > 1e-8) changed = true
     }
     const previous = frames.at(-1)
-    const waypoint =
+    const exposed = !inside(arm === progress ? s.q : p.sample(arm).q, p.c.piece, s.held)
+    const correcting =
       previous && (paused || hypot(previous.own.x - command.x, previous.own.z - command.z) > 0.32)
-        ? tracker.steer(
-            now,
-            previous.own,
-            observe().tracks.map((b) => body(b)),
-            command,
-            paused > 1,
-          )
-        : undefined
+    // Brake a recovery before the first wheel climbs the ramp. Follow()
+    // still applies the traction limit and any new contact impulses.
+    const waypoint =
+      correcting && pilot && exposed && approachingRamp(previous.own)
+        ? { x: previous.own.x, z: previous.own.z }
+        : correcting
+          ? tracker.steer(
+              now,
+              previous.own,
+              observe().tracks.map((b) => body(b)),
+              command,
+              paused > 1,
+            )
+          : undefined
     const support =
-      !inside(s.q, p.c.piece, s.held) || (s.phase.name !== 'Drive' && s.phase.name !== 'To pickup')
+      exposed || (s.phase.name !== 'Drive' && s.phase.name !== 'To pickup')
         ? supportAt(p, frames, times, i, arm, !!reach.clocks)
         : undefined
     const frame = world.advance(
@@ -846,6 +871,25 @@ export function observedDrive(
       abs(b.omega - command.omega) > 1e-6
     frame.maxOffset = maxOffset = max(maxOffset, delta)
     if (progress >= p.total || now >= until) break
+    // The goal selector only sees this tick's odometry and the same
+    // delayed detections as the steering controller. End this command
+    // here if a different legal bay has become a better destination.
+    if (
+      scoring &&
+      pilot &&
+      i > 0 &&
+      i % Math.round(decisionPeriod / step) === 0 &&
+      s.held &&
+      ['Drive', 'Deploy', 'Strafe'].includes(s.phase.name) &&
+      scoring.observe(
+        p,
+        b,
+        observe(),
+        !!d && (hypot(d.x, d.z) > 0.55 || delta > 0.45),
+        () => restoreContact(base, recording()).plan,
+      )
+    )
+      break
     if (now > base.total + 45 || paused > 20) {
       unaligned = now
       break
@@ -949,20 +993,7 @@ export function observedDrive(
     !Number.isFinite(unaligned)
   )
     return
-  const data: ContactData = {
-    initial,
-    opening,
-    chuteRelease,
-    from,
-    start: from,
-    times,
-    frames,
-    changes,
-    intents: pilot?.intents,
-    unaligned,
-    maxOffset,
-    last: world.last,
-  }
+  const data = recording()
   sink?.(data)
   return restoreContact(base, data)
 }

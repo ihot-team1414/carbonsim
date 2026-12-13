@@ -1,6 +1,7 @@
 import type { Forecast } from './avoidance'
 import { observedDrive, restoreContact, type ContactData, type Continuation } from './contacts'
-import { endBase, idOf, type Match } from './match'
+import { endBase, idOf, nodeInfo, type Match } from './match'
+import { Scoring, scoreOptions, scoreRequest } from './scoring'
 import { framePeriod, latency } from './perception'
 import { alternateAim } from './variation'
 import { measuredBrake } from './braking'
@@ -19,6 +20,8 @@ export type Run = { plan: Plan; impacts: Response; stages: Stage[] }
 export type Recording<T = ContactData> = {
   contact?: T
   reaction?: ThrowRecord
+  target?: number
+  lanes?: Request['lanes']
   next?: Plan['prepared']
   tracking?: boolean
 }
@@ -50,6 +53,9 @@ export function playback(stages: Stage[]): Run {
   if (stages.length === 1) return { plan: end.plan, impacts: end.response, stages }
   const first = stages[0].plan
   const feed = stages.find((s) => s.plan.feedStart <= s.plan.total) ?? end
+  // A change of scoring node starts with a loaded arm. Keep the real
+  // pickup, including its capture and any earlier cube deflections.
+  const pickup = stages.find((s) => s.plan.grab <= s.plan.total) ?? end
   const { plan: p, start } = end
   const phases: Phase[] = []
   for (const stage of stages) {
@@ -68,31 +74,35 @@ export function playback(stages: Stage[]): Run {
   const active = (t: number) => stages.findLast((s) => s.start <= t) ?? stages[0]
   // Subtracting a long approach from an exact grip timestamp can round
   // one ulp below it. Preserve the right-hand state of every handoff.
-  const events = new Map(
-    [
-      p.grab,
-      p.drop,
-      p.intakeStart,
-      p.deploy,
-      p.free,
-      p.settled,
-      p.stowed,
-      p.total,
-      ...p.phases.map((ph) => ph.start),
-    ].map((t) => [t + start, t]),
-  )
-  const local = (s: Stage, t: number) => (s === end ? (events.get(t) ?? t - s.start) : t - s.start)
-  const capture = p.capture
+  const eventTimes = ({ plan: p, start }: Stage) =>
+    new Map(
+      [
+        p.grab,
+        p.drop,
+        p.intakeStart,
+        p.deploy,
+        p.free,
+        p.settled,
+        p.stowed,
+        p.total,
+        ...p.phases.map((ph) => ph.start),
+      ].map((t) => [t + start, t]),
+    )
+  const events = new Map(stages.map((s) => [s, eventTimes(s)]))
+  const local = (s: Stage, t: number) => events.get(s)!.get(t) ?? t - s.start
+  const capture = pickup.plan.capture
   const combined: Plan = {
     ...p,
     initial: first.initial,
     phases,
-    req: { ...first.req, deflection: p.req.deflection },
+    req: { ...first.req, deflection: pickup.plan.req.deflection },
+    incoming: pickup.plan.incoming,
+    pick: pickup.plan.pick,
     total: start + p.total,
     feedStart: feed.start + feed.plan.feedStart,
-    grab: start + p.grab,
-    intakeStart: start + p.intakeStart,
-    driveStart: start + p.driveStart,
+    grab: pickup.start + pickup.plan.grab,
+    intakeStart: pickup.start + pickup.plan.intakeStart,
+    driveStart: pickup.start + pickup.plan.driveStart,
     deploy: start + p.deploy,
     drop: start + p.drop,
     free: start + p.free,
@@ -100,10 +110,10 @@ export function playback(stages: Stage[]): Run {
     stowed: start + p.stowed,
     capture: capture && {
       ...capture,
-      drop: capture.drop + start,
-      impact: capture.impact + start,
-      settled: capture.settled + start,
-      at: (t) => capture.at(t - start),
+      drop: capture.drop + pickup.start,
+      impact: capture.impact + pickup.start,
+      settled: capture.settled + pickup.start,
+      at: (t) => capture.at(t - pickup.start),
     },
     sample(t) {
       const s = active(t)
@@ -181,8 +191,8 @@ export function playback(stages: Stage[]): Run {
   return { plan: combined, impacts, stages }
 }
 
-// Run a single attempt in time order. A later bump is never a reason to
-// swap the original assignment, delay a past release or change a driven turn.
+// Run a single attempt in time order. Only an Auto assignment supplies
+// open nodes. A driver-selected destination stays fixed.
 export function checkRoute(
   p: Plan,
   worldAt: Forecast,
@@ -190,11 +200,15 @@ export function checkRoute(
   assist = true,
   sink?: (recording: Recording[]) => void,
   initial?: Continuation,
+  board?: Match,
 ): Run {
   const recording: Recording[] = []
   const stages: Stage[] = []
+  const floorCube = p.c.source === 'floor' && p.c.piece === 'cube' && p.req.mode !== 'score'
   let history: ThrowHistory | undefined =
-    p.incoming && p.feedStart <= 0 && initial?.cube ? { ...initial.cube, at: () => [] } : undefined
+    (p.incoming || floorCube) && p.feedStart <= 0 && initial?.cube
+      ? { ...initial.cube, at: () => [] }
+      : undefined
   let command = p,
     elapsed = 0
   for (;;) {
@@ -205,6 +219,10 @@ export function checkRoute(
     // exposure. Integrate just this interval, keeping the intended path
     // intact for the controller and route ribbon.
     const until = history?.pending ? framePeriod + latency : Infinity
+    const scoring =
+      assist && board && !command.req.roundTrip && command.req.mode !== 'pickup'
+        ? new Scoring(board)
+        : undefined
     let response = observedDrive(
       command,
       world,
@@ -215,6 +233,7 @@ export function checkRoute(
       },
       initial,
       until,
+      scoring,
     )
     const run = response?.plan ?? command
     const peers: Forecast = (t) => {
@@ -225,6 +244,20 @@ export function checkRoute(
     recording.push(item)
     if (!change) {
       stages.push({ start, command, plan: run, response })
+      if (scoring?.chosen && response) {
+        item.target = idOf(scoring.chosen.c)
+        item.lanes = scoring.chosen.req.lanes
+        item.next = scoring.chosen.prepared
+        elapsed += run.total
+        initial = { ...run.historyAt!(run.total)!, own: response.sample(run.total)!.own }
+        command = scoring.chosen
+        history = undefined
+        cursor = 0
+        // Commit to the new bay. Do not chase a noisy observation
+        // back and forth across the grid on the next exposure.
+        board = undefined
+        continue
+      }
       break
     }
     const cut = change.record.time
@@ -270,6 +303,15 @@ export function restoreRun(p: Plan, recording: Recording[]): Run {
     const run = response?.plan ?? command
     const change = item.reaction && restoreThrow(run, item.reaction)
     stages.push({ start, command, plan: change?.interrupted ?? run, response })
+    if (item.target !== undefined) {
+      start += run.total
+      command = plan(
+        { ...run.c, ...nodeInfo(item.target) },
+        { ...scoreRequest(run), lanes: item.lanes },
+        item.next,
+      )
+      continue
+    }
     if (!change) break
     start += change.record.time
     command = resumePickup(run, change, item)
@@ -336,11 +378,12 @@ export function rejoin(p: Plan, board?: Match) {
   if (board && !end.held && !released && !p.c.loose && req.mode === 'cycle')
     return board.auto(p.c, { x, z, yaw }, brake) ?? plan(p.c, req)
   if (board && end.held) {
-    const candidates = board.choices(p.c, { x, z, yaw }, false)
-    for (const { config } of candidates) {
-      if (idOf(config) === idOf(p.c)) continue
+    const view = p.estimateAt?.(p.total) ?? { time: 0, tracks: [], predict: () => [] }
+    const own = { x, z, yaw, vx: (x - before.q[3]) * 100, vz: (z - before.q[4]) * 100 }
+    for (const { id } of scoreOptions(board, p, own, view)) {
+      if (id === idOf(p.c)) continue
       try {
-        return plan(config, req)
+        return plan({ ...p.c, ...nodeInfo(id) }, req)
       } catch {
         /* Try the next compatible node. */
       }

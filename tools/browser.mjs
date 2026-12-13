@@ -552,6 +552,29 @@ try {
     await page.waitForFunction(() =>
       /m gap/.test(document.querySelector('#trafficState').textContent),
     )
+    // A blocked high pole changes the chosen column only when the
+    // driver commits. The grid, HUD and score all follow the scrub clock.
+    await page.goto(lesson + '?seed=11&view=top&t=3.1&speed=0.25')
+    await page.locator('#loading').waitFor({ state: 'hidden' })
+    await press('Backslash')
+    const deliverySeconds = Number((await read('#clock span')).match(/[\d.]+/)[0])
+    await scrub(Math.round(3100 / deliverySeconds))
+    await page.waitForFunction(
+      () => document.querySelector('#destination').textContent === 'High · Right 3',
+    )
+    assert.equal(await read('#scoreCount'), '0 pts · 0 links')
+    await snap('beforeReroute')
+    await scrub(Math.round(3800 / deliverySeconds))
+    await status('New target.*High.*Right 1')
+    assert.equal(await read('#destination'), 'High · Right 1')
+    assert.match(await read('#simNote'), /Traffic reroute/)
+    assert.equal(await read('#scoreCount'), '0 pts · 0 links')
+    await snap('afterReroute')
+    await scrub(Math.round(3100 / deliverySeconds))
+    await page.waitForFunction(
+      () => document.querySelector('#destination').textContent === 'High · Right 3',
+    )
+    assert.doesNotMatch(await read('#simNote'), /Traffic reroute/)
     // Team 125 touches a bouncing cube, triggering a second estimate
     // from two post-contact samples. Seeking back must remove that event.
     await page.goto(lesson + '?start=toss&seed=23')

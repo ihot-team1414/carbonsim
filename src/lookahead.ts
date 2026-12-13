@@ -38,6 +38,7 @@ function restore({ cycle, job, handoff }: Pending, result: Result): Ready | unde
       contact: contact && unpackContact(contact),
     })),
   )
+  if (job.scores.has(idOf(checked.plan.c))) return
   return { plan: p, checked }
 }
 

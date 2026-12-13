@@ -1,7 +1,7 @@
 import { CHUTE_OVERHANG, createCapture } from './capture'
 import { CHUTE_PITCH, coneFeed, frontContact, slideTime } from './coneFeed'
 export { CHUTE_PITCH, CHUTE_SLIDE } from './coneFeed'
-import { throwFor, type DeflectedThrow } from './cubeThrow'
+import { throwFor, turnPrintFrame, type DeflectedThrow } from './cubeThrow'
 import { core as cubeCore, radius as cubeRadius } from './cubeTumble'
 import { intercept } from './intercept'
 import { draw, offset } from './variation'
@@ -497,7 +497,7 @@ export type Phase = {
 }
 type Throw = ReturnType<typeof throwFor>
 export function sourcePoint(c: Config, incoming?: Throw) {
-  if (thrown(c)) {
+  if (incoming || thrown(c)) {
     const { x, z } = (incoming ?? throwFor(c.seed)).landing
     return [x, 0, z]
   }
@@ -587,8 +587,14 @@ export function floorClear(c: Config, x: number, z: number, yaw: number, incomin
   const gap = (x: number, z: number, r: number) => hypot(max(0, abs(x) - r), max(0, abs(z) - r))
   const d = gap(u, v, BUMPER)
   if (d >= (c.piece === 'cone' ? 0.148 : 0.172) - 1e-7) return true
-  if (!incoming || !('hits' in incoming) || d < cubeCore + cubeRadius - 1e-7) return false
-  const a = incoming.at(incoming.duration).cargoYaw - yaw
+  const heading =
+    incoming && 'hits' in incoming
+      ? incoming.at(incoming.duration).cargoYaw
+      : c.piece === 'cube'
+        ? c.loose?.yaw
+        : undefined
+  if (heading === undefined || d < cubeCore + cubeRadius - 1e-7) return false
+  const a = heading - yaw
   const s = sin(a),
     co = cos(a)
   for (const i of [-1, 1])
@@ -611,13 +617,19 @@ function pickup(c: Config, from: Pose = folded(FLOOR_X), yaw = startingYaw(c), i
   const p = c.piece,
     floor = c.source === 'floor' || thrown(c)
   const [fieldX, y, fieldZ] = sourcePoint(c, incoming)
-  const site = thrown(c)
-    ? intercept(c.seed, { x: from[3], z: from[4], yaw }, offset(c), incoming)
+  const interceptCube = incoming || thrown(c)
+  const site = interceptCube
+    ? intercept(
+        c.seed,
+        { x: from[3], z: from[4], yaw },
+        c.source === 'floor' ? 0 : offset(c),
+        incoming,
+      )
     : floor
       ? floorApproach(c, from[3], from[4], yaw)
       : startingBase(c)
   const { x: bx, z } = site
-  const x = bx + (thrown(c) ? 0.85 : hypot(fieldX - bx, fieldZ - z)),
+  const x = bx + (interceptCube ? 0.85 : hypot(fieldX - bx, fieldZ - z)),
     h = y + grip(p)
   const initial = folded(bx, z)
   if (tipFirst(c)) {
@@ -976,10 +988,16 @@ export function plan(
   const roundTrip = auto && req.roundTrip
   const start = folded(req.x ?? FLOOR_X, req.z ?? 0)
   const from = roundTrip ? folded(GRID - BUMPER, goal.z) : (req.brake?.final ?? start)
+  // A floor cube can be struck en route to the pickup. Only the measured
+  // rebound belongs to this request. The next delivery keeps its source.
   const incoming =
-    thrown(c) && req.mode !== 'score'
-      ? (req.deflection ?? throwFor(req.throwSeed ?? c.seed))
-      : undefined
+    req.mode === 'score'
+      ? undefined
+      : thrown(c)
+        ? (req.deflection ?? throwFor(req.throwSeed ?? c.seed))
+        : c.source === 'floor' && p === 'cube'
+          ? req.deflection
+          : undefined
   const approach = pickup(c, req.mode === 'score' ? undefined : from, req.yaw, incoming)
   const { pick, above } = approach
   const pickupYaw = approach.yaw
@@ -1331,10 +1349,18 @@ export function plan(
       ? clamp(FEED - (fk(above, p).y - sourcePoint(c)[1]), 0, FEED)
       : 0
   const error = incoming ? 0 : offset(c)
+  // Square up the nearest flat face, including a cube pushed in Live.
+  // The matching print rotation keeps its world orientation unchanged.
+  const quarter = Math.PI / 2
   const faceOffset = incoming
-    ? Math.round((pickupYaw - incoming.at(incoming.duration).cargoYaw) / (Math.PI / 2)) *
-      (Math.PI / 2)
-    : 0
+    ? Math.round((pickupYaw - incoming.at(incoming.duration).cargoYaw) / quarter) * quarter
+    : req.mode !== 'score' && p === 'cube' && c.loose && !c.loose.roll
+      ? (Math.round((pickupYaw - c.loose.yaw) / quarter) % 4) * quarter
+      : 0
+  const printFrame =
+    incoming?.printFrame(faceOffset) ??
+    req.printFrame ??
+    (faceOffset ? turnPrintFrame(faceOffset, c.loose?.printFrame) : c.loose?.printFrame)
   let throwStart = 0
   let grab = 0,
     intakeStart = 0,
@@ -1366,7 +1392,7 @@ export function plan(
     else append('Intake', [above, pick], false, moves.intake)
     grab = total
     if (p === 'cube') intake = cubePickup(grab - intakeStart, weights(c, true)[4])
-    capture = createCapture(c, commanded, grab, error)
+    capture = createCapture(c, commanded, grab, error, !!incoming)
     if (capture.caught) {
       append('Grip', [pick, pick], true, moves.grip)
       if (!tipFirst(c)) append('Lift', moves.lifting, true, moves.liftTime)
@@ -1393,9 +1419,14 @@ export function plan(
     }
   }
   // The chute is already in motion before the hand has finished aiming.
-  const feedStart = thrown(c)
+  const feedStart = incoming
     ? throwStart
-    : max(0, chute ? grab - chute.duration : c.source === 'low' ? intakeStart - 0.61 : intakeStart)
+    : c.source === 'floor' && p === 'cube' && req.throwElapsed !== undefined
+      ? -req.throwElapsed
+      : max(
+          0,
+          chute ? grab - chute.duration : c.source === 'low' ? intakeStart - 0.61 : intakeStart,
+        )
   const driveStart = total
   let route: Pose[] = [dock, pre],
     deploy = Infinity
@@ -1500,11 +1531,12 @@ export function plan(
     // Rotate the local cube frame by whole faces for the entire flight.
     // The renderer composes this *after* spin so the tilt axis is unchanged.
     if (flightIn) cargoYaw = flightIn.cargoYaw + faceOffset
-    if (t < grab && c.loose) {
+    if (t < grab && c.loose && !flightIn) {
       // Preserve the landing orientation during the entire approach.
       // The roller pocket squares the face during actual insertion.
-      const d = pickupYaw - c.loose.yaw
-      cargoYaw = c.loose.yaw + atan2(sin(d), cos(d)) * smooth(insertion)
+      const face = c.loose.yaw + faceOffset
+      const d = pickupYaw - face
+      cargoYaw = face + atan2(sin(d), cos(d)) * smooth(insertion)
     }
     const speed = phase.speed(t)
     return {
@@ -1577,7 +1609,7 @@ export function plan(
       timings,
     } satisfies PreparedMotion,
     incoming,
-    printFrame: incoming?.printFrame(faceOffset) ?? req.printFrame ?? c.loose?.printFrame,
+    printFrame,
     capture,
     missed,
     phases,

@@ -1,6 +1,7 @@
 import type { Forecast } from './avoidance'
 import type { Body } from './bumperContact'
 import type { Phase, Plan } from './motion'
+import type { Match } from './match'
 import { BUMPER } from './kinematics'
 import { weights } from './physics'
 import { Perception } from './perception'
@@ -110,6 +111,7 @@ export function switchField(
   sameRecording = false,
   previous?: Run['impacts'],
   replacement?: Plan,
+  board?: Match,
 ): Run {
   if (!(cursor > 0 && cursor < p.total)) throw Error('Choose a point inside the current delivery.')
   const base = remaining(p, cursor, replacement)
@@ -117,16 +119,24 @@ export function switchField(
   const own = previous?.sample(cursor)?.own ?? measured(p, cursor)
   const camera = prior?.camera ?? new Perception(p.c.seed).memory(0)
   const clocks = p.observedAt?.(cursor)
-  const run = checkRoute(base, (t) => world(cursor + t), 0, assist, undefined, {
-    camera,
-    peers: prior?.peers ?? [],
-    own,
-    lead:
-      clocks?.drive !== undefined && clocks?.arm !== undefined
-        ? clocks.drive - clocks.arm
-        : undefined,
-    cube: pendingThrow(p, cursor),
-  })
+  const run = checkRoute(
+    base,
+    (t) => world(cursor + t),
+    0,
+    assist,
+    undefined,
+    {
+      camera,
+      peers: prior?.peers ?? [],
+      own,
+      lead:
+        clocks?.drive !== undefined && clocks?.arm !== undefined
+          ? clocks.drive - clocks.arm
+          : undefined,
+      cube: pendingThrow(p, cursor),
+    },
+    board,
+  )
   const prefix: Plan = {
     ...p,
     total: cursor,

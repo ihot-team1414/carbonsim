@@ -2,6 +2,7 @@
 // Mirror Auto's handoffs, observations and collision clock. The launch
 // interval starts at the preceding release and ends at 0.2 m/s.
 import { Traffic } from '../src/traffic'
+import { terrainPose } from '../src/terrain'
 import { Match, departure, endBase, idOf, launchTime } from '../src/match'
 import {
   defaults,
@@ -59,7 +60,11 @@ for (let n = 1; n <= cycles; n++) {
   const candidate = traffic.start(raw, 0, match, true, initial?.camera)
   const epoch = traffic.timeAt(0)
   const world = traffic.world()
-  const { plan: base, impacts, stages } = checkRoute(candidate, world, 0, true, undefined, initial)
+  const {
+    plan: base,
+    impacts,
+    stages,
+  } = checkRoute(candidate, world, 0, true, undefined, initial, match)
   if (impacts?.last) hits++
   const planning = performance.now() - before
   if (base.lostThrow || impacts?.aligned === false) {
@@ -109,6 +114,8 @@ for (let n = 1; n <= cycles; n++) {
     const { q, yaw, speed, phase, held } = s
     if (speed >= 0.2 && moved === Infinity) moved = t
     if (!fieldClear(q[3], q[4], extent(yaw) - 1e-6)) throw Error('Field contact at ' + n + ' ' + t)
+    if (terrainPose(q[3], q[4], yaw).surface === 'charge station' && !inside(q, p.c.piece, held))
+      throw Error('Arm out on charge station on lap ' + n + ' at ' + t)
     const d = trafficRisk({ x: q[3], z: q[4], yaw }, impacts?.sample(t)?.peers ?? world(t))
     gap = Math.min(gap, d)
     // Measure the distance left when the rollers have actually moved
@@ -118,7 +125,8 @@ for (let n = 1; n <= cycles; n++) {
       lead[phase.name] === undefined &&
       Math.hypot(s.f.mx - q[3] - tucked.mx, s.f.my - tucked.my) >= 0.05
     ) {
-      const dock = phase.at(phase.end)
+      const command = p.observedAt?.(t).plan ?? p
+      const dock = phase.name === 'Deploy' ? command.dock : command.pick
       lead[phase.name] = Math.hypot(dock[3] - q[3], dock[4] - q[4])
     }
     const driving =
@@ -149,16 +157,16 @@ for (let n = 1; n <= cycles; n++) {
   // Every interrupted attempt must preserve the world-space cube and
   // encoder readings. Only the final grip may own a score.
   let verified: boolean | undefined
-  if (p.incoming && p.c.seed) {
+  if (p.incoming) {
     for (let i = 1; i < stages.length; i++) {
       const before = stages[i - 1].plan,
         after = stages[i].plan
       const a = before.sample(before.total),
         b = after.sample(0)
       if (
-        before.flight.scored ||
-        a.held ||
-        b.held ||
+        Number.isFinite(before.free) ||
+        a.held !== b.held ||
+        a.held !== (after.req.mode === 'score') ||
         [...a.q, ...a.cargo].some((v, i) => Math.abs(v - [...b.q, ...b.cargo][i]) > 0.002)
       )
         throw Error('Inconsistent cube handoff on lap ' + n)
@@ -174,6 +182,7 @@ for (let n = 1; n <= cycles; n++) {
       lap: n,
       epoch,
       node: idOf(p.c),
+      redirectedFrom: idOf(p.c) === idOf(candidate.c) ? undefined : idOf(candidate.c),
       delivery: p.c.seed,
       duration: handoff,
       gap: prior + moved,

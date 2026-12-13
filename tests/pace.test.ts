@@ -3,7 +3,17 @@ import { clearance, trafficRisk } from '../src/avoidance'
 import { checkRoute } from '../src/rejoin'
 import { observedDrive, type Continuation } from '../src/contacts'
 import { departure, endBase, idOf, launchTime, Match, nodeInfo, redirect } from '../src/match'
-import { BUMPER, defaults, extent, GRID, laneZ, minReach, plan, startingBase } from '../src/motion'
+import {
+  BUMPER,
+  defaults,
+  extent,
+  GRID,
+  laneZ,
+  matches,
+  minReach,
+  plan,
+  startingBase,
+} from '../src/motion'
 import { fieldClear } from '../src/navigation'
 import { Traffic, pathGap } from '../src/traffic'
 import { zebraMatches } from '../src/zebra'
@@ -105,14 +115,23 @@ test('Auto finishes every open node using successive camera histories and no ear
   let initial: Continuation | undefined
   for (let lap = 0; lap < 27; lap++) {
     const route = traffic.start(raw, 0, match, true, initial?.camera)
-    const { plan: p, impacts } = checkRoute(route, traffic.world(), 0, true, undefined, initial)
+    const {
+      plan: p,
+      impacts,
+      stages,
+    } = checkRoute(route, traffic.world(), 0, true, undefined, initial, match)
     const handoff = lap === 26 ? p.total : launchTime(p)
-    expect(p.c).toEqual(raw.c)
+    const commanded = stages.at(-1)!.command
+    expect(p.c).toEqual({ ...raw.c, ...nodeInfo(idOf(p.c)) })
+    expect(matches(p.c.piece, p.c.row, p.c.col)).toBeTrue()
+    expect(idOf(p.observedAt!(0).plan.c)).toBe(idOf(raw.c))
+    for (const stage of stages.slice(0, -1))
+      expect(match.projected(stage.plan).points).toBe(match.points)
     expect(match.scores.has(idOf(p.c))).toBeFalse()
     expect(impacts?.aligned).toBeTrue()
     expect(p.flight.scored).toBeTrue()
     expect(p.sample(p.grab).held).toBeTrue()
-    expect(p.sample(p.drop).q).toEqual(raw.sample(raw.drop).q)
+    expect(p.sample(p.drop).q).toEqual(commanded.sample(commanded.drop).q)
     if (!lap) {
       const index = traffic.replay.teams.findIndex((team) => team.team === 3655)
       let closest = 1

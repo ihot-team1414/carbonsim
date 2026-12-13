@@ -60,7 +60,13 @@ function crossing(sample: Sample, stop: number, depth: number) {
   return low
 }
 
-export function createCapture(c: Config, sample: Sample, grab: number, offset: number) {
+export function createCapture(
+  c: Config,
+  sample: Sample,
+  grab: number,
+  offset: number,
+  tossed = thrown(c),
+) {
   offset = clamp(offset, -MAX_FEED_ERROR, MAX_FEED_ERROR)
   const stop = max(0, grab - 1e-7),
     end = sample(stop),
@@ -94,7 +100,6 @@ export function createCapture(c: Config, sample: Sample, grab: number, offset: n
   // centering impulse by rubber traction, reserving force to lift the load.
   const n = Math.max(1, Math.ceil((stop - start) * 500)),
     dt = (stop - start) / n
-  const tossed = thrown(c)
   const initialSlip = offset + (tossed ? across : 0)
   const path = [abs(initialSlip)]
   let error = path[0],

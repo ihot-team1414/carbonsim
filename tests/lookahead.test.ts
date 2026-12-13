@@ -50,7 +50,7 @@ test('worker returns an exact Auto continuation and advances the replay only at 
     expect(next.c).toEqual(expected.c)
     expect(next.total).toBe(expected.total)
     const live = ahead.checked(next, traffic)!
-    const direct = checkRoute(expected, reference.world())
+    const direct = checkRoute(expected, reference.world(), 0, true, undefined, undefined, match)
     expect(live.plan.settled).toBe(direct.plan.settled)
     expect(live.impacts?.last).toEqual(direct.impacts?.last)
     for (let t = 0; t <= live.plan.total; t += 0.043) {
@@ -130,7 +130,8 @@ test('a warm worker preserves the armed launch, impacts and seeded toss through 
       const initial = cycle.historyAt?.(handoff)
       if (lap === 2) expect(initial?.camera.frames.length).toBeGreaterThan(10)
       const routed = reference.start(raw, 0, board, true, initial?.camera)
-      const expected = checkRoute(routed, reference.world(), 0, true, undefined, initial)
+      const expected = checkRoute(routed, reference.world(), 0, true, undefined, initial, board)
+      expect(checked.plan.c).toEqual(expected.plan.c)
       expect(next.c).toEqual(routed.c)
       expect(next.printFrame).toEqual(routed.printFrame)
       expect(checked.impacts?.last).toEqual(expected.impacts?.last)

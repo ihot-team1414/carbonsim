@@ -3,12 +3,13 @@ import type { Forecast } from './avoidance'
 import { cubeBumpers } from './cubeBumpers'
 import { cubeTumble } from './cubeTumble'
 import { deflectedThrow, restoreDeflection, type DeflectedThrow } from './cubeThrow'
-import { clamp, fk, grip, type Phase, type Plan, type Request } from './motion'
+import { clamp, fk, grip, type Phase, type Plan, type PrintFrame, type Request } from './motion'
 import { measuredBrake } from './braking'
 import { dynamics } from './physics'
 import { framePeriod, latency } from './perception'
 
 const { abs, max, min } = Math
+const printed = (frame?: PrintFrame) => (frame ? new Quaternion(...frame) : new Quaternion())
 function coast(t: number, duration: number) {
   const u = clamp(t / duration, 0, 1)
   return duration * u * (1 - u / 2)
@@ -142,9 +143,7 @@ function redirect(p: Plan, time: number, flight: DeflectedThrow): Request {
 function interrupt(p: Plan, total: number, incoming: DeflectedThrow): Plan {
   // Keep the original local face through the interruption. The solver
   // may label a different side as "up" after the rebound.
-  const print = new Quaternion(...incoming.printFrame(0)).multiply(
-    new Quaternion(...p.printFrame!).invert(),
-  )
+  const print = new Quaternion(...incoming.printFrame(0)).multiply(printed(p.printFrame).invert())
   const phases =
     total === p.total
       ? p.phases
@@ -211,6 +210,9 @@ export function restoreThrow(
   played?: Forecast,
   prior?: ThrowHistory,
 ) {
+  // An unlaunched floor piece is already on the field at lap time zero.
+  // Its nominal feedStart is the later instant the rollers start drawing.
+  if (!p.incoming && p.feedStart > 0) p = { ...p, feedStart: 0 }
   const observed = restoreDeflection(record.observed)
   const physical = record.physical ? restoreDeflection(record.physical) : observed
   return {
@@ -282,7 +284,7 @@ function releaseAt(
   const scale = spin.w < 0 ? -2e4 : 2e4
   return {
     start: time - p.feedStart,
-    impact: p.incoming!.impact,
+    impact: p.incoming?.impact ?? 0,
     previous,
     state: [
       ...center.toArray(),
@@ -304,7 +306,7 @@ export function pendingThrow(p: Plan, time: number): Omit<ThrowHistory, 'at'> | 
   const knownHits = view?.plan.req.deflection?.hits.length ?? 0
   const hits = p.req.deflection.hits.filter((h) => h.time <= time - p.feedStart)
   if (hits.length <= knownHits) return
-  const print = new Quaternion(...(view?.printed ?? p.printFrame!))
+  const print = printed(view ? view.printed : p.printFrame)
   const pocket = releaseAt(p, time, print, hits)
   pocket.continuing = true
   return { pocket, knownHits, pending: true }
@@ -317,11 +319,11 @@ function firstContact(
   peers: Forecast,
   until: number,
   pocket?: PocketRelease,
-  resume = false,
+  measuredOnly = false,
 ) {
   const from = max(0, -p.feedStart)
   const probe = cubeBumpers(peers)
-  const print = new Quaternion(...p.printFrame!)
+  const print = printed(p.printFrame)
   const pose = (t: number) => poseAt(p, p.feedStart + t, print)
   function gap(t: number) {
     const { center, q } = pose(t)
@@ -337,7 +339,12 @@ function firstContact(
         else last = mid
       }
       // Free throws can replay the exact original seed and impulse history.
-      if (!resume && t + p.feedStart < p.intakeStart && (!pocket || t <= p.incoming!.duration))
+      if (
+        p.incoming &&
+        !measuredOnly &&
+        t + p.feedStart < p.intakeStart &&
+        (!pocket || t <= p.incoming.duration)
+      )
         return { age: t, pocket }
       const release = releaseAt(p, p.feedStart + t, print, p.req.deflection?.hits ?? [])
       // Retain the precise intersection time even after a long drive.
@@ -394,11 +401,14 @@ function fromPocket(
 // the delayed exposure. After its cutoff the tumble solver projects free
 // motion, with no other vehicles, even if the cube takes seconds to rest.
 export function reactToThrow(p: Plan, peers: Forecast, history?: ThrowHistory) {
-  const seed = p.req.throwSeed ?? p.c.seed
-  if (!p.incoming || !seed) return
-  if (p.req.deflection?.lost && -p.feedStart >= p.incoming.duration && !history?.pending) return
+  const seed = p.req.throwSeed ?? p.c.seed ?? 0
+  const floor = p.c.source === 'floor' && p.c.piece === 'cube' && p.req.mode !== 'score'
+  if (!floor && !p.incoming) return
+  if (!p.incoming && p.feedStart > 0) p = { ...p, feedStart: 0 }
+  if (p.req.deflection?.lost && -p.feedStart >= p.req.deflection.duration && !history?.pending)
+    return
   const release = p.feedStart
-  const end = min(30, min(p.grab, p.total) - release)
+  const end = min(30, (p.missed ? p.total : min(p.grab, p.total)) - release)
   if (end <= 0 || !Number.isFinite(end)) return
   const past = new Map<number, ReturnType<Forecast>>()
   const world: Forecast = (age) => {
@@ -412,7 +422,10 @@ export function reactToThrow(p: Plan, peers: Forecast, history?: ThrowHistory) {
   }
   const contact = history?.pending
     ? { age: -release, pocket: history.pocket }
-    : firstContact(p, world, end, history?.pocket, !!p.req.deflection && !history)
+    : // The fixed overhead launch has no seeded 3D trajectory to replay.
+      // Preserve that calibration up to contact, then use the measured
+      // position, spin and velocity, just as for a cube at the intake.
+      firstContact(p, world, end, history?.pocket, !seed || (!!p.req.deflection && !history))
   if (!contact) return
   const { age, pocket } = contact
   // Leave 20 ms for displacement, then expose on the driver's camera tick.

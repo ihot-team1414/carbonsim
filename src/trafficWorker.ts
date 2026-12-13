@@ -192,6 +192,7 @@ export function solve(job: Job): Result | undefined {
         attempts.push({ ...rest, contact: contact && packContact(contact) })
     },
     job.initial,
+    match,
   )
   return {
     config: p.c,

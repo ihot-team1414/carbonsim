@@ -3,7 +3,18 @@ import { Euler, Quaternion } from 'three'
 import { contactReplay, observedDrive } from '../src/contacts'
 import { deflectedThrow, restoreDeflection } from '../src/cubeThrow'
 import { Match } from '../src/match'
-import { blocked, DRIVE_ACCEL, extent, plan, type Plan } from '../src/motion'
+import {
+  blocked,
+  BUMPER,
+  defaults,
+  DRIVE_ACCEL,
+  extent,
+  GRID,
+  laneZ,
+  plan,
+  type Plan,
+} from '../src/motion'
+import { checkRoute } from '../src/rejoin'
 import { fieldClear } from '../src/navigation'
 import { framePeriod, latency } from '../src/perception'
 import { nextDelivery } from '../src/variation'
@@ -173,7 +184,7 @@ test('worker-restored world resumes at the next, distinct strike', () => {
   expect(Math.abs(Math.hypot(v[3], v[4]) - run.sample(0).speed)).toBeLessThan(0.025)
 })
 
-test('clear and calibration leave commands alone', () => {
+test('a clear throw leaves the command alone and an absent piece skips collision checks', () => {
   const { p } = witness(witnesses[0])
   const sample = p.sample
   expect(
@@ -187,7 +198,35 @@ test('clear and calibration leave commands alone', () => {
     throw Error('no exposure for this delivery')
   }
   expect(reactToThrow({ ...p, incoming: undefined }, noPeers)).toBeUndefined()
-  expect(reactToThrow({ ...p, c: { ...p.c, seed: 0 } }, noPeers)).toBeUndefined()
+})
+
+test('the fixed overhead arc stays calibrated until a bumper wakes the resting cube', () => {
+  const p = plan(
+    { ...defaults, seed: 0, toss: true, piece: 'cube', distance: 0.8, col: 1, section: 1 },
+    { mode: 'cycle', x: GRID - BUMPER, z: laneZ(1, 2), yaw: 0 },
+  )
+  expect(reactToThrow(p, () => [])).toBeUndefined()
+  const {
+    duration,
+    landing: { x, z },
+  } = p.incoming!
+  const hit = p.feedStart + duration + 0.07
+  const { plan: run } = checkRoute(p, (t) => [
+    {
+      x: x - 0.41 - 0.121 + 2 * Math.min(0.03, t - hit),
+      z,
+      yaw: 0,
+      vx: t < hit + 0.03 ? 2 : 0,
+      vz: 0,
+    },
+  ])
+  expect(run.feedStart).toBe(p.feedStart)
+  expect(run.req.deflection!.hits[0].time).toBeCloseTo(hit - p.feedStart, 5)
+  for (let t = 0; t < hit; t += 0.01) expect(run.sample(t).cargo).toEqual(p.sample(t).cargo)
+  expect(run.req.deflection!.landing.x).toBeGreaterThan(x + 0.6)
+  expect(run.grab).toBeGreaterThan(hit)
+  expect(run.sample(run.grab).held).toBeTrue()
+  expect(run.flight.scored).toBeTrue()
 })
 
 for (const index of [0, 1, 3])

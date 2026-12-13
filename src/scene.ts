@@ -224,6 +224,7 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
   gridDetails(field)
   const settled = group(scene)
   const loosePieces = group(scene)
+  const looseModels = new Map<NonNullable<Config['loose']>, T.Group>()
   const cargo = { cone: gamePiece(scene, 'cone'), cube: gamePiece(scene, 'cube') }
   let cargoPrint: Plan['printFrame'], fallingPrint: Plan['printFrame']
   // Separate meshes keep the next piece on its shelf while the active
@@ -768,8 +769,9 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
         line.computeLineDistances()
         comparison.add(line)
       }
-      dot.position.set(plan.goal.x, plan.goal.y + 0.016, plan.goal.z)
     }
+    const aim = viewPlan?.plan ?? plan
+    dot.position.set(aim.goal.x, aim.goal.y + 0.016, aim.goal.z)
     trails.show(
       groundPath && visible,
       paths && visible,
@@ -809,7 +811,7 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
         : 0,
     )
     predictions.show(visible ? estimate : undefined, deckTilts)
-    const activeSection = live && active >= 0 ? Math.floor((active % 9) / 3) - 1 : plan.c.section
+    const activeSection = live && active >= 0 ? Math.floor((active % 9) / 3) - 1 : aim.c.section
     sections.forEach(
       (bay, i) => (bay.visible = !focus && (view !== 'Side' || i - 1 === activeSection)),
     )
@@ -817,15 +819,15 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
       if (view === 'Side' && Math.floor((i % 9) / 3) - 1 !== activeSection) m.visible = false
     })
     cargo.cone.visible = !focus && !live?.placed && p === 'cone'
-    const awaitingThrow = thrown(plan.c) && (live ? !live.held : !!plan.incoming && age < 0)
-    const lost = !live && plan.req.deflection?.lost && age >= plan.req.deflection.duration
+    const awaitingThrow = live ? live.awaitingThrow : thrown(plan.c) && !!plan.incoming && age < 0
+    const lost = live ? live.lost : plan.req.deflection?.lost && age >= plan.req.deflection.duration
     cargo.cube.visible = !focus && !live?.placed && p === 'cube' && !awaitingThrow && !lost
     cargo[p].position.set(data.cargo[0], data.cargo[1], data.cargo[2])
     const cone = cargo.cone
     cone.rotation.set(0, -data.cargoYaw, data.roll, 'YXZ')
     if (p === 'cone') cone.userData.compress(data.insertion)
     else {
-      const frame = live ? live.printFrame : (viewPlan?.printed ?? plan.printFrame)
+      const frame = live ? live.printFrame : viewPlan ? viewPlan.printed : plan.printFrame
       if (frame !== cargoPrint) setCubePrintFrame(cargo.cube, (cargoPrint = frame))
       const face = 'face' in data ? data.face : 0
       cargo.cube.rotation.set(0, face - data.cargoYaw, 0)
@@ -952,18 +954,26 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
       pivot.rotation.z = s.roll
     },
     dropped: (list: Placement[]) => {
-      loosePieces.clear()
+      for (const [pose, model] of looseModels) {
+        if (list.some((c) => c.loose === pose)) continue
+        looseModels.delete(pose)
+        loosePieces.remove(model)
+      }
       for (const { piece, loose } of list) {
         if (!loose) continue
-        const copy = waiting[piece].clone()
-        copy.visible = true
+        let copy = looseModels.get(loose)
+        if (!copy) {
+          copy = waiting[piece].clone()
+          copy.visible = true
+          looseModels.set(loose, copy)
+          loosePieces.add(copy)
+        }
         copy.position.set(loose.x, loose.y, loose.z)
         copy.rotation.set(0, -loose.yaw, piece === 'cone' ? loose.roll : 0, 'YXZ')
         if (piece === 'cube') {
           setCubePrintFrame(copy, loose.printFrame)
-          copy.children[0].rotation.z = loose.roll
+          copy.children[0].rotation.set(loose.bank ?? 0, 0, loose.roll, 'ZXY')
         }
-        loosePieces.add(copy)
       }
     },
     scores: (list: Placement[]) => {

@@ -29,12 +29,14 @@ function tuple(q: Quaternion): [number, number, number, number] {
 // The local roller axes label the nearest flat side as the grip face.
 // Undo both relabelings for the print so a redirection or a top-up
 // landing cannot teleport the logo onto a different side of the cube.
+export function turnPrintFrame(offset: number, frame?: PrintFrame): PrintFrame {
+  const turn = new Quaternion(0, Math.sin(offset / 2), 0, Math.cos(offset / 2))
+  if (frame) turn.multiply(new Quaternion(...frame))
+  return Object.freeze(tuple(turn))
+}
 function printFrame(face = new Quaternion()) {
-  const inverse = face.clone().invert()
-  return (offset: number): PrintFrame => {
-    const turn = new Quaternion(0, Math.sin(offset / 2), 0, Math.cos(offset / 2))
-    return Object.freeze(tuple(turn.multiply(inverse)))
-  }
+  const inverse = tuple(face.clone().invert())
+  return (offset: number) => turnPrintFrame(offset, inverse)
 }
 
 // Preserve the original planar seed-zero experiment and its exact timing.
@@ -114,7 +116,7 @@ function pickupFrame(q: Quaternion) {
   return face
 }
 
-function restingFrame(q: Quaternion) {
+export function restingFrame(q: Quaternion) {
   const face = pickupFrame(q)
   const rest = q.clone().multiply(face)
   rest.set(0, rest.y, 0, rest.w).normalize()
