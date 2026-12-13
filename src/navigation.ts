@@ -61,8 +61,11 @@ export function clearSegment(x: number, z: number, r: number, u: number, v: numb
 export function fitField(p: { x: number; z: number }, r: number) {
   p.x = Math.max(HIGH_X + r, Math.min(GRID - r, p.x))
   p.z = Math.max(FIELD_MIN_Z + r, Math.min(FIELD_MAX_Z - r, p.z))
+  const { x, z } = p
+  let moved = false
   for (const [a, b, c, d] of fixed) {
     if (p.x <= a - r || p.x >= b + r || p.z <= c - r || p.z >= d + r) continue
+    moved = true
     // Round an outside corner by distributing corrections across both
     // faces. A hard nearest-face switch can jump across the corner.
     const u = Math.min(p.x - a + r, b + r - p.x),
@@ -73,6 +76,25 @@ export function fitField(p: { x: number; z: number }, r: number) {
     p.x += (p.x < (a + b) / 2 ? -1 : 1) * dist * wx
     p.z += (p.z < (c + d) / 2 ? -1 : 1) * dist * wz
   }
+  // A corner correction can push us through an adjacent wall. This
+  // also happens to camera predictions that coast into the loading
+  // station. In that case find the nearest jointly feasible face or corner.
+  if (!moved || fieldClear(p.x, p.z, r)) return
+  const xs = [x, HIGH_X + r, GRID - r]
+  const zs = [z, FIELD_MIN_Z + r, FIELD_MAX_Z - r]
+  for (const [a, b, c, d] of fixed) {
+    xs.push(a - r, b + r)
+    zs.push(c - r, d + r)
+  }
+  let best = Infinity
+  for (const u of xs)
+    for (const v of zs) {
+      const distance = (x - u) ** 2 + (z - v) ** 2
+      if (distance >= best || !fieldClear(u, v, r)) continue
+      best = distance
+      p.x = u
+      p.z = v
+    }
 }
 const length = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1])
 function intersects(p: Point, q: Point, box: Box) {

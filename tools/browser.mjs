@@ -506,6 +506,34 @@ try {
       { timeout: 3000 },
     )
     await snap('contact')
+    // Changing assist at the hit retains the measured speed, arm travel
+    // and collision. Changing it at the end rebuilds the full replay.
+    const atImpact = async () => [
+      await read('#clock b'),
+      await read('#trafficState'),
+      (await read('#status')).split('·').at(-1),
+      ...(await page.locator('.metric').allTextContents()),
+    ]
+    const impactState = await atImpact()
+    await press('9')
+    await page.waitForFunction(
+      (old) => !document.querySelector('#clock span').textContent.includes(old),
+      seconds.toFixed(1),
+    )
+    assert.deepEqual(await atImpact(), impactState)
+    await scrub(1000)
+    await status('Stowed')
+    await press('9')
+    await page.waitForFunction(
+      (end) => document.querySelector('#clock b').textContent === end,
+      seconds.toFixed(1) + 's',
+    )
+    await scrub(Math.round(2900 / seconds))
+    await page.waitForFunction(
+      (hit) => document.querySelector('#trafficState').textContent === hit,
+      impactState[1],
+    )
+    assert.deepEqual(await atImpact(), impactState)
     await scrub(0)
     await press('9')
     assert.equal(await page.locator('#assist').getAttribute('aria-pressed'), 'true')
@@ -530,6 +558,19 @@ try {
       (text) => document.querySelector('#status').textContent === text,
       deflected,
     )
+    // An edit while rewound must not plan for the hit from the old run.
+    await scrub(0)
+    await status('m to pickup')
+    const tossStart = await read('#status')
+    for (const lane of ['clear', 'auto'])
+      await page.locator('#passage').selectOption(lane, { force: true })
+    await page.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+    )
+    assert.equal(await read('#status'), tossStart)
+    await scrub(Math.round(1650 / tossSeconds))
+    await status('Cube deflected.*Tracking throw')
+    assert.equal(await read('#status'), deflected)
     await score(1)
     await page.goto(lesson + '?start=toss&traffic=0&seed=1414')
     await page.locator('#loading').waitFor({ state: 'hidden' })

@@ -10,9 +10,9 @@ import { checkRoute, playback, type Run } from './rejoin'
 // Changing the field or the assist switch invalidates all unplayed
 // decisions. Keep the issued command on its local clock and the measured
 // prefix on the scrub clock, including a throw that has already left.
-function remaining(p: Plan, cursor: number): Plan {
+function remaining(p: Plan, cursor: number, replacement?: Plan): Plan {
   const observed = p.observedAt?.(cursor)
-  const base = observed?.plan ?? p
+  const base = replacement ?? observed?.plan ?? p
   const progress = observed?.elapsed ?? cursor
   // If a late chute call held the arm at the roller mouth, preserve
   // that pose and the elapsed gravity slide independently.
@@ -109,9 +109,10 @@ export function switchField(
   assist: boolean,
   sameRecording = false,
   previous?: Run['impacts'],
+  replacement?: Plan,
 ): Run {
   if (!(cursor > 0 && cursor < p.total)) throw Error('Choose a point inside the current delivery.')
-  const base = remaining(p, cursor)
+  const base = remaining(p, cursor, replacement)
   const prior = sameRecording ? p.historyAt?.(cursor) : undefined
   const own = previous?.sample(cursor)?.own ?? measured(p, cursor)
   const camera = prior?.camera ?? new Perception(p.c.seed).memory(0)

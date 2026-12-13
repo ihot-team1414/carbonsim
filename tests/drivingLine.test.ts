@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { stations } from '../src/fieldLayout'
+import { HIGH_X, stations } from '../src/fieldLayout'
 import { intercept } from '../src/intercept'
 import {
   BUMPER,
@@ -16,7 +16,7 @@ import {
   type Config,
   type Pose,
 } from '../src/motion'
-import { fieldClear, lanePath, restoreLine } from '../src/navigation'
+import { fieldClear, fitField, lanePath, restoreLine } from '../src/navigation'
 import { draw, offset, nextDelivery } from '../src/variation'
 import { Traffic } from '../src/traffic'
 import { zebraMatches } from '../src/zebra'
@@ -33,6 +33,19 @@ function pickup(options: Partial<Config>) {
 const chute = pickup({})
 const shelf = pickup({ source: 'high' })
 const landing = pickup({ piece: 'cube', toss: true })
+
+test('a rotating bumper beside the loading divider stays inside both walls', () => {
+  // The diagonal correction at the SF13 divider used to move the
+  // chassis a fraction of a millimetre behind the end wall.
+  for (let i = 0; i <= 90; i++) {
+    const r = extent((i * Math.PI) / 180)
+    const p = { x: HIGH_X + r, z: 2.752 + r - 0.018 }
+    fitField(p, r)
+    expect(fieldClear(p.x, p.z, r)).toBeTrue()
+    expect(p.x).toBeGreaterThanOrEqual(HIGH_X + r - 1e-6)
+    expect(Math.hypot(p.x - HIGH_X - r, p.z - 2.752 - r)).toBeLessThan(0.03)
+  }
+})
 
 test('timed lines retain both exact docking coordinates through worker replay', () => {
   const start = folded(1.0677282100960424, 2.2352)

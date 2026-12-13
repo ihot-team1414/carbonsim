@@ -104,8 +104,10 @@ export class Traffic {
     })
   }
   start(p: Plan, cursor = 0, auto?: Match, assist = true, camera?: CameraMemory) {
-    if (!this.enabled) return p
+    // Keep the recording synchronized across an off/on switch without
+    // handing any poses to the driver while traffic is disabled.
     this.epoch = this.now - cursor
+    if (!this.enabled) return p
     if (!auto || !assist || cursor || p.req.throwElapsed !== undefined) return p
     return departureLine(
       p,

@@ -41,7 +41,7 @@ type PackedContact = Omit<ContactData, 'times' | 'frames' | 'intents'> & {
 // new impulses and split corner contacts need structured-cloned objects.
 export function packContact({ frames, times, intents, ...data }: ContactData): PackedContact {
   const peers = frames[0].peers.length
-  const samples = new Float64Array(frames.length * (1 + 8 * (1 + peers)))
+  const samples = new Float64Array(frames.length * (2 + 8 * (1 + peers)))
   const events: PackedContact['events'] = []
   let offset = 0
   function write(b: Frame['own']) {
@@ -57,6 +57,7 @@ export function packContact({ frames, times, intents, ...data }: ContactData): P
   for (let i = 0; i < frames.length; i++) {
     const { own, peers, last, split, motor } = frames[i]
     samples[offset++] = times[i]
+    samples[offset++] = frames[i].maxOffset
     write(own)
     for (const peer of peers) write(peer)
     if (motor || split || last !== frames[i - 1]?.last)
@@ -112,7 +113,7 @@ export function unpackContact({
     const mark = events[event]?.index === frames.length ? events[event++] : undefined
     if (mark) last = mark.last
     times.push(samples[offset++])
-    const frame: Frame = { own: read(), peers: [], last }
+    const frame: Frame = { maxOffset: samples[offset++], own: read(), peers: [], last }
     for (let j = 0; j < peers; j++) frame.peers.push(read())
     if (mark?.split) frame.split = mark.split
     if (mark?.motor) frame.motor = mark.motor

@@ -49,6 +49,7 @@ export function playback(stages: Stage[]): Run {
   const end = stages.at(-1)!
   if (stages.length === 1) return { plan: end.plan, impacts: end.response, stages }
   const first = stages[0].plan
+  const feed = stages.find((s) => s.plan.feedStart <= s.plan.total) ?? end
   const { plan: p, start } = end
   const phases: Phase[] = []
   for (const stage of stages) {
@@ -88,7 +89,7 @@ export function playback(stages: Stage[]): Run {
     phases,
     req: { ...first.req, deflection: p.req.deflection },
     total: start + p.total,
-    feedStart: first.feedStart < start ? first.feedStart : start + p.feedStart,
+    feedStart: feed.start + feed.plan.feedStart,
     grab: start + p.grab,
     intakeStart: start + p.intakeStart,
     driveStart: start + p.driveStart,
@@ -131,7 +132,20 @@ export function playback(stages: Stage[]): Run {
   }
   const source = stages.findLast((s) => s.response)?.response
   const firstHit = stages.find((s) => s.response?.first && s.response.first.time <= s.plan.total)
-  const hit = stages.findLast((s) => s.response?.last && s.response.last.time <= s.plan.total)
+  // A camera update can split an impact and its HUD readout across two
+  // commands. Keep the last impact and peak error at each actual cut.
+  type Hit = NonNullable<typeof source>['last']
+  const history = new Map<Stage, { last: Hit; peak: number }>()
+  let last: Hit,
+    peak = 0
+  for (const stage of stages) {
+    history.set(stage, { last, peak })
+    const { response, plan, start } = stage
+    if (!response) continue
+    const hit = response.sample(plan.total)?.last
+    if (hit) last = { ...hit, time: hit.time + start }
+    peak = Math.max(peak, response.offsetAt(plan.total))
+  }
   const impacts = source && {
     ...source,
     plan: combined,
@@ -142,17 +156,22 @@ export function playback(stages: Stage[]): Run {
     },
     aligned: end.response?.aligned ?? true,
     unaligned: start + (end.response?.unaligned ?? Infinity),
-    maxOffset: Math.max(...stages.map((s) => s.response?.maxOffset ?? 0)),
+    maxOffset: peak,
+    offsetAt(t: number) {
+      const s = active(t)
+      return Math.max(history.get(s)!.peak, s.response?.offsetAt(local(s, t)) ?? 0)
+    },
     first: firstHit && {
       ...firstHit.response!.first!,
       time: firstHit.start + firstHit.response!.first!.time,
     },
-    last: hit && { ...hit.response!.last!, time: hit.start + hit.response!.last!.time },
+    last,
     sample(t: number) {
       const s = active(t)
       const b = s.response?.sample(local(s, t))
-      if (!b || !b.last || !s.start) return b
-      return { ...b, last: { ...b.last, time: b.last.time + s.start } }
+      if (!b || !s.start) return b
+      const last = b.last ? { ...b.last, time: b.last.time + s.start } : history.get(s)!.last
+      return { ...b, last }
     },
   }
   return { plan: combined, impacts, stages }
@@ -182,7 +201,7 @@ export function checkRoute(
     // exposure. Integrate just this interval, keeping the intended path
     // intact for the controller and route ribbon.
     const until = history?.pending ? framePeriod + latency : Infinity
-    const response = observedDrive(
+    let response = observedDrive(
       command,
       world,
       cursor,
@@ -200,40 +219,36 @@ export function checkRoute(
     }
     const change = reactToThrow(run, peers, history)
     recording.push(item)
-    stages.push({ start, command, plan: change?.interrupted ?? run, response })
-    if (!change) break
-    if (item.contact) {
-      // Only the executed prefix belongs to the recording. Keep the next
-      // physics tick for interpolation at the exact camera handoff.
-      const data = item.contact,
-        cut = change.record.time
-      const count = Math.min(data.frames.length, Math.ceil((cut - data.start) * 180) + 1)
-      data.frames.length = data.times.length = count
-      data.changes = data.changes?.filter((c) => c.time <= cut)
-      data.intents = data.intents?.filter((i) => i.time <= cut)
-      data.last = data.frames.at(-1)?.last
-      data.unaligned = Infinity
-      data.maxOffset = 0
-      for (let i = 0; i < count; i++) {
-        const s = run.observedAt!(data.start + i / 180)
-        const planned = s.plan.sample(s.elapsed)
-        const b = data.frames[i].own
-        const offset = s.intent?.knots[Math.floor((s.since ?? 0) / 0.05 + 1e-8)]
-        data.maxOffset = Math.max(
-          data.maxOffset,
-          Math.hypot(b.x - planned.q[3] - (offset?.x ?? 0), b.z - planned.q[4] - (offset?.z ?? 0)),
-        )
+    if (!change) {
+      stages.push({ start, command, plan: run, response })
+      break
+    }
+    const cut = change.record.time
+    if (item.contact && response) {
+      // The next tick interpolates pose at the exposure. It cannot
+      // contribute a later decision, impact, or error to this stage.
+      const data = item.contact
+      const count = Math.ceil((cut - data.start) * 180) + 1
+      item.contact = {
+        ...data,
+        frames: data.frames.slice(0, count),
+        times: data.times.slice(0, count),
+        changes: data.changes?.filter((c) => c.time <= cut),
+        intents: data.intents?.filter((i) => i.time <= cut),
+        last: response.sample(cut)?.last,
+        maxOffset: response.offsetAt(cut),
+        unaligned: Infinity,
       }
-      if (response) {
-        response.last = data.last
-        response.maxOffset = data.maxOffset
-      }
+      response = restoreContact(command, item.contact)
     }
     item.reaction = change.record
-    elapsed += change.record.time
+    const kept = response?.plan ?? command
+    const observed = restoreThrow(kept, item.reaction)
+    stages.push({ start, command, plan: observed.interrupted, response })
+    elapsed += cut
     history = change.history
-    initial = run.historyAt?.(change.record.time)
-    command = resumePickup(run, change, item)
+    initial = kept.historyAt?.(cut)
+    command = resumePickup(kept, observed, item)
     cursor = 0
   }
   sink?.(recording)

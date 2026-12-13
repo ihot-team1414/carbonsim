@@ -113,6 +113,9 @@ function walls(b: Body) {
 
 type Frame = {
   own: Body
+  // Largest tracking error measured up to this tick, before any later
+  // re-aim or assist switch discards the unplayed part of the drive.
+  maxOffset: number
   motor?: Twist
   peers: Body[]
   last?: Impact
@@ -271,7 +274,10 @@ class World {
         if (clearance(driven, peer) < 0) startAtContact(driven, peer)
       }
     let last = this.last
-    for (let pass = 0; pass < 36; pass++) {
+    // A switch begins at the measured instant, with no elapsed time.
+    // Resolve a newly introduced crossing on the first forward step.
+    const passes = this.own && !this.poses ? 0 : 36
+    for (let pass = 0; pass < passes; pass++) {
       let touched = false
       for (let i = 0; i < bodies.length; i++) {
         const a = bodies[i]
@@ -329,7 +335,7 @@ class World {
         ? b
         : undefined
     })
-    const frame: Frame = { own: driven, peers: bodies.slice(1), last: this.last }
+    const frame: Frame = { own: driven, peers: bodies.slice(1), last: this.last, maxOffset: 0 }
     if (vx !== driven.vx || vz !== driven.vz || omega !== driven.omega)
       frame.motor = { vx, vz, omega }
     return frame
@@ -605,10 +611,13 @@ export function restoreContact(original: Plan, data: ContactData) {
       const original = p.forces(nominal)
       const i = Math.min(frames.length - 1, Math.ceil((t - start) / step))
       if (i <= 0) return original
-      const frame = frames[i],
-        prior = frame.split?.frame.own ?? frames[i - 1].own
+      const end = frames[i],
+        mid = end.split,
+        beforeHit = mid && t < start + (i - 1 + mid.fraction) * step
+      const frame = beforeHit ? mid.frame : end
+      const prior = !mid || beforeHit ? frames[i - 1].own : mid.frame.own
       const next = frame.motor ?? frame.own
-      const dt = frame.split ? (1 - frame.split.fraction) * step : step
+      const dt = !mid ? step : (beforeHit ? mid.fraction : 1 - mid.fraction) * step
       const load = motorLoad(p, times[i], (times[i] - times[i - 1]) / step, prior, next, dt)
       const s = resolved(t)
       return {
@@ -619,13 +628,18 @@ export function restoreContact(original: Plan, data: ContactData) {
       }
     },
   }
-  const firstHit = frames.find((f) => f.last)?.last
+  const hit = frames.find((f) => f.last)
+  const firstHit = hit?.split?.frame.last ?? hit?.last
   return {
     sample,
     plan,
     aligned: unaligned === Infinity,
     unaligned,
     maxOffset,
+    offsetAt(t: number) {
+      const i = Math.floor((t - start) / step + 1e-9)
+      return frames[min(frames.length - 1, i)]?.maxOffset ?? 0
+    },
     first: firstHit,
     last,
     changes: data.changes,
@@ -745,7 +759,7 @@ export function observedDrive(
       angle > 1e-8 ||
       hypot(b.vx - command.vx, b.vz - command.vz) > 1e-6 ||
       abs(b.omega - command.omega) > 1e-6
-    maxOffset = max(maxOffset, delta)
+    frame.maxOffset = maxOffset = max(maxOffset, delta)
     if (progress >= p.total || now >= until) break
     if (now > base.total + 45 || paused > 20) {
       unaligned = now

@@ -808,6 +808,12 @@ function rememberRobot(rolling = false) {
     driver.wheels = swerve(driver.twist, s.yaw)
   }
 }
+function driverHistory(next: Plan) {
+  if (!traffic.enabled || manual()) return
+  const memory = cycle.historyAt?.(t)
+  if (memory && next.incoming && next.feedStart <= 0) memory.cube = pendingThrow(cycle, t)
+  return memory
+}
 function run(result: typeof cycle, elapsed = 0, play = true, automatic = false, prepared = false) {
   const previous = cycle,
     base = workerPlan(),
@@ -817,9 +823,7 @@ function run(result: typeof cycle, elapsed = 0, play = true, automatic = false, 
     if (outgoing.at + t >= outgoing.plan.settled) outgoing = undefined
     else outgoing.at += t
   }
-  continuation = traffic.enabled && !prepared && !manual() ? previous.historyAt?.(from) : undefined
-  if (continuation && result.incoming && result.feedStart <= 0)
-    continuation.cube = pendingThrow(previous, from)
+  continuation = prepared ? undefined : driverHistory(result)
   cycle = prepared
     ? result
     : traffic.start(
@@ -1110,6 +1114,21 @@ function useLive(value: boolean) {
     showGuide('No clear route', '<p>' + String(e) + '</p>')
   }
 }
+// Replacing a command before the next maneuver must keep the measured
+// prefix, camera queue and odometry just like a change of traffic.
+function replaceRemaining(field: Traffic, same: boolean, command?: Plan) {
+  const world = field.enabled ? field.world() : () => []
+  const changed = switchField(cycle, t, world, assist, same, impacts, command)
+  steering = undefined
+  checked = cycle = changed.plan
+  impacts = changed.impacts
+  continuation = undefined
+}
+function editCommand(command: Plan) {
+  ahead.clear()
+  if (t > 0 && t < cycle.total && cycle.observedAt) replaceRemaining(traffic, true, command)
+  else cycle = command
+}
 // Route preferences never change the chosen node or release a held piece.
 // Keep a committed pickup intact when the next drive can be changed in place.
 routeSelect.onchange = () => {
@@ -1124,29 +1143,36 @@ routeSelect.onchange = () => {
     refreshPreview()
   } else {
     const current = cycle.sample(t)
-    let result: typeof cycle | null = null
-    let elapsed = 0
     try {
-      if (t === 0 || (t < cycle.driveStart && !cycle.phases.some((s) => s.name === 'To pickup'))) {
+      const view = cycle.observedAt?.(t)
+      const command = view?.plan ?? cycle
+      const elapsed = view?.elapsed ?? t
+      if (
+        t === 0 ||
+        (elapsed < command.driveStart && !command.phases.some((s) => s.name === 'To pickup'))
+      ) {
         const candidate = plan(next, {
-          ...cycle.req,
+          ...command.req,
           lanes: undefined,
           predict: undefined,
         })
-        const pose = candidate.sample(t)
+        const pose = candidate.sample(elapsed)
+        const before = command.sample(elapsed)
         if (
-          pose.q.every((v, i) => Math.abs(v - current.q[i]) < 1e-6) &&
-          Math.abs(pose.yaw - current.yaw) < 1e-6
+          pose.q.every((v, i) => Math.abs(v - before.q[i]) < 1e-6) &&
+          Math.abs(pose.yaw - before.yaw) < 1e-6
         ) {
-          result = candidate
-          elapsed = t
+          editCommand(candidate)
         }
       } else if (['To pickup', 'Drive', 'Return'].includes(current.phase.name)) {
-        result = redirect(cycle, t, next, cycle.req.mode)
-      }
-      if (result) {
-        cycle = traffic.start(result, elapsed)
-        t = elapsed
+        const result = redirect(cycle, t, next, command.req.mode)
+        if (result) {
+          ahead.clear()
+          continuation = driverHistory(result)
+          traffic.sample(t)
+          cycle = traffic.start(result)
+          t = 0
+        }
       }
     } catch {
       /* Already inside a passage. Apply the preference on the next drive. */
@@ -1271,10 +1297,10 @@ function setFeed(cm: number) {
     cycle.req.mode !== 'score' &&
     (t === 0 || t < cycle.feedStart)
   ) {
-    // Reuse the current request, including its detour and traffic epoch.
-    // Only the contact and phases that follow it can change.
-    const next = plan({ ...cycle.c, feedError }, cycle.req)
-    cycle = next
+    // A completed replay can contain a later deflection. Rebuild the
+    // feed from what the driver has actually observed at this instant.
+    const command = cycle.observedAt?.(t).plan ?? cycle
+    editCommand(plan({ ...command.c, feedError }, command.req))
     config = { ...config, feedError }
     queuedFeed = undefined
     setup()
@@ -1722,30 +1748,23 @@ function setTraffic(enabled: boolean) {
   const team =
     recording.teams.find((t) => t.team === Number(teamSelect.value)) ?? recording.teams[0]
   const next = new Traffic(enabled, recording, team.team)
+  const ended = tab === 'sim' && !manual() && t >= cycle.total
   ahead.clear()
   const same =
     enabled &&
     traffic.enabled &&
     recording === traffic.replay.match &&
     team.team === traffic.replay.replace
-  if (
-    traffic.enabled &&
-    recording === traffic.replay.match &&
-    next.replay.mirror === traffic.replay.mirror
-  )
-    next.now = traffic.now
-  else if (!manual()) next.now += t
+  if (recording === traffic.replay.match && next.replay.mirror === traffic.replay.mirror)
+    next.now = manual() ? traffic.now : traffic.timeAt(ended ? 0 : t)
+  else if (!manual() && !ended) next.now += t
   if (manual()) next.advance(0)
   else if (t > 0 && t < cycle.total && tab === 'sim') {
     // Drop the old, unplayed simulation. A newly selected recording
     // starts with an empty camera history, while a switch of assist can
     // keep both the measurements and the post-contact velocities.
     next.start(cycle, t)
-    const changed = switchField(cycle, t, enabled ? next.world() : () => [], assist, same, impacts)
-    steering = undefined
-    checked = cycle = changed.plan
-    impacts = changed.impacts
-    continuation = undefined
+    replaceRemaining(next, same)
   } else if (tab === 'sim') {
     const first = cycle.observedAt?.(0).plan ?? cycle
     const raw = plan(first.c, { ...first.req, predict: undefined, lanes: undefined })
@@ -1757,12 +1776,15 @@ function setTraffic(enabled: boolean) {
     )
     config = cycle.c
     checked = undefined
-    if (t >= cycle.total) t = cycle.total
+    // A completed replay has no remaining drive to splice. Rebuild
+    // from its opening, then return to the end on the new clock.
+    t = 0
   }
   traffic = next
   bumpers = new LiveContact()
   showTraffic()
   setup()
+  if (ended) t = cycle.total
 }
 input('trafficOn').onchange = () => setTraffic(input('trafficOn').checked)
 $('#trafficToggle').onclick = () => setTraffic(!traffic.enabled)
