@@ -170,21 +170,24 @@ test('the SDS MK5 R2 driver accelerates toward 16.9 ft/s under motor limits', ()
   expect(-driver.twist.vx).toBeGreaterThan(0.9 * DRIVE_SPEED)
 })
 
-test('the arm begins reaching during final braking on both legs and stops the chassis before contact', () => {
+test('both reaches start at speed and the final brake stops the chassis before contact', () => {
   const p = plan({ ...defaults, source: 'high' }, { mode: 'cycle', roundTrip: true })
   for (const name of ['Deploy', 'Approach']) {
     const ph = p.phases.find((ph) => ph.name === name)!
     if (name === 'Deploy') expect(ph.start).toBe(p.deploy)
     const start = p.sample(ph.start),
       end = p.sample(ph.end)
-    expect(start.speed).toBeGreaterThan(0)
+    expect(start.speed).toBeGreaterThan(3)
+    expect(ph.approach!.distance).toBeGreaterThan(1.5)
     expect(start.speed).toBeLessThanOrEqual(EXTEND_SPEED)
     for (let i = 0; i < 3; i++) expect(start.q[i]).toBeCloseTo(folded()[i], 8)
     let overlapped = false,
       previous = start.speed
     for (let t = ph.start; t < ph.end; t += 0.005) {
       const s = p.sample(t)
-      expect(s.speed).toBeLessThanOrEqual(previous + 1e-7)
+      // A curved approach can accelerate again as the bend straightens.
+      if (t >= ph.approach!.stop - 0.5) expect(s.speed).toBeLessThanOrEqual(previous + 1e-7)
+      expect(s.speed).toBeLessThanOrEqual(EXTEND_SPEED)
       previous = s.speed
       if (s.speed > 1e-4 && s.q.slice(0, 3).some((v, i) => Math.abs(v - start.q[i]) > 1e-4))
         overlapped = true

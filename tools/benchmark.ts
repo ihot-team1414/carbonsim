@@ -3,7 +3,17 @@
 // interval starts at the preceding release and ends at 0.2 m/s.
 import { Traffic } from '../src/traffic'
 import { Match, departure, endBase, idOf, launchTime } from '../src/match'
-import { defaults, startingBase, extent, blocked, inside, RAD, type Plan } from '../src/motion'
+import {
+  defaults,
+  startingBase,
+  extent,
+  blocked,
+  inside,
+  RAD,
+  fk,
+  folded,
+  type Plan,
+} from '../src/motion'
 import { trafficRisk } from '../src/avoidance'
 import { fieldClear } from '../src/navigation'
 import { draw, nextDelivery } from '../src/variation'
@@ -61,6 +71,8 @@ for (let n = 1; n <= cycles; n++) {
   let gap = Infinity,
     moved = Infinity,
     turns = 0
+  const tucked = fk(folded(), base.c.piece)
+  const lead: Partial<Record<'Approach' | 'Deploy', number>> = {}
   let p = base
   for (let i = 0; i * step < handoff; i++) {
     const t = i * step
@@ -75,7 +87,19 @@ for (let n = 1; n <= cycles; n++) {
     if (!fieldClear(q[3], q[4], extent(yaw) - 1e-6)) throw Error('Field contact at ' + n + ' ' + t)
     const d = trafficRisk({ x: q[3], z: q[4], yaw }, impacts?.sample(t)?.peers ?? predict(t))
     gap = Math.min(gap, d)
-    if (q[3] >= -9.5 && q[3] <= -2.5 && ['Drive', 'To pickup'].includes(phase.name)) {
+    // Measure the distance left when the rollers have actually moved
+    // 5 cm relative to the frame, independent of phase boundaries.
+    if (
+      (phase.name === 'Approach' || phase.name === 'Deploy') &&
+      lead[phase.name] === undefined &&
+      Math.hypot(s.f.mx - q[3] - tucked.mx, s.f.my - tucked.my) >= 0.05
+    ) {
+      const dock = phase.at(phase.end)
+      lead[phase.name] = Math.hypot(dock[3] - q[3], dock[4] - q[4])
+    }
+    const driving =
+      ['Drive', 'To pickup'].includes(phase.name) || (phase.approach && t < phase.approach.stop)
+    if (q[3] >= -9.5 && q[3] <= -2.5 && driving) {
       elapsed += step
       distance += speed * step
       if (speed < 2.65) slow += step
@@ -137,6 +161,8 @@ for (let n = 1; n <= cycles; n++) {
       impulse: impacts?.last?.impulse,
       ms: Math.round(planning),
       turns,
+      pickupLead: lead.Approach,
+      scoreLead: lead.Deploy,
       piece: p.c.piece,
       landing: p.incoming?.landing,
       aim: p.req.throwSeed,

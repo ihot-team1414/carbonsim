@@ -1,4 +1,5 @@
 import { clearance, otherHalf, type Robot, type Forecast } from './avoidance'
+import { FINAL_ALIGNMENT } from './approach'
 import { collide, type Body } from './bumperContact'
 import { DockTracker, startAtContact, type Point } from './contactTracking'
 import { BUMPER, clamp, extent, fk, grip, inside, type Config, type Pose } from './kinematics'
@@ -321,6 +322,12 @@ export function contactReplay(p: Plan, at: Forecast, from = 0, sink?: (data: Con
     maxOffset = max(maxOffset, delta)
     return { t, delta, angle, disturbed }
   }
+  // Slow the reference for lost ground without slowing any free body.
+  function track(moving: boolean, speed: number, delta: number, angle: number) {
+    const want =
+      moving && speed < 3.95 ? 1 - clamp((max(delta, 0.3 * angle) - 0.01) * 1.75, 0, 0.79) : 1
+    rate = moving ? rate + clamp(want - rate, -2.6 * step, 1.8 * step) : 1
+  }
   function travel(until: number) {
     while (tau < until) {
       const s = p.sample(tau)
@@ -329,11 +336,8 @@ export function contactReplay(p: Plan, at: Forecast, from = 0, sink?: (data: Con
       command.vz *= rate
       command.omega *= rate
       const { delta, angle } = advance(command)
-      // Slow the reference for lost ground without slowing any free body.
       const moving = ['To pickup', 'Drive', 'Return', 'Strafe'].includes(s.phase.name)
-      const want =
-        moving && s.speed < 3.95 ? 1 - clamp((max(delta, 0.3 * angle) - 0.01) * 1.75, 0, 0.79) : 1
-      rate = moving ? rate + clamp(want - rate, -2.6 * step, 1.8 * step) : 1
+      track(moving, s.speed, delta, angle)
       tau += rate * step
     }
   }
@@ -345,6 +349,16 @@ export function contactReplay(p: Plan, at: Forecast, from = 0, sink?: (data: Con
     const stop = robot(p, dock.stop, mass[+dock.loaded])
     stop.vx = stop.vz = stop.omega = 0
     const tracker = new DockTracker()
+    // The original overlap may have stretched a short wrist motion over
+    // several metres of driving. Once parked, replay it at its checked
+    // joint speed. A feed already sliding down the chute keeps real time.
+    const reach = dock.reach
+    const blend = reach.approach
+    const retryRate = blend ? blend.span / blend.duration : 1
+    const freeUntil = min(
+      reach.start + (blend?.span ?? 0),
+      dock.loaded || p.incoming ? Infinity : p.feedStart,
+    )
     let pending = arrival,
       driving = tau,
       retry = false
@@ -354,12 +368,20 @@ export function contactReplay(p: Plan, at: Forecast, from = 0, sink?: (data: Con
     // chassis, peers, impacts and flight all keep their original wall time.
     while (tau < dock.end) {
       const command = driving < dock.stop ? robot(p, driving, stop.mass) : stop
+      const moving = driving < dock.stop - FINAL_ALIGNMENT
+      const speed = hypot(command.vx, command.vz)
+      if (moving) {
+        command.vx *= rate
+        command.vz *= rate
+        command.omega *= rate
+      }
       const last = frames.at(-1)
       const waypoint =
         retry && driving >= dock.stop && last
           ? tracker.steer(start + frames.length * step, last.own, last.peers, command)
           : undefined
-      const { t, disturbed } = advance(command, waypoint)
+      const { t, disturbed, delta, angle } = advance(command, waypoint)
+      track(moving, speed, delta, angle)
       if (disturbed || (retry && driving < dock.stop)) {
         // A change of recording cannot undo an already exposed arm.
         if (committed) {
@@ -375,8 +397,10 @@ export function contactReplay(p: Plan, at: Forecast, from = 0, sink?: (data: Con
           unaligned = t
           break
         }
-      } else tau += step
-      driving = min(dock.stop, driving + step)
+      } else if (retry && retryRate > 1 && tau >= reach.start && tau < freeUntil) {
+        tau += step + min(step * (retryRate - 1), max(0, freeUntil - tau - step))
+      } else tau += rate * step
+      driving = min(dock.stop, driving + rate * step)
     }
     if (retry) delayed.push(p.phases.indexOf(dock.reach))
     if (Number.isFinite(unaligned)) break

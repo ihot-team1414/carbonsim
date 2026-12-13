@@ -141,9 +141,9 @@ test('the drawn centerline follows the curved motion with speed and acceleration
     const x = stations[0].x
     const p = plan({ ...defaults, section, col: section === 1 ? 2 : 0 }, { mode: 'score', x, z: 0 })
     // Translation continues through the start of Deploy.
-    const stopped = p.phases.find((ph) => ph.name === 'Place')!.start
+    const stopped = p.phases.find((ph) => ph.name === 'Deploy')!.approach!.stop
     const dt = (stopped - p.driveStart) / 4000
-    const midpoint = p.sample(p.driveStart + (p.deploy - p.driveStart) / 2).q
+    const midpoint = p.sample((p.driveStart + stopped) / 2).q
     expect((midpoint[3] - x) / (p.dock[3] - x) - midpoint[4] / p.dock[4]).toBeGreaterThan(0.08)
     let maxSpeed = 0,
       maxAccel = 0,

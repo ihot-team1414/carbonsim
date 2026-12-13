@@ -57,6 +57,10 @@ const { cos, sin, acos, atan2, abs, max, min } = Math
 export const grip = (piece: Piece) => (piece === 'cone' ? 0 : 0.121)
 export const ROLLER_HALF_SPACING = 0.0413,
   ROLLER_RADIUS = 0.0227,
+  // CAD half spans including the front axle hardware and the wider
+  // wrist drive. The roller ends must clear the glass during a pickup.
+  ROLLER_HALF_WIDTH = 0.263,
+  WRIST_HALF_WIDTH = 0.28,
   REAR_ROLLER = 0.166,
   CONE_HEIGHT = 0.326,
   CONE_REACH = REAR_ROLLER + CONE_HEIGHT,

@@ -493,7 +493,9 @@ try {
     }
     const beforeHit = await armAt(2680)
     const kick = await armAt(2770)
-    const rebound = await armAt(2925)
+    // The transport rounds the lap to tenths. Sample near the middle
+    // of the first return swing, away from the elbow's zero crossing.
+    const rebound = await armAt(2905)
     assert.ok(kick[0] - beforeHit[0] > 1 && kick[1] - beforeHit[1] < -0.8)
     assert.ok(rebound[0] < beforeHit[0] - 0.5 && rebound[1] > beforeHit[1] + 0.3)
     assert.deepEqual(await armAt(2770), kick)

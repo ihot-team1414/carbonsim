@@ -101,7 +101,9 @@ test('arm transfers stay within joint and load limits across pickup sources and 
         checkJoins(p)
         for (const phase of p.phases) {
           if (['Approach', 'Tuck', 'Deploy', 'Stow'].includes(phase.name)) {
-            elapsed += phase.end - phase.start
+            // Count the checked joint transfer, independent of any time
+            // spread over the approach or spent ready before the stop.
+            elapsed += phase.approach?.duration ?? phase.end - phase.start
             count++
           } else if (!['Intake', 'Lift', 'Place', 'Release'].includes(phase.name)) continue
           for (let t = phase.start; t < phase.end; t += 0.002) {

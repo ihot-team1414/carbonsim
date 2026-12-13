@@ -65,20 +65,29 @@ const finish = (candidate: Plan) =>
 // waiting at rest should beat a long crawl with a similar arrival time.
 function pace(candidate: Plan) {
   let cost = finish(candidate)
+  let minimum = 2.8
   for (const [i, phase] of candidate.phases.entries()) {
     if (!['Drive', 'To pickup', 'Return'].includes(phase.name)) continue
     const stop = candidate.phases[i + 1]?.approach?.stop ?? phase.end
     const a = phase.at(phase.start),
       b = phase.at(stop)
-    for (let t = phase.start; t < phase.end; t += 0.08) {
+    // The drive curve continues through the arm's approach to the stop.
+    // Count this part of a slow crossing even when the wrist opens early.
+    for (let t = phase.start; t < stop; t += 0.08) {
       const q = phase.at(t)
       if (Math.hypot(q[3] - a[3], q[4] - a[4]) < 1.5 || Math.hypot(q[3] - b[3], q[4] - b[4]) < 1.5)
         continue
       const v = phase.speed(t)
+      minimum = Math.min(minimum, v)
       cost += 0.08 * (0.28 * Math.max(0, 3.7 - v) + 0.85 * Math.max(0, 2.8 - v) ** 2)
     }
   }
-  return cost
+  // On a full trip to the substation and back, a brief, deep brake can
+  // interrupt either moving reach. A floor pickup can stop in midfield,
+  // so use only the integrated cost on those short runs.
+  const fullTrip =
+    Number.isFinite(candidate.settled) && candidate.c.source !== 'floor' && !thrown(candidate.c)
+  return cost + (fullTrip ? 1.2 * (2.8 - minimum) : 0)
 }
 
 // Estimate the first clear scoring window in each column. Rows share the
@@ -168,7 +177,14 @@ function movingCycle(p: Plan, match: Match, predict: Forecast, routing: Routing)
       if (response) {
         const lag = response.plan.total - candidate.total
         if (!response.aligned || response.maxOffset > 0.4 || lag > 1.2) return leg
-        price += 0.75 + response.plan.total - candidate.settled + 2 * response.maxOffset
+        // A deep crossing can cancel the entire moving reach even if the
+        // contact solver keeps the actual chassis close to its command.
+        price +=
+          0.75 +
+          response.plan.total -
+          candidate.settled +
+          2 * response.maxOffset +
+          10 * Math.max(0, -gap.min)
       }
     }
     if (price < cost) {
@@ -224,13 +240,12 @@ function movingCycle(p: Plan, match: Match, predict: Forecast, routing: Routing)
       if (done()) return best
     }
   }
-  if (!best) {
+  if (!best || margin < 0.015) {
     // Stagger the pickup to clear a blocked return crossing. If that
     // still grazes a bumper, try one later arrival without a long launch.
     for (const [c] of routes) {
-      const prior = cost
       probe(c, p.req.lanes, 1.08, Infinity, 1.23)
-      if (cost < prior && margin < 0.015) probe(c, p.req.lanes, 0.12, Infinity, 2.15)
+      if (!best || margin < 0.015) probe(c, p.req.lanes, 0.12, Infinity, 2.15)
       if (done()) return best
     }
   }
@@ -371,21 +386,25 @@ export class Traffic {
     const coordinate = routing(p.req.lanes)
     // Retain the exact prefix of an active detour when changing replays.
     const previous = cursor > 0 ? p.req.coordinate : undefined
-    let next = plan(p.c, {
-      ...p.req,
-      predict,
-      coordinate: previous
-        ? (leg, c, clear, rest) => {
-            const active = leg.start < cursor ? previous(leg, c, clear, rest) : leg
-            const rerouted = coordinate(active, c, clear, rest)
-            // Replanning after a stationary launch must never restore the
-            // overlapping drive in the preceding retraction.
-            if (active.avoidance?.fromRest && rerouted.avoidance)
-              return { ...rerouted, avoidance: { ...rerouted.avoidance, fromRest: true } }
-            return rerouted
-          }
-        : coordinate,
-    })
+    let next = plan(
+      p.c,
+      {
+        ...p.req,
+        predict,
+        coordinate: previous
+          ? (leg, c, clear, rest) => {
+              const active = leg.start < cursor ? previous(leg, c, clear, rest) : leg
+              const rerouted = coordinate(active, c, clear, rest)
+              // Replanning after a stationary launch must never restore the
+              // overlapping drive in the preceding retraction.
+              if (active.avoidance?.fromRest && rerouted.avoidance)
+                return { ...rerouted, avoidance: { ...rerouted.avoidance, fromRest: true } }
+              return rerouted
+            }
+          : coordinate,
+      },
+      cursor ? { cursor, phases: p.phases } : undefined,
+    )
     if (!cursor) {
       // Every candidate samples the same fixed replay at the same 20 ms
       // intervals. Reuse those frames only during this search.

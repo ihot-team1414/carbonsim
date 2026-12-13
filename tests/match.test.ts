@@ -160,11 +160,13 @@ test('both decks permit end-on climbs, block sideways crossing and allow a plann
   }
 })
 
-test('a high cone starts deployment during hard braking and the next trip starts before stow ends', () => {
+test('a high cone opens before hard braking and the next trip starts before stow ends', () => {
   const m = new Match()
   const p = m.auto(defaults, startingBase(defaults))!
   const deploy = p.phases.find((s) => s.name === 'Deploy')!
-  expect(deploy.end - deploy.start).toBeLessThan(1.1)
+  expect(deploy.approach!.duration).toBeLessThan(1.1)
+  expect(deploy.approach!.distance).toBeGreaterThan(3)
+  expect(deploy.end).toBe(deploy.approach!.stop)
   expect(p.sample(deploy.start).speed).toBeGreaterThan(2)
   expect(p.sample(deploy.start).speed).toBeLessThanOrEqual(EXTEND_SPEED)
   expect(p.sample(deploy.start + 0.5).speed).toBeGreaterThan(0)

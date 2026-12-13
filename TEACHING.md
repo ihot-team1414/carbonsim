@@ -80,7 +80,7 @@ Calculate the other elbow solution on paper. The simulator selects the negative 
 
 Return to **Simulator → Auto cycle**, select a rear floor cone and the first middle pole of the center section. Open **Planning**. Select **Try 2″ back and 2″ to the side**. Use **Space** to play from the drive phase, or jump to **Strafe**, **Deploy** and **Place**.
 
-The arm has no independent lateral joint. The modules remove the 50.8 mm lateral error. The shoulder can start opening as the robot finishes braking. The other 50.8 mm changes the reach required of the arm. At zero heading, subtract the measured chassis X from the field target X before solving.
+The arm has no independent lateral joint. The modules remove the 50.8 mm lateral error. Pause when the shoulder starts opening and read the remaining distance in **Planning**. The arm aims for the predicted stop, so it can start moving several metres before the chassis arrives. Try the same run over the charge station and compare how far the wrist reaches while the chassis tilts. The other 50.8 mm changes the reach required of the arm. At zero heading, subtract the measured chassis X from the field target X before solving.
 
 | At the start of release | Bumper touching | Bumper 2″ short |
 | --- | ---: | ---: |

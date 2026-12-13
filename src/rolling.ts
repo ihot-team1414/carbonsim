@@ -1,9 +1,19 @@
 import { clearance, trafficRisk, type Forecast, type Robot } from './avoidance'
+import { FINAL_ALIGNMENT, reachUsage, sweptClear } from './approach'
 import { FIELD_MAX_Z } from './fieldLayout'
 import { clamp, extent, fk, grip, thrown, type Pose } from './kinematics'
-import { DRIVE_ACCEL, DRIVE_SPEED, floorClear, type Phase, type Plan } from './motion'
+import {
+  blocked,
+  DRIVE_ACCEL,
+  DRIVE_SPEED,
+  EXTEND_SPEED,
+  floorClear,
+  type Phase,
+  type Plan,
+} from './motion'
 import { fieldClear } from './navigation'
 import { dynamics } from './physics'
+import { terrainPose } from './terrain'
 
 const { abs, hypot, max, min, sqrt } = Math
 type Point = { x: number; z: number }
@@ -49,9 +59,27 @@ function steer(leg: Phase, change: Change): Phase {
   return { ...leg, at, speed }
 }
 
+// Deployment does not end steering. A correction may continue through
+// the reach, but must rejoin the original line before final alignment.
+function steeringWindow(p: Plan, i: number): Phase {
+  const leg = p.phases[i]
+  const reach = p.phases[i + 1]
+  if (!reach?.approach || reach.approach.stop - leg.end <= FINAL_ALIGNMENT) return leg
+  return {
+    ...leg,
+    end: reach.approach.stop - FINAL_ALIGNMENT,
+    at: (t) => (t < leg.end ? leg : reach).at(t),
+    yaw: (t) => (t < leg.end ? leg : reach).yaw(t),
+    speed: (t) => (t < leg.end ? leg : reach).speed(t),
+  }
+}
+
 function revise(base: Plan, changes: Change[]): Plan {
   const phases = base.phases.slice()
-  for (const d of changes) phases[d.leg] = steer(phases[d.leg], d)
+  for (const d of changes) {
+    phases[d.leg] = steer(phases[d.leg], d)
+    if (d.until > phases[d.leg].end) phases[d.leg + 1] = steer(phases[d.leg + 1], d)
+  }
   function sample(t: number) {
     const s = base.sample(t)
     const phase = phases[base.phases.indexOf(s.phase)]
@@ -151,7 +179,8 @@ function correction(
   target: Target,
   predict?: Forecast,
 ): Change | undefined {
-  const leg = p.phases[index]
+  const leg = steeringWindow(p, index)
+  const reach = p.phases[index + 1]
   const until = min(
     leg.end,
     target.closest ? from + clamp(2 * (target.closest - from), 1.65, 3.1) : leg.end,
@@ -202,8 +231,8 @@ function correction(
         hypot(r[3] - 2 * x + l[3], r[4] - 2 * z + l[4]) > (DRIVE_ACCEL - 0.01) * h * h
       )
         return false
-      if (predict) {
-        const peers = (cache[i] ??= predict(t))
+      const peers = predict && (cache[i] ??= predict(t))
+      if (peers) {
         const gap = trafficRisk({ x, z, yaw }, peers)
         if (
           gap < 0.035 ||
@@ -215,20 +244,29 @@ function correction(
       if (dense || i % 2 === 1) {
         const lo = leg.yaw(t - h),
           hi = leg.yaw(t + h)
-        if (
-          dynamics(
-            p.c,
-            leg.loaded,
-            l,
-            q,
-            r,
-            h,
-            yaw,
-            (hi - lo) / (2 * h),
-            (hi + lo - 2 * yaw) / h ** 2,
-          ).usage > 0.993
+        const load = dynamics(
+          p.c,
+          leg.loaded,
+          l,
+          q,
+          r,
+          h,
+          yaw,
+          (hi - lo) / (2 * h),
+          (hi + lo - 2 * yaw) / h ** 2,
         )
-          return false
+        if (load.usage > 0.993) return false
+        if (reach?.approach && t >= reach.start) {
+          const ground = terrainPose(x, z, yaw)
+          const speed = hypot(r[3] - l[3], r[4] - l[4]) / (2 * h)
+          if (
+            speed > EXTEND_SPEED ||
+            reachUsage(load, ground) > 0.993 ||
+            blocked(q, p.c, leg.loaded, true, 0.002) ||
+            !sweptClear(q, p.c, leg.loaded, reach.yaw(reach.end), yaw, speed, ground, peers)
+          )
+            return false
+        }
       }
     }
     return true
@@ -258,8 +296,9 @@ export class RollingPlan {
     this.current = { plan: base }
     this.revisions.push(this.current)
     if (!base.c.seed) return
-    for (const [index, leg] of base.phases.entries()) {
-      if (!['To pickup', 'Drive', 'Return'].includes(leg.name)) continue
+    for (const [index, phase] of base.phases.entries()) {
+      if (!['To pickup', 'Drive', 'Return'].includes(phase.name)) continue
+      const leg = steeringWindow(base, index)
       const begin = max(leg.start, cursor)
       if (predict)
         for (let from = begin + 0.23; from < leg.end - 1.05; from += 0.42)
@@ -286,10 +325,10 @@ export class RollingPlan {
       const { leg, from, observe } = this.prompts[this.next++]
       const latest = this.revisions.at(-1)!
       const p = latest.plan,
-        drive = p.phases[leg]
+        drive = steeringWindow(p, leg)
       if (drive.speed(from) < 0.35) continue
       const target = observe
-        ? tracking(p, drive, from, this.base.phases[leg])
+        ? tracking(p, drive, from, steeringWindow(this.base, leg))
         : passing(drive, from, this.predict!)
       if (!target) continue
       if (target.closest && latest.change?.reason === 'pass' && latest.change.until > from + 0.68)

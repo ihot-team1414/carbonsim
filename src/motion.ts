@@ -482,7 +482,7 @@ function fitDrive(a: Pose, b: Pose, c: Config, loaded: boolean, straight = false
 }
 
 export type Phase = {
-  approach?: { distance: number; stop: number }
+  approach?: { distance: number; stop: number; duration: number; span: number }
   detour?: import('./avoidance').Detour
   avoidance?: { bend: number; delay: number; fromRest?: boolean }
   name: string
@@ -928,7 +928,8 @@ export type PreparedMotion = {
   drives: PreparedDrive[]
   timings: Timing[]
 }
-export function plan(c: Config, req: Request = { mode: 'cycle' }, prepared?: PreparedMotion) {
+type InProgress = { cursor: number; phases: Phase[] }
+export function plan(c: Config, req: Request = { mode: 'cycle' }, prior?: PreparedMotion | InProgress) {
   const key = JSON.stringify([
     c,
     req.mode,
@@ -947,7 +948,8 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }, prepared?: Pre
     req.brake?.phase.end,
     req.brake?.final,
   ])
-  const saved = prepared?.key === key ? prepared : undefined
+  const saved = prior && 'key' in prior && prior.key === key ? prior : undefined
+  const active = prior && 'cursor' in prior ? prior : undefined
   const drives: PreparedDrive[] = [],
     timings: Timing[] = []
   const p = c.piece,
@@ -1198,12 +1200,24 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }, prepared?: Pre
     const drive = phases.at(-2),
       reach = phases.at(-1)!
     if (!drive || !['Drive', 'Strafe', 'To pickup', 'Return', 'Brake'].includes(drive.name)) return
+    // A recording change can open or close the reach window. Preserve a
+    // reach already underway, and never start a new one in the played past.
+    if (active) {
+      const i = active.phases.findIndex((ph) => ph.name === reach.name)
+      const previous = active.phases[i]
+      if (i > 0 && previous.start < active.cursor && active.phases[i - 1].name === drive.name) {
+        phases.splice(-2, 2, active.phases[i - 1], previous)
+        total = previous.end
+        return
+      }
+    }
     const combined = approachPhase(
       c,
       drive,
       reach,
       (q) => !blocked(q, c, reach.loaded, true, 0.002),
       req.predict,
+      active?.cursor,
     )
     if (!combined) return
     phases.splice(-2, 2, { ...drive, end: combined.start }, combined)
@@ -1385,13 +1399,16 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }, prepared?: Pre
   const stowed = total
   const settled = free + flight.duration
   if (Number.isFinite(settled) && settled > total) {
+    // A dock can face the grid at ±2π. Preserve that continuous heading
+    // through the stationary interval for the angular acceleration solve.
+    const stoppedYaw = bearing
     phases.push({
       name: 'Settle',
       start: total,
       end: settled,
       loaded: false,
       at: () => dock,
-      yaw: () => 0,
+      yaw: () => stoppedYaw,
       peak: 0,
       speed: () => 0,
     })
