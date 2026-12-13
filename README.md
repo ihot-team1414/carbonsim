@@ -27,10 +27,12 @@ Press **Backslash**, then open **Feed alignment**. **Replay seed** starts the sa
 | [Fresh throw](https://carbon.ihot1414.com/?start=toss&traffic=0) | Wide shot of the incoming cube, carpet impacts and side grip |
 | [Follow a deflection](https://carbon.ihot1414.com/?start=toss&seed=58) | At about 0.93 s, team 870 clips a bouncing cube. Watch the pickup line adjust. |
 | [Replay 1414](https://carbon.ihot1414.com/?seed=1414) | Same opening and throw sequence, with five replay robots |
-| [Bumper contact](https://carbon.ihot1414.com/?assist=0&seed=0) | At 2.72 s, 3655 hits the loaded robot. Slow playback to ¼× and watch the elbow rebound. |
+| [Bumper contact at ¼×](https://carbon.ihot1414.com/?assist=0&seed=0&t=2.25&speed=0.25) | Watch the elbow rebound when 3655 hits the loaded robot at 2.72 s. |
 | [Missed chute feed](https://carbon.ihot1414.com/?feed=32&traffic=0&seed=0) | A 32 cm miss, a second approach to the fallen cone and one score |
 | [Calibration](https://carbon.ihot1414.com/?seed=0) | Fixed overhead throw, centered feeds, zero grid setback, smooth carpet and calibrated roller speed |
 | [Chute comparison](https://carbon.ihot1414.com/?seed=0&toss=0) | Both pieces use the single substation |
+
+To share a moment from the opening lap, add `&t=2.25&speed=0.25` to a seeded link. Time is in simulated seconds. Use any speed in the playback menu. **Replay seed** keeps the timestamp and **Shuffle run** starts at the beginning.
 
 Auto compares moving passes and alternative nodes before waiting. A blocked chute can prompt a different release time or aim, or a trip to the double shelf. Once the cube is in play, changing the scoring target keeps the same flight and clock. After a chassis impact the robot steers back to the dock or tries a new approach from its measured pose. A blocked pickup or release earns no points. When the rollers clear, the robot can drive away while the arm folds. The score appears only when the piece settles.
 
@@ -117,6 +119,8 @@ A crossing runs from the last sample inside one end’s 3 m line to the first sa
 The supplied Onshape STEP provides the arm tubes, belts, sprockets, intake plates and drivetrain. Visualization edits include carbon-fiber twill, a gearbox opening, paired rollers, a continuous padded bumper and original condensed 1414 numerals inspired by Waldenburg. The belly pan has a lumped mass. A cone compresses through the front pair until its tip reaches the rear rollers. A cube pinches between the front and rear rollers on one side. The wrist stays in front and the chassis turns to reach behind it. Grip geometry and elastic recovery are estimates.
 
 The [FIRST 2023 field STEP](https://firstfrc.blob.core.windows.net/frc2023/FieldAssets/CHARGEDUP2023Field-STEP.zip) and [manual](https://firstfrc.blob.core.windows.net/frc2023/Manual/2023FRCGameManual.pdf) supply field dimensions and scoring rules. The 16.541 × 8.016 m field includes both ends, 22-inch node spacing, double shelves, a side chute, tilting charge stations and cable covers. The blue robot scores in the three blue grid sections. The chute feeds the cone tip-first down a modeled 35° slope. After release, planar contact models resolve the cone opening against a post or the inflated cube against the grid. Deck tilt follows wheel contact with an estimated restoring torque and a 15° limit.
+
+For a [cone feed](src/coneFeed.ts), the starting position, push duration, push strength and sliding friction vary by delivery. The cone accelerates from rest. The rollers match the incoming tip speed and brake as the rim crosses the lip. The push and friction ranges are estimates. Seed zero starts under gravity alone.
 
 In seeded runs the cube leaves the single side chute with its center 0.88–0.96 m above the carpet. Compare the [side feed in Einstein Final 1](https://www.youtube.com/watch?v=yovTwDUIJI4&t=33s), [successive rebounds from the other camera](https://www.youtube.com/watch?v=bsm9PXHaclw&t=30s) and a [deflection in Final 2](https://www.youtube.com/watch?v=PFW2Sc3shaA&t=37s). Initial aims favor the loading lane. The inflatable can tumble, skid, rebound from the guardrail or get knocked away after it stops. Its printed panels rotate with the body. Seed zero retains the original 2.30 m overhead launch for the projectile exercise.
 

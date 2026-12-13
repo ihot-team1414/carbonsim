@@ -466,9 +466,19 @@ try {
     await press('Backslash')
     await score(1)
     assert.equal(await read('#scoreCount'), '5 pts · 0 links')
-    await page.goto(lesson + '?assist=0&seed=0')
+    await page.goto(lesson + '?assist=0&seed=0&t=2.25&speed=0.25')
     await page.locator('#loading').waitFor({ state: 'hidden' })
     await press('Backslash')
+    assert.equal(await read('#rate span'), '0.25×')
+    assert.ok(parseFloat(await read('#clock b')) >= 2.2)
+    assert.equal(
+      new URL(await page.locator('#repeatRun').getAttribute('href')).searchParams.get('t'),
+      '2.25',
+    )
+    assert.equal(
+      new URL(await page.locator('#shuffleRun').getAttribute('href')).searchParams.has('t'),
+      false,
+    )
     // The impact is at 2.72 s. Its percentage of the lap changes with
     // the time needed to recover from the contact and align at the grid.
     const seconds = Number((await read('#clock span')).match(/[\d.]+/)[0])

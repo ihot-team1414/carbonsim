@@ -85,6 +85,7 @@ const hybrid = icon('SquaresFour')
 const rows = ['High', 'Mid', 'Hybrid'],
   sections = ['Left', 'Center', 'Right']
 const query = new URLSearchParams(location.search)
+const playbackRates = [0.25, 0.5, 0.75, 1, 1.5, 2]
 const routeSelect = $<HTMLSelectElement>('#passage')
 const follow = $<HTMLSelectElement>('#follow')
 const fps = new FrameRate()
@@ -102,6 +103,7 @@ const repeatRun = $<HTMLAnchorElement>('#repeatRun')
 repeatRun.href = runLink.href
 repeatRun.textContent = 'Replay seed ' + seed
 runLink.searchParams.delete('seed')
+runLink.searchParams.delete('t')
 $<HTMLAnchorElement>('#shuffleRun').href = runLink.href
 let assist = query.get('assist') !== '0'
 let bumpers = new LiveContact()
@@ -120,7 +122,7 @@ let config: Config = {
   },
   cycle = plan(config),
   t = 0,
-  speed = 1,
+  speed = playbackRates.find((rate) => rate === Number(query.get('speed'))) ?? 1,
   playing = false,
   loop = false,
   tab = 'sim',
@@ -1716,7 +1718,8 @@ all('#views button').forEach(
       if (open) $('#view').focus()
     }),
 )
-html('#speeds', [0.25, 0.5, 0.75, 1, 1.5, 2].map((v) => `<button>${v}×</button>`).join(''))
+html('#speeds', playbackRates.map((v) => `<button>${v}×</button>`).join(''))
+$('#rate span').textContent = speed + '×'
 all('#speeds button').forEach(
   (b) =>
     (b.onclick = () => {
@@ -2392,6 +2395,10 @@ if (live) {
     : match.auto(config, driver.pose)!
   openField(first)
   run(first, 0, false, !toss)
+  // Resolve collisions from the start of the lap before seeking. Opening
+  // a slow-motion link must show the same spring state as playing to it.
+  const start = Number(query.get('t'))
+  if (start > 0 && start < cycle.total) seek(start)
 }
 pause()
 update()

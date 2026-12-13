@@ -18,6 +18,7 @@ import {
   type Plan,
 } from '../src/motion'
 import { recoverPiece } from '../src/recovery'
+import { rollerMotor } from '../src/physics'
 
 // Lower corner of the beveled rim against the rounded blue strip in scene.ts.
 function trimGap({ cargo, roll }: ReturnType<Plan['sample']>) {
@@ -75,6 +76,65 @@ test('a prepositioned wrist still receives the full slide from rest', () => {
   expect(p.sample(0).cargo).toEqual(feedPoint(defaults, 1))
   expect(p.sample(0).rollerAngle).toBe(0)
   expect(p.sample(p.grab).held).toBeTrue()
+})
+
+test('a different push changes the arrival speed while the rollers match the tip', () => {
+  const req = { mode: 'pickup' as const, ...startingBase(defaults) }
+  const reference = plan(defaults, req)
+  const speeds: number[] = []
+  const cues: number[] = []
+  // Include the fastest arrival from a million simulated deliveries.
+  for (const seed of [625, 1065, 1330, 1414, 2488, 736359]) {
+    const c = { ...defaults, seed, feedError: 0 }
+    const p = plan(c, req)
+    expect(p.grab).toBe(reference.grab)
+    expect(p.sample(p.grab).held).toBeTrue()
+    expect(p.sample(p.feedStart).cargo).toEqual(feedPoint(c, 1))
+    expect(p.sample(p.feedStart).rollerAngle).toBe(0)
+    const end = p.sample(p.grab).cargo
+    const left = (t: number) => Math.hypot(...p.sample(t).cargo.map((x, i) => x - end[i]))
+    const angle = (t: number) => p.sample(t).rollerAngle
+    let a = p.intakeStart,
+      b = p.grab
+    for (let i = 0; i < 36; i++) {
+      const t = (a + b) / 2
+      if (left(t) > HAND - REAR_ROLLER) a = t
+      else b = t
+    }
+    expect(a - p.intakeStart).toBeGreaterThan(0.09)
+    const dt = 0.00001
+    const speed = (left(a - dt) - left(a)) / dt
+    const tread = (ROLLER_RADIUS * (angle(a) - angle(a - dt))) / dt
+    expect(tread).toBeCloseTo(speed, 2)
+    expect((left(a) - left(a + dt)) / dt).toBeCloseTo(speed, 3)
+    // A 10 ms display sample averages the last part of spin-up with
+    // braking. Check the loaded motor immediately before first contact.
+    const peak = rollerMotor(angle(a - 2 * dt), angle(a - dt), angle(a), dt, 'cone')
+    expect(peak.usage).toBeLessThan(1)
+    let gap = Infinity
+    for (let t = p.feedStart; t < p.grab; t += 0.001) gap = Math.min(gap, trimGap(p.sample(t)))
+    expect(gap).toBeGreaterThan(0.001)
+    cues.push(p.feedStart)
+    speeds.push(speed)
+    const repeat = plan(c, req, structuredClone(p.prepared))
+    expect(repeat.feedStart).toBe(p.feedStart)
+    expect(repeat.sample(a).cargo).toEqual(p.sample(a).cargo)
+    expect(repeat.sample(a).rollerAngle).toBe(angle(a))
+  }
+  expect(Math.max(...speeds) - Math.min(...speeds)).toBeGreaterThan(0.65)
+  expect(Math.max(...cues) - Math.min(...cues)).toBeGreaterThan(0.14)
+})
+
+test('a strong push still drops a missed cone and leaves it for recovery', () => {
+  const c = { ...defaults, seed: 736359, feedError: 0.25 }
+  const p = plan(c, { mode: 'pickup', ...startingBase(c) })
+  expect(p.missed).toBeTrue()
+  expect(p.sample(p.grab).held).toBeFalse()
+  const loose = p.sample(p.total)
+  const r = plan(recoverPiece(p), { mode: 'pickup', ...endBase(p) })
+  expect(r.sample(0).cargo).toEqual(loose.cargo)
+  expect(r.sample(0).roll).toBe(loose.roll)
+  expect(r.sample(r.grab).held).toBeTrue()
 })
 
 test('off-center cones clear the trim and bumper, then resume at their actual landing pose', () => {

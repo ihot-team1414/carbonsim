@@ -27,6 +27,8 @@ Press **I** for the intake view as the cube settles. Its side enters the pocket 
 
 Open [the chute feed](https://carbon.ihot1414.com/?traffic=0&seed=0). The cone slides tip-first. The front roller axes are 82.6 mm apart and each roller has a 22.7 mm radius. Calculate the gap. The tip seats against the rear pair 166 mm from the wrist. A 326 mm cone then puts its open base 492 mm from the wrist.
 
+Compare a [gentle push](https://carbon.ihot1414.com/?traffic=0&seed=1065&speed=0.25) with a [firmer push](https://carbon.ihot1414.com/?traffic=0&seed=2488&speed=0.25). Watch when the cone starts moving. Why would the human player begin the faster feed later? The rollers spin up to match the tip at first contact.
+
 Press **7** to offset a feed by 32 cm. If a piece is already in flight the change applies to the next delivery. Try the [miss and recovery](https://carbon.ihot1414.com/?traffic=0&seed=0&feed=32) directly. Watch which face rests on the carpet. How should the robot know it needs to try again? In Live drive, press **Space** to recover a miss or **8** for the nearest tracked dropped piece.
 
 ## 3. Work forward, then backward · 7 minutes
@@ -112,7 +114,7 @@ Open the camera menu and choose **Top**. Press **4** to compare the clear lane, 
 
 Compare [an assisted pass](https://carbon.ihot1414.com/?seed=0) with [the direct line](https://carbon.ihot1414.com/?seed=0&assist=0). Around 2.7 seconds into the direct run, look for contact with 3655. Read the impulse in the driver station. Which chassis gains sideways velocity? Which one starts rotating? A force applied away from the center of mass also changes angular momentum. **9** toggles passing assist. **5** removes the five replay robots.
 
-Replay the direct pass at ¼×. Write down the shoulder angle just before impact, about 0.05 s later and again 0.2 s later. The base changes speed first. How does the upper arm move relative to it? Try a sideways reversal in [Live drive](https://carbon.ihot1414.com/?mode=live&traffic=0&seed=1414), first empty and then with **P** to preload. Compare the swing after braking with the swing at steady speed.
+[Replay the direct pass at ¼×](https://carbon.ihot1414.com/?seed=0&assist=0&t=2.25&speed=0.25). Write down the shoulder angle just before impact, about 0.05 s later and again 0.2 s later. The base changes speed first. How does the upper arm move relative to it? Try a sideways reversal in [Live drive](https://carbon.ihot1414.com/?mode=live&traffic=0&seed=1414), first empty and then with **P** to preload. Compare the swing after braking with the swing at steady speed.
 
 Open **Dynamics**. The blue dot is the estimated center of mass. Orange shows the resultant load point on the carpet. Blue planes show the front and rear bumper boundaries. Pause near maximum extension. Reduce the chassis mass, then raise the moving mass. Compare tip margin, shoulder torque and total time. A useful first estimate for gravitational torque is the sum of each downstream mass times 9.81 times its horizontal lever arm. During a rapid transfer, acceleration and rotational inertia also matter.
 

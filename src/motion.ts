@@ -1,4 +1,6 @@
 import { CHUTE_OVERHANG, createCapture } from './capture'
+import { CHUTE_PITCH, coneFeed, frontContact, slideTime } from './coneFeed'
+export { CHUTE_PITCH, CHUTE_SLIDE } from './coneFeed'
 import { throwFor, type DeflectedThrow } from './cubeThrow'
 import { intercept } from './intercept'
 import { draw, offset } from './variation'
@@ -21,7 +23,6 @@ import {
   names,
   limits,
   grip,
-  REAR_ROLLER,
   ROLLER_RADIUS,
   CONE_REACH,
   FEED,
@@ -70,19 +71,7 @@ export const minReach = (p: Piece) => (p === 'cone' ? 0.62 : 0.8)
 // Square up closer for a cone, leaving room between a fallen tip and
 // the bumper. The cube still needs the original stop for its vertical lift.
 const CONE_STOP_Z = LOW_Z - 0.94
-export const CHUTE_PITCH = 35,
-  CHUTE_SLIDE = 0.418 // travel remaining when the wrist is ready
-const rampAngle = CHUTE_PITCH * RAD,
-  rampRun = CHUTE_SLIDE + 0.17, // release 170 mm of travel before the wrist stops
-  rampAccel = 9.80665 * sin(rampAngle),
-  frontContact = HAND - REAR_ROLLER,
-  contactTime = Math.sqrt((2 * (rampRun - frontContact)) / rampAccel),
-  contactSpeed = rampAccel * contactTime,
-  lipSpeed = 0.25,
-  brakeTime = (2 * (frontContact - CHUTE_OVERHANG)) / (contactSpeed + lipSpeed),
-  seatTime = 0.14,
-  feedTime = contactTime + brakeTime + seatTime,
-  slideTime = feedTime - Math.sqrt((2 * (rampRun - CHUTE_SLIDE)) / rampAccel)
+const rampAngle = CHUTE_PITCH * RAD
 export const tipFirst = (c: Config) => c.source === 'low' && c.piece === 'cone'
 export const defaults: Config = {
   piece: 'cone',
@@ -522,33 +511,17 @@ export function sourcePoint(c: Config, incoming?: Throw) {
   if (c.source === 'low') return [LOW_X, 0.696, LOW_Z - 0.121]
   return [FLOOR_X + c.side * 1.203, 0, 0]
 }
-function slideLeft(remaining: number) {
-  // Gravity starts the cone while the arm is still approaching. The tip
-  // reaches the front roller plane only after the wrist is stationary.
-  if (remaining > brakeTime + seatTime) {
-    const t = max(0, feedTime - remaining)
-    return rampRun - 0.5 * rampAccel * t * t
-  }
-  // Model the guided feed slowing over the trim. A miss leaves the lip
-  // with this velocity and follows the independent contact solver.
-  if (remaining > seatTime) {
-    const t = remaining - seatTime
-    return CHUTE_OVERHANG + lipSpeed * t + (0.5 * (contactSpeed - lipSpeed) * t * t) / brakeTime
-  }
-  // Cubic Hermite draw from the lip speed to rest at the rear rollers.
-  const u = max(0, remaining / seatTime)
-  return u * u * ((3 - 2 * u) * CHUTE_OVERHANG + (u - 1) * seatTime * lipSpeed)
+function chutePoint(c: Config, distance: number) {
+  const [x, y, z] = sourcePoint(c)
+  return [x, y + distance * sin(rampAngle), z + distance * cos(rampAngle)]
 }
 export function feedPoint(c: Config, remaining: number) {
   if (thrown(c)) {
     const flight = throwFor(c.seed)
     return flight.at(flight.duration - remaining).cargo
   }
+  if (tipFirst(c)) return chutePoint(c, coneFeed(c.seed).left(remaining))
   const [x, y, z] = sourcePoint(c)
-  if (tipFirst(c)) {
-    const d = slideLeft(remaining)
-    return [x, y + d * sin(rampAngle), z + d * cos(rampAngle)]
-  }
   const feed = c.source === 'low' ? smooth(clamp(remaining / 0.61, 0, 1)) : 0
   return [x, y + 0.195 * feed, z + 0.29 * feed]
 }
@@ -1334,6 +1307,7 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }, prepared?: Pre
     free = Infinity
   let intake: ReturnType<typeof cubePickup> | undefined
   let capture: ReturnType<typeof createCapture> | undefined
+  const chute = tipFirst(c) ? coneFeed(c.seed) : undefined
   if (req.mode !== 'score') {
     if (!roundTrip) goToPickup('To pickup')
     if (incoming) {
@@ -1352,9 +1326,8 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }, prepared?: Pre
     if (!roundTrip) arm('Approach', above, false)
     const moves = contactMoves(c, approach)
     intakeStart = total
-    // A round trip can start already deployed. In that case the entire
-    // gravity run must fit after t = 0, including roller spin-up.
-    if (tipFirst(c)) schedule('Intake', false, () => pick, max(slideTime, feedTime - intakeStart))
+    // A prepositioned wrist still receives the entire feed from rest.
+    if (chute) schedule('Intake', false, () => pick, max(slideTime, chute.duration - intakeStart))
     else append('Intake', [above, pick], false, moves.intake)
     grab = total
     if (p === 'cube') intake = cubePickup(grab - intakeStart, weights(c, true)[4])
@@ -1387,7 +1360,7 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }, prepared?: Pre
   // The chute is already in motion before the hand has finished aiming.
   const feedStart = thrown(c)
     ? throwStart
-    : max(0, tipFirst(c) ? grab - feedTime : c.source === 'low' ? intakeStart - 0.61 : intakeStart)
+    : max(0, chute ? grab - chute.duration : c.source === 'low' ? intakeStart - 0.61 : intakeStart)
   const driveStart = total
   let route: Pose[] = [dock, pre],
     deploy = Infinity
@@ -1444,11 +1417,16 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }, prepared?: Pre
     let rollerAngle = (draw?.travel ?? feedLength(p)) / ROLLER_RADIUS
     const flightIn = t < grab ? incoming?.at(t - throwStart) : undefined
     if (t < grab) {
-      cargo = flightIn ? [...flightIn.cargo] : feedPoint(c, (tipFirst(c) ? grab : intakeStart) - t)
+      const slide = chute?.left(grab - t)
+      cargo = flightIn
+        ? [...flightIn.cargo]
+        : slide !== undefined
+          ? chutePoint(c, slide)
+          : feedPoint(c, intakeStart - t)
       if (draw && phase.name === 'Intake')
         cargo[1] += clamp(draw.lift, 0, max(0, f.y - cargo[1] - h))
       roll = flightIn ? flightIn.roll : waitingRoll(c)
-      const remaining = tipFirst(c) ? slideLeft(grab - t) : f.y - cargo[1] - h
+      const remaining = slide ?? f.y - cargo[1] - h
       insertion = phase.name === 'Intake' ? clamp(1 - remaining / feedLength(p), 0, 1) : 0
       if (tipped(c) && phase.name === 'Intake') {
         const u = smooth(clamp((t - intakeStart) / (grab - intakeStart), 0, 1))
