@@ -154,23 +154,24 @@ for (let n = 1; n <= cycles; n++) {
   traffic.sample(handoff)
   // On early departure the outgoing score is reserved until landing.
   match = match.projected(p)
-  // Every interrupted attempt must preserve the world-space cube and
-  // encoder readings. Only the final grip may own a score.
+  // A camera correction or new bay must keep the real payload and
+  // encoder readings. An interrupted command cannot award a score.
+  for (let i = 1; i < stages.length; i++) {
+    const before = stages[i - 1].plan,
+      after = stages[i].plan
+    const a = before.sample(before.total),
+      b = after.sample(0)
+    if (
+      Number.isFinite(before.free) ||
+      before.c.piece !== after.c.piece ||
+      a.held !== b.held ||
+      a.held !== (after.req.mode === 'score') ||
+      [...a.q, ...a.cargo].some((v, i) => Math.abs(v - [...b.q, ...b.cargo][i]) > 0.002)
+    )
+      throw Error('Inconsistent piece handoff on lap ' + n)
+  }
   let verified: boolean | undefined
   if (p.incoming) {
-    for (let i = 1; i < stages.length; i++) {
-      const before = stages[i - 1].plan,
-        after = stages[i].plan
-      const a = before.sample(before.total),
-        b = after.sample(0)
-      if (
-        Number.isFinite(before.free) ||
-        a.held !== b.held ||
-        a.held !== (after.req.mode === 'score') ||
-        [...a.q, ...a.cargo].some((v, i) => Math.abs(v - [...b.q, ...b.cargo][i]) > 0.002)
-      )
-        throw Error('Inconsistent cube handoff on lap ' + n)
-    }
     verified = p.sample(p.grab).held && !p.sample(p.grab - 1e-5).held
     if (!verified) throw Error('Missing physical grip on lap ' + n)
   }

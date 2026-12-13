@@ -1,10 +1,12 @@
 import { expect, test } from 'bun:test'
 import { clearance, type Forecast } from '../src/avoidance'
-import { idOf, Match, nodeInfo } from '../src/match'
-import { BUMPER, defaults, GRID, laneZ, matches, plan, type Plan } from '../src/motion'
+import { departure, idOf, Match, nodeInfo } from '../src/match'
+import { BUMPER, defaults, GRID, laneZ, matches, plan, STEP, type Plan } from '../src/motion'
 import { checkRoute, restoreRun, type Recording } from '../src/rejoin'
 import { switchField } from '../src/switching'
+import { Traffic } from '../src/traffic'
 import { packContact, unpackContact } from '../src/trafficWorker'
+import { zebraMatches } from '../src/zebra'
 
 function boardWith(...nodes: number[]) {
   const board = new Match()
@@ -152,4 +154,85 @@ test('only a sustained blockage justifies leaving the high row, and only for a l
   expect(board.scores.has(idOf(c))).toBeFalse()
   expect(alternate.plan.flight.scored).toBeTrue()
   expect(alternate.impacts?.aligned).toBeTrue()
+})
+
+test('at the grid a blocked link takes one short step to the nearest compatible opening', () => {
+  // The desired cone would link with columns 1 and 2. Column 0 would
+  // complete the same link, but would send us across a parked robot.
+  const p = plan(first.c, { mode: 'score', x: 0.94, z: laneZ(1, 1), yaw: 0 })
+  for (const [id, filled] of [
+    [6, [1, 2]],
+    [15, [1, 2, 5, 6, 8]],
+    [24, [1, 2, 5, 6, 8, 14, 15, 17]],
+  ] as const) {
+    const board = boardWith(...filled)
+    expect(board.gain(nodeInfo(0)).bonus).toBe(5)
+    const run = checkRoute(p, parked(p), 0, true, undefined, undefined, board)
+    expect(run.stages.map((s) => idOf(s.plan.c))).toEqual([3, id])
+    expect(run.impacts?.last).toBeUndefined()
+    expect(run.plan.flight.scored).toBeTrue()
+    let distance = 0
+    for (let t = 0; t < run.plan.drop; t += 0.01) distance += run.plan.sample(t).speed * 0.01
+    expect(distance).toBeLessThan(0.75)
+    expect(run.plan.free).toBeLessThan(2.6)
+    expect(board.projected(run.plan).scores.has(id)).toBeTrue()
+  }
+})
+
+test('a manually selected node stays pinned while the blocker clears', () => {
+  const fixed = parked(first)
+  const crossing: Forecast = (t) =>
+    fixed(t).map((b) => ({
+      ...b,
+      z: b.z - 2 * Math.max(0, t - 1.4),
+      vz: t > 1.4 ? -2 : 0,
+    }))
+  const pinned = checkRoute(first, crossing)
+  const auto = checkRoute(first, crossing, 0, true, undefined, undefined, boardWith(1, 2))
+  expect(pinned.stages).toHaveLength(1)
+  expect(idOf(pinned.plan.c)).toBe(3)
+  expect(idOf(auto.plan.c)).not.toBe(3)
+  expect(pinned.plan.flight.scored).toBeTrue()
+})
+
+test('a second blockage at the grid makes one local correction without backing out', () => {
+  const board = new Match()
+  for (let id = 0; id < 27; id++) {
+    if (![18, 20, 21, 22, 23].includes(id)) board.scores.set(id, { ...defaults, ...nodeInfo(id) })
+  }
+  const traffic = new Traffic(true, zebraMatches[5], 1678)
+  traffic.now = 407.5508514210247
+  const initial = { camera: { seed: 8, elapsed: 389.77253408516617, frames: [] }, peers: [] }
+  const c = { ...defaults, piece: 'cube' as const, distance: 0.8, toss: true }
+  const base = { x: 1.113248861964651, z: -1.6764, yaw: 0 }
+  const prior = plan(
+    { ...c, ...nodeInfo(19), seed: 1652186263, gap: 0.005901138035349005 },
+    { ...base, mode: 'score' },
+  )
+  const brake = departure(prior, prior.stowed - 0.2690226384772103)
+  const raw = plan(
+    { ...c, ...nodeInfo(23), seed: 352166915, gap: 0.012573172000740934 },
+    { ...base, mode: 'cycle', brake },
+  )
+  const first = traffic.start(raw, 0, board, true, initial.camera)
+  let records!: Recording[]
+  const run = checkRoute(first, traffic.world(), 0, true, (r) => (records = r), initial, board)
+  const p = run.plan
+  expect(run.stages.map((s) => idOf(s.plan.c))).toEqual([23, 21, 23])
+  const cut = run.stages[2].start
+  const s = p.sample(cut)
+  expect(s.held).toBeTrue()
+  expect(Math.abs(s.q[4] - p.dock[4])).toBeLessThanOrEqual(STEP)
+  expect(p.free - cut).toBeLessThan(2.5)
+  expect(run.impacts?.last).toBeUndefined()
+  expect(p.flight.scored).toBeTrue()
+  expect(board.projected(p).scores.size).toBe(board.scores.size + 1)
+  const restored = restoreRun(first, structuredClone(records)).plan
+  for (const stage of run.stages.slice(1).reverse()) {
+    for (const time of [stage.start + 0.01, stage.start, stage.start - 0.01]) {
+      expect(restored.sample(time).q).toEqual(p.sample(time).q)
+      expect(restored.sample(time).cargo).toEqual(p.sample(time).cargo)
+      expect(idOf(restored.observedAt!(time).plan.c)).toBe(idOf(p.observedAt!(time).plan.c))
+    }
+  }
 })

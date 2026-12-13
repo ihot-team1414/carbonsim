@@ -575,6 +575,17 @@ try {
       () => document.querySelector('#destination').textContent === 'High · Right 3',
     )
     assert.doesNotMatch(await read('#simNote'), /Traffic reroute/)
+    // Selecting the visible target pins it even if Auto had already
+    // prepared a different bay for a later point on the scrub clock.
+    assert.equal(
+      (await page.locator('#captions button').allTextContents()).filter((v) => v === 'Drive')
+        .length,
+      1,
+    )
+    await click('[data-node][data-id="8"]')
+    await scrub(880)
+    assert.equal(await read('#destination'), 'High · Right 3')
+    assert.doesNotMatch(await read('#simNote'), /Traffic reroute/)
     // Team 125 touches a bouncing cube, triggering a second estimate
     // from two post-contact samples. Seeking back must remove that event.
     await page.goto(lesson + '?start=toss&seed=23')

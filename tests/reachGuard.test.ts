@@ -2,10 +2,16 @@ import { expect, test } from 'bun:test'
 import { reachGap, toolFront } from '../src/approach'
 import { clearance, type Forecast } from '../src/avoidance'
 import { observedDrive, restoreContact, type ContactData } from '../src/contacts'
-import { BUMPER, defaults, plan } from '../src/motion'
+import { departure, Match, nodeInfo } from '../src/match'
+import { BUMPER, BUMPER_EXIT_SPEED, defaults, inside, plan } from '../src/motion'
 import { Perception } from '../src/perception'
+import { approachingRamp } from '../src/reachGuard'
+import { checkRoute } from '../src/rejoin'
 import { switchField } from '../src/switching'
+import { terrainPose } from '../src/terrain'
+import { Traffic } from '../src/traffic'
 import { packContact, unpackContact } from '../src/trafficWorker'
+import { zebraMatches } from '../src/zebra'
 
 const c = { ...defaults, source: 'floor' as const, piece: 'cube' as const, col: 1, seed: 1414 }
 const drive = plan(c, { mode: 'pickup' })
@@ -25,6 +31,125 @@ const crossing: Forecast = (t) => [
 // Enable the camera at launch. The driver is already reaching when
 // the first measurement makes it through the camera pipeline.
 const cold = { camera: new Perception(c.seed).memory(0), peers: [] }
+
+test('a shove back toward a ramp counts even if the selected route stays on carpet', () => {
+  const retreat = { x: 0.85, z: 0, yaw: 0, vx: -1, vz: 0 }
+  expect(approachingRamp(retreat)).toBeTrue()
+  expect(approachingRamp({ ...retreat, vx: 1 })).toBeFalse()
+  expect(approachingRamp({ ...retreat, z: 2.1 })).toBeFalse()
+})
+
+test('SF8 pulls in the empty rollers before a fast side strike during a rolling catch', () => {
+  const traffic = new Traffic(true, zebraMatches[3], 5460)
+  traffic.now = 149.42581568730938
+  const base = { x: 1.0768417633534333, z: -1.1176, yaw: 0 }
+  const previous = plan(
+    { ...defaults, ...nodeInfo(2), seed: 1437400615, gap: 0.04230823664656689, toss: true },
+    { ...base, mode: 'score' },
+  )
+  const brake = departure(previous, previous.stowed - 0.5917002678101397)
+  const raw = plan(
+    {
+      ...defaults,
+      ...nodeInfo(16),
+      piece: 'cube',
+      distance: 0.8,
+      seed: 2271680883,
+      gap: 0.0034589111122820186,
+      toss: true,
+    },
+    { ...base, mode: 'cycle', brake },
+  )
+  const run = checkRoute(traffic.start(raw, 0, new Match()), traffic.world())
+  const p = run.plan
+  const front = (time: number) => {
+    const s = p.sample(time)
+    return toolFront(s.q, p.c, s.held) - BUMPER
+  }
+  expect(front(4)).toBeGreaterThan(0.5)
+  const hit = run.impacts!.first!.time
+  expect(hit).toBeCloseTo(4.8, 1)
+  expect(front(hit)).toBeLessThan(0.04)
+  for (let i = 18; i <= 54; i++) expect(front(hit + i / 180)).toBeLessThanOrEqual(0)
+  expect(p.sample(p.grab).held).toBeTrue()
+  expect(p.flight.scored).toBeTrue()
+})
+
+test('SF4 retracts a loaded reach before a shove puts the chassis back on the ramp', () => {
+  const traffic = new Traffic(true, zebraMatches[1], 2075)
+  traffic.now = 296.80892074399117
+  const base = { x: 1.0649611487926707, z: 0.5588, yaw: 0 }
+  const prior = plan(
+    { ...defaults, ...nodeInfo(23), seed: 891394312, gap: 0.054188851207329414, toss: true },
+    { ...base, mode: 'score' },
+  )
+  const brake = departure(prior, prior.stowed - 0.4900351833483203)
+  const raw = plan(
+    {
+      ...defaults,
+      ...nodeInfo(22),
+      piece: 'cube',
+      distance: 0.8,
+      gap: 0.024626981546327087,
+      seed: 3323190024,
+      toss: true,
+    },
+    { ...base, mode: 'cycle', brake },
+  )
+  const board = new Match()
+  for (let id = 0; id < 27; id++)
+    if (![9, 11, 18, 19, 20, 22, 24, 25, 26].includes(id))
+      board.scores.set(id, { ...defaults, ...nodeInfo(id) })
+  // Prime the delayed camera with the preceding second at the previous dock.
+  const camera = new Perception(1, { seed: 1, elapsed: 291.2596337944337, frames: [] })
+  for (let i = 180; i > 0; i--)
+    camera.record(-i / 180, { own: base, peers: traffic.replay.at(traffic.now - i / 180) })
+  const initial = { camera: camera.memory(0), peers: [] }
+  const first = traffic.start(raw, 0, board, true, initial.camera)
+  const p = checkRoute(first, traffic.world(), 0, true, undefined, initial, board).plan
+  const reaching = p.sample(27.3)
+  expect(reaching.held).toBeTrue()
+  expect(toolFront(reaching.q, p.c, true) - BUMPER).toBeGreaterThan(0.25)
+  let deck = 0
+  for (let i = 28.1 * 180; i <= 30.5 * 180; i++) {
+    const s = p.sample(i / 180)
+    if (terrainPose(s.q[3], s.q[4], s.yaw).surface !== 'charge station') continue
+    deck++
+    expect(inside(s.q, p.c.piece, s.held)).toBeTrue()
+  }
+  expect(deck).toBeGreaterThan(100)
+  expect(p.flight.scored).toBeTrue()
+}, 15000)
+
+test('SF6 sidesteps a closing robot while lifting a gripped cube', () => {
+  const traffic = new Traffic(true, zebraMatches[0], 2075)
+  traffic.now = 51.58947625532349
+  const base = { x: 1.11915, z: 0, yaw: 0 }
+  const cfg = { ...defaults, piece: 'cube' as const, distance: 0.8, toss: true, seed: 0 }
+  const prior = plan({ ...cfg, ...nodeInfo(4) }, { ...base, mode: 'score' })
+  const brake = departure(prior, prior.stowed - 0.5545964934996537)
+  const raw = plan({ ...cfg, ...nodeInfo(1) }, { ...base, mode: 'cycle', brake })
+  const board = new Match()
+  for (const id of [8, 7, 6, 4]) board.scores.set(id, { ...defaults, ...nodeInfo(id) })
+  const initial = { camera: { seed: 0, elapsed: 44.08947625532349, frames: [] }, peers: [] }
+  const first = traffic.start(raw, 0, board, true, initial.camera)
+  const run = checkRoute(first, traffic.world(), 0, true, undefined, initial, board)
+  const p = run.plan
+  const start = p.sample(6.8)
+  expect(start.held).toBeTrue()
+  expect(p.sample(7.4).phase.name).toBe('Lift')
+  expect(start.q[4] - p.sample(7.4).q[4]).toBeGreaterThan(0.7)
+  let previous = start.q
+  for (let i = 1; i <= 108; i++) {
+    const s = p.sample(6.8 + i / 180)
+    expect(s.held).toBeTrue()
+    const speed = 180 * Math.hypot(s.q[3] - previous[3], s.q[4] - previous[4])
+    expect(speed).toBeLessThanOrEqual(BUMPER_EXIT_SPEED)
+    previous = s.q
+  }
+  expect(run.impacts!.first?.time ?? Infinity).toBeGreaterThan(7.5)
+  expect(p.flight.scored).toBeTrue()
+})
 
 test('a parked pickup waits for the hand as well as the bumpers to clear', () => {
   let data!: ContactData

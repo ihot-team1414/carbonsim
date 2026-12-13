@@ -5,6 +5,7 @@ import { idOf, nodeInfo, type Match } from './match'
 import {
   DRIVE_ACCEL,
   DRIVE_SPEED,
+  STEP,
   extent,
   inside,
   laneZ,
@@ -17,7 +18,7 @@ import { fieldClear } from './navigation'
 import { horizon, type Estimate } from './perception'
 import { terrainPose } from './terrain'
 
-const { hypot, max, min } = Math
+const { abs, hypot, max, min } = Math
 
 // A score redirect starts with the piece that is already in the rollers.
 // Reuse the last encoder readings on the worker and during reconstruction.
@@ -62,7 +63,7 @@ function occupancy(view: Estimate, x: number, z: number, eta: number) {
   return gap
 }
 
-type Choice = { id: number; cost: number; gain: number; gap: number }
+type Choice = { id: number; cost: number; gain: number; gap: number; lane: number }
 
 // Rank open goals for this piece on a short, frozen camera forecast.
 // Include the next exit from the grid and the value of completing a link.
@@ -80,8 +81,13 @@ export function scoreOptions(board: Match, p: Plan, own: Robot, view: Estimate) 
     const gap = occupancy(view, p.dock[3], lane, eta)
     const gain = board.gain(node).total
     const exit = hypot(p.pick[3] - p.dock[3], lane - p.pick[4]) / DRIVE_SPEED
-    const cost = eta + 0.65 * exit + 2 * max(0, 0.28 - gap) - 1.15 * gain
-    choices.push({ id, cost, gain, gap })
+    // Once a piece is in the rollers, favor the column we can drive
+    // straight into. Keep the original neighborhood in a close call.
+    const shift = abs(lane - z)
+    const change = abs(lane - p.dock[4])
+    const cost =
+      eta + 0.45 * shift + 0.15 * change + 0.12 * exit + 2 * max(0, 0.28 - gap) - 0.27 * gain
+    choices.push({ id, cost, gain, gap, lane })
   }
   return choices.sort((a, b) => a.cost - b.cost || b.gain - a.gain || a.id - b.id)
 }
@@ -96,9 +102,13 @@ function pathCost(next: Plan, view: Estimate) {
     const { q, yaw } = next.sample(t)
     const own = { x: q[3], z: q[4], yaw }
     if (!fieldClear(own.x, own.z, extent(yaw) - 1e-7)) return Infinity
-    for (const b of t > horizon ? parked : view.predict(view.time + t)) {
+    const peers = t > horizon ? parked : view.predict(view.time + t)
+    for (const [j, b] of peers.entries()) {
       const gap = clearance(own, b)
-      if (gap < (t > horizon ? 0.045 : -0.025) && (t < 0.85 || t > horizon)) return Infinity
+      // A stationary blocker still closes the route halfway through the
+      // forecast. A moving crossing farther out is less certain.
+      const fixed = t > horizon || parked.includes(view.tracks[j])
+      if (fixed ? gap < 0.045 : t < 0.85 && gap < -0.025) return Infinity
       penalty = max(penalty, max(0, 0.16 - gap) * (t > horizon ? 1 : 1 - (0.58 * t) / horizon))
     }
   }
@@ -107,19 +117,35 @@ function pathCost(next: Plan, view: Estimate) {
 
 export class Scoring {
   private since?: number
+  private occupied?: number
+  private closest = Infinity
+  private lastProgress = 0
   private next = 0
   chosen?: Plan
-  constructor(private readonly board: Match) {}
+  constructor(
+    private readonly board: Match,
+    private readonly atGridOnly = false,
+  ) {}
 
   observe(p: Plan, own: Robot, view: Estimate, diverted: boolean, measured: () => Plan) {
     const now = view.time
     if (!view.tracks.length || own.x < stations[0].x - 4.2) {
-      this.since = undefined
+      this.since = this.occupied = undefined
+      this.closest = Infinity
       return false
     }
     const distance = hypot(p.dock[3] - own.x, p.dock[4] - own.z)
+    // A retreat and a second run at the same blocker can have plenty
+    // of wheel speed while making no progress toward the requested bay.
+    if (distance < this.closest - 0.18) {
+      this.closest = distance
+      this.lastProgress = now
+    }
+    const stalled = own.x >= 0 && now - this.lastProgress >= 0.7
     const gap = occupancy(view, p.dock[3], p.dock[4], travel(distance, 0))
-    if (gap >= 0.04 && !diverted) {
+    if (gap < 0.04) this.occupied ??= now
+    else this.occupied = undefined
+    if (gap >= 0.04 && !diverted && !stalled) {
       this.since = undefined
       return false
     }
@@ -138,16 +164,35 @@ export class Scoring {
     const current = choices.find((v) => v.id === idOf(p.c))
     if (!current) return false
     const blocked = current.gap < 0.04 && gap < 0.04
-    // A passing obstacle is worth a lateral move, but giving up a high
-    // node or a link requires sustained evidence that the bay is closed.
-    // Cap the estimated wait so we still compare the actual drives.
-    const savings = blocked ? 1.1 + min(6, 1.8 * age) : -0.55
+    // Waiting at a closed bay and driving an otherwise clear detour are
+    // different evidence. A single noisy frame cannot cost us a link.
+    const obstruction = this.occupied === undefined ? 0 : now - this.occupied
+    const pressure = max(blocked ? obstruction : 0, stalled ? now - this.lastProgress - 0.55 : 0)
+    const savings = pressure >= 0.19 ? 1.1 + min(3.8, 1.7 * pressure) : -1.4
+    if (this.atGridOnly && (own.x < 0.18 || now < 1 || pressure < 0.44)) return false
+    const nearby =
+      own.x > 0 &&
+      choices.some((v) => v.lane !== current.lane && v.gap >= 0.12 && abs(v.lane - own.z) < 0.85)
+    const lanes = new Set<number>()
     const alternatives = choices.filter((v) => {
-      if (v.id === current.id || v.gap < 0.12 || v.cost >= current.cost + savings) return false
-      const lost = current.gain - v.gain
-      // Give each point another 350 ms to clear, with a longer wait
-      // for a five-point link before abandoning the setup.
-      return lost <= 0 || (blocked && age >= 0.19 + lost * 0.35 + (lost >= 5 ? 2.5 : 0))
+      if (v.lane === current.lane || v.gap < 0.12 || v.cost >= current.cost + savings) return false
+      // Prefer the opening beside the robot or the original target.
+      // Only widen the search after a full second of obstruction.
+      const side = abs(v.lane - own.z)
+      if (nearby && side > 1.15 && pressure < 1) return false
+      if (side > 1.4 && abs(v.lane - current.lane) > 1.75 && pressure < 1) return false
+      // At the grid, the last correction must shorten the approach
+      // and put the new column within one node spacing of the chassis.
+      if (this.atGridOnly && (side > STEP || side + 0.24 > abs(current.lane - own.z))) return false
+      const loss = current.gain - v.gain
+      const local = own.x > 0 && side < 0.85
+      const wait = local ? 0.39 : 0.19 + 0.35 * loss + (loss >= 5 ? 1.2 : 0)
+      if (loss > 0 && pressure < wait) return false
+      // Each physical column shares an approach. Try its best legal row
+      // before spending time planning a different height at the same spot.
+      if (lanes.has(v.lane)) return false
+      lanes.add(v.lane)
+      return true
     })
     if (!alternatives.length) return false
     const prefix = measured()
@@ -169,7 +214,7 @@ export class Scoring {
           const candidate = plan(c, req)
           if (!candidate.flight.scored) return false
           const penalty = pathCost(candidate, view)
-          const cost = alt.cost + penalty + 0.5 * candidate.free
+          const cost = alt.cost + penalty + 0.85 * candidate.free
           if (cost < best && alt.cost + penalty < current.cost + savings) {
             best = cost
             this.chosen = candidate

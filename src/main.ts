@@ -367,16 +367,25 @@ const landed = () =>
     : -1
 let displayedLanding = -1
 let automaticPlan: Plan | undefined
-let displayedNode = -1
+let displayedCommand: Plan | undefined
+// A second short move can put us back at the original node. Use the
+// command that is playing so seeking never reveals a future decision.
+function rerouted(command: Plan) {
+  if (automaticPlan !== cycle) return false
+  const original = cycle.observedAt?.(0).plan ?? cycle
+  return (
+    idOf(command.c) !== idOf(original.c) ||
+    (command.req.mode === 'score' &&
+      command.req.brake?.phase.name === 'Redirect' &&
+      command.req.brake !== original.req.brake)
+  )
+}
 function updateTarget() {
   const idle = manual()
-  const n = idle
-    ? selected()
-    : automaticPlan === cycle
-      ? (cycle.observedAt?.(t).plan.c ?? config)
-      : config
+  const command = cycle.observedAt?.(t).plan ?? cycle
+  const n = idle ? selected() : automaticPlan === cycle ? command.c : config
   const id = nodeId(n.row, n.section, n.col)
-  displayedNode = id
+  displayedCommand = command
   $('#destination').textContent = nodeTitle(n)
   setActive('[data-id]', (b) => Number(b.dataset.id) === id)
   setActive('[data-row]', (b) => Number(b.dataset.row) === n.row)
@@ -399,7 +408,7 @@ function updateTarget() {
       : 'The arm stays tucked through turns and starts reaching as the drivetrain slows.'
   if (!live && tab === 'sim') {
     const gain = match.gain(n)
-    const planned = (cycle.observedAt?.(t).plan.total ?? cycle.total).toFixed(1)
+    const planned = command.total.toFixed(1)
     $('#simNote').textContent = gain.bonus
       ? `+${gain.total} pts · ${gain.place} for placement and 5 for a new link. ${planned} s planned.`
       : `+${gain.place} pts · ${planned} s planned. Auto compares points per second at open nodes.`
@@ -423,7 +432,7 @@ function updateTarget() {
     $('#simNote').textContent =
       'Checking roller alignment. A missed feed stays on the carpet until collected.'
   }
-  if (!idle && automaticPlan === cycle && id !== idOf(cycle.observedAt?.(0).plan.c ?? cycle.c)) {
+  if (!idle && rerouted(command)) {
     const gain = match.gain(n)
     $('#simNote').textContent =
       'Traffic reroute · ' +
@@ -678,7 +687,11 @@ function setup() {
     Release: 'Score',
     Deploy: 'Extend',
   }
-  const keyPhases = markers.filter((s, i) => i === 0 || !['Approach', 'Redirect'].includes(s.name))
+  // One seek label per action, even when a new observation splits a
+  // continuous drive into several commands.
+  const keyPhases = markers
+    .filter((s, i) => i === 0 || !['Approach', 'Redirect'].includes(s.name))
+    .filter((s, i, phases) => !i || s.name !== phases[i - 1].name)
   html(
     '#captions',
     keyPhases
@@ -1011,13 +1024,14 @@ function finish(overshoot: number) {
 function requestChange(patch: Partial<Config>, pickup = false) {
   takeOverWhenFolded = false
   const intent = pending ?? config
+  const issued = cycle.observedAt?.(t).plan ?? cycle
   const fresh = pickup || (patch.piece && patch.piece !== intent.piece)
   const next = { ...(fresh && intent.loose ? resumeSource(intent) : intent), ...patch }
   if (
     !manual() &&
     (t >= cycle.feedStart || cycle.req.mode === 'score') &&
     !next.loose &&
-    !(cycle.incoming && sameSource(cycle.c, next))
+    !(cycle.incoming && sameSource(issued.c, next))
   )
     next.feedError = queuedFeed
   if (patch.source) next.resumeChute = undefined
@@ -1049,13 +1063,20 @@ function requestChange(patch: Partial<Config>, pickup = false) {
       return
     }
     if (
-      sameSource(cycle.c, target) &&
-      idOf(target) === idOf(cycle.c) &&
-      target.toss === cycle.c.toss &&
+      sameSource(issued.c, target) &&
+      idOf(target) === idOf(issued.c) &&
+      target.toss === issued.c.toss &&
       !(pickup && live && (state.held || t >= cycle.drop))
     ) {
       pending = null
-      controls()
+      // Clicking the selected node is an explicit instruction too. Pin
+      // what is on screen and discard any unplayed automatic change.
+      if (!pickup && patch.row !== undefined && automaticPlan === cycle) {
+        automaticPlan = undefined
+        editCommand(issued)
+        config = issued.c
+        setup()
+      } else controls()
       if (!playing && pickup) toggle()
       return
     }
@@ -1170,7 +1191,7 @@ function useLive(value: boolean) {
       busy = false
       loop = true
       scene?.resetTracks()
-      if (next) run(next)
+      if (next) run(next, 0, true, !driver.held && !config.loose)
       else {
         controls()
         if (!playing) toggle()
@@ -2156,7 +2177,11 @@ document.onkeydown = (e) => {
 function update() {
   const followRoute =
     tab === 'sim' && !manual() && steering?.current.plan === cycle ? steering : undefined
-  if (followRoute) checked = cycle = followRoute.at(t).plan
+  if (followRoute) {
+    const auto = automaticPlan === cycle
+    checked = cycle = followRoute.at(t).plan
+    if (auto) automaticPlan = cycle
+  }
   updateLanding()
   if (displayedLanding !== landed()) controls()
   const kin = tab === 'kin',
@@ -2174,7 +2199,7 @@ function update() {
     automaticPlan === cycle &&
     !idle &&
     tab === 'sim' &&
-    (displayedNode !== idOf(command.c) || idOf(config) !== idOf(command.c))
+    (displayedCommand !== command || idOf(config) !== idOf(command.c))
   ) {
     config = { ...config, ...nodeInfo(idOf(command.c)) }
     updateTarget()
@@ -2351,12 +2376,7 @@ function update() {
       observed.drive !== undefined &&
       observed.drive - observed.arm > 0.065 &&
       ['Deploy', 'Approach', 'Place', 'Yield'].includes(sample.phase.name)
-    const changedTarget =
-      automaticPlan === cycle &&
-      sample.held &&
-      observed &&
-      observed.elapsed < 0.95 &&
-      idOf(command.c) !== idOf(cycle.observedAt!(0).plan.c)
+    const changedTarget = sample.held && observed && observed.elapsed < 0.95 && rerouted(command)
     const route = changedTarget
       ? nodeTitle(command.c)
       : pass?.passage

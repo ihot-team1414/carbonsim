@@ -209,6 +209,7 @@ export function checkRoute(
     (p.incoming || floorCube) && p.feedStart <= 0 && initial?.cube
       ? { ...initial.cube, at: () => [] }
       : undefined
+  let switches = 0
   let command = p,
     elapsed = 0
   for (;;) {
@@ -220,8 +221,8 @@ export function checkRoute(
     // intact for the controller and route ribbon.
     const until = history?.pending ? framePeriod + latency : Infinity
     const scoring =
-      assist && board && !command.req.roundTrip && command.req.mode !== 'pickup'
-        ? new Scoring(board)
+      assist && board && switches < 2 && !command.req.roundTrip && command.req.mode !== 'pickup'
+        ? new Scoring(board, switches > 0)
         : undefined
     let response = observedDrive(
       command,
@@ -253,9 +254,9 @@ export function checkRoute(
         command = scoring.chosen
         history = undefined
         cursor = 0
-        // Commit to the new bay. Do not chase a noisy observation
-        // back and forth across the grid on the next exposure.
-        board = undefined
+        // After choosing a new route, allow only a short step across
+        // the grid face if that approach also becomes blocked.
+        switches++
         continue
       }
       break
@@ -343,7 +344,7 @@ export function retryThrow(p: Plan) {
       /* No legal approach from the measured pose. */
     }
   }
-  const seed = p.req.throwSeed ?? p.c.seed!
+  const seed = p.req.throwSeed ?? p.c.seed ?? 0
   for (let i = 0; i < 6; i++) {
     try {
       return plan(p.c, { ...request, throwSeed: alternateAim(seed, i) })

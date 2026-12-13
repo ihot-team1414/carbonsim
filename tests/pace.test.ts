@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { clearance, trafficRisk } from '../src/avoidance'
-import { checkRoute } from '../src/rejoin'
+import { checkRoute, retryThrow } from '../src/rejoin'
 import { observedDrive, type Continuation } from '../src/contacts'
 import { departure, endBase, idOf, launchTime, Match, nodeInfo, redirect } from '../src/match'
 import {
@@ -16,6 +16,7 @@ import {
 } from '../src/motion'
 import { fieldClear } from '../src/navigation'
 import { Traffic, pathGap } from '../src/traffic'
+import { alternateAim } from '../src/variation'
 import { zebraMatches } from '../src/zebra'
 
 test('changing the recording retains the drive up to the cursor', () => {
@@ -113,6 +114,7 @@ test('Auto finishes every open node using successive camera histories and no ear
     sum = 0,
     samples = 0
   let initial: Continuation | undefined
+  let retries = 0
   for (let lap = 0; lap < 27; lap++) {
     const route = traffic.start(raw, 0, match, true, initial?.camera)
     const {
@@ -129,9 +131,20 @@ test('Auto finishes every open node using successive camera histories and no ear
       expect(match.projected(stage.plan).points).toBe(match.points)
     expect(match.scores.has(idOf(p.c))).toBeFalse()
     expect(impacts?.aligned).toBeTrue()
-    expect(p.flight.scored).toBeTrue()
-    expect(p.sample(p.grab).held).toBeTrue()
-    expect(p.sample(p.drop).q).toEqual(commanded.sample(commanded.drop).q)
+    if (p.lostThrow) {
+      // A replay bumper can knock the loose cube out of reach. Carry
+      // the real clock and position into the retry, just as Auto does.
+      retries++
+      expect(retries).toBeLessThanOrEqual(1)
+      expect(p.flight.scored).toBeFalse()
+      expect(Number.isFinite(p.free)).toBeFalse()
+      expect(p.sample(p.total).held).toBeFalse()
+      expect(match.projected(p).points).toBe(match.points)
+    } else {
+      expect(p.flight.scored).toBeTrue()
+      expect(p.sample(p.grab).held).toBeTrue()
+      expect(p.sample(p.drop).q).toEqual(commanded.sample(commanded.drop).q)
+    }
     if (!lap) {
       const index = traffic.replay.teams.findIndex((team) => team.team === 3655)
       let closest = 1
@@ -163,6 +176,14 @@ test('Auto finishes every open node using successive camera histories and no ear
     traffic.sample(handoff)
     initial = p.historyAt!(handoff)!
     expect(initial.camera.elapsed).toBeCloseTo(traffic.now - epoch, 8)
+    if (p.lostThrow) {
+      raw = retryThrow(p)
+      expect(idOf(raw.c)).toBe(idOf(p.c))
+      if (p.req.deflection?.lost) expect(raw.req.throwSeed).toBe(alternateAim(0, 0))
+      expect(raw.sample(0).q).toEqual(p.sample(handoff).q)
+      lap--
+      continue
+    }
     match = match.projected(p)
     if (lap === 2) expect(match.points).toBe(20)
     if (lap < 26) raw = match.auto(p.c, endBase(p, handoff), departure(p, handoff))!

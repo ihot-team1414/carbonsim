@@ -84,12 +84,16 @@ type State = {
   front: number
   loaded: boolean
 }
-function preview(p: Plan, t: number, rate: number, target: number, stop: number) {
+function preview(p: Plan, t: number, rate: number, target: number, stop: number, lifting: boolean) {
   const points: State[] = []
   const h = 0.0125
   for (let i = 0; i <= Math.ceil((horizon + 1.4) / interval); i++) {
     const goal = t < stop - 0.15 ? target : 1
-    let next = progressRate(p, t, rate, goal, interval)
+    const b = reference(p, t)
+    // A sideways escape after grip must not slow the lift. The
+    // departure can adjust the drive clock once folding has begun.
+    const raising = lifting && b.phase.name === 'Lift'
+    let next = raising ? 1 : progressRate(p, t, rate, goal, interval)
     // The reference tangent can rotate quickly. Budget for both ends of
     // the next control period, including the speed we are about to gain.
     if (i < 3 && rate !== next) {
@@ -97,7 +101,6 @@ function preview(p: Plan, t: number, rate: number, target: number, stop: number)
       const cap = progressRate(p, end, next, goal > rate ? 2 : -1, interval) - next
       if (abs(cap) < abs(next - rate)) next = rate + cap
     }
-    const b = reference(p, t)
     const m = t + ((rate + next) * interval) / 4
     const a = reference(p, m - h),
       mid = reference(p, m),
@@ -117,9 +120,11 @@ function preview(p: Plan, t: number, rate: number, target: number, stop: number)
       ax: k * (c.q[3] + a.q[3] - 2 * mid.q[3]) + dx * slope,
       az: k * (c.q[4] + a.q[4] - 2 * mid.q[4]) + dz * slope,
       end: stop - t,
-      tuck: ['Tuck', 'Retract'].includes(b.phase.name) && !inside(b.q, p.c.piece, b.phase.loaded),
+      tuck:
+        (raising || ['Tuck', 'Retract'].includes(b.phase.name)) &&
+        !inside(b.q, p.c.piece, b.phase.loaded),
       reach: !!b.phase.approach,
-      front: b.phase.approach ? toolFront(b.q, p.c, b.phase.loaded) : 0,
+      front: raising || b.phase.approach ? toolFront(b.q, p.c, b.phase.loaded) : 0,
       loaded: !p.missed && b.t >= p.grab && b.t < p.drop,
     })
     if (i < 3) {
@@ -199,6 +204,7 @@ function maneuver(
   heading: number,
   estimate: Estimate,
   patience: number,
+  lifting: boolean,
 ) {
   const peers = Array.from({ length: Math.round(horizon / interval) }, (_, i) =>
     estimate.predict(estimate.time + (i + 1) * interval),
@@ -213,7 +219,7 @@ function maneuver(
       const { q, yaw, phase } = reference(p, u)
       if (trafficRisk({ x: q[3], z: q[4], yaw }, others) < 0.09) break
       if (
-        phase.approach &&
+        (phase.approach || lifting) &&
         reachGap(q[3], q[4], yaw, toolFront(q, p.c, phase.loaded), others) < 0.15
       )
         break
@@ -231,13 +237,15 @@ function maneuver(
   for (const goal of [1, 0.91, 0.76, 0.53, 0.25, 0]) {
     const price = (0.34 + patience) * (1 - goal) + 0.048 * abs(rate - goal)
     if (price > best) continue
-    const points = preview(p, t, rate, goal, stop)
+    const points = preview(p, t, rate, goal, stop, lifting)
     const arrival = points.findIndex((a) => a.end < 0.12)
     const stopIndex = arrival < 0 ? points.length : arrival
     const ref = points[15]
-    const direction = p.sample(min(stop, t + 1))
-    const x = direction.q[3] - points[0].q[3],
-      z = direction.q[4] - points[0].q[4]
+    // A stationary lift has no drive tangent yet. Step across the
+    // lengthwise traffic lane, then join the original departure.
+    const direction = lifting ? undefined : p.sample(min(stop, t + 1))
+    const x = direction ? direction.q[3] - points[0].q[3] : 1,
+      z = direction ? direction.q[4] - points[0].q[4] : 0
     const norm = max(1e-6, hypot(x, z))
     const nx = -z / norm,
       nz = x / norm
@@ -336,7 +344,8 @@ function maneuver(
         for (const shift of [0, 1, -1, 1.6, -1.6]) consider(shift, 1.15, back)
       }
     }
-    for (const bend of [0.32, 0.65, 1, 1.35, 1.62, 1.94]) {
+    const bends = lifting ? [0.55, 0.95, 1.25, 1.48, 1.72, 2.02] : [0.32, 0.65, 1, 1.35, 1.62, 1.94]
+    for (const bend of bends) {
       for (const span of [0.64, 0.97, 1.27]) {
         consider(bend, span)
         consider(-bend, span)
@@ -344,6 +353,25 @@ function maneuver(
     }
   }
   return choice
+}
+
+// A robot can accelerate into the rollers after the pickup is already
+// committed. Only move a gripped cube for a fast, head-on crossing.
+function closingOnLift(view: Estimate, q: Pose, yaw: number, front: number) {
+  const x = q[3],
+    z = q[4]
+  for (const [i, track] of view.tracks.entries()) {
+    if (abs(track.vx) <= abs(track.vz)) continue
+    const dx = x - track.x,
+      dz = z - track.z
+    if (dx * Math.cos(yaw) + dz * Math.sin(yaw) >= 0) continue
+    if (dx * track.vx + dz * track.vz <= 2.35 * hypot(dx, dz)) continue
+    for (let k = 1; k <= 8; k++) {
+      const peer = view.predict(view.time + k * decisionPeriod)[i]
+      if (reachGap(x, z, yaw, front, [peer]) < -0.06) return true
+    }
+  }
+  return false
 }
 
 export class Passing {
@@ -396,13 +424,20 @@ export class Passing {
     const s = p.sample(progress)
     const i = p.phases.indexOf(s.phase)
     const next = p.phases[i + 1]
+    const lifting =
+      s.phase.name === 'Lift' &&
+      s.held &&
+      (p.incoming || (p.c.piece === 'cube' && p.c.source === 'floor')) &&
+      next?.name === 'Tuck' &&
+      p.phases[i + 2]?.name === 'Drive' &&
+      (deviated || closingOnLift(estimate, s.q, s.yaw, toolFront(s.q, p.c, true)))
     // A blended departure starts moving while the last link is folding.
     // Respond to a nearby crossing before the formal Drive phase begins.
     const leaving =
       s.phase.name === 'Tuck' &&
       next &&
       ['Drive', 'To pickup', 'Return'].includes(next.name) &&
-      s.phase.speed(s.phase.end) > 0.01 &&
+      (s.phase.speed(s.phase.end) > 0.01 || deviated) &&
       (deviated ||
         Array.from({ length: 6 }, (_, i) => (i + 1) * 0.1).some((dt) => {
           if (dt > s.phase.end - progress + 0.3) return false
@@ -410,9 +445,11 @@ export class Passing {
           return trafficRisk({ x: q[3], z: q[4], yaw }, estimate.predict(now + dt)) < 0.04
         }))
     const drive = ['Drive', 'To pickup', 'Return', 'Strafe'].includes(s.phase.name)
-    const stop = leaving
-      ? (p.phases[i + 2]?.approach?.stop ?? next.end)
-      : (s.phase.approach?.stop ?? (drive ? (next?.approach?.stop ?? s.phase.end) : progress))
+    const driveIndex = lifting ? i + 2 : leaving ? i + 1 : i
+    const stop =
+      lifting || leaving || drive
+        ? (p.phases[driveIndex + 1]?.approach?.stop ?? p.phases[driveIndex].end)
+        : (s.phase.approach?.stop ?? progress)
     if (stop - progress > 0.08 && (estimate.tracks.length || deviated)) {
       const heading = p.sample(stop).yaw
       // Wheel odometry and the IMU report a shove before the next
@@ -430,13 +467,14 @@ export class Passing {
           vz: measured.vz - (rate * (b[4] - a[4])) / (2 * h),
         }
       }
-      const route = leaving
-        ? undefined
-        : detour(p, progress, rate, start, stop, estimate, interval, this.alternative)
+      const route =
+        leaving || lifting
+          ? undefined
+          : detour(p, progress, rate, start, stop, estimate, interval, this.alternative)
       if (route && route === this.current) return route.goal
       this.alternative = route
       const chosen =
-        route ?? maneuver(p, progress, rate, start, stop, heading, estimate, this.patience)
+        route ?? maneuver(p, progress, rate, start, stop, heading, estimate, this.patience, lifting)
       if (chosen) {
         this.current = chosen
         this.intents.push(chosen)
