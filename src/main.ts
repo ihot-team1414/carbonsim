@@ -8,6 +8,7 @@ import { draw, nextDelivery, offset } from './variation'
 import { MAX_FEED_ERROR } from './capture'
 import { recoverPiece, resumeSource } from './recovery'
 import { FrameRate } from './camera'
+import { GameClock } from './game'
 import { Lookahead } from './lookahead'
 import { RollingPlan } from './rolling'
 import { Traffic, matchLabel } from './traffic'
@@ -243,6 +244,29 @@ $('#graph').onclick = (e) => {
   seek(clamp((((e.clientX - r.left) / r.width) * 298 - 31) / 258, 0, 1) * cycle.total)
 }
 const match = new Match()
+const game = new GameClock()
+const scoreboard = $('#scoreboard')
+const gameTime = $('#gameTime')
+const gameLabel = $('#gameLabel')
+const gamePieces = $('#gamePieces')
+const lastCycle = $('#lastCycle')
+const avgCycle = $('#avgCycle')
+const secondsText = (s?: number) => (s === undefined ? '—' : s.toFixed(1) + 's')
+function updateGame() {
+  const stats = game.read(t, landed(), cycle.settled)
+  const seconds = Math.ceil(stats.remaining)
+  const left = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
+  if (gameTime.textContent !== left) {
+    gameTime.textContent = left
+    gameLabel.textContent = seconds ? 'Time left' : 'Final'
+  }
+  const count = String(stats.pieces)
+  if (gamePieces.textContent !== count) {
+    gamePieces.textContent = count
+    lastCycle.textContent = secondsText(stats.last)
+    avgCycle.textContent = secondsText(stats.average)
+  }
+}
 const ahead = new Lookahead()
 // An outgoing score and a new drive can coexist for part of a second.
 // Keep the current grid authoritative and only reserve the node for Auto.
@@ -476,8 +500,10 @@ function sourceTitle(c: Config) {
 }
 function placeHistory(clear = false) {
   outgoing = undefined
-  if (clear) match.reset()
-  else match.record(cycle)
+  if (clear) {
+    match.reset()
+    game.reset(t)
+  } else match.record(cycle)
   scene?.scores([...match.scores.values()])
 }
 function updateLanding() {
@@ -758,6 +784,7 @@ function change(partial: Partial<Config>, reset = false, exitSpeed = cycle.req.e
     }
     config = next
     cycle = autoCycle ? traffic.start(result) : result
+    if (tab === 'sim') game.advance(t)
     if (reset) {
       driver.reset(config)
       scene?.resetFlex()
@@ -842,6 +869,7 @@ function command(
     aim = { row: next.row, section: next.section, col: next.col }
     config = next
     cycle = traffic.start(result)
+    game.advance(t)
     seek(0)
     setup()
     toggle()
@@ -901,6 +929,7 @@ function run(result: typeof cycle, elapsed = 0, play = true, automatic = false, 
   aim = { row: config.row, section: config.section, col: config.col }
   automaticPlan = automatic && !live ? cycle : undefined
   busy = live
+  game.advance(t)
   seek(elapsed)
   setup()
   scene?.handoffArm(previous, from, cycle, base)
@@ -912,6 +941,7 @@ function finish(overshoot: number) {
   if (busy) scene?.finishTracks(cycle)
   rememberRobot()
   if (Number.isFinite(cycle.settled)) {
+    if (cycle.flight.scored) game.record(idOf(cycle.c), cycle.settled)
     if (t < cycle.settled && cycle.flight.scored) outgoing = { plan: cycle, at: t }
     else placeHistory()
     driver.placed = cycle.sample(cycle.settled).cargo
@@ -1270,6 +1300,7 @@ routeSelect.onchange = () => {
           continuation = driverHistory(result)
           traffic.sample(t)
           cycle = traffic.start(result)
+          game.advance(t)
           t = 0
         }
       }
@@ -2184,6 +2215,8 @@ function update() {
   }
   updateLanding()
   if (displayedLanding !== landed()) controls()
+  scoreboard.hidden = tab !== 'sim'
+  if (!scoreboard.hidden) updateGame()
   const kin = tab === 'kin',
     sample = cycle.sample(t),
     q = kin ? lab : sample.q
@@ -2455,6 +2488,10 @@ function frame(now: number) {
     if (config !== previous || (rolling && !floorCubes.rolling)) controls()
     if (moving || settling || rolling || scene?.settling) dirty = true
     if (traffic.advance(dt)) dirty = true
+    if (driver.moved) {
+      game.advance(dt)
+      if (!dirty) updateGame()
+    }
     if (
       onStop &&
       !driver.twist.omega &&

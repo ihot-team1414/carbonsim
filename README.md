@@ -14,6 +14,10 @@ Open [Carbon](https://carbon.ihot1414.com/) or the offline **Arm Lab.html** in a
 
 Auto compares the extra points per estimated second for each compatible open node and piece at the chosen source. It includes the route, pickup, placement and any new link. Each high, middle or hybrid node earns 5, 3 or 2 TELEOP points. Every non-overlapping run of three adjacent pieces in a row adds 5 points. The robot keeps all placements until the grid is full, then starts a new board if looping is enabled. The 27-node exercise totals 135 points with nine links. It is an untimed cycling drill with an unlimited supply of pieces. The ranking is a one-step estimate. The controller solves the winning motion in detail and can try another candidate if it fails.
 
+The top bar measures the first **2:15** of each grid on the simulation clock. A piece counts when it settles. Last and average cycle times measure the intervals between scores, including pickups and retries. The first score starts the first full interval. At 0:00 the result stays visible while the grid drill continues. Reset the setup to start over.
+
+Run `bun tools/game.ts` to compare one 135-second Auto game per championship recording, or supply individual seeds with `bun tools/game.ts 1 4 8`. The report groups strikes over 4 N·s by robot, merging consecutive strikes within 0.65 seconds. Hard and severe contacts peak at 50 and 100 N·s respectively. Aggregate cycle time weights each completed interval equally.
+
 Reduced motion starts Auto paused with the orbit disabled. Append `?mode=live` to the page URL to open directly in Live drive.
 
 ## Repeat an experiment

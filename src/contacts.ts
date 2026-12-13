@@ -35,7 +35,7 @@ const { abs, atan2, cos, sin, hypot, min, max } = Math
 const turn = (a: number) => atan2(sin(a), cos(a))
 const step = 1 / 180
 type Motion = Robot & { omega: number }
-type Impact = {
+export type Impact = {
   time: number
   index: number
   impulse: number
@@ -153,6 +153,9 @@ export type ContactData = {
   start: number
   times: number[]
   frames: Frame[]
+  // Independent bumper strikes, including hits by a second robot during
+  // the interval when the HUD is still showing the strongest recent hit.
+  strikes?: Impact[]
   unaligned: number
   maxOffset: number
   last?: Impact
@@ -268,6 +271,7 @@ class World {
   constructor(
     private readonly initial?: Body[],
     private readonly own?: Body,
+    private readonly strikes?: Impact[],
   ) {}
   advance(
     own: Body,
@@ -305,6 +309,7 @@ class World {
         if (clearance(driven, peer) < 0) startAtContact(driven, peer)
       }
     let last = this.last
+    const mark = this.strikes?.length
     // A switch begins at the measured instant, with no elapsed time.
     // Resolve a newly introduced crossing on the first forward step.
     const passes = this.own && !this.poses ? 0 : 36
@@ -317,12 +322,11 @@ class World {
           const hit = collide(a, bodies[j])
           if (!hit) continue
           touched = true
-          if (
-            !i &&
-            hit.impulse > 4 &&
-            (!last || time - last.time > 0.65 || hit.impulse > last.impulse)
-          )
-            last = { ...hit, time, index: j - 1 }
+          if (!i && hit.impulse > 4) {
+            const strike = { ...hit, time, index: j - 1 }
+            this.strikes?.push(strike)
+            if (!last || time - last.time > 0.65 || hit.impulse > last.impulse) last = strike
+          }
         }
       }
       if (!touched) break
@@ -334,6 +338,7 @@ class World {
     const before = this.poses
     const u = !live && before && dt === step && clippedCorner(before, bodies)
     if (before && u) {
+      if (this.strikes && mark !== undefined) this.strikes.length = mark
       const [mid, ...others] = goals.map((g, i) =>
         before[i] && !this.previous[i] ? interpolate(before[i], g, u) : g,
       )
@@ -761,7 +766,8 @@ export function observedDrive(
   until = Infinity,
   scoring?: Scoring,
 ) {
-  const world = new World(initial?.peers, initial?.own)
+  const strikes: Impact[] = []
+  const world = new World(initial?.peers, initial?.own, strikes)
   const sensor = new Perception(base.c.seed, initial?.camera)
   const pilot = assist ? new Passing(base, from) : undefined
   const reach = new ReachGuard(initial?.lead)
@@ -801,6 +807,7 @@ export function observedDrive(
       intents: pilot?.intents,
       unaligned,
       maxOffset,
+      strikes,
       last: world.last,
     }
   }

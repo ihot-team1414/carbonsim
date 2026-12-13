@@ -215,12 +215,44 @@ nav,
 .header-right {
   gap: 2px;
 }
-.header-right::before {
+.header-right::before,
+#scoreboard::before {
   content: '';
   width: 1px;
   height: 16px;
   margin-right: 5px;
   background: #ffffff20;
+}
+#scoreboard {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin-right: 5px;
+  text-align: center;
+  font-size: 10px;
+  line-height: 1.25;
+  font-weight: 530;
+  color: var(--secondary);
+  white-space: nowrap;
+}
+#scoreboard::before {
+  margin-right: 0;
+}
+#scoreboard > span {
+  min-width: 43px;
+}
+#scoreboard > span:nth-child(n+3) {
+  min-width: 49px;
+}
+#scoreboard b {
+  display: block;
+  margin-top: 1px;
+  font-size: 13px;
+  font-weight: 640;
+  color: var(--mist-50);
+}
+#scoreboard #gameTime {
+  color: var(--accent-text);
 }
 header button {
   height: 36px;
@@ -1420,7 +1452,7 @@ dialog:has(.shortcut) {
   }
 }
 @media (max-width: 650px), (min-width:801px) and (max-width:970px) {
-  .team-mark { width: clamp(58px, calc(100vw - 296px), 88px); margin-inline: 9px 4px; }
+  .team-mark { width: clamp(52px, calc(100vw - 309px), 88px); margin-inline: 9px 4px; }
   nav button {
     font-size: 0;
     gap: 0;
@@ -1456,12 +1488,12 @@ dialog:has(.shortcut) {
     margin-inline: 3px;
   }
 }
-@media (max-width: 355px) {
+@media (max-width: 365px) {
   nav button {
     width: 31px;
   }
   .team-mark {
-    width: 56px;
+    width: clamp(52px, calc(100vw - 267px), 64px);
     margin-inline: 6px 1px;
   }
   .scrub {
@@ -1470,6 +1502,46 @@ dialog:has(.shortcut) {
   #captions button {font-size:9px}
   #status {font-size:10px}
   #scoreCount{margin:0;font-size:10px}
+}
+/* Make room for the live numbers when the driver station is open. */
+@media (min-width: 651px) and (max-width: 850px), (min-width: 971px) and (max-width: 1190px) {
+  header:has(#scoreboard:not([hidden])) nav button {
+    font-size: 0;
+    gap: 0;
+    width: 40px;
+    padding: 0;
+  }
+  header:has(#scoreboard:not([hidden])) nav button .icon {
+    display: block;
+    width: 18px;
+    height: 18px;
+  }
+}
+@media (max-width: 650px), (min-width: 801px) and (max-width: 1010px) {
+  header:has(#scoreboard:not([hidden])) {
+    display: grid;
+    grid-template-columns: auto auto auto;
+    border-radius: 23px;
+    gap: 4px 7px;
+  }
+  #scoreboard {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    justify-content: space-around;
+    padding: 6px 6px 4px;
+    margin: 0 5px;
+    border-top: 1px solid var(--line);
+  }
+  #scoreboard::before {display:none}
+  body:has(#scoreboard:not([hidden])) #nip {top:116px}
+  header:has(#scoreboard:not([hidden])) .popover {position:static}
+  header:has(#scoreboard:not([hidden])) #viewMenu {
+    right: 0;
+    max-height: calc(100dvh - 137px);
+  }
+}
+@media (max-width: 650px) and (max-height: 639px) {
+  body:has(#scoreboard:not([hidden])) aside {top:116px}
 }
 @media (max-height:840px) and (min-width:801px){
   #telemetry{padding-block:11px}

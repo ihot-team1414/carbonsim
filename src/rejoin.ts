@@ -273,6 +273,7 @@ export function checkRoute(
         times: data.times.slice(0, count),
         changes: data.changes?.filter((c) => c.time <= cut),
         intents: data.intents?.filter((i) => i.time <= cut),
+        strikes: data.strikes?.filter((hit) => hit.time <= cut),
         last: response.sample(cut)?.last,
         maxOffset: response.offsetAt(cut),
         unaligned: Infinity,
