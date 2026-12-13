@@ -3,7 +3,7 @@
 // interval starts at the preceding release and ends at 0.2 m/s.
 import { Traffic } from '../src/traffic'
 import { Match, departure, endBase, idOf, launchTime } from '../src/match'
-import { defaults, startingBase, extent, blocked, inside, RAD } from '../src/motion'
+import { defaults, startingBase, extent, blocked, inside, RAD, type Plan } from '../src/motion'
 import { trafficRisk } from '../src/avoidance'
 import { fieldClear } from '../src/navigation'
 import { draw, nextDelivery } from '../src/variation'
@@ -13,6 +13,7 @@ import { resumeSource } from '../src/recovery'
 import { RollingPlan } from '../src/rolling'
 import { openingTime } from '../src/opening'
 import { Compliance } from '../src/compliance'
+import { deflectedThrow } from '../src/cubeThrow'
 
 const seed = Number(process.argv[2] ?? 0) >>> 0
 const cycles = Number(process.argv[3] ?? 27)
@@ -42,6 +43,7 @@ let seconds = 0,
   twist = 0
 const launches: number[] = []
 const step = 0.005
+let previous: { plan: Plan; base: Plan; time: number } | undefined
 for (let n = 1; n <= cycles; n++) {
   const before = performance.now()
   const candidate = traffic.start(raw, 0, match)
@@ -55,6 +57,7 @@ for (let n = 1; n <= cycles; n++) {
   if (!Number.isFinite(base.settled) || base.missed || !base.flight.scored)
     throw Error('Could not score node ' + idOf(base.c))
   const handoff = n === 27 ? base.total : launchTime(base)
+  if (previous) arm.handoff(previous.plan, previous.time, base, previous.base)
   let gap = Infinity,
     moved = Infinity,
     turns = 0
@@ -95,6 +98,27 @@ for (let n = 1; n <= cycles; n++) {
   traffic.sample(handoff)
   // On early departure the outgoing score is reserved until landing.
   match = match.projected(p)
+  // Recheck using the clock and peer poses delivered to the viewer. This
+  // catches a feed that was clear at first but got hit during a dock delay.
+  let verified: boolean | undefined
+  if (p.incoming && p.c.seed) {
+    const replay = deflectedThrow(
+      p.req.throwSeed ?? p.c.seed,
+      (age) => {
+        const t = p.feedStart + age
+        return impacts?.sample(t)?.peers ?? predict(t)
+      },
+      p.grab - p.feedStart,
+    )
+    const flight = p.req.deflection
+    verified =
+      replay === flight ||
+      (!!replay &&
+        !!flight &&
+        replay.data.length === flight.data.length &&
+        replay.data.every((n, i) => n === flight.data[i]))
+    if (!verified) throw Error('Inconsistent cube flight on lap ' + n)
+  }
   console.log(
     JSON.stringify({
       seed,
@@ -115,9 +139,15 @@ for (let n = 1; n <= cycles; n++) {
       turns,
       piece: p.c.piece,
       landing: p.incoming?.landing,
+      aim: p.req.throwSeed,
+      release: p.incoming && p.feedStart,
+      grip: p.incoming && p.grab,
+      deflections: p.req.deflection?.hits,
+      verified,
     }),
   )
   prior = handoff - p.free
+  previous = { plan: p, time: handoff, base }
   if (n < cycles)
     raw = match.auto(nextDelivery(resumeSource(p.c)), endBase(p), departure(p, handoff))!
 }

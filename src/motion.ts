@@ -1,5 +1,5 @@
 import { CHUTE_OVERHANG, createCapture } from './capture'
-import { throwFor } from './cubeThrow'
+import { throwFor, type DeflectedThrow } from './cubeThrow'
 import { intercept } from './intercept'
 import { draw, offset } from './variation'
 import { cubePickup, releaseMotion } from './pieceMotion'
@@ -505,9 +505,10 @@ export type Phase = {
   speed: (t: number) => number
   loaded: boolean
 }
-export function sourcePoint(c: Config) {
+type Throw = ReturnType<typeof throwFor>
+export function sourcePoint(c: Config, incoming?: Throw) {
   if (thrown(c)) {
-    const { x, z } = throwFor(c.seed).landing
+    const { x, z } = (incoming ?? throwFor(c.seed)).landing
     return [x, 0, z]
   }
   if (c.source === 'floor' && c.loose) return [c.loose.x, c.loose.y, c.loose.z]
@@ -602,8 +603,8 @@ export function floorApproach(c: Config, x: number, z: number, yaw: number) {
   }
   return { x: px - r * cos(angle), z: pz - r * sin(angle), yaw: angle }
 }
-export function floorClear(c: Config, x: number, z: number, yaw: number) {
-  const [px, , pz] = sourcePoint(c)
+export function floorClear(c: Config, x: number, z: number, yaw: number, incoming?: Throw) {
+  const [px, , pz] = sourcePoint(c, incoming)
   const u = (px - x) * cos(yaw) + (pz - z) * sin(yaw)
   const v = (pz - z) * cos(yaw) - (px - x) * sin(yaw)
   // Distance from a circumscribed piece disk to the oriented bumper.
@@ -614,12 +615,12 @@ export function floorClear(c: Config, x: number, z: number, yaw: number) {
 }
 const tipped = (c: Config) =>
   c.piece === 'cone' && c.source === 'floor' && !!c.loose && Math.abs(c.loose.roll) > 0.6
-function pickup(c: Config, from: Pose = folded(FLOOR_X), yaw = startingYaw(c)) {
+function pickup(c: Config, from: Pose = folded(FLOOR_X), yaw = startingYaw(c), incoming?: Throw) {
   const p = c.piece,
     floor = c.source === 'floor' || thrown(c)
-  const [fieldX, y, fieldZ] = sourcePoint(c)
+  const [fieldX, y, fieldZ] = sourcePoint(c, incoming)
   const site = thrown(c)
-    ? intercept(c.seed, { x: from[3], z: from[4], yaw }, offset(c))
+    ? intercept(c.seed, { x: from[3], z: from[4], yaw }, offset(c), incoming)
     : floor
       ? floorApproach(c, from[3], from[4], yaw)
       : startingBase(c)
@@ -912,7 +913,11 @@ export type Request = {
   x?: number
   z?: number
   roundTrip?: boolean
+  throwSeed?: number
   throwElapsed?: number
+  // A struck cube belongs to this delivery and its particular replay clock.
+  // Keep it out of Config so a later score cannot inherit the deflection.
+  deflection?: DeflectedThrow
   // Dynamics lab only. Change the launch without changing the IK solution.
   exitSpeed?: number
   yaw?: number
@@ -958,7 +963,11 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }, prepared?: Pre
     req.z,
     req.yaw,
     req.roundTrip,
+    req.throwSeed,
     req.throwElapsed,
+    req.deflection?.landing,
+    req.deflection?.duration,
+    req.deflection?.at(req.deflection.duration).cargoYaw,
     req.exitSpeed,
     req.lanes,
     req.brake?.phase.name,
@@ -975,7 +984,11 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }, prepared?: Pre
   const roundTrip = auto && req.roundTrip
   const start = folded(req.x ?? FLOOR_X, req.z ?? 0)
   const from = roundTrip ? folded(GRID - BUMPER, goal.z) : (req.brake?.final ?? start)
-  const approach = pickup(c, req.mode === 'score' ? undefined : from, req.yaw)
+  const incoming =
+    thrown(c) && req.mode !== 'score'
+      ? (req.deflection ?? throwFor(req.throwSeed ?? c.seed))
+      : undefined
+  const approach = pickup(c, req.mode === 'score' ? undefined : from, req.yaw, incoming)
   const { pick, above } = approach
   const pickupYaw = approach.yaw
   const initial = auto
@@ -1081,7 +1094,7 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }, prepared?: Pre
         if (distance >= 0.3 || !fieldClear(q[3], q[4], radius + (guard * distance) / 0.3))
           return false
       }
-      return !avoidPiece || floorClear(c, q[3], q[4], angle)
+      return !avoidPiece || floorClear(c, q[3], q[4], angle, incoming)
     }
     const turnAt = (span: number, offset: number) => (s: number) =>
       smooth(clamp((s - offset) / span, 0, 1))
@@ -1188,7 +1201,8 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }, prepared?: Pre
         prior,
         phases.at(-1)!,
         (q, yaw) =>
-          !blocked(q, c, loaded, true, 0.002) && (!avoidPiece || floorClear(c, q[3], q[4], yaw)),
+          !blocked(q, c, loaded, true, 0.002) &&
+          (!avoidPiece || floorClear(c, q[3], q[4], yaw, incoming)),
         DRIVE_SPEED,
         DRIVE_ACCEL,
         BUMPER_EXIT_SPEED,
@@ -1273,13 +1287,16 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }, prepared?: Pre
       // A robot already next to the piece can clip it with a corner if it
       // spins in place. Back out on the same radius just enough to turn.
       const from = last(),
-        [px, , pz] = sourcePoint(c)
+        [px, , pz] = sourcePoint(c, incoming)
       const range = hypot(px - from[3], pz - from[4])
       const delta = atan2(sin(pickupYaw - bearing), cos(pickupYaw - bearing))
       let r = range
       for (let i = 0; i <= 160; i++) {
         const a = bearing + (delta * i) / 160
-        while (r < 0.82 && !floorClear(c, px - r * cos(pickupYaw), pz - r * sin(pickupYaw), a))
+        while (
+          r < 0.82 &&
+          !floorClear(c, px - r * cos(pickupYaw), pz - r * sin(pickupYaw), a, incoming)
+        )
           r += 0.002
       }
       if (
@@ -1305,7 +1322,6 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }, prepared?: Pre
     c.source === 'high' && p === 'cone'
       ? clamp(FEED - (fk(above, p).y - sourcePoint(c)[1]), 0, FEED)
       : 0
-  const incoming = thrown(c) && req.mode !== 'score' ? throwFor(c.seed) : undefined
   const error = incoming ? 0 : offset(c)
   const faceOffset = incoming
     ? Math.round((pickupYaw - incoming.at(incoming.duration).cargoYaw) / (Math.PI / 2)) *

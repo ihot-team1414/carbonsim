@@ -182,8 +182,19 @@ function correction(
         yaw = leg.yaw(t)
       const x = q[3],
         z = q[4]
-      if (!fieldClear(x, z, extent(yaw) + 0.003) || (floor && !floorClear(p.c, x, z, yaw)))
+      const radius = extent(yaw)
+      if (!fieldClear(x, z, radius + 0.003) || (floor && !floorClear(p.c, x, z, yaw, p.incoming)))
         return false
+      // At full speed a turning corner can travel nearly 20 mm in half
+      // a sample. Subdivide beside the guard, even on a short correction.
+      if (dense && !fieldClear(x, z, radius + 0.02)) {
+        for (let j = -4; j <= 4; j++) {
+          if (!j) continue
+          const u = t + (j * span) / (8 * n)
+          const point = shifted(leg.at(u), u, change)
+          if (!fieldClear(point[3], point[4], extent(leg.yaw(u)) + 0.003)) return false
+        }
+      }
       const l = shifted(leg.at(t - h), t - h, change),
         r = shifted(leg.at(t + h), t + h, change)
       if (
@@ -255,7 +266,13 @@ export class RollingPlan {
           this.prompts.push({ from, leg: index, observe: false })
       if (leg.name === 'To pickup' && base.incoming) {
         const hit = base.incoming.impact
-        for (const age of [0.085, hit + 0.07, hit + 0.42, hit + 0.79]) {
+        const cues = [0.085, hit + 0.07, hit + 0.42, hit + 0.79]
+        for (const strike of base.req.deflection?.hits ?? []) {
+          // Estimate the new velocity from two observations after contact.
+          const cue = strike.time + 0.075
+          if (cues.every((other) => Math.abs(cue - other) > 0.05)) cues.push(cue)
+        }
+        for (const age of cues) {
           const from = base.feedStart + age
           if (from >= begin + 0.06 && from < leg.end - 0.87)
             this.prompts.push({ from, leg: index, observe: true })

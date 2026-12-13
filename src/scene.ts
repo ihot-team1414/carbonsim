@@ -1,4 +1,4 @@
-import { Compliance, contactGain } from './compliance'
+import { Compliance } from './compliance'
 import { roadInput } from './roadInput'
 import { FieldTour } from './camera'
 import { trafficModel } from './trafficModel'
@@ -778,12 +778,12 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
       animate,
     )
     // Fixed-step response follows the corrected path, even when scrubbing.
-    roadGain = q ? 0 : live ? 1 : contactGain(plan, t)
     pose =
       q ??
       (live
         ? flex.step(data.q, data.yaw, data.held, plan.c, 0)
         : flex.at(plan, t, data, route?.base))
+    roadGain = q ? 0 : flex.gain
     const releaseTime = plan.missed ? plan.capture!.drop : plan.drop
     const released = track && !q && !live && t >= releaseTime
     const center = released
@@ -904,6 +904,8 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
     update,
     advanceTour,
     resetFlex: () => flex.reset(),
+    handoffArm: (previous: Plan, t: number, next: Plan, base: Plan) =>
+      flex.handoff(previous, t, next, base),
     get settling() {
       return flex.settling
     },

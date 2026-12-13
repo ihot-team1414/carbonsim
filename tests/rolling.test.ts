@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { RollingPlan, projectedCube } from '../src/rolling'
 import { trafficRisk } from '../src/avoidance'
-import { departure, endBase, launchTime, Match, redirect } from '../src/match'
+import { departure, endBase, launchTime, Match, nodeInfo, redirect } from '../src/match'
 import {
   BUMPER,
   GRID,
@@ -16,6 +16,7 @@ import {
   type Plan,
 } from '../src/motion'
 import { fieldClear } from '../src/navigation'
+import { draw, nextDelivery } from '../src/variation'
 import { Traffic } from '../src/traffic'
 import { zebraMatches } from '../src/zebra'
 
@@ -155,4 +156,36 @@ test('calibration and a replay joined in motion retain the unmodified past', () 
   const cursor = p.feedStart + p.incoming!.impact + 0.15
   const joined = new RollingPlan(p, undefined, cursor).at(p.total).plan
   for (let t = 0; t <= cursor; t += 0.012) expect(joined.sample(t).q).toEqual(p.sample(t).q)
+})
+
+test('a late SF9 interception leaves the deck guard clear between steering samples', () => {
+  const board = new Match()
+  for (let i = 0; i < 27; i++) {
+    if (i !== 19) board.scores.set(i, { ...defaults, ...nodeInfo(i) })
+  }
+  const seed = 3661672725
+  const gap = 0.064 * draw(seed, 4) ** 2
+  const prev = plan(
+    { ...cube, ...nodeInfo(20), seed, gap },
+    {
+      mode: 'score',
+      x: GRID - BUMPER - gap,
+      z: laneZ(-1, 2),
+      yaw: 0,
+    },
+  )
+  const traffic = new Traffic(
+    true,
+    zebraMatches.find((m) => m.match === '2023cmptx_sf9m1')!,
+  )
+  traffic.now = 293.29551006733374
+  const raw = board.auto(nextDelivery(prev.c), endBase(prev), departure(prev, launchTime(prev)))!
+  const base = traffic.start(raw, 0, board)
+  const { plan: corrected, change } = new RollingPlan(base, traffic.predict).at(1.695)
+  expect(change?.reason).toBe('throw')
+  expect(difference(base, corrected, 1.695)).toBeGreaterThan(0.03)
+  for (let i = 16000; i <= 18000; i++) {
+    const { q, yaw } = corrected.sample(i / 10000)
+    if (!fieldClear(q[3], q[4], extent(yaw))) throw Error('Guard contact at ' + i / 10000)
+  }
 })

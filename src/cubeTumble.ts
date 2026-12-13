@@ -1,17 +1,19 @@
 import { Quaternion, Vector3 } from 'three'
+import type { cubeBumpers, Surface } from './cubeBumpers'
 import { FIELD_MAX_Z } from './fieldLayout'
 import { grip } from './kinematics'
 
 const { abs, min, max, sqrt, sin, cos } = Math
-const gravity = 9.80665,
-  dt = 0.001
+export const gravity = 9.80665,
+  quietFrames = 20
+const dt = 0.001
 // Same rounded core as cubeSkin. The inertia per unit mass of a thin
 // hollow cube is isotropic, so angular velocity is fixed in free flight.
 const half = grip('cube'),
-  core = 0.082,
-  radius = half - core,
   inertia = (10 / 9) * half ** 2
-export const reach = radius + sqrt(3) * core
+export const core = 0.082,
+  radius = half - core,
+  reach = radius + sqrt(3) * core
 const floor = new Vector3(0, 1, 0),
   rail = new Vector3(0, 0, -1)
 const corners: Vector3[] = []
@@ -36,6 +38,7 @@ type Contact = {
   load: number
   friction: Vector3
   rolling: Vector3
+  surface?: Surface
 }
 
 // Exact free rotation about a world-space axis. Preserve the quaternion
@@ -66,18 +69,21 @@ function solve(c: Contact, v: Vector3, spin: Vector3) {
   // Invert the contact's 2D effective mass in the tangent plane. Isotropic
   // inertia leaves just one correction along the projected lever arm.
   slip.crossVectors(spin, r).add(v)
+  if (c.surface) slip.sub(c.surface.velocity)
   slip.addScaledVector(n, -slip.dot(n))
   const offset = r.dot(n)
   const tangent = torque.copy(r).addScaledVector(n, -offset)
   slip.addScaledVector(tangent, tangent.dot(slip) / (inertia + offset * offset))
   impulse.copy(c.friction).addScaledVector(slip, -inertia / (inertia + r.lengthSq()))
-  impulse.clampLength(0, (n === floor ? 0.52 : 0.25) * c.load)
+  impulse.clampLength(0, (n === floor ? 0.52 : c.surface ? 0.225 : 0.25) * c.load)
   slip.subVectors(impulse, c.friction)
   c.friction.copy(impulse)
   v.add(slip)
   spin.addScaledVector(torque.crossVectors(r, slip), 1 / inertia)
 
-  torque.copy(spin).addScaledVector(n, -spin.dot(n)).multiplyScalar(-inertia)
+  torque.copy(spin)
+  if (c.surface) torque.y += c.surface.yawRate
+  torque.addScaledVector(n, -torque.dot(n)).multiplyScalar(-inertia)
   torque.add(c.rolling).clampLength(0, c.patch * c.load)
   spin.addScaledVector(impulse.subVectors(torque, c.rolling), 1 / inertia)
   c.rolling.copy(torque)
@@ -85,28 +91,41 @@ function solve(c: Contact, v: Vector3, spin: Vector3) {
 
 type Release = Omit<State, 'time'> & { restitution: number }
 
-export function cubeTumble(input: Release, inBounds?: (from: Vector3, to: Vector3) => boolean) {
+type Moving = {
+  start: number
+  probe: ReturnType<typeof cubeBumpers>
+  hits: { time: number; index: number }[]
+}
+
+export function cubeTumble(
+  input: Release,
+  inBounds?: (from: Vector3, to: Vector3) => boolean,
+  moving?: Moving,
+) {
   const p = input.p.clone(),
     v = input.v.clone(),
     q = input.q.clone(),
     spin = input.spin.clone()
-  let time = 0,
+  let time = moving?.start ?? 0,
     impact = Infinity,
     quiet = 0
   const frames: State[] = []
   function save() {
     frames.push({ time, p: p.clone(), q: q.clone(), v: v.clone(), spin: spin.clone() })
   }
-  save()
+  if (!moving) save()
   const contacts: Contact[] = []
   const vertex = new Vector3()
-  function contact(n: Vector3, depth: number) {
+  function contact(n: Vector3, depth: number, surface?: Surface) {
     if (depth < 0) return
     const r = vertex.clone().addScaledVector(n, -radius)
     const arm = new Vector3().crossVectors(r, n)
-    const vn = v.dot(n) + spin.dot(arm)
-    const bounce = vn < -0.4 ? -input.restitution * vn : 0
-    const target = max(bounce, min(0.2, (0.15 * depth) / dt))
+    const speed = surface ? surface.velocity.dot(n) : 0
+    const vn = v.dot(n) + spin.dot(arm) - speed
+    // Estimate rebound against a cloth-covered foam pad. Work in its
+    // moving frame for both restitution and the friction constraint.
+    const bounce = vn < -0.4 ? -(surface ? 0.34 : input.restitution) * vn : 0
+    const target = speed + max(bounce, min(0.2, (0.15 * depth) / dt))
     // The soft vinyl spreads a hard face hit across a broader patch than a
     // glancing corner hit. Let slow rocking decay without sticking on an edge.
     const flat = arm.lengthSq() / (2 * core ** 2)
@@ -117,22 +136,43 @@ export function cubeTumble(input: Release, inBounds?: (from: Vector3, to: Vector
       n,
       arm,
       target,
-      patch,
+      // The narrow wrap supplies less rolling resistance than a full
+      // carpet patch. The remaining torque comes from the actual lever arm.
+      patch: surface ? 0.015 : patch,
       load: 0,
       friction: new Vector3(),
       rolling: new Vector3(),
+      surface,
     })
   }
-  while (time < 4) {
+  // A sustained push has many impulses but only one onset. Require
+  // separation and a fresh impulse to count a second blow by the same peer.
+  const last: number[] = []
+  let horizon = 0
+  function pad(surface: Surface) {
+    // Adjacent edges of the rounded core often report the same corner.
+    for (const c of contacts)
+      if (
+        c.surface?.index === surface.index &&
+        c.surface.vertex.distanceToSquared(surface.vertex) < 1e-8 &&
+        c.n.dot(surface.normal) > 0.9999
+      )
+        return
+    vertex.copy(surface.vertex)
+    contact(surface.normal, surface.depth, surface)
+  }
+  while (time < (moving ? moving.start + 7 : 4)) {
     // Advance directly to the bounding sphere's first possible contact.
     // Only the last few centimetres need the millisecond solver.
     const fall = p.y > reach ? (v.y + sqrt(v.y ** 2 + 2 * gravity * (p.y - reach))) / gravity : 0
     const side = v.z > 0 ? (FIELD_MAX_Z - reach - p.z) / v.z : Infinity
-    const step = max(dt, min(fall, side))
+    // Resume *at* the refined contact, before advancing another frame.
+    const step =
+      moving && !frames.length ? 0 : max(dt, min(fall, side, moving ? horizon : Infinity))
     time += step
     p.addScaledVector(v, step)
     p.y -= (gravity * step ** 2) / 2
-    if (inBounds && !inBounds(frames[frames.length - 1].p, p)) return
+    if (inBounds && !inBounds(frames[frames.length - 1]?.p ?? input.p, p)) return
     v.y -= gravity * step
     rotate(q, spin, step)
     contacts.length = 0
@@ -145,6 +185,19 @@ export function cubeTumble(input: Release, inBounds?: (from: Vector3, to: Vector
         contact(rail, p.z + vertex.z + radius - FIELD_MAX_Z)
       }
     }
+    if (moving) {
+      const gap = moving.probe(time, p, q, pad)
+      // The peer clocks are prescribed. If they crush the cube into a
+      // wall or each other, no rigid-body continuation is possible.
+      if (
+        gap < -0.015 ||
+        p.z + support(q, true) > FIELD_MAX_Z + 0.012 ||
+        p.y < support(q) - 0.012 ||
+        (!frames.length && !contacts.some((c) => c.surface))
+      )
+        return
+      horizon = min(0.025, gap / 24)
+    }
     if (!contacts.length) {
       quiet = 0
       continue
@@ -152,19 +205,32 @@ export function cubeTumble(input: Release, inBounds?: (from: Vector3, to: Vector
     if (impact === Infinity && contacts.some((c) => c.n === floor)) impact = time
     for (let pass = 0; pass < 8; pass++) for (const c of contacts) solve(c, v, spin)
 
+    if (moving) {
+      // Reject incompatible constraints instead of feeding their excess
+      // energy into another rebound. Include rotation in the speed bound.
+      if (v.lengthSq() + inertia * spin.lengthSq() > 16 ** 2) return
+      for (const c of contacts) {
+        if (!c.surface || !c.load) continue
+        const { index } = c.surface
+        if (last[index] === undefined || (time - last[index] > 0.06 && c.load > 0.04))
+          moving.hits.push({ time, index })
+        last[index] = time
+      }
+    }
     // A temporary balance on one shoulder is not a sleeping cube.
     quiet =
-      v.lengthSq() + spin.lengthSq() * half ** 2 < 0.0001 && support(q) - half < 0.0001
+      v.lengthSq() + spin.lengthSq() * half ** 2 < 0.0001 &&
+      support(q) - half < 0.0001 &&
+      (!moving || p.y < half + 0.0002)
         ? quiet + 1
         : 0
     save()
-    if (quiet >= 20) break
+    if (quiet >= quietFrames) break
   }
-  if (quiet < 20) return
+  if (quiet < quietFrames) return
   const duration = time,
     quietStart = frames[frames.length - quiet].time
-  function at(seconds: number) {
-    const t = min(duration, max(0, seconds))
+  function before(t: number) {
     let lo = 0,
       hi = frames.length
     while (lo + 1 < hi) {
@@ -172,11 +238,15 @@ export function cubeTumble(input: Release, inBounds?: (from: Vector3, to: Vector
       if (frames[mid].time <= t) lo = mid
       else hi = mid
     }
-    const frame = frames[lo]
+    return frames[lo]
+  }
+  function at(seconds: number) {
+    const t = min(duration, max(frames[0].time, seconds))
+    const frame = before(t)
     const elapsed = t - frame.time
     const center = frame.p.clone().addScaledVector(frame.v, elapsed)
     center.y -= (gravity * elapsed ** 2) / 2
     return { center, orientation: rotate(frame.q.clone(), frame.spin, elapsed) }
   }
-  return { frames, duration, impact, quietStart, at }
+  return { frames, duration, impact, quietStart, at, before, restitution: input.restitution }
 }

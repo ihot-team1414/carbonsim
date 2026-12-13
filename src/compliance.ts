@@ -71,20 +71,23 @@ function stretch(q: Pose, end: Pose, scale: number, tilt: number): Pose {
 }
 const arc = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angle))
 
-export function contactGain(plan: Plan, t: number) {
-  let gap = Infinity
+function contactGap(plan: Plan, t: number, since = Infinity) {
+  let gap = since + t
   for (const phase of plan.phases) {
     if (!['Intake', 'Grip', 'Place', 'Release'].includes(phase.name)) continue
     gap = Math.min(gap, Math.max(phase.start - t, t - phase.end))
   }
-  return smooth(clamp(gap / 0.14, 0, 1))
+  return Math.max(0, gap)
 }
+export const contactGain = (plan: Plan, t: number, since = Infinity) =>
+  smooth(clamp(contactGap(plan, t, since) / 0.14, 0, 1))
 
 export class Compliance {
   private state = springs()
   private prior?: Sample
   private last?: Sample
   private interval = 0
+  private sinceContact = Infinity
   private playing?: Plan
   private history: { angles: number[]; slack: number[] }[] = []
   private cursor?: { frame: Frame; angles: number[]; index: number }
@@ -93,6 +96,7 @@ export class Compliance {
   // Radians about the local X and negative Y axes at the shoulder pivot.
   sway = 0
   twist = 0
+  gain = 1
   constructor(readonly seed = 0) {}
 
   get settling() {
@@ -105,6 +109,8 @@ export class Compliance {
     this.cursor = undefined
     this.history = []
     this.interval = this.sway = this.twist = 0
+    this.sinceContact = Infinity
+    this.gain = 1
     this.active = false
   }
 
@@ -144,7 +150,30 @@ export class Compliance {
       a = this.history[Math.max(0, index - 1)].angles
     const angles = a.map((value, i) => value + (b[i] - value) * (tick - index))
     this.cursor = { frame, angles, index }
-    return this.apply(frame.q, frame.held, plan.c, contactGain(plan, t), angles)
+    return this.apply(frame.q, frame.held, plan.c, contactGain(plan, t, this.sinceContact), angles)
+  }
+
+  // End the old clock at the exact switch, even if the last rendered
+  // frame was early. Preserve spring velocity and the preceding encoder
+  // sample so the next turn can load the arm on its very first step.
+  handoff(previous: Plan, t: number, next: Plan, base = previous) {
+    if (this.playing !== base || t <= 0 || next === base) return
+    const frame = previous.sample(t),
+      start = next.sample(0)
+    if (
+      frame.held !== start.held ||
+      !frame.q.every((v, i) => Math.abs(v - start.q[i]) < 1e-7) ||
+      Math.abs(arc(frame.yaw - start.yaw)) > 1e-7
+    )
+      return
+    this.at(previous, t, frame, base)
+    const gap = contactGap(previous, t, this.sinceContact)
+    this.takeOver(start.q, start.held)
+    this.playing = next
+    this.sinceContact = gap
+    this.interval = Math.min(t, 1 / hz)
+    const before = previous.sample(t - this.interval)
+    this.prior = sample(before.q, before.yaw, this.seed)
   }
 
   // Live driving supplies one measured sample after each contact solve.
@@ -167,8 +196,7 @@ export class Compliance {
     }
   }
 
-  // Contact can blend away the displayed error without freezing the springs.
-  step(q: Pose, yaw: number, held: boolean, c: Config, dt: number, gain = 1): Pose {
+  private takeOver(q: Pose, held: boolean) {
     if (this.cursor) {
       // Take over at the displayed instant, even after a backward scrub.
       // Keep the angular velocity of each spring and its loaded gear face.
@@ -185,6 +213,11 @@ export class Compliance {
         this.active = true
       }
     }
+  }
+
+  // Contact can blend away the displayed error without freezing the springs.
+  step(q: Pose, yaw: number, held: boolean, c: Config, dt: number, gain = 1): Pose {
+    this.takeOver(q, held)
     this.integrate(q, yaw, held, c, dt)
     return this.apply(
       q,
@@ -196,6 +229,7 @@ export class Compliance {
   }
 
   private apply(q: Pose, held: boolean, c: Config, gain: number, angles: number[]): Pose {
+    this.gain = gain
     this.sway = this.twist = 0
     const actual: Pose = [...q]
     if (gain <= 0 || !angles.some(Boolean)) return actual

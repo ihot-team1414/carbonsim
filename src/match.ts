@@ -325,6 +325,8 @@ export function redirect(p: Plan, t: number, c: Config, mode: Request['mode']): 
     mode: state.held ? 'score' : mode,
     printFrame: state.held ? p.printFrame : undefined,
     throwElapsed: released ? t - p.feedStart : undefined,
+    throwSeed: released ? p.req.throwSeed : undefined,
+    deflection: released ? p.req.deflection : undefined,
     x: state.q[3],
     z: state.q[4],
     yaw: state.yaw,

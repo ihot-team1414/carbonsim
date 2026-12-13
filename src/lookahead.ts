@@ -1,4 +1,5 @@
 import { restoreContact } from './contacts'
+import { restoreDeflection } from './cubeThrow'
 import * as Inline from './trafficWorker.ts?worker&inline'
 import { unpackContact, type Job, type Reply, type Result } from './trafficWorker'
 import { resumeSource } from './recovery'
@@ -34,6 +35,9 @@ function restore({ cycle, traffic, job, handoff }: Pending, result: Result): Rea
       mode: 'cycle',
       ...job.base,
       brake,
+      throwSeed: result.throwSeed,
+      throwElapsed: result.throwElapsed,
+      deflection: result.deflection && restoreDeflection(result.deflection),
       lanes: result.lanes,
       predict,
       coordinate: replayDetours(predict, result.routes),

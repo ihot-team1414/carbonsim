@@ -2,6 +2,7 @@ import { type Forecast, routeTraffic } from './avoidance'
 import { contactReplay, type ContactData } from './contacts'
 import { idOf, type Match } from './match'
 import { brakeTail, plan, withdrawFrom, type Plan, type Request } from './motion'
+import { routeThrow } from './throwTraffic'
 
 type Response = ReturnType<typeof contactReplay>
 type Run = { plan: Plan; impacts: Response }
@@ -23,7 +24,8 @@ export function checkRoute(
     const impacts = contactReplay(base, at, cursor, (value) => (data = value))
     return { base, impacts, data }
   }
-  function select({ base, impacts, data }: ReturnType<typeof check>) {
+  function select(trial: ReturnType<typeof check>) {
+    const { base, impacts, data } = cursor > 0 ? trial : routeThrow(trial, at, check, !!board)
     sink?.(base, data)
     return { plan: impacts?.plan ?? base, impacts }
   }
@@ -79,6 +81,8 @@ export function rejoin(p: Plan, board?: Match) {
     yaw,
     brake,
     throwElapsed: released ? p.total - p.feedStart : undefined,
+    throwSeed: released ? p.req.throwSeed : undefined,
+    deflection: released ? p.req.deflection : undefined,
   }
   if (board && !end.held && !released && !p.c.loose && req.mode === 'cycle')
     return board.auto(p.c, { x, z, yaw }, brake) ?? plan(p.c, req)

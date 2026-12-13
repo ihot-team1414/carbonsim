@@ -587,10 +587,11 @@ function resolveBumpers() {
           lanes: undefined,
           predict: undefined,
         })
-        const contact = contactReplay(direct, at)
-        if (!contact || contact.aligned) {
-          impacts = contact
-          checked = cycle = contact?.plan ?? direct
+        const response = checkRoute(direct, at)
+        if (!response.impacts || response.impacts.aligned) {
+          impacts = response.impacts
+          checked = cycle = response.plan
+          config = cycle.c
           return
         }
       } catch {
@@ -844,6 +845,9 @@ function rememberRobot(rolling = false) {
   }
 }
 function run(result: typeof cycle, elapsed = 0, play = true, automatic = false, prepared = false) {
+  const previous = cycle,
+    base = workerPlan(),
+    from = t
   pending = null
   if (outgoing && outgoing.plan !== cycle) {
     if (outgoing.at + t >= outgoing.plan.settled) outgoing = undefined
@@ -861,6 +865,7 @@ function run(result: typeof cycle, elapsed = 0, play = true, automatic = false, 
   busy = live
   seek(elapsed)
   setup()
+  scene?.handoffArm(previous, from, cycle, base)
   if (play) toggle()
 }
 function finish(overshoot: number) {
@@ -1120,6 +1125,9 @@ function useLive(value: boolean) {
 // Route preferences never change the chosen node or release a held piece.
 // Keep a committed pickup intact when the next drive can be changed in place.
 routeSelect.onchange = () => {
+  const previous = cycle,
+    base = workerPlan(),
+    from = t
   const passage = routeSelect.value as Config['passage']
   const next = { ...config, passage }
   if (pending) pending = { ...pending, passage }
@@ -1159,6 +1167,7 @@ routeSelect.onchange = () => {
     config = next
   }
   setup()
+  if (t === 0 && cycle !== previous) scene?.handoffArm(previous, from, cycle, base)
 }
 $('#liveMode').onclick = () => useLive(true)
 $('#auto').onclick = () => useLive(false)
@@ -1724,6 +1733,24 @@ function setTraffic(enabled: boolean) {
   const team =
     recording.teams.find((t) => t.team === Number(teamSelect.value)) ?? recording.teams[0]
   const next = new Traffic(enabled, recording, team.team)
+  if (
+    !manual() &&
+    t === 0 &&
+    cycle.incoming &&
+    cycle.feedStart >= 0 &&
+    (cycle.req.deflection || cycle.req.throwSeed || (cycle.req.throwElapsed ?? 0) < 0)
+  ) {
+    // At reset no cube has left the chute yet. The new field must not
+    // inherit the previous recording's predicted collision.
+    cycle = plan(cycle.c, {
+      ...cycle.req,
+      deflection: undefined,
+      throwSeed: undefined,
+      throwElapsed: undefined,
+      predict: undefined,
+      coordinate: undefined,
+    })
+  }
   if (enabled) {
     if (
       traffic.enabled &&
@@ -1845,18 +1872,20 @@ $('#guide').onclick = () =>
  <p>Auto cycle opens with a slow orbit. Click the sidebar icon or press <b>Backslash</b> for playback, scoring and driver controls. Tap the field or press <b>Space</b> to pause or play and <b>M</b> to take the controls in Live drive. Adjusting the camera suspends the orbit. Press <b>H</b> to follow the robot again. With reduced motion enabled, the demo starts paused and the camera stays steady.</p>
  <p>Drive with <b>WASD</b>, turn with <b>Q/E</b>, and hold Shift for fine adjustments. Choose Intake for a guided pickup, then drive with the piece folded inside the bumpers. Select a scoring location in the scene or the sidebar. If empty, selecting a node runs pickup and scoring together. Auto cycle starts from the current pose and fills the grid, choosing another open node after each score. Select a source while driving to replan. Auto ranks open nodes by points per estimated second, including travel, pickup and placement. Using TELEOP values, high, middle and hybrid score 5, 3 and 2 points. Three consecutive nodes on a row make a 5-point link. Each piece can count once. A piece in the rollers is scored before changing sources. Press L to stop repeating after a lap.</p>
  <p>Drag to orbit, scroll to zoom, and right-drag to pan. The far end has a double substation with a cone and cube on separate shelves. The low chute is on the long side wall. In Live drive, approach either charge station end-on to climb. The black cable protector beside it lifts each axle in turn. Press <b>4</b> to cycle through Auto, Bump side, Clear side and Over station. The chosen route applies to trips across the blue community. Traffic can still force a detour. Choose a piece with C and a source with X. Swerve turns the robot while the arm stays folded. Overhead arm transfers are locked out.</p>
- <p>Match traffic starts on. Press <b>5</b> to toggle it. Open Camera to follow a team, park the camera or roam across the field. Press <b>6</b> to cycle through those options or <b>H</b> to return to 1414. Choose a 2023 championship match and a team to replace in the driver station. Selecting a red team mirrors the field so 1414 keeps its familiar controls. The other robots have estimated headings and representative mechanisms. Their tracks run forward and backward in a loop. The planner predicts bumper clearance and tries different curves and timings. The five replay robots follow their recorded routes. Bumper contact can push both robots off course and make them spin. Press <b>9</b> to turn off passing assist. In Live this gives you direct control. On the next Auto route the planner tries a direct line if it can still recover before gripping or releasing. The nearest bumper gap appears below the grid.</p>
+ <p>Match traffic starts on. Press <b>5</b> to toggle it. Open Camera to follow a team, park the camera or roam across the field. Press <b>6</b> to cycle through those options or <b>H</b> to return to 1414. Choose a 2023 championship match and a team to replace in the driver station. Selecting a red team mirrors the field so 1414 keeps its familiar controls. The other robots have estimated headings and representative mechanisms. Their tracks run forward and backward in a loop. The planner predicts bumper clearance and tries different curves and timings. The five replay robots follow their recorded routes. Bumper contact can push both robots off course and make them spin. Auto steers back toward the dock and checks alignment before gripping or scoring. Press <b>9</b> to turn off passing assist. In Live this gives you direct control. On the next Auto route the planner tries a direct line if it can still recover before gripping or releasing. The nearest bumper gap appears below the grid.</p>
  <h3>1. Pick a target</h3><p>The high and middle rows have cone poles on both sides and a cube shelf in the center. Either piece fits a hybrid bay.</p>
  <p>The rounded ribbon traces the chassis. The fading 3D trail follows the game piece. Both use color to show speed, from cyan at rest toward red at ${speedLabel}. Press N for the drivetrain path and T for the game piece path.</p>
  <p>Try Auto cycle with a far corner pole. Open the camera menu and select Top. Watch the robot change lanes as you scrub the timeline. The menu also has the speed scale and layer switches.</p>
  <p>There are 27 scoring locations across the three sections. G toggles automatic selection of the closest compatible lane. Press 3 for high, 2 for mid or 1 for hybrid. P preloads a piece. I follows the intake, Y frames all nine columns and H restores the camera. Press ? for all shortcuts.</p>
  <h3>2. Try the equations</h3><p>In Kinematics, start with forward kinematics. Add up the joint angles to find tool pitch. Then switch to inverse kinematics and ask for a grip point. What would happen to stability if we took the other elbow solution?</p>
  <p>Lengths from the STEP assembly are ${num(L1)} m and ${num(L2)} m. The shoulder sits ${H.toFixed(3)} m above the carpet. X runs toward the grid, Y is up and Z crosses the lanes. Positive angles turn counterclockwise in side view.</p>
- <h3>3. Plan a route</h3><p>Swerve follows a continuous spline. The planner rounds the route around the field barriers and minimizes acceleration between samples. It tests different timings for the chassis turn while driving. A wide bend can keep full speed. A tight bend needs sideways acceleration equal to speed squared divided by radius, so the robot can use less acceleration to speed up. Inspect the speed chart in Dynamics and compare it with real match tracking. The planner slows the drive to respect speed, acceleration and motor limits. A pure sideways correction stays straight. The shoulder can start opening on the final approach. The intake stays inside the bumpers until the robot is aligned and moving below ${BUMPER_EXIT_SPEED} m/s. The planner rechecks clearance and load on the combined motion. The base holds still for pickup contact and scoring. Small setbacks are preserved. If the pose is unreachable the chassis moves closer. Planning compares different wrist pitches and checks between poses. If a transfer is blocked, weighted A* searches nearby joint angles. The planner trims extra turns and rounds clear corners with cubic splines. Direct arm moves use smooth acceleration and braking ramps with a steady speed in between. It compares the time and joint travel needed to reach, place, release and fold. Once the piece lands, the base can leave while the arm finishes folding. For floor pickups, drive around the piece and press Space. The closest point on the pickup circle gives the approach heading. Swerve turns on the way and makes space if a corner would hit the piece. Find best pickup distance compares reaches at 1 cm intervals. It estimates arm time under load and adds a small penalty for total joint travel. This is a local search over candidate poses.</p>
- <h3>4. Follow the throw</h3><p>Cones arrive tip-first at the low chute. The human player throws cubes toward the far edge of the loading zone. Watch the cube spin, bounce and slow on the carpet. The intake aims for the predicted landing. Each delivery varies. Open Feed alignment and use Replay seed to repeat the run or Shuffle run to start a new one. Switch off Throw cubes downfield to compare a chute pickup.</p><p>In the simulator, press 7 to offset a feed by 32 cm. If contact has already begun, this applies to the next piece. Use Feed alignment in the driver station to try smaller offsets. The roller model checks overlap, compression and traction. An uncaught piece falls to the carpet. Auto replans from its resting position. In Live, press Space to retrieve it.</p>
+ <h3>3. Plan a route</h3><p>Swerve follows a continuous spline. The planner rounds the route around the field barriers and minimizes acceleration between samples. It tests different timings for the chassis turn while driving. A wide bend can keep full speed. A tight bend needs sideways acceleration equal to speed squared divided by radius, so the robot can use less acceleration to speed up. Inspect the speed chart in Dynamics and compare it with real match tracking. The planner slows the drive to respect speed, acceleration and motor limits. A pure sideways correction stays straight. The shoulder can start opening on the final approach. The intake stays inside the bumpers until the robot is aligned and moving below ${BUMPER_EXIT_SPEED} m/s. The planner rechecks clearance and load on the combined motion. The base holds still for pickup contact and scoring. Small setbacks are preserved. If the pose is unreachable the chassis moves closer. Planning compares different wrist pitches and checks between poses. If a transfer is blocked, weighted A* searches nearby joint angles. The planner trims extra turns and rounds clear corners with cubic splines. Direct arm moves use smooth acceleration and braking ramps with a steady speed in between. It compares the time and joint travel needed to reach, place, release and fold. Once the rollers clear, the base can leave while the arm finishes folding. Points count when the piece settles. For floor pickups, drive around the piece and press Space. The closest point on the pickup circle gives the approach heading. Swerve turns on the way and makes space if a corner would hit the piece. Find best pickup distance compares reaches at 1 cm intervals. It estimates arm time under load and adds a small penalty for total joint travel. This is a local search over candidate poses.</p>
+ <h3>4. Follow the throw</h3><p>Cones arrive tip-first at the low chute. The human player feeds cubes through the side chute. Watch a cube spin, bounce and rock on the carpet. Another robot can knock it away even after it stops. The planner checks the landing and adjusts the approach from observed positions. The speed ribbon changes ahead of the robot. Each delivery varies. Open Feed alignment and use Replay seed to repeat the run or Shuffle run to start a new one. Switch off Throw cubes downfield to compare a chute pickup.</p><p>In the simulator, press 7 to offset a feed by 32 cm. If contact has already begun, this applies to the next piece. Use Feed alignment in the driver station to try smaller offsets. The roller model checks overlap, compression and traction. An uncaught piece falls to the carpet. Auto replans from its resting position. In Live, press Space to retrieve it.</p>
+ <p>Try a loaded reversal in Live drive. Press <b>P</b> to preload, drive sideways, then brake. Watch the elbow keep moving and swing back. Compare this with a cable crossing. In Auto, slow the replay to ¼× and watch the joint angles as the chassis stops.</p>
  <h3>5. Follow a release</h3><p>In Dynamics, select Cone or Cube, then Replay release. Change exit speed while keeping the arm motion fixed. A cube can bounce and roll along a shelf. A cone can catch one edge of the pole, spin around the cap, or miss it. Drag the vertical speed chart to step through the collision. Look for a change of sign when the cube rebounds.</p>
  <h3>6. Take it to code</h3><p>Ask your coding agent to implement forward kinematics with SI units, then test the inverse by sending its answer back through the forward function. Include both elbow solutions and unreachable targets. On hardware, use measured encoder offsets, closed-loop control and tested velocity, acceleration and current limits.</p>
- <h3>Model limits</h3><p>The simulation uses simplified collision volumes, no-slip swerve kinematics, a guided roller feed and planar rigid-body impacts after a miss or release. A damped spring and backlash model adds up to 1.4° of flex per joint, reduced at contact to model closed-loop alignment. The contact solver steps at 1 ms with estimated friction, rebound and cone damping. Spin is about the lane’s transverse axis. It omits lateral deflection and contact between neighboring pieces. Dynamics estimates joint loads, motor currents and stability with assumed masses and gear reductions. The height setting applies to the robot. The lab shows invalid poses for discussion. Detailed grip pressure, electrical transients, tipping after a wheel lifts and full game rules are outside the model. Never send these samples directly to motors.</p>
+ <h3>Model limits</h3><p>Five damped springs respond to drive acceleration, steering, bumps and payload. Each joint can flex up to 2°. The mount can sway up to 1.45° and twist up to 1.05°. Flex fades during pickup and release. The spring rates, friction, roller slip, masses and gear reductions are estimates.</p>
+ <p>Incoming cubes tumble in three dimensions and can hit the guardrail and simplified replay robots. The light cube has no effect on their paths. Seed zero keeps the fixed overhead launch for classroom comparisons. Misses and scoring releases use planar contacts. The simulator assumes no wheel slip and omits contact between neighboring pieces, electrical transients, motion after wheel lift and full game rules. The height setting applies to the robot. The lab can show invalid poses for discussion. Never send these samples directly to motors.</p>
  <p>Based on the supplied Final Robot Assembly and FIRST’s <a href="https://www.firstinspires.org/resource-library/frc/archived-game-documentation#2023" target="_blank" rel="noreferrer">2023 field CAD</a> and <a href="https://firstfrc.blob.core.windows.net/frc2023/Manual/2023FRCGameManual.pdf#page=26" target="_blank" rel="noreferrer">game manual</a>. Each grid has nine columns at a 22″ pitch. The charge stations tilt with the position of the wheels using an estimated restoring force. The low chute feeds the cone down a 35° ramp into a waiting intake. On a shelf or the floor, the intake moves over the upright cone. The cone enters tip-first, flattens between the rollers and turns with the wrist. A cube feeds into the side pocket between a front roller and a rear roller. The chassis turns to keep the same intake face toward the piece. Intake view follows compression and release. The elastic response is illustrative.</p>`,
   )
 $('#close').onclick = () => dialog.close()
@@ -2181,6 +2210,9 @@ function update() {
     const pickup = t < cycle.driveStart || (!!cycle.req.roundTrip && t >= cycle.stowed)
     const toss = cycle.incoming
     const age = t - cycle.feedStart
+    const deflection =
+      t < cycle.grab &&
+      cycle.req.deflection?.hits.findLast((hit) => hit.time <= age && age - hit.time < 0.85)
     const status =
       toss && age >= 0 && age < toss.duration
         ? age < toss.impact
@@ -2216,7 +2248,8 @@ function update() {
           ? 'Adjusting pass'
           : 'Tracking throw'
         : location
-    $('#status').textContent = status + '  ·  ' + route + '  ·  ' + sample.speed.toFixed(2) + ' m/s'
+    const event = deflection ? 'Cube deflected' : status
+    $('#status').textContent = event + '  ·  ' + route + '  ·  ' + sample.speed.toFixed(2) + ' m/s'
   }
   if (tab === 'power') powerReadout()
   metrics.forEach((m, i) => (m.textContent = degrees(actual?.[i] ?? q[i])))

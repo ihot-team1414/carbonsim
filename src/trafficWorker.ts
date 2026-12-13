@@ -22,6 +22,9 @@ export type Job = {
 export type Result = {
   config: Config
   prepared: Plan['prepared']
+  throwSeed?: number
+  throwElapsed?: number
+  deflection?: Float64Array<ArrayBuffer>
   lanes?: Record<string, number>
   routes: Record<string, Detour>
   yieldEnd?: number
@@ -136,6 +139,9 @@ export function solve(job: Job): Result | undefined {
   return {
     config: p.c,
     prepared: p.prepared,
+    throwSeed: p.req.throwSeed,
+    throwElapsed: p.req.throwElapsed,
+    deflection: p.req.deflection?.data.slice(),
     lanes: p.req.lanes,
     routes,
     yieldEnd: p.req.brake?.phase.name === 'Yield' ? p.req.brake.phase.end : undefined,
@@ -157,8 +163,9 @@ if (
     } catch {
       /* Auto will fall back to synchronous planning. */
     }
-    self.postMessage({ id: data.id, result } satisfies Reply, {
-      transfer: result?.contact ? [result.contact.samples.buffer] : [],
-    })
+    const transfer: ArrayBuffer[] = []
+    if (result?.contact) transfer.push(result.contact.samples.buffer)
+    if (result?.deflection) transfer.push(result.deflection.buffer)
+    self.postMessage({ id: data.id, result } satisfies Reply, { transfer })
   }
 }

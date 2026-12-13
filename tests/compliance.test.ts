@@ -14,7 +14,8 @@ import {
   BUMPER,
 } from '../src/motion'
 import { contactReplay } from '../src/contacts'
-import { Match } from '../src/match'
+import { Match, departure, endBase, launchTime, redirect } from '../src/match'
+import { nextDelivery } from '../src/variation'
 import { Traffic } from '../src/traffic'
 import { RollingPlan } from '../src/rolling'
 import { stations } from '../src/terrain'
@@ -336,4 +337,62 @@ test('a motion starting from Live inherits the actual pose and settles when a pr
   expect(f.at(p, 0)).toEqual(loaded)
   f.at(p, p.total)
   expect(f.at(p, 0)).toEqual(loaded)
+})
+
+test('an early departure carries joint motion and the last release through the stow at any frame rate', () => {
+  const match = new Match()
+  const c = { ...defaults, seed: 1414, toss: true }
+  const original = match.auto(c, startingBase(c))!
+  const at = launchTime(original)
+  const first = new RollingPlan(original).at(at).plan
+  const next = match
+    .projected(first)
+    .auto(nextDelivery(first.c), endBase(first), departure(first, at))!
+  expect(at).toBeLessThan(first.stowed)
+  expect(next.req.brake?.phase.name).toBe('Retract')
+  const reference = new Compliance(c.seed)
+  const joint = reference.at(first, at)
+  const gain = reference.gain
+  expect(gain).toBeGreaterThan(0)
+  expect(gain).toBeLessThan(0.1)
+  const run = (prior: number) => {
+    const f = new Compliance(c.seed)
+    f.at(first, prior, first.sample(prior), original)
+    f.handoff(first, at, next, original)
+    expect(f.at(next, 0)).toEqual(joint)
+    expect(f.gain).toBe(gain)
+    expect(f.sway).toBe(reference.sway)
+    expect(f.twist).toBe(reference.twist)
+    const result = Array.from({ length: 121 }, (_, i) => {
+      const q = f.at(next, i / 180)
+      if (i === 24) expect(f.gain).toBe(1)
+      return [q, f.sway, f.twist]
+    })
+    expect(f.at(next, 0)).toEqual(joint)
+    return result
+  }
+  const early = run(at - 1 / 24)
+  expect(run(at - 1 / 120)).toEqual(early)
+  expect(run(first.total)).toEqual(early)
+})
+
+test('redirecting in motion preserves the arm at the cursor and the new drive still excites it', () => {
+  const c = { ...defaults, piece: 'cube' as const, col: 1, toss: true, seed: 1414 }
+  const base = plan(c, { mode: 'cycle', x: GRID - BUMPER, z: 2.2352, yaw: 0 })
+  const t = base.feedStart + 0.91
+  const current = new RollingPlan(base).at(t).plan
+  const changed = redirect(current, t, { ...c, row: 1 }, 'cycle')!
+  const f = new Compliance(c.seed)
+  const before = f.at(current, t, current.sample(t), base)
+  const side = f.sway,
+    twist = f.twist
+  expect(Math.abs(side) + Math.abs(twist)).toBeGreaterThan(0.001)
+  f.handoff(current, t, changed, base)
+  expect(f.at(changed, 0)).toEqual(before)
+  expect(f.sway).toBe(side)
+  expect(f.twist).toBe(twist)
+  const after = f.at(changed, 0.045)
+  expect(after.slice(0, 3)).not.toEqual(before.slice(0, 3))
+  expect(f.at(changed, changed.grab)).toEqual(changed.sample(changed.grab).q)
+  expect(f.at(changed, 0.045)).toEqual(after)
 })

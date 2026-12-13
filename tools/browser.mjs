@@ -472,6 +472,21 @@ try {
     // The impact is at 2.72 s. Its percentage of the lap changes with
     // the time needed to recover from the contact and align at the grid.
     const seconds = Number((await read('#clock span')).match(/[\d.]+/)[0])
+    const armAt = async (ms) => {
+      await scrub(Math.round(ms / seconds))
+      await page.evaluate(
+        () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+      )
+      return page
+        .locator('.metric')
+        .evaluateAll((nodes) => nodes.map((node) => parseFloat(node.textContent)))
+    }
+    const beforeHit = await armAt(2680)
+    const kick = await armAt(2770)
+    const rebound = await armAt(2925)
+    assert.ok(kick[0] - beforeHit[0] > 1 && kick[1] - beforeHit[1] < -0.8)
+    assert.ok(rebound[0] < beforeHit[0] - 0.5 && rebound[1] > beforeHit[1] + 0.3)
+    assert.deepEqual(await armAt(2770), kick)
     await scrub(Math.round(2900 / seconds))
     await page.waitForFunction(
       () => /3655 · .+ impact/.test(document.querySelector('#trafficState').textContent),
@@ -486,6 +501,23 @@ try {
     await page.waitForFunction(() =>
       /m gap/.test(document.querySelector('#trafficState').textContent),
     )
+    // Team 870 touches a bouncing cube, triggering a second estimate
+    // from two post-contact samples. Seeking back must remove that event.
+    await page.goto(lesson + '?start=toss&seed=58')
+    await page.locator('#loading').waitFor({ state: 'hidden' })
+    await press('Backslash')
+    await scrub(99)
+    await status('Cube deflected.*Tracking throw')
+    const deflected = await read('#status')
+    await snap('deflected')
+    await scrub(58)
+    await status('Cube in flight')
+    await scrub(99)
+    await page.waitForFunction(
+      (text) => document.querySelector('#status').textContent === text,
+      deflected,
+    )
+    await score(1)
     await page.goto(lesson + '?start=toss&traffic=0&seed=1414')
     await page.locator('#loading').waitFor({ state: 'hidden' })
     await press('Backslash')

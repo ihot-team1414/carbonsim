@@ -10,8 +10,12 @@ const face = PI / 2
 // A cube offers four equivalent grips. Aiming for the side nearest the
 // arriving drivetrain also leaves room to reverse away from the glass.
 // A lateral aiming error moves the *wrist*, never the airborne game piece.
-export function intercept(seed: number | undefined, from: Base, error = 0) {
-  const flight = throwFor(seed)
+export function intercept(
+  seed: number | undefined,
+  from: Base,
+  error = 0,
+  flight = throwFor(seed),
+) {
   const { x, z } = flight.landing
   const rest = flight.at(flight.duration).cargoYaw
   const preferred = from.x < x ? 0 : PI
