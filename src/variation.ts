@@ -10,6 +10,12 @@ export function draw(seed: number, channel: number) {
   return ((h ^ (h >>> 15)) >>> 0) / 4294967296
 }
 
+// Alternative human-player feeds for a crossing that closes before pickup.
+// They share the delivery's seed without consuming the next delivery.
+export function alternateAim(seed: number, index: number) {
+  return Math.floor(draw(seed, 90 + index) * 0xffffffff) + 1
+}
+
 export function nextDelivery(c: Config): Config {
   if (c.resumeChute) c = { ...c, source: 'low', resumeChute: undefined }
   if (!c.seed) return c

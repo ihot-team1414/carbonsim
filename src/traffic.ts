@@ -13,6 +13,7 @@ import {
   type Pose,
   type Phase,
 } from './motion'
+import { alternateAim } from './variation'
 import { zebraMatches } from './zebra'
 
 export type Recording = (typeof zebraMatches)[number]
@@ -233,6 +234,12 @@ function movingCycle(p: Plan, match: Match, predict: Forecast, routing: Routing)
       if (done()) return best
     }
   }
+  // With at most a link left, a blocked column can close every remaining
+  // approach. A different throw can still beat the trip to the high shelf.
+  if (!best && match.scores.size >= 24 && p.c.passage === 'auto' && p.c.seed) {
+    const bays = choices.filter(({ config }) => config.row === 2 && thrown(config)).slice(0, 2)
+    if (bays.length) return hybridPass(p, bays, predict, baseline + 6)
+  }
   // A wide approach from a folded stop can leave the return lane
   // untested. Try the ramp with a refined pickup before taking that detour.
   if (
@@ -244,6 +251,49 @@ function movingCycle(p: Plan, match: Match, predict: Forecast, routing: Routing)
     probe(best.c, { ...p.req.lanes, Drive: 4 }, 0.12, Infinity)
   }
   return best
+}
+
+// Hybrid bays accept either piece. Try the original throw first, then
+// compare the two best bays at each new aim and passage. Use the actual
+// recovery time even when the intended route predicts a bumper overlap.
+function hybridPass(
+  p: Plan,
+  bays: ReturnType<Match['choices']>,
+  predict: Forecast,
+  budget: number,
+) {
+  for (let i = -1; i < 3; i++) {
+    const throwSeed = i < 0 ? undefined : alternateAim(p.c.seed!, i)
+    for (const lane of i < 0 ? [0] : [3, 4]) {
+      let best: Plan | undefined,
+        cost = Infinity
+      const coordinate = routeTraffic(predict, 0, lane === 4 ? 0.59 : 0, 1.23, 0.12)
+      for (const { config } of bays) {
+        let candidate: Plan
+        try {
+          candidate = plan(config, {
+            ...p.req,
+            predict,
+            throwSeed,
+            coordinate,
+            lanes: lane ? { 'To pickup': lane } : undefined,
+          })
+        } catch {
+          continue
+        }
+        if (!candidate.flight.scored || candidate.missed) continue
+        const response = contactReplay(candidate, predict)
+        if (response && (!response.aligned || response.maxOffset > 0.6)) continue
+        const duration = finish(response?.plan ?? candidate)
+        const price = duration + 2 * (response?.maxOffset ?? 0)
+        if (duration <= budget && price < cost) {
+          best = candidate
+          cost = price
+        }
+      }
+      if (best) return best
+    }
+  }
 }
 
 // Start each recording in a clear feeding window. Every robot shares one

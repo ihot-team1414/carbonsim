@@ -3,7 +3,7 @@ import type { contactReplay, ContactData } from './contacts'
 import { deflectedThrow, freeThrowClear, throwFor, type DeflectedThrow } from './cubeThrow'
 import { reach } from './cubeTumble'
 import { BUMPER, grip, plan, type Plan } from './motion'
-import { draw } from './variation'
+import { alternateAim } from './variation'
 
 type Trial = { base: Plan; impacts: ReturnType<typeof contactReplay>; data?: ContactData }
 const physical = (trial: Trial) => trial.impacts?.plan ?? trial.base
@@ -75,13 +75,18 @@ export function routeThrow(
   const routes: Record<string, Detour> = {}
   for (const phase of p.phases) if (phase.detour) routes[phase.name] = phase.detour
 
-  function attempt(cue: number | undefined, deflection?: DeflectedThrow, throwSeed?: number) {
+  function attempt(
+    cue: number | undefined,
+    deflection?: DeflectedThrow,
+    throwSeed = p.req.throwSeed,
+  ) {
     const flexible = cue === undefined
     // The timing or the turn into a new pickup can expose the cube to a
     // second hit. Solve again against the peers on the revised approach,
     // but abandon a window that keeps changing under us.
     for (let pass = 0; pass < 3; pass++) {
-      const sameDock = !deflection && !throwSeed && cue !== undefined && cue <= p.feedStart
+      const sameDock =
+        !deflection && throwSeed === p.req.throwSeed && cue !== undefined && cue <= p.feedStart
       let candidate: Plan
       try {
         candidate = plan(p.c, {
@@ -123,7 +128,12 @@ export function routeThrow(
     const pursuit = attempt(p.feedStart, strike)
     if (pursuit) return pursuit
   }
-  const alternate = (i: number) => Math.floor(draw(seed, 90 + i) * 0xffffffff) + 1
+  // The route search may already have picked one of the alternatives.
+  // Keep that aim through a deflection and give its slot to the original.
+  const alternate = (i: number) => {
+    const aim = alternateAim(seed, i)
+    return aim === p.req.throwSeed ? seed : aim
+  }
   if (clear) {
     // The last open dock may close just before the return. See whether
     // an earlier intercept can beat the crossing. Try the shortest trips
@@ -141,11 +151,11 @@ export function routeThrow(
   // Then try other human-player aims, keeping the same delivery seed.
   const shifts = [0, 0.22, -0.24, 0.5, -0.54, 0.82, -0.86, 1.18, -1.22, 1.6, -1.66, 2.1, -2.2, 2.55]
   for (let i = -1; i < 8; i++) {
-    const aim = i < 0 ? undefined : alternate(i)
-    const flight = aim ? throwFor(aim) : p.incoming
+    const aim = i < 0 ? p.req.throwSeed : alternate(i)
+    const flight = i < 0 ? p.incoming : throwFor(aim)
     let trials = 0
     for (const shift of shifts) {
-      if (!aim && !shift) continue
+      if (i < 0 && !shift) continue
       const cue = p.feedStart + shift
       if (cue < 0 || cue + flight.duration > p.grab + 1.6) continue
       const until = Math.max(p.grab - cue, flight.duration + 0.65)
@@ -172,6 +182,7 @@ export function routeThrow(
       { ...p.c, source: 'high', resumeChute: true },
       {
         ...p.req,
+        throwSeed: undefined,
         lanes: undefined,
         coordinate: p.req.coordinate && routeTraffic(at, 0, 0, Infinity, 1.08),
       },

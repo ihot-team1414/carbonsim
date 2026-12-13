@@ -4,7 +4,7 @@ import { Euler, Quaternion } from 'three'
 import { deflectedThrow, freeThrowClear, throwFor } from '../src/cubeThrow'
 import { Lookahead } from '../src/lookahead'
 import { Match, departure, endBase, idOf, launchTime, nodeInfo, redirect } from '../src/match'
-import { BUMPER, GRID, defaults, extent, laneZ, plan, type Plan } from '../src/motion'
+import { BUMPER, GRID, defaults, extent, laneZ, minReach, plan, type Plan } from '../src/motion'
 import { fieldClear } from '../src/navigation'
 import { checkRoute } from '../src/rejoin'
 import { RollingPlan } from '../src/rolling'
@@ -14,18 +14,24 @@ import { draw, nextDelivery } from '../src/variation'
 import { zebraMatches } from '../src/zebra'
 
 // Freeze the prior grid, delivery and clock so an unrelated route change
-// earlier in SF8 cannot silently turn a strike into an empty-field test.
-function sf8(seed: number, nodes: number[], epoch: number) {
+// earlier in the match cannot silently turn a strike into an empty-field test.
+function priorDock(
+  recording: string,
+  seed: number,
+  nodes: number[],
+  epoch: number,
+  piece: 'cone' | 'cube' = 'cone',
+) {
   const traffic = new Traffic(
     true,
-    zebraMatches.find((m) => m.match === '2023cmptx_sf8m1')!,
+    zebraMatches.find((m) => m.match === recording)!,
   )
   const board = new Match()
   for (const id of nodes.slice(0, -1)) board.scores.set(id, { ...defaults, ...nodeInfo(id) })
   const node = nodeInfo(nodes.at(-1)!)
   const gap = 0.064 * draw(seed, 4) ** 2
   const prev = plan(
-    { ...defaults, ...node, seed, gap, toss: true },
+    { ...defaults, ...node, piece, distance: minReach(piece), seed, gap, toss: true },
     {
       mode: 'score',
       x: GRID - BUMPER - gap,
@@ -55,7 +61,12 @@ function print(p: Plan, t: number) {
 }
 
 test('SF8 wakes a resting cube, the worker transfers the rebound and a new goal keeps the same cube', async () => {
-  const { prev, board, handoff, next, traffic, run } = sf8(378650576, [8, 6], 49.103350159768674)
+  const { prev, board, handoff, next, traffic, run } = priorDock(
+    '2023cmptx_sf8m1',
+    378650576,
+    [8, 6],
+    49.103350159768674,
+  )
   const worker = new Worker(new URL('../src/trafficWorker.ts', import.meta.url))
   try {
     const ahead = new Lookahead(() => worker)
@@ -117,7 +128,8 @@ test('SF8 wakes a resting cube, the worker transfers the rebound and a new goal 
 }, 15000)
 
 test('a crowded SF8 portal gets a viable feed before launch, with no change to the next seed', () => {
-  const { traffic, run } = sf8(
+  const { traffic, run } = priorDock(
+    '2023cmptx_sf8m1',
     3806301230,
     [8, 6, 7, 4, 16, 1, 25, 0, 2, 13, 5, 3, 15, 17, 10, 14],
     205.56946300592912,
@@ -152,6 +164,49 @@ test('a crowded SF8 portal gets a viable feed before launch, with no change to t
   expect(changed.req.throwSeed).toBe(p.req.throwSeed)
   expect(changed.sample(0).cargo).toEqual(p.sample(t).cargo)
 }, 15000)
+
+// The ordinary routes to the final hybrid bays took 30.57 and 23.69 s.
+// A shorter throw gets back before the next crossing closes the grid.
+for (const { recording, seed, piece, epoch, open, limit } of [
+  {
+    recording: '2023cmptx_sf5m1',
+    seed: 1335665992,
+    piece: 'cone' as const,
+    epoch: 317.6325132785957,
+    open: [18, 20],
+    limit: 13,
+  },
+  {
+    recording: '2023cmptx_sf10m1',
+    seed: 1897633120,
+    piece: 'cube' as const,
+    epoch: 289.9998301091931,
+    open: [20, 21, 22],
+    limit: 17,
+  },
+]) {
+  test(`${recording} chooses a viable cube aim before leaving the last few bays`, () => {
+    const prior = Array.from({ length: 27 }, (_, i) => i).filter(
+      (i) => i !== 19 && !open.includes(i),
+    )
+    const { prev, handoff, next, run } = priorDock(recording, seed, [...prior, 19], epoch, piece)
+    const { nominal, plan: p, impacts } = run()
+    expect(open).toContain(idOf(p.c))
+    expect(p.c.seed).toBe(nextDelivery(prev.c).seed)
+    expect(p.req.throwSeed).toBeDefined()
+    expect(p.req.throwSeed).not.toBe(p.c.seed)
+    expect(p.req.throwSeed).toBe(nominal.req.throwSeed)
+    expect(p.incoming!.landing).toEqual(throwFor(p.req.throwSeed).landing)
+    expect(p.sample(0).q).toEqual(prev.sample(handoff).q)
+    expect(p.sample(0.8).speed).toBeGreaterThan(0.2)
+    expect(impacts?.aligned).not.toBe(false)
+    expect(impacts?.maxOffset ?? 0).toBeLessThan(0.6)
+    expect(p.sample(p.grab).held).toBeTrue()
+    expect(p.total).toBeLessThan(limit)
+    next.record(p)
+    expect(next.scores.size).toBe(28 - open.length)
+  }, 15000)
+}
 
 test('an earlier SF10 catch beats a blocked last dock without waiting for a long bumper recovery', () => {
   const traffic = new Traffic(
