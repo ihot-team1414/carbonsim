@@ -677,3 +677,28 @@ test('an observed scoring splice replaces the abandoned lane on the exact comman
   show(a, cut)
   expect(strip(a.out)).toEqual(switched)
 })
+
+test('an earlier stop in the unseen future cannot move either trail at the cursor', () => {
+  const command = plan(defaults, { mode: 'score', x: -8.4, z: 2.13, yaw: 0 })
+  const p: Plan = { ...command, observedAt: (t) => ({ plan: command, elapsed: t }) }
+  const stop = 1.543
+  const a = setup(),
+    b = setup()
+  a.trails.plan(p, false)
+  b.trails.plan({ ...p, total: stop }, false)
+  const draw = (scene: typeof a, t: number) => {
+    scene.trails.show(true, true, true, false, false, t, true)
+    const g = scene.tail.geometry
+    const count = Math.max(...g.index!.array.slice(0, g.drawRange.count)) + 1
+    return {
+      drive: strip(scene.out),
+      piece: g.getAttribute('position').array.slice(0, count * 3),
+      colors: g.getAttribute('color').array.slice(0, count * 4),
+    }
+  }
+  for (const t of [1.2, stop - 0.001, 0.617]) {
+    expect(draw(a, t)).toEqual(draw(b, t))
+    const tip = objectCenter(command.sample(t), command.c.piece)
+    expect(head(a.tail).distanceTo(tip)).toBeLessThan(1e-6)
+  }
+})

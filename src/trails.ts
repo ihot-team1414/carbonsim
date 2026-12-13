@@ -418,7 +418,6 @@ class Trail {
   private tangent = new V()
   private normal = new V()
   private binormal = new V()
-  private head = new V()
   private color = new T.Color()
 
   constructor(parent: T.Scene) {
@@ -440,7 +439,7 @@ class Trail {
     parent.add(this.mesh)
   }
 
-  show(points: Knot[], now: number, comparison: boolean) {
+  show(points: Knot[], now: number, comparison: boolean, cursor?: Knot) {
     const { normal, binormal, tangent, color } = this
     let rings = 0,
       count = 0
@@ -458,8 +457,10 @@ class Trail {
       i < points.length && rings + (connected ? 1 : 2) <= maxRings;
       i++
     ) {
+      // The last span's tangent and color must also stop at the actual
+      // cursor. Its next cached knot may already contain a collision.
       const a = points[i - 1],
-        b = points[i]
+        b = cursor && points[i].t > now ? cursor : points[i]
       if (!comparison && a.t >= now) break
       if (a.cargo !== b.cargo || b.t <= a.t || a.point.distanceToSquared(b.point) < 1e-12) {
         connected = false
@@ -478,11 +479,7 @@ class Trail {
       normal.crossVectors(binormal, tangent)
       if (!connected)
         this.ring(rings++, a.point, comparison ? 1 : (now - a.t) / lifetime, comparison)
-      const clipped = !comparison && b.t > now
-      const end = clipped
-        ? this.head.lerpVectors(a.point, b.point, (now - a.t) / (b.t - a.t))
-        : b.point
-      this.ring(rings++, end, comparison ? 1 : Math.max(0, (now - b.t) / lifetime), comparison)
+      this.ring(rings++, b.point, comparison ? 1 : (now - b.t) / lifetime, comparison)
       const base = (rings - 2) * sides
       for (let j = 0; j < sides; j++) {
         const u = base + j,
@@ -620,10 +617,12 @@ export class Trails {
     this.revision = undefined
     const stop = plan.phases.find((p) => p.name === 'Place')?.start ?? plan.total
     const feed = plan.feedStart
-    const n = Math.ceil(plan.total / samplePeriod)
+    // A later stop or redirect must never move an earlier sample. Sample
+    // from time zero and append the exact endpoint, including short legs.
+    const times = [plan.total]
+    for (let i = 0; i * samplePeriod < plan.total; i++) times.push(i * samplePeriod)
     // Include phase boundaries so neither the chute nor the final fall
     // loses its last few millimetres to a sample straddling a handoff.
-    const times = Array.from({ length: n + 1 }, (_, i) => plan.total * (i / n))
     for (const t of [feed, plan.grab, plan.deploy, stop, plan.drop, plan.settled, plan.stowed])
       if (t > 0 && t < plan.total) times.push(t)
     for (const t of new Set(times.sort((a, b) => a - b))) {
@@ -773,8 +772,8 @@ export class Trails {
     animate = false,
   ) {
     if (planned) this.planTime = t
-    const s = ground && planned && this.current?.sample(t)
-    if (s && !this.comparison && this.current?.observedAt) this.project(t, s)
+    const s = planned && (ground || piece) && this.current?.sample(t)
+    if (ground && s && !this.comparison && this.current?.observedAt) this.project(t, s)
     else if (ground && planned) this.ease(animate ? t : Infinity)
     const tilts = s ? terrainPose(s.q[3], s.q[4], s.yaw).tilts : this.liveTilts
     const route = returning ? this.returning : this.ground
@@ -802,7 +801,8 @@ export class Trails {
     this.liveVisible = piece && history && !planned
     this.piece.mesh.visible = piece && (planned || history)
     if (this.liveVisible) this.piece.show(this.live, this.liveTime, false)
-    else if (piece && planned && !this.comparison) this.piece.show(this.planned, t, false)
+    else if (piece && s && !this.comparison)
+      this.piece.show(this.planned, t, false, pieceKnot(this.current!, t, s))
   }
   tickLive(now: number) {
     if (
