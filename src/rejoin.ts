@@ -37,7 +37,7 @@ function resumePickup(p: Plan, change: ReturnType<typeof restoreThrow>, item: Re
     if (
       item.next ||
       !(error instanceof Error) ||
-      !/(clear|obstruct|room to turn|clearance|approach)/i.test(error.message)
+      !/(clear|obstruct|room to turn|divider blocks|approach)/i.test(error.message)
     )
       throw error
     item.tracking = true
