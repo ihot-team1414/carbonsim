@@ -36,8 +36,7 @@ function checkReach(p: Plan, name: 'Deploy' | 'Approach') {
   const dt = 0.0025
   let length = 0,
     opened = 0,
-    progress = 0,
-    tilted = false
+    progress = 0
   for (let t = phase.start; t < stop; t += dt) {
     const { q, yaw, speed, held, f } = p.sample(t)
     const a = p.sample(t - dt).q,
@@ -58,6 +57,7 @@ function checkReach(p: Plan, name: 'Deploy' | 'Approach') {
     expect(blocked(q, p.c, held)).toBe('')
     expect(speed).toBeLessThanOrEqual(EXTEND_SPEED)
     const ground = terrainPose(q[3], q[4], yaw)
+    expect(ground.surface).not.toBe('charge station')
     if (!inside(q, p.c.piece, held)) {
       const error = Math.abs(yaw - phase.yaw(stop))
       const size = p.c.piece === 'cone' ? 0.122 : cubeExtent(f.pitch)
@@ -65,23 +65,14 @@ function checkReach(p: Plan, name: 'Deploy' | 'Approach') {
       expect(error).toBeLessThan(0.41)
       expect((front - BUMPER) * Math.sin(error)).toBeLessThan(0.09)
       if (speed > 3.8) expect(front - BUMPER).toBeLessThan(0.65)
-      if (ground.surface === 'charge station') {
-        tilted = true
-        const h =
-          ground.height +
-          (f.mx - q[3]) * Math.sin(ground.pitch) +
-          f.my * Math.cos(ground.pitch) * Math.cos(ground.roll)
-        expect(h).toBeGreaterThan(0.4)
-      }
     }
     const load = p.forces(t)
     expect(load.usage).toBeLessThanOrEqual(1)
     expect(load.tip).toBeGreaterThan(0.028)
   }
   expect(length).toBeCloseTo(distance, 4)
-  expect(opened).toBeGreaterThan(1.75)
+  expect(opened).toBeGreaterThan(p.c.passage === 'station' ? 1.4 : 1.75)
   expect(progress).toBeGreaterThan(0.2)
-  return tilted
 }
 
 test('Auto opens several metres out and arrives ready to place', () => {
@@ -98,11 +89,20 @@ test('Auto opens several metres out and arrives ready to place', () => {
   checkReach(p, 'Deploy')
 })
 
-test('the arm opens on the drive through all three passages, including the tilted deck', () => {
+test('all three passages open on the drive, but only after the rear wheels leave the station', () => {
   for (const passage of ['bump', 'station', 'clear'] as const) {
     const p = plan({ ...defaults, section: 1, passage }, { mode: 'cycle', roundTrip: true })
-    const tilted = checkReach(p, 'Deploy')
-    if (passage === 'station') expect(tilted).toBeTrue()
+    let crossings = 0,
+      onDeck = false
+    for (let i = 0; i / 360 <= p.total; i++) {
+      const { q, yaw } = p.sample(i / 360)
+      const riding = terrainPose(q[3], q[4], yaw).surface === 'charge station'
+      if (riding && !onDeck) crossings++
+      if (riding) expect(q.slice(0, 3)).toEqual(folded().slice(0, 3))
+      onDeck = riding
+    }
+    expect(crossings).toBe(passage === 'station' ? 2 : 0)
+    checkReach(p, 'Deploy')
     checkReach(p, 'Approach')
   }
 })

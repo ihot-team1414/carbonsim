@@ -10,7 +10,7 @@ type Point = { x: number; z: number; speed: number }
 export function courseAt(actual: Plan, now: number) {
   const view = actual.observedAt?.(now)
   if (!view) return
-  const { plan, elapsed, intent, since = 0 } = view
+  const { plan, drive: elapsed = view.elapsed, intent, since = 0 } = view
   const split = plan.req.mode === 'cycle' && plan.req.x !== undefined
   const stop =
     split && elapsed < plan.grab

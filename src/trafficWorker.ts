@@ -31,6 +31,7 @@ export type Reply = { id: number; result?: Result }
 
 type Frame = ContactData['frames'][number]
 type PackedContact = Omit<ContactData, 'times' | 'frames' | 'intents'> & {
+  splitReach?: boolean
   steering?: Float64Array<ArrayBuffer>
   peers: number
   samples: Float64Array<ArrayBuffer>
@@ -41,7 +42,8 @@ type PackedContact = Omit<ContactData, 'times' | 'frames' | 'intents'> & {
 // new impulses and split corner contacts need structured-cloned objects.
 export function packContact({ frames, times, intents, ...data }: ContactData): PackedContact {
   const peers = frames[0].peers.length
-  const samples = new Float64Array(frames.length * (2 + 8 * (1 + peers)))
+  const splitReach = frames.some((f) => f.reach)
+  const samples = new Float64Array(frames.length * ((splitReach ? 4 : 2) + 8 * (1 + peers)))
   const events: PackedContact['events'] = []
   let offset = 0
   function write(b: Frame['own']) {
@@ -58,20 +60,25 @@ export function packContact({ frames, times, intents, ...data }: ContactData): P
     const { own, peers, last, split, motor } = frames[i]
     samples[offset++] = times[i]
     samples[offset++] = frames[i].maxOffset
+    if (splitReach) {
+      samples[offset++] = frames[i].reach?.drive ?? NaN
+      samples[offset++] = frames[i].reach?.arm ?? NaN
+    }
     write(own)
     for (const peer of peers) write(peer)
     if (motor || split || last !== frames[i - 1]?.last)
       events.push({ index: i, last, split, motor })
   }
-  if (!intents) return { ...data, peers, samples, events }
+  if (!intents) return { ...data, peers, samples, events, splitReach }
   // A traffic decision also carries its then-visible trajectory for
   // scrubbing. Avoid structured cloning thousands of little knot objects.
-  const steering = new Float64Array(intents.reduce((n, i) => n + 4 + 6 * i.knots.length, 0))
+  const steering = new Float64Array(intents.reduce((n, i) => n + 5 + 6 * i.knots.length, 0))
   offset = 0
-  for (const { time, progress, goal, knots } of intents) {
+  for (const { time, progress, goal, passage, knots } of intents) {
     steering[offset++] = time
     steering[offset++] = progress
     steering[offset++] = goal
+    steering[offset++] = passage ?? 0
     steering[offset++] = knots.length
     for (const k of knots) {
       steering[offset++] = k.x
@@ -82,7 +89,7 @@ export function packContact({ frames, times, intents, ...data }: ContactData): P
       steering[offset++] = k.rate
     }
   }
-  return { ...data, peers, samples, events, steering }
+  return { ...data, peers, samples, events, steering, splitReach }
 }
 
 export function unpackContact({
@@ -90,6 +97,7 @@ export function unpackContact({
   samples,
   events,
   steering,
+  splitReach,
   ...data
 }: PackedContact): ContactData {
   let offset = 0,
@@ -113,7 +121,11 @@ export function unpackContact({
     const mark = events[event]?.index === frames.length ? events[event++] : undefined
     if (mark) last = mark.last
     times.push(samples[offset++])
-    const frame: Frame = { maxOffset: samples[offset++], own: read(), peers: [], last }
+    const maxOffset = samples[offset++]
+    const drive = splitReach ? samples[offset++] : NaN,
+      arm = splitReach ? samples[offset++] : NaN
+    const frame: Frame = { maxOffset, own: read(), peers: [], last }
+    if (Number.isFinite(drive)) frame.reach = { drive, arm }
     for (let j = 0; j < peers; j++) frame.peers.push(read())
     if (mark?.split) frame.split = mark.split
     if (mark?.motor) frame.motor = mark.motor
@@ -125,7 +137,8 @@ export function unpackContact({
   while (offset < steering.length) {
     const time = steering[offset++],
       progress = steering[offset++],
-      goal = steering[offset++]
+      goal = steering[offset++],
+      passage = steering[offset++]
     const count = steering[offset++]
     const knots = []
     for (let i = 0; i < count; i++)
@@ -137,7 +150,7 @@ export function unpackContact({
         t: steering[offset++],
         rate: steering[offset++],
       })
-    intents.push({ time, progress, goal, knots })
+    intents.push({ time, progress, goal, ...(passage ? { passage } : {}), knots })
   }
   return { ...data, frames, times, intents }
 }

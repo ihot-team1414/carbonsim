@@ -1612,6 +1612,8 @@ export type Plan = ReturnType<typeof plan> & {
   observedAt?: (t: number) => {
     plan: Plan
     elapsed: number
+    drive?: number
+    arm?: number
     printed?: PrintFrame
     intent?: import('./passing').Intent
     since?: number

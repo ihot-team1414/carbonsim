@@ -1,8 +1,8 @@
-import { detour } from './passage'
 import { trafficRisk, type Robot, type Forecast } from './avoidance'
-import { DRIVE_ACCEL, clamp, extent, thrown, type Pose } from './kinematics'
+import { detour } from './passage'
+import { inside, DRIVE_ACCEL, clamp, extent, thrown, type Pose } from './kinematics'
 import { blocked, floorClear, type Plan } from './motion'
-import { sweptClear } from './approach'
+import { BUMPER_EXIT_SPEED, reachGap, sweptClear, toolFront } from './approach'
 import { clearSegment, fieldClear } from './navigation'
 import { terrainPose } from './terrain'
 import { decisionPeriod, forecast, horizon, type Estimate } from './perception'
@@ -59,7 +59,13 @@ type Drift = { x: number; z: number; vx: number; vz: number }
 const zero: Drift = { x: 0, z: 0, vx: 0, vz: 0 }
 export const interval = 0.05
 type Knot = Drift & { t: number; rate: number }
-export type Intent = { time: number; progress: number; goal: number; knots: Knot[] }
+export type Intent = {
+  time: number
+  progress: number
+  goal: number
+  passage?: number
+  knots: Knot[]
+}
 type Limit = { ax: number; az: number }
 type State = {
   limits?: Limit[]
@@ -73,7 +79,9 @@ type State = {
   ax: number
   az: number
   end: number
+  tuck: boolean
   reach: boolean
+  front: number
   loaded: boolean
 }
 function preview(p: Plan, t: number, rate: number, target: number, stop: number) {
@@ -109,7 +117,9 @@ function preview(p: Plan, t: number, rate: number, target: number, stop: number)
       ax: k * (c.q[3] + a.q[3] - 2 * mid.q[3]) + dx * slope,
       az: k * (c.q[4] + a.q[4] - 2 * mid.q[4]) + dz * slope,
       end: stop - t,
+      tuck: ['Tuck', 'Retract'].includes(b.phase.name) && !inside(b.q, p.c.piece, b.phase.loaded),
       reach: !!b.phase.approach,
+      front: b.phase.approach ? toolFront(b.q, p.c, b.phase.loaded) : 0,
       loaded: !p.missed && b.t >= p.grab && b.t < p.drop,
     })
     if (i < 3) {
@@ -200,8 +210,13 @@ function maneuver(
     const knots: Knot[] = [{ ...zero, t, rate }]
     for (const others of peers) {
       u += interval
-      const { q, yaw } = reference(p, u)
+      const { q, yaw, phase } = reference(p, u)
       if (trafficRisk({ x: q[3], z: q[4], yaw }, others) < 0.09) break
+      if (
+        phase.approach &&
+        reachGap(q[3], q[4], yaw, toolFront(q, p.c, phase.loaded), others) < 0.15
+      )
+        break
       knots.push({ ...zero, t: u, rate })
     }
     if (knots.length === peers.length + 1) {
@@ -272,11 +287,20 @@ function maneuver(
             return
           if (floor && !b.loaded && !floorClear(p.c, x, z, b.yaw, p.incoming)) return
           if (b.end < 0.12 && hypot(q.x, q.z) > 0.00001) return
-          if (b.reach) {
+          if (b.reach || b.tuck) {
             const pose: Pose = [b.q[0], b.q[1], b.q[2], x, z]
             if (
+              (b.tuck && speed > BUMPER_EXIT_SPEED) ||
               blocked(pose, p.c, b.loaded, true, 0.002) ||
-              !sweptClear(pose, p.c, b.loaded, heading, b.yaw, speed, terrainPose(x, z, b.yaw))
+              !sweptClear(
+                pose,
+                p.c,
+                b.loaded,
+                b.tuck ? b.yaw : heading,
+                b.yaw,
+                speed,
+                terrainPose(x, z, b.yaw),
+              )
             )
               return
           }
@@ -288,7 +312,10 @@ function maneuver(
           continue
         }
         const gap = trafficRisk({ x, z, yaw: b.yaw }, peers[i])
-        const danger = max(0, 0.09 - gap) + 0.65 * max(0, -0.2 - gap)
+        // Prefer room for the full reach when the chassis can take a
+        // clean line. A folded fallback is cheaper than a bumper hit.
+        const hand = reachGap(x, z, b.yaw, b.front, peers[i])
+        const danger = max(0, 0.09 - gap, 0.35 * (0.15 - hand)) + 0.65 * max(0, -0.2 - gap)
         const weight = 1 - (0.66 * i) / peers.length
         peak = max(peak, danger * weight)
         risk += interval * weight * danger
@@ -369,9 +396,23 @@ export class Passing {
     const s = p.sample(progress)
     const i = p.phases.indexOf(s.phase)
     const next = p.phases[i + 1]
+    // A blended departure starts moving while the last link is folding.
+    // Respond to a nearby crossing before the formal Drive phase begins.
+    const leaving =
+      s.phase.name === 'Tuck' &&
+      next &&
+      ['Drive', 'To pickup', 'Return'].includes(next.name) &&
+      s.phase.speed(s.phase.end) > 0.01 &&
+      (deviated ||
+        Array.from({ length: 6 }, (_, i) => (i + 1) * 0.1).some((dt) => {
+          if (dt > s.phase.end - progress + 0.3) return false
+          const { q, yaw } = reference(p, progress + dt)
+          return trafficRisk({ x: q[3], z: q[4], yaw }, estimate.predict(now + dt)) < 0.04
+        }))
     const drive = ['Drive', 'To pickup', 'Return', 'Strafe'].includes(s.phase.name)
-    const stop =
-      s.phase.approach?.stop ?? (drive ? (next?.approach?.stop ?? s.phase.end) : progress)
+    const stop = leaving
+      ? (p.phases[i + 2]?.approach?.stop ?? next.end)
+      : (s.phase.approach?.stop ?? (drive ? (next?.approach?.stop ?? s.phase.end) : progress))
     if (stop - progress > 0.08 && (estimate.tracks.length || deviated)) {
       const heading = p.sample(stop).yaw
       // Wheel odometry and the IMU report a shove before the next
@@ -389,7 +430,9 @@ export class Passing {
           vz: measured.vz - (rate * (b[4] - a[4])) / (2 * h),
         }
       }
-      const route = detour(p, progress, rate, start, stop, estimate, interval, this.alternative)
+      const route = leaving
+        ? undefined
+        : detour(p, progress, rate, start, stop, estimate, interval, this.alternative)
       if (route && route === this.current) return route.goal
       this.alternative = route
       const chosen =
@@ -403,6 +446,10 @@ export class Passing {
       if (this.current && now < this.current.time + (this.current.knots.length - 1) * interval)
         return this.current.goal
     }
+    // A cut can cancel the tail of a longer route. Record that decision
+    // too, so scrubbing stops drawing the old bend at the same instant.
+    if (this.current && now < this.current.time + (this.current.knots.length - 1) * interval)
+      this.intents.push({ time: now, progress, goal: 1, knots: [] })
     this.current = undefined
     this.alternative = undefined
     this.patience = 0

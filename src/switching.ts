@@ -13,7 +13,7 @@ import { checkRoute, playback, type Run } from './rejoin'
 function remaining(p: Plan, cursor: number, replacement?: Plan): Plan {
   const observed = p.observedAt?.(cursor)
   const base = replacement ?? observed?.plan ?? p
-  const progress = observed?.elapsed ?? cursor
+  const progress = observed?.arm ?? observed?.elapsed ?? cursor
   // If a late chute call held the arm at the roller mouth, preserve
   // that pose and the elapsed gravity slide independently.
   const from =
@@ -116,10 +116,15 @@ export function switchField(
   const prior = sameRecording ? p.historyAt?.(cursor) : undefined
   const own = previous?.sample(cursor)?.own ?? measured(p, cursor)
   const camera = prior?.camera ?? new Perception(p.c.seed).memory(0)
+  const clocks = p.observedAt?.(cursor)
   const run = checkRoute(base, (t) => world(cursor + t), 0, assist, undefined, {
     camera,
     peers: prior?.peers ?? [],
     own,
+    lead:
+      clocks?.drive !== undefined && clocks?.arm !== undefined
+        ? clocks.drive - clocks.arm
+        : undefined,
     cube: pendingThrow(p, cursor),
   })
   const prefix: Plan = {

@@ -112,6 +112,8 @@ The planner tests several wrist pitches. If the direct transfer fails, weighted 
 
 Open the camera menu and choose **Top**. Press **4** to compare the clear lane, the cable bump and the charge station. The wide ribbon shows chassis speed and the fading 3D trace follows the tool or piece. Use **N** and **T** to hide each. Why might a longer route finish sooner? Calculate lateral acceleration, speed² / radius, at 4 m/s on turns of radius 1 m and 4 m. A turn can consume the available traction even while speed remains constant.
 
+Try the same scoring run over the station and through a clear lane. Pause when the shoulder starts to move. Which wheels are still on the ramp? Use **0** to show where the driver expects each robot to be in 1.6 seconds. Watch for a lane change, a pause in the reach or a reversal of the wrist as traffic crosses the route.
+
 Compare [an assisted pass](https://carbon.ihot1414.com/?seed=0) with [the direct line](https://carbon.ihot1414.com/?seed=0&assist=0). Around 2.7 seconds into the direct run, look for contact with 3655. Read the impulse in the driver station. Which chassis gains sideways velocity? Which one starts rotating? A force applied away from the center of mass also changes angular momentum. **9** toggles passing assist. **5** removes the five replay robots.
 
 Pause as the other machine approaches. At 4 m/s, how far can it travel during the simulated camera’s 80 ms delay? Use its last few positions to sketch where it might be in half a second. Resume and compare your prediction with the crossing. Auto repeats that estimate ten times a second. A hidden robot, a sudden stop or a turn can change the answer.

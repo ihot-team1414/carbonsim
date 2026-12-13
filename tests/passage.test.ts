@@ -2,7 +2,8 @@ import { expect, test } from 'bun:test'
 import { clearance, type Forecast } from '../src/avoidance'
 import { observedDrive, restoreContact, type ContactData } from '../src/contacts'
 import { stations } from '../src/fieldLayout'
-import { DRIVE_ACCEL, defaults, extent, plan } from '../src/motion'
+import { DRIVE_ACCEL, defaults, extent, folded, plan } from '../src/motion'
+import { terrainPose } from '../src/terrain'
 import { clearSegment, fieldClear } from '../src/navigation'
 import { detour } from '../src/passage'
 import { interval } from '../src/passing'
@@ -51,7 +52,8 @@ for (const [label, speed] of [
       for (let i = 1; i < frames.length && times[i] <= stop; i++) {
         const a = frames[i - 1].own,
           b = frames[i].own
-        const old = p.sample(times[i])
+        const drive = frames[i].reach?.drive ?? times[i]
+        const old = p.sample(drive)
         if (
           !fieldClear(b.x, b.z, extent(b.yaw)) ||
           !clearSegment(a.x, a.z, extent(a.yaw), b.x, b.z, extent(b.yaw))
@@ -64,10 +66,16 @@ for (const [label, speed] of [
           crossing = Math.max(crossing, Math.hypot(b.vx, b.vz))
         }
         span = Math.max(span, Math.abs(b.z - old.q[4]))
-        const step = times[i] - times[i - 1]
+        const step = drive - (frames[i - 1].reach?.drive ?? times[i - 1])
         if (step < 0 || step > 1 / 180 + 1e-9) throw Error('Progress jump at ' + i / 180)
         const q = result.plan.sample(i / 180).q
-        for (let j = 0; j < 3; j++) if (Math.abs(q[j] - old.q[j]) > 1e-7) throw Error('Arm changed')
+        if (terrainPose(b.x, b.z, b.yaw).surface === 'charge station')
+          expect(q.slice(0, 3)).toEqual(folded().slice(0, 3))
+        const arm = frames[i].reach?.arm ?? times[i]
+        if (arm > drive + 1e-8) throw Error('Arm ran ahead of the drive')
+        const expected = p.sample(arm)
+        for (let j = 0; j < 3; j++)
+          if (Math.abs(q[j] - expected.q[j]) > 1e-7) throw Error('Arm changed')
       }
       expect(gap).toBeGreaterThan(0.1)
       expect(peak).toBeLessThanOrEqual(DRIVE_ACCEL + 1e-5)
@@ -135,7 +143,6 @@ test('a moving splice integrates every knot to the next and rejoins the original
   expect(detour(p, 2, 1, zero, stop, estimate, interval)).toBeUndefined()
   expect(detour(p, t, 1, zero, stop, { ...estimate, tracks: [] }, interval)).toBeUndefined()
 })
-
 test('two parked robots reserve their passages even before the alternate reaches the camera horizon', () => {
   const both: Forecast = () => [2, 0].map((z) => ({ ...zero, x: station.x, z, yaw: 0 }))
   const { result, saved } = run(both)

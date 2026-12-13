@@ -53,7 +53,9 @@ function stillClear(p: Plan, prior: Intent, start: Knot, view: Estimate, dt: num
     const ahead = (i - j) * dt
     for (const b of view.predict(view.time + ahead)) {
       const following = b.vx * (robot.x - firstX) > 0
-      const margin = following ? 0.045 - 0.55 * max(0, ahead - 0.85) : 0.04
+      const margin = following
+        ? 0.045 - 0.55 * max(0, ahead - 0.85)
+        : 0.04 - 0.57 * max(0, ahead - 0.87)
       if (clearance(robot, b) < margin) return false
     }
   }
@@ -132,7 +134,7 @@ export function detour(
   let best = Infinity,
     choice: Intent | undefined
 
-  function consider(at: (u: number) => Pose, n: number) {
+  function consider(at: (u: number) => Pose, n: number, passage: number) {
     // The area under this piecewise linear rate must equal the remaining
     // nominal time. Ramp smoothly from the current rate back to full speed at the dock.
     const ramp = min(10, Math.floor(n / 3))
@@ -233,7 +235,7 @@ export function detour(
     }
     if (cost >= best) return
     best = cost
-    choice = { time: view.time, progress: t, goal: 1, knots }
+    choice = { time: view.time, progress: t, goal: 1, passage, knots }
   }
 
   for (const next of lane === 4 ? [3, 2] : [4, lane === 2 ? 3 : 2]) {
@@ -256,7 +258,7 @@ export function detour(
     for (const scale of [1.055, 1.11, 1.22]) {
       const n = ceil(max(stop - t, delay + scale * path.minTime) / dt)
       if (n * dt >= best || n * dt > stop - t + 3) break
-      consider(path.interpolate, n)
+      consider(path.interpolate, n, next)
     }
   }
   return choice

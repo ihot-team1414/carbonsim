@@ -274,7 +274,7 @@ test('a structured clone of SF10 contact data reproduces the exact replay on a f
     true,
     zebraMatches.find((m) => m.match === '2023cmptx_sf10m1')!,
   )
-  traffic.now = 28.4 + 2 * 0.033
+  traffic.now = 28.476
   traffic.startPrepared()
   const makePlan = () => plan({ ...defaults, piece: 'cube', col: 1, toss: true, seed: 1414 }, base)
   let saved!: ContactData

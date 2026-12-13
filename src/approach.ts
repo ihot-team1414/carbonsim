@@ -13,7 +13,7 @@ import {
 } from './kinematics'
 import { FIELD_CENTER_X, FIELD_MIN_Z, FIELD_MAX_Z, GRID, HIGH_X, LOW_X } from './fieldLayout'
 import { terrainPose } from './terrain'
-import { otherHalf } from './avoidance'
+import { otherHalf, type Robot } from './avoidance'
 import type { Phase, Request } from './motion'
 
 const { abs, cos, sin, max, min, hypot, tan } = Math
@@ -41,6 +41,42 @@ export function reachUsage(load: ReturnType<typeof dynamics>, ground: Ground) {
   return max(load.usage, max(abs(fore), abs(side)) / (wheelbase - 0.028))
 }
 
+// Forward edge measured from the swerve centre, including the seated piece.
+export function toolFront(q: Pose, c: Config, loaded: boolean, f = fk(q, c.piece)) {
+  const cargo = c.piece === 'cone' ? 0.122 : cubeExtent(f.pitch)
+  return max(f.wx + 0.081, f.mx + 0.074, f.ex + 0.065, loaded ? f.x + cargo : q[3]) - q[3]
+}
+
+// Signed separation of the exposed rectangle and a peer's oriented body.
+// Test both axes of each rectangle. A narrow miss with the chassis can
+// still be a direct strike on the roller axle or the carried game piece.
+function toolGap(x: number, z: number, yaw: number, reach: number, width: number, b: Base) {
+  const dx = b.x - x,
+    dz = b.z - z
+  const half = (reach - BUMPER) / 2
+  const along = dx * cos(yaw) + dz * sin(yaw) - (BUMPER + half)
+  const side = dz * cos(yaw) - dx * sin(yaw)
+  const c = cos(b.yaw - yaw),
+    s = sin(b.yaw - yaw)
+  const r = otherHalf * (abs(c) + abs(s))
+  return max(
+    abs(along) - half - r,
+    abs(side) - width - r,
+    abs(c * along + s * side) - otherHalf - half * abs(c) - width * abs(s),
+    abs(c * side - s * along) - otherHalf - half * abs(s) - width * abs(c),
+  )
+}
+
+export function reachGap(x: number, z: number, yaw: number, front: number, peers: Robot[]) {
+  let gap = Infinity
+  if (front <= BUMPER) return gap
+  for (const b of peers) {
+    if (abs(x - b.x) > front + 1.5 || abs(z - b.z) > front + 1.5) continue
+    gap = min(gap, toolGap(x, z, yaw, front, WRIST_HALF_WIDTH, b) - (b.uncertainty ?? 0))
+  }
+  return gap
+}
+
 // The exposed section of the arm sweeps a rectangle from the bumper to
 // the furthest joint, roller or cargo edge. Project it into field space
 // before checking the two dividers, rails and moving bumper footprints.
@@ -57,7 +93,7 @@ export function sweptClear(
 ) {
   const f = fk(q, c.piece)
   const cargo = loaded ? (c.piece === 'cone' ? 0.122 : cubeExtent(f.pitch)) : 0
-  const front = max(f.wx + 0.081, f.mx + 0.074, f.ex + 0.065, loaded ? f.x + cargo : q[3]) - q[3]
+  const front = toolFront(q, c, loaded, f)
   const out = front - BUMPER
   if (out <= 0) return true
   const error = abs(yaw - heading)
@@ -115,15 +151,7 @@ export function sweptClear(
   if (x - dx < HIGH_X && error > 0.01) return false
   if (!peers) return true
   for (const b of peers) {
-    const dx = b.x - x,
-      dz = b.z - z
-    const separated = (a: number) =>
-      abs(dx * cos(a) + dz * sin(a)) >
-      half * abs(cos(a - yaw)) +
-        width * abs(sin(a - yaw)) +
-        otherHalf * (abs(cos(a - b.yaw)) + abs(sin(a - b.yaw))) +
-        0.02
-    if (![yaw, yaw + Math.PI / 2, b.yaw, b.yaw + Math.PI / 2].some(separated)) {
+    if (toolGap(q[3], q[4], yaw, reach, width, b) <= 0.02) {
       onPeerBlock?.()
       return false
     }
@@ -154,6 +182,7 @@ export function approachPhase(
   const origin = drive.at(drive.start)
   // For a local alignment correction, finish squaring up first.
   const local = hypot(origin[3] - prev[3], origin[4] - prev[4]) < 2 * BUMPER
+  const road: Ground[] = []
   for (let i = 1; i * dt <= window; i++) {
     const t = stop - i * dt,
       q = drive.at(t),
@@ -168,6 +197,9 @@ export function approachPhase(
       community(mirror, z, radius) ||
       loading(mirror, z, radius) ||
       drive.speed(t) > EXTEND_SPEED ||
+      // Start only after the last tire is clear of a ramp. Looking
+      // backwards also excludes opening before a subsequent crossing.
+      (road[i] = terrainPose(x, z, yaw)).surface === 'charge station' ||
       (local && abs(yaw - heading) > 1e-9)
     )
       break
@@ -175,7 +207,6 @@ export function approachPhase(
     prev = q
   }
   const peers: Base[][] = []
-  const road: Ground[] = []
   const available = distances.length - 1
   const ramp = 0.18
   let yielding = false

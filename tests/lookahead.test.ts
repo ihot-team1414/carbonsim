@@ -260,7 +260,7 @@ test('the transferred contact buffer preserves split steps, held commands and ev
     true,
     zebraMatches.find((m) => m.match === '2023cmptx_sf10m1')!,
   )
-  traffic.now = 28.4 + 2 * 0.033
+  traffic.now = 28.476
   traffic.startPrepared()
   const cycle = plan(
     { ...defaults, piece: 'cube', col: 1, toss: true, seed: 1414 },

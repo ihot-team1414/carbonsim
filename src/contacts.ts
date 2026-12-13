@@ -9,6 +9,7 @@ import {
   fk,
   grip,
   inside,
+  objectRoll,
   type Config,
   type Pose,
 } from './kinematics'
@@ -22,7 +23,8 @@ import {
   type CameraMemory,
   type Estimate,
 } from './perception'
-import { Passing, progressRate, type Response } from './passing'
+import { interval, Passing, progressRate, type Response } from './passing'
+import { ReachGuard, type ReachClocks } from './reachGuard'
 import { revise } from './rolling'
 import type { Plan } from './motion'
 import type { Driver } from './drive'
@@ -120,6 +122,7 @@ function walls(b: Body) {
 
 type Frame = {
   own: Body
+  reach?: ReachClocks
   // Largest tracking error measured up to this tick, before any later
   // re-aim or assist switch discards the unplayed part of the drive.
   maxOffset: number
@@ -133,6 +136,7 @@ export type Continuation = {
   peers: Body[]
   // A change to assist or the active field preserves wheel odometry.
   own?: Body
+  lead?: number
   cube?: Omit<import('./throwTraffic').ThrowHistory, 'at'>
 }
 
@@ -170,15 +174,15 @@ function clippedCorner(prior: Body[], bodies: Body[]) {
 
 // Inverse dynamics along the current arm command. Separate motor thrust
 // from velocity discontinuities caused by a bumper or a field boundary.
-function motorLoad(p: Plan, t: number, rate: number, prior: Body, next: Twist, dt: number) {
+function motorLoad({ p, t, rate, history }: Support, prior: Body, next: Twist, dt: number) {
   const ax = (next.vx - prior.vx) / dt,
     az = (next.vz - prior.vz) / dt,
     alpha = (next.omega - prior.omega) / dt
-  const s = p.sample(t),
-    h = 0.01
+  const s = p.sample(history?.[1] ?? t),
+    h = history ? step : 0.01
   const span = clamp(rate, 0, 1) * h
   function side(sign: number): Pose {
-    let q = p.sample(t + span * sign).q
+    let q = p.sample(history ? (sign < 0 ? history[0] : t) : t + span * sign).q
     if (sign < 0 && t < span && p.req.brake) {
       const a = p.sample(0).q,
         b = p.sample(0.001).q
@@ -195,7 +199,25 @@ function motorLoad(p: Plan, t: number, rate: number, prior: Body, next: Twist, d
   return dynamics(p.c, s.held, side(-1), s.q, side(1), h, prior.yaw, next.omega, alpha)
 }
 
-type Support = { p: Plan; t: number; rate: number }
+type Support = { p: Plan; t: number; rate: number; history?: [number, number] }
+function supportAt(
+  p: Plan,
+  frames: Frame[],
+  times: number[],
+  i: number,
+  arm: number,
+  split: boolean,
+): Support {
+  const previous = frames[i - 1]?.reach,
+    last = frames[i - 2]?.reach
+  const t = previous?.arm ?? times[i - 1]
+  return {
+    p,
+    t: arm,
+    rate: i ? Math.abs(arm - t) / step : 1,
+    history: i > 1 && (split || previous || last) ? [last?.arm ?? times[i - 2], t] : undefined,
+  }
+}
 
 function limitMotion(prior: Body, driven: Body, dt: number, support?: Support) {
   let { twist } = driveDemand(
@@ -210,8 +232,7 @@ function limitMotion(prior: Body, driven: Body, dt: number, support?: Support) {
     // A yaw correction with a raised piece can exhaust the remaining
     // stability margin before the wheels saturate. Limit the requested
     // acceleration, while preserving velocity imparted by a collision.
-    const { p, t, rate } = support
-    const usage = (next: Twist) => motorLoad(p, t, rate, prior, next, dt).usage
+    const usage = (next: Twist) => motorLoad(support, prior, next, dt).usage
     const demand = usage(twist)
     if (demand > 1 + 1e-8) {
       let lo = 0,
@@ -453,6 +474,32 @@ export function restoreContact(original: Plan, data: ContactData) {
       i = Math.floor(f)
     return times[i] + (times[min(i + 1, times.length - 1)] - times[i]) * (f - i)
   }
+  function reachClock(t: number, key: keyof ReachClocks, nominal: number) {
+    if (t < start) return nominal
+    const f = clamp((t - start) / step, 0, frames.length - 1)
+    const i = Math.floor(f),
+      j = min(i + 1, frames.length - 1)
+    const a = frames[i].reach,
+      b = frames[j].reach
+    if (!a && !b) return nominal
+    const first = a?.[key] ?? times[i]
+    return first + ((b?.[key] ?? times[j]) - first) * (f - i)
+  }
+  // The chassis can arrive with the arm still folded. Report the first
+  // arrival on the wheel clock without changing a grip or release event.
+  function stopped(t: number) {
+    if (t <= start || !Number.isFinite(t)) return t
+    const at = (i: number) => frames[i].reach?.drive ?? times[i]
+    let a = 0,
+      b = frames.length - 1
+    if (at(b) < t) return Infinity
+    while (b - a > 1) {
+      const j = (a + b) >> 1
+      if (at(j) < t) a = j
+      else b = j
+    }
+    return start + step * (a + (t - at(a)) / (at(b) - at(a)))
+  }
   function elapsed(t: number) {
     if (t < start || !Number.isFinite(t)) return t
     // When the recording ends during a hold, the event at the far
@@ -515,7 +562,7 @@ export function restoreContact(original: Plan, data: ContactData) {
     ...ph,
     start: elapsed(ph.start),
     end: min(total, elapsed(ph.end)),
-    approach: ph.approach ? { ...ph.approach, stop: elapsed(ph.approach.stop) } : undefined,
+    approach: ph.approach ? { ...ph.approach, stop: stopped(ph.approach.stop) } : undefined,
     at: (t: number) => resolved(t).q,
     yaw: (t: number) => resolved(t).yaw,
     speed: (t: number) => resolved(t).speed,
@@ -550,7 +597,9 @@ export function restoreContact(original: Plan, data: ContactData) {
       if (data.chuteRelease !== undefined) s.rollerAngle = free.rollerAngle
     }
     const b = physical.own
-    const q: Pose = [s.q[0], s.q[1], s.q[2], b.x, b.z]
+    const arm = reachClock(t, 'arm', nominal)
+    const joints = arm === nominal ? s.q : p.sample(arm).q
+    const q: Pose = [joints[0], joints[1], joints[2], b.x, b.z]
     const f = fk(q, p.c.piece)
     const cargo = s.held
       ? [b.x + cos(b.yaw) * (f.x - b.x), f.y - grip(p.c.piece), b.z + sin(b.yaw) * (f.x - b.x)]
@@ -559,6 +608,7 @@ export function restoreContact(original: Plan, data: ContactData) {
       ...s,
       q,
       f,
+      roll: s.held && arm !== nominal ? objectRoll(p.c.piece, f.pitch) : s.roll,
       yaw: b.yaw,
       cargo,
       cargoYaw: s.held ? b.yaw : s.cargoYaw,
@@ -579,15 +629,19 @@ export function restoreContact(original: Plan, data: ContactData) {
     ...p,
     observedAt(t) {
       const count = (data.changes?.findLastIndex((r) => r.time <= t) ?? -1) + 1
-      const intent = data.intents?.findLast((r) => r.time <= t)
+      const last = data.intents?.findLast((r) => r.time <= t)
+      const intent = last && t < last.time + interval * (last.knots.length - 1) ? last : undefined
       if (!revisions[count])
         revisions[count] = revise(
           original,
           data.changes!.slice(0, count).map((r) => r.change),
         )
+      const elapsed = clock(t)
       return {
         plan: revisions[count],
-        elapsed: clock(t),
+        elapsed,
+        drive: reachClock(t, 'drive', elapsed),
+        arm: reachClock(t, 'arm', elapsed),
         printed: p.printFrame,
         intent,
         since: intent ? t - intent.time : undefined,
@@ -643,7 +697,8 @@ export function restoreContact(original: Plan, data: ContactData) {
       const prior = !mid || beforeHit ? frames[i - 1].own : mid.frame.own
       const next = frame.motor ?? frame.own
       const dt = !mid ? step : (beforeHit ? mid.fraction : 1 - mid.fraction) * step
-      const load = motorLoad(p, times[i], (times[i] - times[i - 1]) / step, prior, next, dt)
+      const arm = end.reach?.arm ?? times[i]
+      const load = motorLoad(supportAt(p, frames, times, i, arm, !!end.reach), prior, next, dt)
       const s = resolved(t)
       return {
         ...load,
@@ -689,6 +744,7 @@ export function observedDrive(
   const world = new World(initial?.peers, initial?.own)
   const sensor = new Perception(base.c.seed, initial?.camera)
   const pilot = assist ? new Passing(base, from) : undefined
+  const reach = new ReachGuard(initial?.lead)
   const windows = dockingWindows(base)
   const chute =
     !base.incoming && base.c.source === 'low' && base.req.mode !== 'score' && from < base.feedStart
@@ -719,10 +775,12 @@ export function observedDrive(
       return estimate
     }
     const odom = frames.at(-1)?.own
+    const drive = reach.clocks?.drive ?? progress
+    const arm = reach.clocks?.arm ?? progress
     const target =
       pilot?.update(
         now,
-        progress,
+        drive,
         rate,
         observe,
         odom
@@ -736,9 +794,9 @@ export function observedDrive(
           : initial?.own,
       ) ?? 1
     const p = pilot?.plan ?? base
-    const dock = windows.find((d) => progress >= d.stop && progress < d.commit)
+    const dock = windows.find((d) => drive >= d.stop && progress < d.commit)
     const s = p.sample(progress)
-    const command = robot(p, progress, mass[+s.held])
+    const command = robot(p, drive, mass[+s.held])
     command.vx *= rate
     command.vz *= rate
     command.omega *= rate
@@ -763,7 +821,7 @@ export function observedDrive(
         : undefined
     const support =
       !inside(s.q, p.c.piece, s.held) || (s.phase.name !== 'Drive' && s.phase.name !== 'To pickup')
-        ? { p, t: progress, rate: i ? (progress - times[i - 1]) / step : rate }
+        ? supportAt(p, frames, times, i, arm, !!reach.clocks)
         : undefined
     const frame = world.advance(
       command,
@@ -775,6 +833,7 @@ export function observedDrive(
       support,
     )
     sensor.record(now, frame)
+    if (reach.clocks) frame.reach = reach.clocks
     frames.push(frame)
     times.push(progress)
     const b = frame.own
@@ -802,13 +861,29 @@ export function observedDrive(
       // A displaced base must finish docking before calling for the
       // gravity feed. The piece travels on its own clock once released.
       if (chuteRelease === undefined)
-        chuteRelease = displaced || rate < 0.99999 ? Infinity : now - (progress - p.feedStart)
-      if (chuteRelease === Infinity && dock?.pickup && !displaced) {
+        chuteRelease =
+          displaced || rate < 0.99999 || reach.clocks ? Infinity : now - (progress - p.feedStart)
+      if (chuteRelease === Infinity && dock?.pickup && !displaced && !reach.clocks) {
         resumeFeed = i + Math.ceil((progress - p.feedStart) / step)
         chuteRelease = from + resumeFeed * step - (progress - p.feedStart)
       }
     }
     if ((dock && displaced) || unstable || i < resumeFeed) {
+      if (i >= resumeFeed)
+        progress = reach.advance(
+          p,
+          s.phase,
+          now,
+          step,
+          progress,
+          drive,
+          rate,
+          b,
+          pilot,
+          observe,
+          true,
+          frame.last?.time,
+        )
       // Hold the arm at its measured pose. No retroactive cancellation of
       // an earlier reach or award of a score while the bumper is displaced.
       rate = 0
@@ -822,8 +897,9 @@ export function observedDrive(
       rate = 1
     }
     const driving = s.phase.approach
-      ? progress < s.phase.approach.stop
-      : ['Drive', 'To pickup', 'Strafe', 'Return'].includes(s.phase.name)
+      ? drive < s.phase.approach.stop
+      : ['Drive', 'To pickup', 'Strafe', 'Return'].includes(s.phase.name) ||
+        (s.phase.name === 'Tuck' && pilot?.rateAt(now) !== undefined)
     const followRate = displaced ? 1 - clamp((max(delta, 0.3 * angle) - 0.01) * 1.8, 0, 0.86) : 1
     const scheduled = !displaced && pilot?.rateAt(now + step)
     const next = driving
@@ -831,14 +907,29 @@ export function observedDrive(
         ? scheduled
         : progressRate(
             p,
-            progress,
+            drive,
             rate,
             displaced && delta > 0.18 ? followRate : min(target, followRate),
             step,
           )
       : 1
     if (displaced || next !== 1) changed = true
-    let advance = changed ? progress + (step * (rate + next)) / 2 : from + (i + 1) * step
+    let advance = changed ? drive + (step * (rate + next)) / 2 : from + (i + 1) * step
+    advance = reach.advance(
+      p,
+      s.phase,
+      now,
+      step,
+      progress,
+      advance,
+      rate,
+      b,
+      pilot,
+      observe,
+      false,
+      frame.last?.time,
+    )
+    if (reach.clocks) changed = true
     // Preserve the exact approach/intake boundary while waiting for
     // the chute so no roller sample can precede its release.
     if (chuteRelease === Infinity && progress < p.intakeStart && advance >= p.intakeStart) {
