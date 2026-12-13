@@ -223,12 +223,15 @@ const setActive = (selector: string, f: (el: HTMLElement) => boolean) =>
     el.classList.toggle('on', active)
     el.setAttribute('aria-pressed', String(active))
   })
+let graphDirty = true
 function graph() {
+  graphDirty = false
   const xx = (v: number) => 31 + v * 258,
     yy = (v: number) => 54 - v * 0.28
+  const samples = Array.from({ length: 241 }, (_, j) => cycle.sample((cycle.total * j) / 240).q)
   const lines = Array.from({ length: 3 }, (_, i) => {
-    const data = Array.from({ length: 241 }, (_, j) =>
-      [xx(j / 240), yy(cycle.sample((cycle.total * j) / 240).q[i])]
+    const data = samples.map((q, j) =>
+      [xx(j / 240), yy(q[i])]
         .map((x) => x.toFixed(2))
         .join(','),
     )
@@ -728,7 +731,9 @@ function setup() {
       .join(''),
   )
   all('[data-t]').forEach((b) => (b.onclick = () => seek(+b.dataset.t!)))
-  graph()
+  // Only sample the chart when the driver can see it. Auto can hand off
+  // a prepared drive with the whole panel closed.
+  graphDirty = true
   dirty = true
 }
 function pause() {
@@ -2451,8 +2456,11 @@ function update() {
         t >= +b.dataset.t! && (!buttons[i + 1] || t < +buttons[i + 1].dataset.t!),
       ),
     )
-    $('#playhead').setAttribute('transform', 'translate(' + (31 + r * 258) + ',0)')
-    all('#playhead circle').forEach((b, i) => b.setAttribute('cy', String(54 - 0.28 * q[i])))
+    if (!$('aside').inert && !$('#graph').hidden) {
+      if (graphDirty) graph()
+      $('#playhead').setAttribute('transform', 'translate(' + (31 + r * 258) + ',0)')
+      all('#playhead circle').forEach((b, i) => b.setAttribute('cy', String(54 - 0.28 * q[i])))
+    }
     all('[data-phase]').forEach((b) =>
       b.classList.toggle('on', cycle.phases[+b.dataset.phase!] === sample.phase),
     )
