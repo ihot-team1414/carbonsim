@@ -3,7 +3,7 @@ import { reachGap, toolFront } from '../src/approach'
 import { clearance, type Forecast } from '../src/avoidance'
 import { observedDrive, restoreContact, type ContactData } from '../src/contacts'
 import { departure, Match, nodeInfo } from '../src/match'
-import { BUMPER, BUMPER_EXIT_SPEED, defaults, inside, plan } from '../src/motion'
+import { BUMPER, BUMPER_EXIT_SPEED, defaults, GRID, inside, laneZ, plan } from '../src/motion'
 import { Perception } from '../src/perception'
 import { approachingRamp } from '../src/reachGuard'
 import { checkRoute } from '../src/rejoin'
@@ -121,19 +121,27 @@ test('SF4 retracts a loaded reach before a shove puts the chassis back on the ra
   expect(p.flight.scored).toBeTrue()
 }, 15000)
 
-test('SF6 sidesteps a closing robot while lifting a gripped cube', () => {
+// Replay a pickup from a known dock and camera clock without relying on
+// how Auto chose to fill the preceding nodes.
+function sf6Pickup(epoch: number, stow: number, target: number, filled: number[]) {
   const traffic = new Traffic(true, zebraMatches[0], 2075)
-  traffic.now = 51.58947625532349
-  const base = { x: 1.11915, z: 0, yaw: 0 }
+  const elapsed = epoch - traffic.now
+  traffic.now = epoch
+  const node = nodeInfo(filled.at(-1)!)
+  const base = { x: GRID - BUMPER, z: laneZ(node.section, node.col), yaw: 0 }
   const cfg = { ...defaults, piece: 'cube' as const, distance: 0.8, toss: true, seed: 0 }
-  const prior = plan({ ...cfg, ...nodeInfo(4) }, { ...base, mode: 'score' })
-  const brake = departure(prior, prior.stowed - 0.5545964934996537)
-  const raw = plan({ ...cfg, ...nodeInfo(1) }, { ...base, mode: 'cycle', brake })
+  const prior = plan({ ...cfg, ...node }, { ...base, mode: 'score' })
+  const brake = departure(prior, prior.stowed - stow)
+  const raw = plan({ ...cfg, ...nodeInfo(target) }, { ...base, mode: 'cycle', brake })
   const board = new Match()
-  for (const id of [8, 7, 6, 4]) board.scores.set(id, { ...defaults, ...nodeInfo(id) })
-  const initial = { camera: { seed: 0, elapsed: 44.08947625532349, frames: [] }, peers: [] }
+  for (const id of filled) board.scores.set(id, { ...defaults, ...nodeInfo(id) })
+  const initial = { camera: { seed: 0, elapsed, frames: [] }, peers: [] }
   const first = traffic.start(raw, 0, board, true, initial.camera)
-  const run = checkRoute(first, traffic.world(), 0, true, undefined, initial, board)
+  return checkRoute(first, traffic.world(), 0, true, undefined, initial, board)
+}
+
+test('SF6 sidesteps a closing robot while lifting a gripped cube', () => {
+  const run = sf6Pickup(51.58947625532349, 0.5545964934996537, 1, [8, 7, 6, 4])
   const p = run.plan
   const start = p.sample(6.8)
   expect(start.held).toBeTrue()
@@ -148,6 +156,31 @@ test('SF6 sidesteps a closing robot while lifting a gripped cube', () => {
     previous = s.q
   }
   expect(run.impacts!.first?.time ?? Infinity).toBeGreaterThan(7.5)
+  expect(p.flight.scored).toBeTrue()
+})
+
+test('SF6 clears the rollers when a slower robot turns back toward the gripped cube', () => {
+  const { plan: p, impacts } = sf6Pickup(
+    230.79907836627157,
+    0.2673158844913779,
+    10,
+    [8, 7, 6, 4, 16, 1, 15, 17, 5, 3, 14, 0, 2, 25, 13, 12, 26, 24],
+  )
+  const start = p.sample(5.1)
+  expect(start.phase.name).toBe('Lift')
+  expect(start.held).toBeTrue()
+  expect(start.q[4] - p.sample(5.6).q[4]).toBeGreaterThan(0.5)
+  // Team 973 originally passed through the hand between 5.74 and 5.96 s,
+  // even though its bumpers stayed clear of the chassis.
+  let closest = Infinity
+  for (let i = 0; i <= 54; i++) {
+    const t = 5.7 + i / 180
+    const s = p.sample(t)
+    const front = toolFront(s.q, p.c, s.held)
+    const gap = reachGap(s.q[3], s.q[4], s.yaw, front, impacts!.sample(t)!.peers)
+    closest = Math.min(closest, gap)
+  }
+  expect(closest).toBeGreaterThan(0.1)
   expect(p.flight.scored).toBeTrue()
 })
 

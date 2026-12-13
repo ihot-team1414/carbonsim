@@ -356,7 +356,8 @@ function maneuver(
 }
 
 // A robot can accelerate into the rollers after the pickup is already
-// committed. Only move a gripped cube for a fast, head-on crossing.
+// committed. Give faster traffic more lead time. For a slower crossing
+// require a near-term threat so uncertainty alone won't send us sideways.
 function closingOnLift(view: Estimate, q: Pose, yaw: number, front: number) {
   const x = q[3],
     z = q[4]
@@ -365,8 +366,10 @@ function closingOnLift(view: Estimate, q: Pose, yaw: number, front: number) {
     const dx = x - track.x,
       dz = z - track.z
     if (dx * Math.cos(yaw) + dz * Math.sin(yaw) >= 0) continue
-    if (dx * track.vx + dz * track.vz <= 2.35 * hypot(dx, dz)) continue
-    for (let k = 1; k <= 8; k++) {
+    const closing = (dx * track.vx + dz * track.vz) / hypot(dx, dz)
+    if (closing <= 1.5) continue
+    const steps = closing > 2.35 ? 8 : 4
+    for (let k = 1; k <= steps; k++) {
       const peer = view.predict(view.time + k * decisionPeriod)[i]
       if (reachGap(x, z, yaw, front, [peer]) < -0.06) return true
     }

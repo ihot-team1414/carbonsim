@@ -105,6 +105,33 @@ test('Auto preserves the cube and requested node when redirected at the instant 
   expect(p.flight.scored).toBeTrue()
 })
 
+test('an unseeded lost throw earns no points and retries with a fresh aim from the measured pose', () => {
+  const traffic = new Traffic(true, zebraMatches[0], 2075)
+  const epoch = 315.3097950455602
+  const initial = { camera: { seed: 0, elapsed: epoch - traffic.now, frames: [] }, peers: [] }
+  traffic.now = epoch
+  const match = new Match()
+  for (let id = 0; id < 27; id++)
+    if (id < 18 || id > 21) match.scores.set(id, { ...defaults, ...nodeInfo(id) })
+  const c = { ...defaults, piece: 'cube' as const, distance: 0.8, toss: true }
+  const base = { x: GRID - BUMPER, z: 0, yaw: 0 }
+  const previous = plan({ ...c, ...nodeInfo(22) }, { ...base, mode: 'score' })
+  const brake = departure(previous, previous.stowed - 0.26851612886295984)
+  const raw = plan({ ...c, ...nodeInfo(21) }, { ...base, mode: 'cycle', brake })
+  const route = traffic.start(raw, 0, match, true, initial.camera)
+  const { plan: p } = checkRoute(route, traffic.world(), 0, true, undefined, initial, match)
+  expect(p.lostThrow).toBeTrue()
+  expect(p.req.deflection?.lost).toBeTrue()
+  expect(p.flight.scored).toBeFalse()
+  expect(p.free).toBe(Infinity)
+  expect(p.sample(p.total).held).toBeFalse()
+  expect(match.projected(p).points).toBe(match.points)
+  const retry = retryThrow(p)
+  expect(idOf(retry.c)).toBe(idOf(p.c))
+  expect(retry.req.throwSeed).toBe(alternateAim(0, 0))
+  expect(retry.sample(0).q).toEqual(p.sample(p.total).q)
+}, 15000)
+
 test('Auto finishes every open node using successive camera histories and no early score', () => {
   let match = new Match()
   const traffic = new Traffic(true)
@@ -114,7 +141,6 @@ test('Auto finishes every open node using successive camera histories and no ear
     sum = 0,
     samples = 0
   let initial: Continuation | undefined
-  let retries = 0
   for (let lap = 0; lap < 27; lap++) {
     const route = traffic.start(raw, 0, match, true, initial?.camera)
     const {
@@ -131,20 +157,9 @@ test('Auto finishes every open node using successive camera histories and no ear
       expect(match.projected(stage.plan).points).toBe(match.points)
     expect(match.scores.has(idOf(p.c))).toBeFalse()
     expect(impacts?.aligned).toBeTrue()
-    if (p.lostThrow) {
-      // A replay bumper can knock the loose cube out of reach. Carry
-      // the real clock and position into the retry, just as Auto does.
-      retries++
-      expect(retries).toBeLessThanOrEqual(1)
-      expect(p.flight.scored).toBeFalse()
-      expect(Number.isFinite(p.free)).toBeFalse()
-      expect(p.sample(p.total).held).toBeFalse()
-      expect(match.projected(p).points).toBe(match.points)
-    } else {
-      expect(p.flight.scored).toBeTrue()
-      expect(p.sample(p.grab).held).toBeTrue()
-      expect(p.sample(p.drop).q).toEqual(commanded.sample(commanded.drop).q)
-    }
+    expect(p.flight.scored).toBeTrue()
+    expect(p.sample(p.grab).held).toBeTrue()
+    expect(p.sample(p.drop).q).toEqual(commanded.sample(commanded.drop).q)
     if (!lap) {
       const index = traffic.replay.teams.findIndex((team) => team.team === 3655)
       let closest = 1
@@ -176,14 +191,6 @@ test('Auto finishes every open node using successive camera histories and no ear
     traffic.sample(handoff)
     initial = p.historyAt!(handoff)!
     expect(initial.camera.elapsed).toBeCloseTo(traffic.now - epoch, 8)
-    if (p.lostThrow) {
-      raw = retryThrow(p)
-      expect(idOf(raw.c)).toBe(idOf(p.c))
-      if (p.req.deflection?.lost) expect(raw.req.throwSeed).toBe(alternateAim(0, 0))
-      expect(raw.sample(0).q).toEqual(p.sample(handoff).q)
-      lap--
-      continue
-    }
     match = match.projected(p)
     if (lap === 2) expect(match.points).toBe(20)
     if (lap < 26) raw = match.auto(p.c, endBase(p, handoff), departure(p, handoff))!
