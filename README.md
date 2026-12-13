@@ -4,21 +4,43 @@ A browser simulator for Team 1414’s three-joint arm on a four-module swerve dr
 
 ## Start in class
 
-Open [Carbon](https://carbon.ihot1414.com/) or the offline **Arm Lab.html** in a recent WebGL 2 browser. The offline file contains the robot, field, fonts and application. The links to FIRST and match data require a connection.
+Open the [local app](#run-and-package) or the corresponding offline **Arm Lab.html** in a WebGL 2 browser. The offline file includes the robot, field, fonts and replay data. External references require a connection. Append the example queries below to your local URL.
 
-1. **Watch Auto cycle.** A cone slides down the side chute into the intake. On clear carpet, watch the shoulder start to unfold while the chassis is still moving. The wrist lines up as the robot turns and brakes. A human player throws cubes downfield. Watch the robot turn toward each predicted landing as the cube tumbles and bounces. A high cone, cube and cone in adjacent columns make a 20-point sequence. Press **Space** to pause, then use the timeline or arrow keys to study a handoff.
-2. **Change the plan.** Select **Double shelf** while the empty robot drives toward the chute. The new route starts at the current pose and velocity. Select **Low chute** on the loaded return. The robot finishes the score and queues that pickup. You can also select a different compatible node while driving to the grid.
+1. **Watch Auto cycle.** Cones slide tip-first down the low chute. The player throws cubes downfield. Watch the robot turn toward the predicted landing and open its arm while braking. Pause with **Space** and step with the arrow keys. **Previous cycle** (**Shift+R**) steps back through up to six recent Auto plans, including retries. **R** rewinds the current one.
+2. **Change the plan.** Open **Preferred pickup** and select **Double shelf** while the empty robot drives toward the chute. The new route starts at the current pose and velocity. Choose **Low chute** or **Cube toss** on the loaded return to queue the low source for next time. If traffic blocks a pickup, the preference stays highlighted and **Using** shows the temporary choice. On the return, try a different compatible node in one of 1414’s assigned columns.
 3. **Take the controls.** Press **M** for Live drive. During contact the controller finishes a safe fold before handing over. Drive with **WASD** and turn with **Q/E**. Click a grid node to request a score, including the pickup when empty. For a shorter exercise, use **P** to preload while idle, select the middle row with **2** and press **Space**.
 4. **Explore the field.** Approach either charge station from an end. Use **Shift** for fine adjustments on the deck. Drive along the cable lane to see the bump lift each axle. Press **V** to cycle through cameras or choose **Top** from the camera menu. In Auto the Perspective camera slowly orbits. A manual camera adjustment suspends the orbit and **H** restores it.
 5. **Investigate.** In **Kinematics**, drag the inverse target. In **Planning**, try the two-inch offset and compare the two deployment curves. In **Dynamics**, scrub the speed plot to inspect wheel and arm loads. Returning to Simulator restores the suspended run.
 
-Auto compares the extra points per estimated second for each compatible open node and piece at the chosen source. It includes the route, pickup, placement and any new link. Each high, middle or hybrid node earns 5, 3 or 2 TELEOP points. Every non-overlapping run of three adjacent pieces in a row adds 5 points. The robot keeps all placements until the grid is full, then starts a new board if looping is enabled. The 27-node exercise totals 135 points with nine links. It is an untimed cycling drill with an unlimited supply of pieces. The ranking is a one-step estimate. The controller solves the winning motion in detail and can try another candidate if it fails.
+Reduced motion starts Auto paused with the orbit disabled. Use `?mode=live` to open in Live drive.
 
-The top bar measures the first **2:15** of each grid on the simulation clock. A piece counts when it settles. Last and average cycle times measure the intervals between scores, including pickups and retries. The first score starts the first full interval. At 0:00 the result stays visible while the grid drill continues. Reset the setup to start over.
+## Read the scoreboard
 
-Run `bun tools/game.ts` to compare one 135-second Auto game per championship recording, or supply individual seeds with `bun tools/game.ts 1 4 8`. The report groups strikes over 4 N·s by robot, merging consecutive strikes within 0.65 seconds. Hard and severe contacts peak at 50 and 100 N·s respectively. Aggregate cycle time weights each completed interval equally.
+The **1414 scored** counter tracks Team 1414 alone in consecutive **135-second (2:15)** periods of simulated time.
 
-Reduced motion starts Auto paused with the orbit disabled. Append `?mode=live` to the page URL to open directly in Live drive.
+- **1414 scored** counts pieces when they settle. A piece settling exactly at the horn counts in the ending period. One still bouncing counts in the next period if it scores.
+- **Avg** and **Last** measure time between 1414's scores within the period, including detours, misses and retries. The first score counts as a piece and starts the timing of the first complete cycle.
+- **Pace** projects the period total after two scores. It falls if the next trip runs long. **Prev** shows 1414's count from the preceding period.
+
+**Alliance grid** shows points and links on the current grid. A high, middle or hybrid placement earns 5, 3 or 2 TELEOP points. Each non-overlapping horizontal run of three adds a 5-point link. Three adjacent high placements earn 20 points even if different robots made them. All 27 nodes together earn 135 points with nine links.
+
+**Continuous practice.** After 1414 fills all nine of its nodes and the last piece settles, the next Auto loop starts a fresh grid, even if teammates have openings left. The agreement, replay clock and period stats carry over. That lets 1414 score more than nine pieces per period. Without assignments, the reset waits for all 27 nodes. Live drive or Auto with looping off can pause on completion. The horn starts a new period and leaves the grid in place.
+
+Auto ranks compatible open nodes by expected extra points per second, including travel, pickup, placement and links. It solves the best candidate in detail and can try another if that motion fails. This is a continuous simulation with unlimited feeds and TELEOP grid scoring only.
+
+## Compare runs from the terminal
+
+```text
+bun tools/game.ts [--allies=0|1] [--pickup=...] [seed[:recording[:slot]] ...]
+```
+
+Run `bun tools/game.ts` for the default set of 135-second games or `bun tools/game.ts 1 4 8` for three seeds. Recording and replaced team slot start at zero. Compare `bun tools/game.ts 37:0:2` with `bun tools/game.ts --allies=0 37:0:2` to keep traffic while disabling both column assignments and inferred teammate scoring.
+
+Try `bun tools/game.ts --allies=1 --pickup=shelf 37:0:2` for the double substation. The low choices `mixed` (default) and `chute` both use sliding cones and thrown cubes. `front` and `rear` start at floor pieces.
+
+In the report, `pieces`, `cycles` and `ownPoints` belong to 1414. `points` and `alliancePoints` include teammate points across the period. The robot completing a link gets its bonus once. In coordinated games, `agreement` lists the owner of each column and `grids` breaks down the period by practice grid. A grid counts toward `fullGrids` when 1414 fills its own nodes.
+
+The summary weights each complete cycle equally. Strikes above 4 N·s within 0.65 s of one another count as one encounter per robot. Hard and severe contacts peak at or above 50 and 100 N·s respectively.
 
 ## Repeat an experiment
 
@@ -26,39 +48,65 @@ Each load selects a run seed. The seed selects a Zebra recording and a common st
 
 Press **Backslash**, then open **Feed alignment**. **Replay seed** starts the same scenario again and gives you a shareable link. **Shuffle run** draws a new seed. The link reproduces initial conditions and automatic choices. Manual inputs must be repeated separately.
 
-| Experiment | What to watch |
+| Local query | What to watch |
 | --- | --- |
-| [Fresh throw](https://carbon.ihot1414.com/?start=toss&traffic=0) | Wide shot of the incoming cube, carpet impacts and side grip |
-| [Follow a deflection](https://carbon.ihot1414.com/?start=toss&seed=23) | At 1.30 s, team 125 clips a bouncing cube. The new pickup line follows the camera update at 1.43 s. |
-| [Replay 1414](https://carbon.ihot1414.com/?seed=1414) | Same opening and throw sequence, with five replay robots |
-| [See the driver's predictions at ¼×](https://carbon.ihot1414.com/?seed=0&view=top&t=2.2&speed=0.25) | Watch 3655 cross the planned route. Pause and use **0** to toggle the camera forecasts. |
-| [Watch Auto change targets at ¼×](https://carbon.ihot1414.com/?seed=11&view=top&t=3.1&speed=0.25) | Open the driver station and watch the selected node change at 3.5 s. Rewind to see the original choice. |
-| [Bumper contact at ¼×](https://carbon.ihot1414.com/?assist=0&seed=0&t=2.25&speed=0.25) | Watch the elbow rebound when 3655 hits the loaded robot at 2.70 s. |
-| [Missed chute feed](https://carbon.ihot1414.com/?feed=32&traffic=0&seed=0) | A 32 cm miss, a second approach to the fallen cone and one score |
-| [Calibration](https://carbon.ihot1414.com/?seed=0) | Fixed overhead throw, centered feeds, zero grid setback, smooth carpet and calibrated roller speed |
-| [Chute comparison](https://carbon.ihot1414.com/?seed=0&toss=0) | Both pieces use the single substation |
+| `?start=toss&seed=1414&traffic=0` | A tumbling cube, carpet impacts and a side grip |
+| `?start=toss&seed=23&view=top&speed=0.25&allies=0` | Team 125 clips the cube about 0.45 s after release. At about 1.48 s, 1414 starts braking after a camera frame from 1.40 s shows the expected spot is empty. |
+| `?seed=1414` and `?seed=1414&allies=0` | Same five replay robots, with and without column assignments and inferred teammate scores |
+| `?seed=0&view=top&t=2.2&speed=0.25&allies=0` | Press **0** to compare the forecast and the actual crossing |
+| `?seed=0&feed=32&traffic=0` | Miss a cone by 32 cm and watch Auto plan a recovery |
+| `?seed=0` | Calibration with a fixed overhead cube throw, centered feeds, zero grid setback and smooth carpet |
 
 To share a moment from the opening lap, add `&t=2.25&speed=0.25` to a seeded link. Time is in simulated seconds. Use any speed in the playback menu. **Replay seed** keeps the timestamp and **Shuffle run** starts at the beginning.
 
+Press **N** to toggle **Drivetrain path**. In Auto with traffic, the ribbon behind the wheels records where 1414 drove. The fading tip shows up to 0.4 s of the current steering command. Choosing a different passage around the station or switching scoring nodes can redraw a longer stretch ahead. If the line jumps, use **Top** and step forward to check the wheels against a field marking.
+
+**Game piece path** (**T**) follows the piece from feed to settlement and the empty intake between feeds. When **Perspective** follows 1414 during a low throw, it widens the view and shifts its focus partway toward the cube, then back. The extra shift is limited to 8 m/s relative to the chassis and carries over into a retry.
+
 **Traffic predictions** shows what 1414 can see. A translucent cone widens toward each moving robot’s estimated position 1.6 seconds ahead. Its rounded end fades as the robot stops or leaves view. The display smooths recent estimates while steering uses the latest measurement. Scrubbing reconstructs the same view using only observations already available at that time. Use `&predictions=0` to hide the overlay without changing the drive.
 
-## How the robot sees traffic
+## What the replay knows
 
-The simulator plays recorded motion for five other robots. The driver sees delayed pose measurements from a simulated 20 Hz camera. It uses up to 12 recent readings to estimate position, velocity and turning rate. A closer robot can block the view. The camera model assumes a 7.5 m range, 80 ms latency, a small calibration bias and errors that increase with distance. These are simulation estimates.
+**Recorded.** Five robots follow [2023 Zebra position tracks](#driving-reference). The simulator substitutes 1414 for the sixth. Headings are estimates and the other robots use representative meshes. The tracks provide no record of mechanisms, payloads or placements.
 
-Every tenth of a second, Auto checks the next 1.6 seconds of its own route against the estimated motion of nearby robots. It allows more space as uncertainty grows. It can steer around a crossing, slow down, yield or back out and rejoin. With the route on Auto, a blocked passage can send 1414 around the other side of the charge station or across its deck. Its speed ribbon shows the driven path and the latest intended line. In Live, the same observations inform steering assistance. Press **9** to switch assist on or off during a run. Compare [assisted](https://carbon.ihot1414.com/?seed=1414) and [direct](https://carbon.ihot1414.com/?seed=1414&assist=0) using the same recording, start time and delivery.
+**Pre-game agreement.** Match traffic and **Teammate scoring** start on. In **Alliance grid**, the **Plan** row shows each team’s section of three adjacent columns. Teams keep all three rows in their section. This gives each robot two cone columns and a cube column, with only two boundaries between teams.
 
-The arm stays folded on the charge station, including its ramps. On clear carpet it can open while the chassis brakes. The controller checks the projected path of the rollers and the carried piece as well as bumper clearance. If a robot cuts in, the shoulder can reverse along the checked joint path while the wheels keep steering. Gripping and releasing wait for alignment. Once the rollers have secured a cube, the chassis can sidestep while the arm lifts. It responds sooner to fast approaches and waits for a closer threat at lower speeds.
+Scouting counts grid visits in earlier semifinals only. A deterministic fallback handles missing evidence. No positions, timing or trajectories from the selected replay or later matches enter the decision. If you change **Replay**, **Replace**, **Match traffic** or **Teammate scoring** mid-attempt, the field changes at the playback cursor. The current attempt keeps its columns. The next attempt uses the new assignment, even on a retry. Auto, manual targeting, recovery after a shove and the background planning worker all follow the same agreement.
 
-With traffic assist enabled, Auto looks for a nearby open node when the chosen bay stays blocked or the robot stops making progress. It uses the measured position and velocity to favor a short, clear approach that suits the piece. Placement points, links and the next trip out also count. If the new approach closes at the grid, Auto can make one last adjustment to a closer node within one column's width of the robot. Click a node to keep that choice fixed, even if it is already highlighted. Scrub across a decision to see the goal marker and grid selection move together.
+**Inferred by the field.** The field uses recorded positions adjusted for simulated contact. A shelf or chute stop, or a slowdown and turn back from a field pickup, suggests a teammate has a piece. Each pickup gets one scoring attempt. The teammate must stay nearly still at the grid for at least 0.5 s. Its position fixes the column. A stop in someone else’s column or a column with no legal opening earns nothing. Otherwise the field chooses the highest-value legal opening there. Only settled pieces count toward a link.
 
-Loose cubes can be pushed by 1414 or by the five replay robots. A hit can make a resting cube slide, spin, bounce or get knocked out of play. In Live, choose a floor cube, nudge it with the bumper, let it settle and press **Space** to collect it. In Auto the driver keeps tracking the same cube after a hit. If it ends up trapped against a wall or outside the field, the attempt can end without a grip.
+**Shared scoreboard.** The field reports a qualified placement independently of 1414’s camera. The scoring planner can use the occupied node and updated links even out of view. The scoreboard gives steering no hidden motion, pickup estimates or advance claims on nodes.
 
-The worker runs the physics and decisions in time order so the result can be scrubbed. Only the physics engine has access to exact peer motion. A sudden turn, a blind spot or a blocked dock can still lead to contact. After a shove the robot works back from its measured pose. If a cube is knocked away, the pickup target changes only after a delayed image. An unreachable throw can require a new feed for the same assignment. A blocked pickup or release earns no points. The score appears when the piece settles.
+**Observed by 1414.** Steering uses a simulated 20 Hz camera with a 7.5 m range, 80 ms delay, calibration bias, occlusion and distance-dependent error. The driver uses up to 12 recent readings to estimate position, velocity and turn rate. Every 0.1 s Auto checks the next 1.6 s of its route against those forecasts. A sudden turn or blind spot can still lead to contact.
+
+Use `?allies=0` to keep traffic and turn off both assignments and teammate inference. Use `?traffic=0` to remove the other robots.
+
+## Watch a blocked cycle
+
+- **Choose a pickup.** Auto tries the preference first. Passing assist checks the approach, grip and turn out with the piece. A blocked cone pickup can move to a different station. Select **Double shelf** explicitly for a shelf cube. Auto can try either bay. A temporary change leaves the original preference in place for the next delivery.
+- **Follow the pass.** Low cube pickups always call for a throw, even for legacy requests with `toss=false`. With a nonzero seed the player can throw as soon as the pickup is assigned. A reload can delay release. If traffic blocks the chute, the player can try the same pass again. The cube can settle before 1414 arrives. A longer **Rail pass** can change the aim. Once released, the same cube tumbles and rebounds through replans. A hit can change the cube’s path before the driver sees it. If a delayed camera frame shows the expected spot is empty, 1414 can brake and look for the cube. If 1414 can’t recover the pass, the player can reload and aim the next cube differently.
+- **Track loose pieces.** A deflected cube that stays in bounds can remain on the carpet after a replacement throw. A bumper on 1414 or any replay robot can set it moving again, even while 1414 carries another piece. Each loose cube responds independently to robot contact. In Live, nudge a floor cube, let it settle and press **Space** to collect it. A pin or an out-of-bounds hit can end an attempt without a grip.
+- **Recover from contact.** Auto can slow, yield, back out or reroute around the charge station. With the arm tucked, sustained glancing contact can make the wheels steer along and away from the other bumper. The gyro controller corrects heading while the chassis moves. Drive commands still respect speed, acceleration and field limits. A hit can spin a wheel above its free speed. The controller limits motor current as it brakes the wheel. In Live **Q/E** overrides heading hold. Releasing the controls or using **Shift** cancels assisted recovery. **9** toggles passing assist.
+- **Find a node.** If a bay stays blocked, assisted Auto can choose a nearby compatible open node using the measured pose, velocity, clearance, points, links and next trip out. Click a compatible node to pin it. A blocked release earns no points.
+
+## Measure arm and drive overlap
+
+The arm can open as the chassis turns and brakes. It waits for all wheels to clear the station ramps and checks field clearance, motor loads, wheel support and the path of the rollers and payload. A new threat can pause or reverse the reach while the drive keeps steering. Pickup and release require alignment. Once a cube is secure, the chassis can sidestep during the lift or leave as the arm folds after scoring.
+
+Compare `?seed=1414&traffic=0` with `?seed=1414&traffic=0&arm=stopped` or use **Feed alignment → Arm timing**. The control disables planned overlap and keeps the reach guard and collision response active.
+
+One traffic-free example from [the timing tool](tools/armTiming.ts) uses `cleanCycle(1414, 0, cube, moveArmWhileDriving)` for a high placement. Time runs from the previous settlement to the next. The two schedules use the same feed and drive endpoints.
+
+| Piece | Overlap enabled | Stop first | Arm moving during drive, enabled / stopped |
+| --- | ---: | ---: | ---: |
+| Cone | 9.60 s | 11.26 s | 2.33 s / 0 s |
+| Cube | 8.87 s | 11.40 s | 2.73 s / 0 s |
+
+The tool samples at 180 Hz. It counts overlap when the front roller axle moves faster than 0.05 m/s relative to the chassis during a measured arm phase and the chassis exceeds 0.15 m/s. Run `bun tools/armTiming.ts 37:0:2` for clean-cycle averages and a paired traffic game. The traffic clock starts at the same instant, but different schedules can change encounters, retries and scoring choices. These examples measure simulated motion only.
 
 ## Watch the arm flex
 
-In [Live drive on an empty field](https://carbon.ihot1414.com/?mode=live&traffic=0&seed=1414), press **P** to preload. Accelerate, reverse, and release the keys. Watch the tall elbow keep moving after the base brakes. Rotate with **Q/E**, cross the cable cover, then repeat empty. A steady speed on level carpet gives a much smaller response than a change of momentum.
+Open `?mode=live&traffic=0&seed=1414` and press **P** to preload. Accelerate, reverse, and release the keys. Watch the tall elbow keep moving after the base brakes. Rotate with **Q/E**, cross the cable cover, then repeat empty. A steady speed on level carpet gives a much smaller response than a change of momentum.
 
 The arm uses five damped springs. Shoulder, elbow and wrist flex by up to 2° each, with gear play at reversals. The mount can lean sideways by 1.45° and twist by 1.05°. The solver uses link inertia, payload, chassis acceleration and rotation, and the ground under each wheel. The response fades at precise roller contact while the springs keep moving. Auto samples at 180 Hz, preserves the swing through handoffs and reuses the same motion on rewind. Live drive follows measured steps and settles at rest. The stiffness, damping and road profile are estimates.
 
@@ -76,6 +124,7 @@ The arm uses five damped springs. Shoulder, elbow and wrist flex by up to 2° ea
 | G, arrow keys | Toggle nearest-node selection, aim manually |
 | Space, Enter | Intake or score, run the selected node including pickup if needed |
 | M, R | Switch Live and Auto, reset idle Live or rewind playback |
+| Shift+R | Previous cycle in Auto, up to six recent plans |
 | Space, ← / →, ↑ / ↓ | Play or pause a trajectory, step by 0.1 s or 1 s |
 | [ / ], L | Adjust playback speed, loop Auto cycle |
 | I, Y, V, H | Intake close-up, all grids, cycle cameras, reset view |
@@ -87,13 +136,15 @@ The arm uses five damped springs. Shoulder, elbow and wrist flex by up to 2° ea
 | Arrows on a slider | Adjust a joint, target, error, mass or time |
 | ?, Esc | Keyboard reference, close a dialog or menu |
 
-You can also click the 3D rings and the 27 sidebar targets. Drag to orbit, right-drag to pan, scroll to zoom and click the joint plot to seek. Switch to **Kinematics → Inverse** to drag a grip target or set it with sliders. On a phone, use the panel icon at the right end of the navigation bar to open the controls. The **Top** camera stays fixed over the full field so you can compare curved drives. The **Grid** camera frames all three sections. The **Side** camera isolates one section for clearance checks.
+Click an available 3D ring or sidebar target to select a node. Drag to orbit, right-drag to pan, scroll to zoom and click the joint plot to seek. Switch to **Kinematics → Inverse** to drag a grip target or set it with sliders. On a phone, use the panel icon at the right end of the navigation bar to open the controls. The **Top** camera stays fixed over the full field so you can compare curved drives. The **Grid** camera frames all three sections. The **Side** camera isolates one section for clearance checks.
 
 See [the teaching guide](TEACHING.md) for a 30-minute lesson, a worked example and programming challenges.
 
 ## Run and package
 
-Use Bun, Node 22.12 or newer and a local installation of Google Chrome for the browser tests.
+Use Bun for local development. Run the first two commands and open the URL the dev server prints. The remaining commands cover tests and packaging. Browser tests require Node 22.12 or newer and Google Chrome.
+
+Vite ignores changes under `output/`, `cad/` and `.venv/` during development. Source edits can still trigger a full page reload, which clears the run and **Previous cycle** history.
 
 ```sh
 bun install --frozen-lockfile
@@ -116,18 +167,20 @@ ffmpeg -framerate 24 -i output/frames/%04d.jpg -c:v libx264 -preset fast -crf 16
 
 ## Code map
 
-- [Kinematics](src/kinematics.ts) defines the shoulder, elbow, wrist, grip offsets, angle limits, bumper envelope and forward and inverse equations. [Intake](src/intake.ts) calculates the deformation between the rollers.
+- [Kinematics](src/kinematics.ts) defines the joints, grip offsets, bumper envelope and forward and inverse equations. [Intake](src/intake.ts) checks contact geometry. [Roller draw](src/rollerDraw.ts) integrates traction, lift and centering.
 - [Navigation](src/navigation.ts) builds a visibility graph around expanded obstacles. It smooths the route with a cubic B-spline, budgets acceleration along the curve and reduces squared acceleration on the timed spline. [Handoff](src/handoff.ts) checks overlapping drive and arm moves.
-- [Motion](src/motion.ts) searches reachable grip poses, scores pitch candidates in 2° steps, checks intermediate clearances, uses weighted A* when needed and coordinates the phases. [Approach](src/approach.ts) works back from each stop to start the reach while driving, checking terrain, motor loads, stability and clearance from the field and other robots. [Match](src/match.ts) tracks scores, links, transitions and interrupted requests. [Drive](src/drive.ts) handles field-relative steering. [Physics](src/physics.ts) models the modules, mass distribution, motor loads and stability.
+- [Field contact](src/fieldContact.ts) checks the moving bumper at its measured angle against walls, dividers and station guards. With the arm tucked, a bumper can clear a guard tip even inside the planner’s turning margin. With the arm extended, the solver reserves extra turning room. Contact can stop motion into the guard while allowing the robot to slide along it.
+- [Motion](src/motion.ts) searches reachable grip poses, checks intermediate clearances and coordinates phases. [Approach](src/approach.ts) works back from each stop to start the reach while driving. [Drive](src/drive.ts) handles field-relative steering. [Physics](src/physics.ts) models the modules, mass distribution, motor loads and stability.
+- [Agreement](src/agreement.ts) assigns columns before play. [Match](src/match.ts) tracks grid occupancy, links and interrupted requests. [Alliance](src/alliance.ts) infers teammate deliveries. [Game clock](src/game.ts) measures 1414's periods and [loading](src/loading.ts) checks alternate pickups.
 - [Robot](src/model.ts), [field](src/field.ts), [layout](src/fieldLayout.ts), [terrain response](src/terrain.ts), [station meshes](src/terrainModel.ts) and [lighting](src/lighting.ts) feed the [scene](src/scene.ts). [Trails](src/trails.ts) draws a rounded 32 cm wide ribbon and a 1.55 s fading piece trace. Colors show simulated speed. The width is a display choice. A Gaussian filter smooths the hand-driven trace without changing the physical path.
 - [Controls](src/main.ts), [speed chart](src/profile.ts) and [icons](src/icons.ts) implement the classroom interface. [Tests](tests) exercise the planner and model. [Chrome checks](tools/browser.mjs) cover both builds, all 27 scores, replanning, reduced motion, mobile layout and interactive lessons.
 - [Joint compliance](src/compliance.ts) uses the same link loads as the motor model. [Road input](src/roadInput.ts) samples carpet and tape at four wheel contacts. [Variation](src/variation.ts) separates per-delivery draws from run-wide conditions.
-- [Throws](src/cubeThrow.ts), [tumbling](src/cubeTumble.ts), [robot surfaces](src/cubeBumpers.ts) and [intercepts](src/throwTraffic.ts) model cubes on the way in. [Floor cubes](src/cubeFloor.ts) keeps loose pieces moving in Live and replay. [Capture](src/capture.ts), [scoring releases](src/pieceMotion.ts) and [recovery](src/recovery.ts) model the handoff and resting piece.
+- [Throws](src/cubeThrow.ts), [tumbling](src/cubeTumble.ts), [robot surfaces](src/cubeBumpers.ts) and [intercepts](src/throwTraffic.ts) model cubes on the way in. [Floor cubes](src/cubeFloor.ts) tracks loose cubes through Live and replay. [Capture](src/capture.ts), [ejection](src/pieceMotion.ts) and [recovery](src/recovery.ts) model grip, release and retries.
 - [Traffic](src/traffic.ts) maintains the world clock. [Perception](src/perception.ts) turns camera samples into short-term forecasts. [Passing](src/passing.ts) compares steering commands, [passage selection](src/passage.ts) checks alternate crossings, [the reach guard](src/reachGuard.ts) coordinates the arm and drive and [avoidance](src/avoidance.ts) assists Live driving. [Contacts](src/contacts.ts) applies [bumper impulses](src/bumperContact.ts) to both chassis. [Scoring](src/scoring.ts) compares open nodes while loaded. [Recovery](src/rejoin.ts) joins successive attempts. [Lookahead](src/lookahead.ts) prepares playback in a worker and [course projection](src/course.ts) draws the driver's current intent.
 
 ## Driving reference
 
-The selectable traffic uses eight complete six-team recordings. The simulator removes one team and substitutes 1414. Replacing a red robot mirrors the field and swaps the alliance colors. Tracks are filtered and adjusted for the modeled bumper and field boundaries, then played forward and backward. Heading is estimated. The other robot mechanisms represent common 2023 designs. Regenerate the offline tracks with [packZebra.py](tools/packZebra.py).
+The selectable traffic uses eight complete six-team recordings. Replacing a red robot mirrors the field and swaps the alliance colors. Tracks are filtered and adjusted for the modeled bumper and field boundaries, then played forward and backward. Regenerate the offline tracks with [packZebra.py](tools/packZebra.py).
 
 Run `bun tools/benchmark.ts 1414` to sample 27 consecutive placements every 5 ms. It reports TELEOP points, elapsed time, release-to-motion delay, arm deflection, steering revisions, cube contacts, bumper clearance, motor utilization and time below 2.65 m/s during drive phases between field X = −9.5 and −2.5 m. Set the seed to 0 for calibration. A new seed can draw a different recording and change the pickup distance, so compare like runs. For a fixed recording, use the cycle count and zero-based recording index, for example `bun tools/benchmark.ts 4463 27 5`.
 
@@ -137,7 +190,9 @@ A crossing runs from the last sample inside one end’s 3 m line to the first sa
 
 ## Geometry and scope
 
-The supplied Onshape STEP provides the arm tubes, belts, sprockets, intake plates and drivetrain. Visualization edits include carbon-fiber twill, a gearbox opening, paired rollers, a continuous padded bumper and original condensed 1414 numerals inspired by Waldenburg. The belly pan has a lumped mass. A cone compresses through the front pair until its tip reaches the rear rollers. A cube pinches between the front and rear rollers on one side. The wrist stays in front and the chassis turns to reach behind it. Grip geometry and elastic recovery are estimates.
+The supplied Onshape STEP provides the arm tubes, belts, sprockets, intake plates and drivetrain. Visualization edits include carbon-fiber twill, a gearbox opening, paired rollers, a continuous padded bumper and original condensed 1414 numerals inspired by Waldenburg. The belly pan has a lumped mass. The wrist stays in front and the chassis turns to reach behind it.
+
+The powered rollers can catch one side of a cone tip or one shoulder of a cube. The piece follows its own path until first contact. Tread overlap and compression determine the available traction to center and seat it. A weak grip can miss. At the grid the rollers drive the piece out as the wrist withdraws. Unequal slip can change its exit speed and spin. A release alone earns no points.
 
 The [FIRST 2023 field STEP](https://firstfrc.blob.core.windows.net/frc2023/FieldAssets/CHARGEDUP2023Field-STEP.zip) and [manual](https://firstfrc.blob.core.windows.net/frc2023/Manual/2023FRCGameManual.pdf) supply field dimensions and scoring rules. The 16.541 × 8.016 m field includes both ends, 22-inch node spacing, double shelves, a side chute, tilting charge stations and cable covers. The blue robot scores in the three blue grid sections. The chute feeds the cone tip-first down a modeled 35° slope. After release, planar contact models resolve the cone opening against a post or the inflated cube against the grid. Deck tilt follows wheel contact with an estimated restoring torque and a 15° limit.
 
@@ -145,7 +200,9 @@ For a [cone feed](src/coneFeed.ts), the starting position, push duration, push s
 
 In seeded runs the cube leaves the single side chute with its center 0.88–0.96 m above the carpet. Compare the [side feed in Einstein Final 1](https://www.youtube.com/watch?v=yovTwDUIJI4&t=33s), [successive rebounds from the other camera](https://www.youtube.com/watch?v=bsm9PXHaclw&t=30s) and a [deflection in Final 2](https://www.youtube.com/watch?v=PFW2Sc3shaA&t=37s). Initial aims favor the loading lane. The inflatable can tumble, skid, rebound from the guardrail or get knocked away after it stops. Its printed panels rotate with the body. Seed zero retains the original 2.30 m overhead launch for the projectile exercise.
 
-The visible CAD retains its original REV modules. The speed model assumes an [SDS MK5 R2](https://www.swervedrivespecialties.com/products/mk5i-swerve-module) upgrade with a NEO, 6.03∶1 gearing and a 4″ wheel. The manufacturer’s 16.9 ft/s (5.15 m/s) is free speed. The commanded acceleration limit is 6.15 m/s². Actual acceleration depends on mass, voltage, current, steering, traction and stability. A collision can briefly spin a module above its commanded speed. See the [lesson](TEACHING.md) for arm reductions and masses. The simulator assumes accurate localization of the controlled chassis, ideal rolling and simplified contact. The gripper checks traction and geometry and can miss. Bumper collisions use oriented squares, estimated restitution and friction at up to 1/180 s per step. A hit transfers momentum and yaw to both machines, which then steer back toward their paths. The 71 g incoming cube can strike simplified bumper pads and folded mechanisms. It has negligible effect on the replay robots, whose paths are prescribed for this interaction. Auto starts with the requested throw and estimates changes from sampled positions. Cube observations use delayed physical states. Only the other robots carry added measurement noise. Misses and scoring releases use a planar contact model. Neighboring pieces do not collide. Full rules, electrical transients and motion after wheel lift are outside the model. Timing and stability estimates require validation on hardware. See [notices](public/NOTICES.txt).
+The visible CAD retains its original REV modules. The speed model assumes an [SDS MK5i R2](https://www.swervedrivespecialties.com/products/mk5i-swerve-module) upgrade with a NEO, 6.03∶1 gearing and a 4″ wheel. Free speed is 16.9 ft/s (5.15 m/s). Commanded acceleration is limited to 6.15 m/s². Actual acceleration depends on mass, voltage, current, steering, traction and stability. See the [lesson](TEACHING.md) for arm reductions and masses.
+
+**Simulation limits.** Chassis localization and rolling are idealized. Square bumpers exchange momentum and yaw using estimated friction and restitution. A 71 g cube can hit simplified robot surfaces without changing the robot's path. Pieces do not collide with one another. Cube observations use delayed physical states, with added measurement noise only on the other robots. Grip compliance, launch variability and planar scoring contacts are estimates. Full match rules, electrical transients and motion after wheel lift are outside the model. Timing and stability predictions need hardware validation. See [notices](public/NOTICES.txt).
 
 ## Rebuild meshes
 

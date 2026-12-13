@@ -1,4 +1,7 @@
 import { expect, test } from 'bun:test'
+import { clearance } from './approachGeometry'
+import { Compliance } from '../src/compliance'
+import { rollerContact } from '../src/intake'
 import { community, loading } from '../src/approach'
 import { FIELD_CENTER_X, FIELD_MAX_Z } from '../src/fieldLayout'
 import { Match } from '../src/match'
@@ -16,6 +19,7 @@ import {
   folded,
   inside,
   laneZ,
+  limits,
   plan,
   startingBase,
   type Plan,
@@ -128,7 +132,7 @@ test('even short cube reaches and Live assists begin well before the stop', () =
   checkReach(live, 'Deploy')
 })
 
-test('a low hybrid reach opens early and rejoins the original wrist motion before stopping', () => {
+test('a low hybrid reach stretches the checked wrist path and finishes before stopping', () => {
   const c = { ...defaults, row: 2, section: 1, passage: 'bump' as const, seed: 1 }
   const z = laneZ(1, 2)
   const p = plan(c, {
@@ -140,19 +144,65 @@ test('a low hybrid reach opens early and rejoins the original wrist motion befor
   })
   checkReach(p, 'Deploy')
   const reach = p.sample(p.deploy).phase
-  const { stop, duration } = reach.approach!
+  const { stop, duration, span } = reach.approach!
   const parked = plan(c, { mode: 'score', x: p.dock[3], z, yaw: 0 })
-  for (let t = stop - 0.08; t < reach.end; t += 0.005) {
-    const q = parked.sample(t - reach.end + duration).q
+  expect(reach.start + span).toBeLessThan(stop - 0.05)
+  for (let t = reach.start; t < reach.end; t += 0.005) {
+    const q = parked.sample(duration * Math.min(1, (t - reach.start) / span)).q
     for (let i = 0; i < 3; i++) expect(reach.at(t)[i]).toBeCloseTo(q[i], 8)
   }
 })
 
-test('a cube taken directly from the chute starts opening on the drive', () => {
-  const c = { ...defaults, piece: 'cube' as const, col: 1, distance: 0.8, seed: 1414 }
+test('even a legacy low cube request reaches for a thrown cube before stopping', () => {
+  const c = { ...defaults, piece: 'cube' as const, col: 1, distance: 0.8, seed: 1414, toss: false }
   const p = plan(c, { mode: 'pickup', x: GRID - BUMPER, z: laneZ(1, 2), yaw: 0 })
+  expect(p.feedStart).toBe(0)
+  expect(p.incoming!.duration).toBeLessThan(p.intakeStart)
+  const release = p.sample(p.feedStart).cargo
+  const bounce = p.sample(p.feedStart + p.incoming!.impact).cargo
+  expect(release[1] - bounce[1]).toBeGreaterThan(0.5)
+  expect(bounce[0] - release[0]).toBeGreaterThan(1)
+  expect(p.sample(p.capture!.contact).cargo[1]).toBeCloseTo(0, 6)
   checkReach(p, 'Approach')
-  expect(p.sample(p.intakeStart).speed).toBe(0)
+  const start = p.phases.find((phase) => phase.name === 'Approach')!.start
+  const entry = p.sample(p.intakeStart)
+  const high = p.sample(p.intakeStart - 0.3)
+  const ready = p.sample(p.intakeStart - 0.2)
+  expect(p.feedStart + p.incoming!.duration).toBeLessThan(start)
+  expect(ready.speed).toBeGreaterThan(0.1)
+  expect(entry.speed).toBe(0)
+  // Reach the full horizontal extension first. The wrist then lowers
+  // vertically over the rounded shoulder while the chassis brakes.
+  expect(high.f.y - entry.f.y).toBeCloseTo(0.031, 8)
+  expect(ready.f.y).toBeLessThan(high.f.y)
+  expect(ready.f.y - entry.f.y).toBeGreaterThan(0.029)
+  expect(entry.f.y).toBeCloseTo(0.121 + 0.061, 8)
+  const flex = new Compliance(c.seed)
+  let lowest = Infinity, lastHeight = Infinity
+  const parked = p.incoming!.at(p.incoming!.duration).cargo
+  for (let i = Math.floor(start * 360); i <= Math.ceil(p.intakeStart * 360); i++) {
+    const t = Math.min(p.intakeStart, Math.max(start, i / 360))
+    const s = p.sample(t)
+    expect(s.cargo).toEqual(parked)
+    expect(Math.abs(s.bank) + Math.abs(s.roll)).toBeLessThan(1e-9)
+    expect(s.rollerAngle).toBe(0)
+    expect(s.held).toBeFalse()
+    lowest = Math.min(lowest, clearance(p, t, flex))
+    expect(rollerContact('cube', s.q, s.yaw, s)).toBeUndefined()
+    for (const [j, [lo, hi]] of limits.entries()) {
+      expect(s.q[j]).toBeGreaterThanOrEqual(lo)
+      expect(s.q[j]).toBeLessThanOrEqual(hi)
+    }
+    if (t >= p.intakeStart - 0.37) {
+      expect(s.f.mx - s.q[3]).toBeCloseTo(entry.f.mx - entry.q[3], 8)
+      expect(s.f.pitch).toBeCloseTo(entry.f.pitch, 8)
+      expect(s.f.y).toBeLessThanOrEqual(lastHeight + 1e-9)
+      lastHeight = s.f.y
+    }
+  }
+  expect(lowest).toBeGreaterThan(0)
+  expect(p.capture!.contact - p.intakeStart).toBeCloseTo(0.03293, 5)
+  expect(p.grab - p.intakeStart).toBeCloseTo(0.23, 8)
 })
 
 test('an oblique approach leaves room for the front roller ends beside the glass', () => {

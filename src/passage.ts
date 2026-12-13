@@ -97,7 +97,7 @@ export function detour(
 
   const peers: Robot[][] = []
   let lane = 0,
-    gap = -0.13
+    gap = 0.02
   for (let i = 1; i <= Math.round(horizon / dt); i++) {
     const { q, yaw } = reference(p, min(stop, t + i * dt))
     if (abs(q[3] - station.x) > 1.8) continue
@@ -110,6 +110,19 @@ export function detour(
       gap = distance
       lane = laneOf(q[4])
     }
+  }
+  // A stopped robot just past the mouth of the cable lane can trap us
+  // against the guard. Compare other passages before committing to it.
+  if (!lane && sign > 0 && finish.q[4] < station.z - 1 && abs(d.x) < 0.28) {
+    const queued = view.tracks.some(
+      (b) =>
+        b.x > station.x + 0.5 &&
+        b.z < station.z - 0.3 &&
+        b.z > station.z - 2.7 &&
+        abs(b.z - finish.q[4]) < 1.15 &&
+        abs(b.vx) < 1.5,
+    )
+    if (queued) lane = 2
   }
   if (!lane) return
   for (let i = 1; i <= Math.round(horizon / dt); i++) peers[i] ??= view.predict(view.time + i * dt)

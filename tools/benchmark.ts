@@ -7,7 +7,6 @@ import { Match, departure, endBase, idOf, launchTime } from '../src/match'
 import {
   defaults,
   startingBase,
-  extent,
   blocked,
   inside,
   RAD,
@@ -16,13 +15,13 @@ import {
   type Plan,
 } from '../src/motion'
 import { trafficRisk } from '../src/avoidance'
-import { fieldClear } from '../src/navigation'
 import { draw, nextDelivery } from '../src/variation'
 import { zebraMatches } from '../src/zebra'
 import { checkRoute, retryThrow, rejoin } from '../src/rejoin'
 import { resumeSource } from '../src/recovery'
 import { openingTime } from '../src/opening'
 import { Compliance } from '../src/compliance'
+import { routeClear } from '../tests/routeClearance'
 
 const seed = Number(process.argv[2] ?? 0) >>> 0
 const cycles = Number(process.argv[3] ?? 27)
@@ -53,6 +52,7 @@ let seconds = 0,
   twist = 0
 const launches: number[] = []
 const step = 0.005
+const fieldTolerance = 2e-6 // Total overlap in metres, matching the 5 ms pace check.
 let previous: { plan: Plan; base: Plan; time: number } | undefined
 for (let n = 1; n <= cycles; n++) {
   const before = performance.now()
@@ -113,7 +113,14 @@ for (let n = 1; n <= cycles; n++) {
     const s = p.sample(t)
     const { q, yaw, speed, phase, held } = s
     if (speed >= 0.2 && moved === Infinity) moved = t
-    if (!fieldClear(q[3], q[4], extent(yaw) - 1e-6)) throw Error('Field contact at ' + n + ' ' + t)
+    if (!routeClear(s, p.c.piece, fieldTolerance)) {
+      // Diagnose the same chassis without the arm or load only after the full check fails.
+      const bumper = { q: folded(q[3], q[4]), yaw, held: false }
+      const reason = routeClear(bumper, p.c.piece, fieldTolerance)
+        ? 'Insufficient turning room for exposed arm or load'
+        : 'Bumper failed field clearance'
+      throw Error(reason + ' on lap ' + n + ' at ' + t)
+    }
     if (terrainPose(q[3], q[4], yaw).surface === 'charge station' && !inside(q, p.c.piece, held))
       throw Error('Arm out on charge station on lap ' + n + ' at ' + t)
     const d = trafficRisk({ x: q[3], z: q[4], yaw }, impacts?.sample(t)?.peers ?? world(t))

@@ -17,6 +17,7 @@ import Minus from '@phosphor-icons/core/assets/regular/minus.svg?raw'
 import Plus from '@phosphor-icons/core/assets/regular/plus.svg?raw'
 import Play from '@phosphor-icons/core/assets/fill/play-fill.svg?raw'
 import Pause from '@phosphor-icons/core/assets/fill/pause-fill.svg?raw'
+import SkipBack from '@phosphor-icons/core/assets/regular/skip-back.svg?raw'
 import Repeat from '@phosphor-icons/core/assets/regular/repeat.svg?raw'
 import ArrowCounterClockwise from '@phosphor-icons/core/assets/regular/arrow-counter-clockwise.svg?raw'
 import ArrowClockwise from '@phosphor-icons/core/assets/regular/arrow-clockwise.svg?raw'
@@ -47,6 +48,7 @@ const icons = {
   Plus,
   Play,
   Pause,
+  SkipBack,
   Repeat,
   ArrowCounterClockwise,
   ArrowClockwise,

@@ -8,7 +8,7 @@ const errors = []
 const browser = await chromium.launch({
   channel: 'chrome',
   headless: true,
-  args: ['--enable-unsafe-swiftshader'],
+  args: ['--enable-unsafe-swiftshader', '--disable-background-networking'],
 })
 const page = await browser.newPage({
   reducedMotion: 'no-preference',
@@ -41,6 +41,9 @@ try {
         el.dispatchEvent(new Event('input', { bubbles: true }))
       }, value)
     const press = (key) => page.keyboard.press(key)
+    const rendered = () => page.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+    )
     assert.equal(await page.locator('[data-node]').count(), 27)
     assert.equal(await page.locator('aside').isVisible(), false)
     assert.equal(await page.locator('.transport').isVisible(), false)
@@ -58,9 +61,11 @@ try {
     assert.equal(await page.locator('#follow option').count(), 8)
     await scrub(0)
     assert.equal(await page.locator('#trafficOn').isChecked(), true)
+    assert.equal(await page.locator('#allies').getAttribute('aria-pressed'), 'true')
+    assert.equal(await page.locator('[data-node].partner:disabled').count(), 18)
     await click('#view')
     await click('#views button:text-is("Top")')
-    await scrub(410)
+    await scrub(450)
     await snap('crossing')
     const gap = await page.locator('#trafficState').textContent()
     assert.match(gap, /3655 · 0\.\d+ m gap/)
@@ -75,7 +80,7 @@ try {
     assert.equal(await page.locator('#trafficState').textContent(), gap)
     await scrub(620)
     await snap('passComplete')
-    await scrub(410)
+    await scrub(450)
     await page.waitForFunction(
       (g) => document.querySelector('#trafficState').textContent === g,
       gap,
@@ -124,14 +129,19 @@ try {
     await press('b')
     await click('#panelToggle')
     await page.locator('aside').waitFor({ state: 'hidden' })
+    const pausedStats = await page.locator('#scoreboard b').allTextContents()
     await click('[data-tab=kin]')
     await page.locator('#forward').waitFor({ state: 'visible' })
-    assert.equal(await page.locator('#scoreboard').isVisible(), false)
-    await click('[data-tab=sim]')
+    await rendered()
     assert.equal(await page.locator('#scoreboard').isVisible(), true)
+    assert.deepEqual(await page.locator('#scoreboard b').allTextContents(), pausedStats)
+    await click('[data-tab=sim]')
+    await rendered()
+    assert.equal(await page.locator('#scoreboard').isVisible(), true)
+    assert.deepEqual(await page.locator('#scoreboard b').allTextContents(), pausedStats)
     await page.locator('aside').waitFor({ state: 'hidden' })
     await page.goto(
-      pathToFileURL(resolve('output/Arm Lab.html')).href + '?mode=live&traffic=0&toss=0&seed=0',
+      pathToFileURL(resolve('output/Arm Lab.html')).href + '?mode=live&traffic=0&seed=0',
     )
     await page.locator('#loading').waitFor({ state: 'hidden', timeout: 15000 })
     await click('#view')
@@ -266,7 +276,7 @@ try {
     assert.equal(await read('#gamePieces'), '1')
     assert.equal(await read('#avgCycle'), '—')
     await press('i')
-    await scrub(465)
+    await scrub(500)
     await snap('cubeGrip')
     assert.match(await read('#nip'), /Side grip 100%/)
     await press('h')
@@ -308,7 +318,7 @@ try {
       beforeLesson,
       { timeout: 3500 },
     )
-    assert.match(await read('#simNote'), /Next pickup · Low chute/)
+    assert.match(await read('#simNote'), /Next pickup · Cube toss · cube/)
     await score(4)
     await scrub(140)
     await status('To pickup')
@@ -319,21 +329,28 @@ try {
       await scrub(1000)
       await snap('complete')
       assert.equal(await read('#scoreCount'), '135 pts · 9 links')
-      assert.equal(await read('#gameTime'), '0:00')
-      assert.equal(await read('#gameLabel'), 'Final')
-      const count = Number(await read('#gamePieces'))
-      assert.ok(count > 3 && count < 27)
+      assert.match(await read('#gameLabel'), /^Match [2-9]\d*$/)
+      assert.ok(Number(await read('#priorPieces')) > 0)
+      const atCompletion = await page.locator('#scoreboard b').allTextContents()
       assert.equal(await page.locator('[data-node].scored').count(), 27)
       await scrub(700)
       await page.waitForFunction(
         () => document.querySelectorAll('[data-node].scored').length === 26,
       )
       assert.equal(await read('#scoreCount'), '128 pts · 8 links')
-      assert.equal(Number(await read('#gamePieces')), count)
-      await score(0)
+      await scrub(1000)
+      await page.waitForFunction(() => document.querySelectorAll('[data-node].scored').length === 27)
+      assert.deepEqual(await page.locator('#scoreboard b').allTextContents(), atCompletion)
+      // Stop on the first frame of the next grid. Cycling the practice
+      // grid must preserve placement times, prior match and running clock.
+      await page.evaluate(() => {
+        document.querySelector('#play').click()
+        document.querySelector('#play').click()
+      })
+      await page.locator('#completedGrid').waitFor({ state: 'visible' })
+      assert.equal(await read('#completedGrid'), 'Grid 1 complete · 135 pts · 9 links')
       assert.equal(await read('#scoreCount'), '0 pts · 0 links')
-      assert.equal(await read('#gamePieces'), '0')
-      assert.equal(await read('#avgCycle'), '—')
+      assert.deepEqual(await page.locator('#scoreboard b').allTextContents(), atCompletion)
       await press('h')
       await scrub(225)
     }
@@ -377,7 +394,7 @@ try {
     await impact(0.175)
     await snap('bounce')
     assert.match(await read('#impactPlot'), /Scored/)
-    assert.equal(await page.locator('#exitSpeed').inputValue(), '0.72')
+    assert.equal(await page.locator('#exitSpeed').inputValue(), '1.18')
     await click('[data-release=cone]')
     await page.locator('#exitSpeed').evaluate((el) => {
       el.value = 1.35
@@ -387,7 +404,7 @@ try {
     await snap('releaseExperiment')
     assert.match(await read('#nip'), /Vertical speed/)
     await click('#resetPower')
-    assert.equal(await page.locator('#exitSpeed').inputValue(), '0.65')
+    assert.equal(await page.locator('#exitSpeed').inputValue(), '1.08')
     await click('[data-tab=kin]')
     await snap('kin')
     await click('#inverse')
@@ -439,7 +456,7 @@ try {
     await snap('mobileGrid')
     // Deliberate miss, gravity, stationary recovery and a single score.
     await page.setViewportSize({ width: 1440, height: 900 })
-    await page.goto(pathToFileURL(resolve('output/Arm Lab.html')).href + '?seed=0&feed=32')
+    await page.goto(pathToFileURL(resolve('output/Arm Lab.html')).href + '?seed=0&feed=32&traffic=0')
     await page.locator('#loading').waitFor({ state: 'hidden' })
     await press('Backslash')
     await scrub(975)
@@ -452,9 +469,10 @@ try {
     assert.equal(await read('#feedState'), 'Centered')
     await score(1)
     assert.equal(await read('#scoreCount'), '5 pts · 0 links')
-    // Live keeps a loose cube available through a change of source.
+    // A missed low cube calls for a fresh throw. The original stays on
+    // the carpet and remains available through a change of source.
     await page.goto(
-      pathToFileURL(resolve('output/Arm Lab.html')).href + '?mode=live&traffic=0&toss=0&seed=0',
+      pathToFileURL(resolve('output/Arm Lab.html')).href + '?mode=live&traffic=0&seed=0',
     )
     await page.locator('#loading').waitFor({ state: 'hidden' })
     await press('Backslash')
@@ -462,11 +480,20 @@ try {
     await press('7')
     assert.equal(await read('#feedState'), '32 cm')
     await press('Space')
+    await scrub(150)
+    await status('Cube in flight')
+    assert.doesNotMatch(await read('#simNote'), /Missed/)
     await scrub(995)
     await status('Missed feed')
     await press('Space')
+    await status('Cube in flight')
+    assert.equal(await read('#scoreCount'), '0 pts · 0 links')
+    await scrub(995)
+    await press('Space')
     await ready()
-    assert.match(await read('#simNote'), /Loose cube/)
+    assert.equal(await read('#driving'), 'Holding cube')
+    await press('p')
+    await page.locator('#findPiece').waitFor({ state: 'visible' })
     await press('c')
     await press('8')
     await status('Recovering cube')
@@ -483,10 +510,10 @@ try {
     await scrub(248)
     await status('Cube in flight')
     await snap('cubeFlight')
-    await scrub(322)
+    await scrub(375)
     await status('Cube bouncing')
     await snap('cubeBounce')
-    await scrub(427)
+    await scrub(465)
     await snap('cubeCollect')
     await press('Backslash')
     await score(1)
@@ -516,7 +543,7 @@ try {
         .locator('.metric')
         .evaluateAll((nodes) => nodes.map((node) => parseFloat(node.textContent)))
     }
-    const beforeHit = await armAt(2680)
+    const beforeHit = await armAt(2600)
     const kick = await armAt(2740)
     // The transport rounds the lap to tenths. Sample near the middle
     // of the first return swing, away from the elbow's zero crossing.
@@ -532,7 +559,7 @@ try {
     )
     await snap('contact')
     // Changing assist at the hit retains the measured speed, arm travel
-    // and collision. Changing it at the end rebuilds the full replay.
+    // and collision. A change at the end keeps the entire played tape.
     const atImpact = async () => [
       await read('#clock b'),
       await read('#trafficState'),
@@ -546,14 +573,16 @@ try {
       seconds.toFixed(1),
     )
     assert.deepEqual(await atImpact(), impactState)
+    const hitPosition = await page.locator('#time').inputValue()
     await scrub(1000)
     await status('Stowed')
+    const playedDuration = Number((await read('#clock span')).match(/[\d.]+/)[0])
     await press('9')
     await page.waitForFunction(
       (end) => document.querySelector('#clock b').textContent === end,
-      seconds.toFixed(1) + 's',
+      playedDuration.toFixed(1) + 's',
     )
-    await scrub(Math.round(2900 / seconds))
+    await scrub(hitPosition)
     await page.waitForFunction(
       (hit) => document.querySelector('#trafficState').textContent === hit,
       impactState[1],
@@ -600,49 +629,92 @@ try {
     await scrub(880)
     assert.equal(await read('#destination'), 'High · Right 3')
     assert.doesNotMatch(await read('#simNote'), /Traffic reroute/)
-    // Team 125 touches a bouncing cube, triggering a second estimate
-    // from two post-contact samples. Seeking back must remove that event.
-    await page.goto(lesson + '?start=toss&seed=23')
+    // SF8 team 125 strikes the cube at 0.454 s, out of camera range.
+    // The empty view arrives at 1.480 s, between slider ticks 734 and 735.
+    await page.goto(lesson + '?start=toss&seed=23&match=2023cmptx_sf8m1')
     await page.locator('#loading').waitFor({ state: 'hidden' })
     await press('Backslash')
-    const tossSeconds = Number((await read('#clock span')).match(/[\d.]+/)[0])
-    await scrub(Math.round(1650 / tossSeconds))
-    await status('Cube deflected.*Tracking throw')
-    const deflected = await read('#status')
-    await snap('deflected')
-    await scrub(Math.round(650 / tossSeconds))
+    const missingPass = async () => {
+      await scrub(734)
+      await rendered()
+      const before = await read('#status')
+      assert.match(before, /^Cube bouncing.*Adjusting pass/)
+      await scrub(735)
+      await rendered()
+      const after = await read('#status')
+      assert.match(after, /^Cube bouncing.*m to pickup/)
+      await scrub(800)
+      await rendered()
+      const braking = await read('#status')
+      assert.match(braking, /^Cube bouncing.*m to pickup/)
+      const speed = (text) => parseFloat(text.split('·').at(-1))
+      assert.ok(speed(braking) < speed(before))
+      return [before, after, braking]
+    }
+    await scrub(700)
+    await status('Cube bouncing.*Adjusting pass')
+    const missing = await missingPass()
+    await scrub(150)
     await status('Cube in flight')
-    await scrub(Math.round(1650 / tossSeconds))
-    await page.waitForFunction(
-      (text) => document.querySelector('#status').textContent === text,
-      deflected,
-    )
+    assert.deepEqual(await missingPass(), missing)
     // An edit while rewound must not plan for the hit from the old run.
     await scrub(0)
-    await status('m to pickup')
+    await status('Cube in flight.*m to pickup')
     const tossStart = await read('#status')
     for (const lane of ['clear', 'auto'])
       await page.locator('#passage').selectOption(lane, { force: true })
-    await page.evaluate(
-      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
-    )
+    await rendered()
     assert.equal(await read('#status'), tossStart)
-    await scrub(Math.round(1650 / tossSeconds))
-    await status('Cube deflected.*Tracking throw')
-    assert.equal(await read('#status'), deflected)
-    await score(1)
+    assert.deepEqual(await missingPass(), missing)
+    await scrub(999)
+    await press('Space')
+    await status('Cube in flight')
+    assert.equal(await read('#gamePieces'), '0')
+    assert.equal(await page.locator('[data-source=low]').getAttribute('aria-pressed'), 'true')
+    // The first visible deflection on this pass reaches the driver at
+    // 2.832222 s. Bracket that report even if a later hit changes the
+    // total length. The clock shows the duration to a tenth of a second.
+    await page.goto(lesson + '?start=toss&seed=1414&match=2023cmptx_sf8m1')
+    await page.locator('#loading').waitFor({ state: 'hidden' })
+    await press('Backslash')
+    await rendered()
+    const passSeconds = Number((await read('#clock span')).match(/[\d.]+/)[0])
+    assert.ok(passSeconds > 3.22)
+    const noticeMs = 2832.222
+    const beforeNotice = Math.floor(noticeMs / (passSeconds + 0.05))
+    const afterNotice = Math.ceil(noticeMs / (passSeconds - 0.05))
+    const trackingCursor = Math.round(3220 / passSeconds)
+    const visiblePass = async () => {
+      await scrub(beforeNotice)
+      await rendered()
+      const prior = await read('#status')
+      assert.doesNotMatch(prior, /Cube deflected|Tracking throw/)
+      await scrub(afterNotice)
+      await rendered()
+      const noticed = await read('#status')
+      assert.match(noticed, /Cube deflected.*Tracking throw/)
+      await scrub(trackingCursor)
+      await rendered()
+      const tracked = await read('#status')
+      assert.match(tracked, /Cube deflected.*Tracking throw/)
+      return [prior, noticed, tracked]
+    }
+    const deflected = await visiblePass()
+    await snap('deflected')
+    assert.deepEqual(await visiblePass(), deflected)
     await page.goto(lesson + '?start=toss&traffic=0&seed=1414')
     await page.locator('#loading').waitFor({ state: 'hidden' })
     await press('Backslash')
     await click('#intakeLab summary')
     assert.equal(await read('#repeatRun'), 'Replay seed 1414')
-    await scrub(110)
-    await status('Cube in flight.*Tracking throw')
+    await scrub(20)
+    await status('Cube in flight')
+    assert.doesNotMatch(await read('#status'), /Tracking throw/)
     await snap('trackLaunch')
     await scrub(170)
     await status('Cube bouncing.*Tracking throw')
     await snap('trackBounce')
-    await scrub(50)
+    await scrub(25)
     await status('m to pickup')
     assert.doesNotMatch(await read('#status'), /Tracking throw/)
     await scrub(308)
@@ -655,6 +727,291 @@ try {
       (text) => document.querySelector('#status').textContent === text,
       original,
     )
+    // Use a fixed recorded lineup and keep playback paused between
+    // commands. A fully scrubbed stow runs longer than an early launch.
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    // A deflected pass stays in bounds. Take over at the paused end or
+    // one frame before the abort. Either way the cube remains available.
+    for (const cursor of [1000, 999]) {
+      await page.goto(lesson + '?quality=low&start=toss&seed=7821&match=2023cmptx_sf10m1')
+      await page.locator('#loading').waitFor({ state: 'hidden' })
+      await press('Backslash')
+      await scrub(cursor)
+      await click('#liveMode')
+      await ready()
+      await rendered()
+      assert.ok(await page.locator('#findPiece').isVisible())
+      assert.equal(await read('#driving'), 'Ready to intake')
+      assert.equal(await read('#gamePieces'), '0')
+    }
+    // The SF5 reach ends before the empty arm finishes folding. A field
+    // edit must not revive the old pickup or award it a phantom score.
+    const emptyFold = async () => {
+      await page.goto(lesson + '?quality=low&start=toss&seed=7821&match=2023cmptx_sf5m1')
+      await page.locator('#loading').waitFor({ state: 'hidden' })
+      await press('Backslash')
+      await scrub(1000)
+      await page.evaluate(() => {
+        // Pause the short fold before the next animation frame.
+        document.querySelector('#liveMode').click()
+        document.querySelector('#reset').click()
+      })
+    }
+    await emptyFold()
+    await press('5')
+    await scrub(350)
+    await press('5')
+    await press('7')
+    assert.equal(await read('#feedState'), 'Next · 32 cm')
+    await press('7')
+    assert.equal(await read('#feedState'), 'Next · Centered')
+    for (const cursor of [700, 1000, 0, 1000]) {
+      await scrub(cursor)
+      await rendered()
+      assert.equal(await read('#gamePieces'), '0')
+      assert.equal(await read('#scoreCount'), '0 pts · 0 links')
+    }
+    await press('Space')
+    await ready()
+    await rendered()
+    assert.equal(await read('#driving'), 'Ready to intake')
+    assert.ok(await page.locator('#findPiece').isVisible())
+    assert.equal(await read('#gamePieces'), '0')
+    // Revalidate a reserved column when the lineup returns. A legal
+    // replacement and its offset must survive edits during the Live stop.
+    await emptyFold()
+    await press('5')
+    await click('[data-id="1"]')
+    assert.equal(await read('#destination'), 'High · Left 2')
+    await press('5')
+    assert.equal(await read('#destination'), 'High · Right 2')
+    assert.equal(await page.locator('[data-id="1"]').isDisabled(), true)
+    await scrub(350)
+    await click('[data-id="16"]')
+    assert.equal(await read('#destination'), 'Mid · Right 2')
+    await scrub(1000)
+    const braking = await page.evaluate(() => {
+      // Edit in the same task so even a slow frame cannot finish braking first.
+      document.querySelector('#play').click()
+      const live = !document.querySelector('#pilot').hidden
+      document.querySelector('#trafficToggle').click()
+      const offset = document.querySelector('#feedOffset')
+      offset.value = '-13'
+      offset.dispatchEvent(new Event('change', { bubbles: true }))
+      return live
+    })
+    assert.ok(braking)
+    await page.waitForFunction(() => document.querySelector('#pilot').hidden)
+    await scrub(0)
+    await rendered()
+    assert.equal(await read('#destination'), 'Mid · Right 2')
+    assert.equal(await read('#feedState'), '-13 cm')
+    assert.equal(await read('#gamePieces'), '0')
+    assert.equal(await page.locator('dialog[open]').count(), 0)
+    const sf12 = lesson + '?quality=low&seed=1414&match=2023cmptx_sf12m1&replace=2075'
+    await page.goto(sf12)
+    await page.locator('#loading').waitFor({ state: 'hidden' })
+    assert.equal(await page.locator('#play').getAttribute('aria-label'), 'Play cycle')
+    assert.ok(await page.locator('#scoreboard').isVisible())
+    assert.equal(await page.locator('#graph svg').count(), 0)
+    await press('Backslash')
+    await press('y')
+    const board = async () => {
+      await rendered()
+      const state = await page.evaluate(() => {
+        const nodes = [...document.querySelectorAll('[data-node]')]
+        const text = (id) => document.getElementById(id).textContent
+        return {
+          owners: nodes.map((node) => Number(node.dataset.owner)),
+          scores: nodes.map((node) => Number(node.dataset.scoredBy) || 0),
+          disabled: nodes.map((node) => node.disabled),
+          active: nodes.findIndex((node) => node.classList.contains('on')),
+          stats: [...document.querySelectorAll('#scoreboard b')].map((b) => b.textContent),
+          label: text('gridLabel'),
+          total: text('gridPoints'),
+          sidebar: text('scoreCount'),
+        }
+      })
+      assert.equal(state.total, state.sidebar)
+      assert.equal(state.owners[state.active], 1414)
+      for (const [id, team] of state.scores.entries()) {
+        const owner = [4607, 973, 1414][Math.floor((id % 9) / 3)]
+        assert.equal(state.owners[id], owner)
+        if (team) assert.equal(team, owner)
+        assert.equal(state.disabled[id], !!team || owner !== 1414)
+      }
+      if (state.label === 'Alliance grid 1' && (await read('#gameLabel')) === 'Match 1')
+        assert.equal(Number(state.stats[1]), state.scores.filter((n) => n === 1414).length)
+      return state
+    }
+    const step = async () => {
+      await page.evaluate(() => {
+        const play = document.querySelector('#play')
+        play.click()
+        play.click()
+      })
+      return board()
+    }
+    assert.deepEqual(await page.locator('#columnOwners b').allTextContents(), ['4607', '973', '1414'])
+    let start = await board()
+    await page.locator('[data-id="4"]').dispatchEvent('click')
+    assert.deepEqual(await board(), start)
+    let inferred = false, rolled = false
+    const fullGrid = process.argv.includes('--grid')
+    for (let i = 0; i < 16 && !rolled && (fullGrid || !inferred); i++) {
+      await scrub(1000)
+      const end = await board()
+      if (!inferred && end.scores.some((team) => team && team !== 1414)) {
+        inferred = true
+        await snap('inferred')
+        await scrub(0)
+        assert.deepEqual(await board(), start)
+        await scrub(1000)
+        assert.deepEqual(await board(), end)
+      }
+      if (i === 0) {
+        // A hidden panel must not resample an entire trajectory at the
+        // handoff. Opening it must show the new command and seek cursor.
+        const prior = await page.locator('#graph svg').elementHandle()
+        await press('Backslash')
+        start = await step()
+        assert.ok(await page.locator('#scoreboard').isVisible())
+        assert.ok(await prior.evaluate((el) => el.isConnected))
+        await press('Backslash')
+        await rendered()
+        assert.equal(await prior.evaluate((el) => el.isConnected), false)
+        assert.equal(await page.locator('#graph polyline').count(), 3)
+        assert.equal(await page.locator('#playhead').getAttribute('transform'), 'translate(31,0)')
+      } else start = await step()
+      if (start.label !== end.label) {
+        rolled = true
+        assert.equal(end.scores.filter((n) => n === 1414).length, 9)
+        assert.equal(start.total, '0 pts · 0 links')
+        assert.equal(start.label, 'Alliance grid 2')
+        assert.equal(await read('#completedGrid'), 'Grid 1 complete · ' + end.total)
+        assert.deepEqual(start.stats, end.stats)
+        await press('Shift+r')
+        await scrub(1000)
+        assert.deepEqual(await board(), end)
+        assert.deepEqual(await step(), start)
+      }
+    }
+    assert.ok(inferred)
+    if (fullGrid) assert.ok(rolled)
+    await click('#defaults')
+    assert.equal((await board()).stats[1], '0')
+    assert.equal(await read('#gameTime'), '2:15')
+    assert.ok(await page.locator('#previousCycle').isDisabled())
+    await click('#allies')
+    assert.equal(await page.locator('[data-node]:enabled').count(), 27)
+    await scrub(500)
+    await click('#allies')
+    assert.match(await read('#agreementNote'), /after this attempt/)
+    assert.equal(await page.locator('[data-node][data-owner]').count(), 0)
+    await scrub(1000)
+    await step()
+    // The roster belongs to the replay underneath the cursor. The active
+    // delivery still owns its original section after a recording change.
+    const roster = () => page.locator('#teamPlays b').allTextContents()
+    const originalRoster = await roster()
+    assert.deepEqual(originalRoster, ['973', '4607'])
+    await scrub(350)
+    await page.locator('#teamSelect').selectOption('973', { force: true })
+    await rendered()
+    const replacementRoster = await roster()
+    assert.deepEqual(replacementRoster, ['2075', '4607'])
+    for (const pos of [0, 1000, 0, 1000]) {
+      await scrub(pos)
+      await rendered()
+      assert.deepEqual(await roster(), pos ? replacementRoster : originalRoster)
+      assert.deepEqual(await page.locator('#columnOwners b').allTextContents(), ['4607', '973', '1414'])
+    }
+    await page.goto(sf12 + '&mode=live')
+    await page.locator('#loading').waitFor({ state: 'hidden' })
+    await press('Backslash')
+    await press('y')
+    await rendered()
+    const beforeForeign = await read('#destination')
+    await page.locator('[data-id="4"]').dispatchEvent('click')
+    assert.equal(await read('#destination'), beforeForeign)
+    // At 1440 x 900 the center high shelf is under this point in Grid
+    // view. Confirm the ring responds before testing its reservation.
+    const canvas = page.locator('canvas.world')
+    const hoverShelf = async () => {
+      await page.mouse.move(529, 332)
+      return canvas.evaluate((el) => el.style.cursor)
+    }
+    await click('#allies')
+    await rendered()
+    assert.equal(await hoverShelf(), 'pointer')
+    await click('#allies')
+    await rendered()
+    assert.notEqual(await hoverShelf(), 'pointer')
+    await page.mouse.click(529, 332)
+    await rendered()
+    assert.equal(await read('#destination'), beforeForeign)
+    for (let i = 0; i < 5; i++) await press('ArrowLeft')
+    assert.match(await read('#destination'), /Right/)
+    assert.ok(await page.locator('#pilot').isVisible())
+    await snap('reservedLive')
+    if (fullGrid) {
+      // Start without assignments. Leave just one high pole open on the
+      // right, then enable the SF12 agreement at two different handoffs.
+      await page.goto(lesson + '?quality=low&seed=0&mode=live&match=2023cmptx_sf12m1&replace=2075&traffic=0')
+      await page.locator('#loading').waitFor({ state: 'hidden' })
+      await press('Backslash')
+      for (const node of [6, 7, 15, 16, 17, 24, 25, 26]) {
+        const piece = node < 18 && node % 3 === 1 ? 'cube' : 'cone'
+        await click('[data-piece="' + piece + '"]')
+        await click('#preload')
+        await click('[data-id="' + node + '"]')
+        await scrub(999)
+        await press('Space')
+        await ready()
+        assert.equal(await page.locator('[data-id="' + node + '"]').getAttribute('data-scored-by'), '1414')
+      }
+      assert.equal(await read('#gridPoints'), '35 pts · 2 links')
+      await click('[data-piece="cube"]')
+      await click('#preload')
+      await click('#trafficToggle')
+      await click('#auto')
+      for (const k of ['Space', 'c', 'x']) await press(k)
+      await ready()
+      assert.equal(await read('#destination'), 'No open target')
+      assert.equal(await read('#driving'), 'Holding cube')
+      assert.ok(await page.locator('#pickup').isDisabled())
+      assert.equal(await page.locator('[data-node]:enabled').count(), 0)
+      await click('#preload')
+      await click('#trafficToggle')
+      await click('[data-piece="cone"]')
+      await click('#preload')
+      await click('[data-row="0"]')
+      await rendered()
+      assert.equal(await read('#destination'), 'High · Right 3')
+      await click('#auto')
+      await page.waitForFunction(() => !document.querySelector('#previousCycle').disabled)
+      await press('r')
+      await rendered()
+      // The next drive can start before the piece settles. A reservation
+      // alone cannot complete a grid or add to the personal tally.
+      await click('#trafficToggle')
+      for (const pos of [0, 1000, 0, 1000]) {
+        await scrub(pos)
+        await rendered()
+        assert.ok(await page.locator('#completedGrid').isHidden())
+        assert.equal(await read('#gamePieces'), pos ? '9' : '8')
+        assert.equal(await read('#gridPoints'), pos ? '45 pts · 3 links' : '35 pts · 2 links')
+      }
+      const atRest = await page.locator('#scoreboard b').allTextContents()
+      const fresh = await step()
+      assert.equal(await read('#completedGrid'), 'Grid 1 complete · 45 pts · 3 links')
+      assert.equal(fresh.total, '0 pts · 0 links')
+      assert.deepEqual(fresh.stats, atRest)
+      await press('Shift+r')
+      await rendered()
+      assert.equal(await read('#gamePieces'), '8')
+      assert.equal(await read('#gridPoints'), '35 pts · 2 links')
+    }
   }
   // Serve the Vite output from an intercepted subdirectory request to
   // check relative URLs without opening a listening port.

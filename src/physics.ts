@@ -9,6 +9,8 @@ export const gearing = [(64 / 10) * (64 / 16) ** 2 * 4, (56 / 12) * (56 / 24) **
 // SDS MK5 R2: 14T pinion, 54:14 × 25:32 × 30:15, nominal 4-inch wheel.
 // SDS uses 5820 rpm for its NEO free-speed table. Arm motor data is unchanged.
 export const driveMotor = { ...neo, rpm: 5820 }
+const voltageLimit = 11.5,
+  neoCurrentLimit = 50
 export const wheelbase = 0.32385,
   wheelRadius = 0.0508,
   driveRatio = (54 / 14) * (25 / 32) * (30 / 15)
@@ -35,7 +37,11 @@ export function motor(
     current,
     volts,
     torque,
-    usage: max(abs(volts) / 11.5, abs(current) / (type === mini ? 32 : 50), abs(rpm) / type.rpm),
+    usage: max(
+      abs(volts) / voltageLimit,
+      abs(current) / (type === mini ? 32 : neoCurrentLimit),
+      abs(rpm) / type.rpm,
+    ),
   }
 }
 export type Base = { x: number; z: number; yaw: number }
@@ -105,27 +111,55 @@ export function driveDemand(
     // case even zero acceleration is over the normal operating limit.
     // Brake toward rest until a voltage-limited command is feasible.
     if (!lo && motors.some((w) => w.usage > 1)) {
-      const gain = min(
-        1,
-        (accel * dt) / max(1e-8, hypot(old.vx, old.vz)),
-        (8 * dt) / max(1e-8, abs(old.omega)),
-      )
-      const twist = {
-        vx: old.vx * (1 - gain),
-        vz: old.vz * (1 - gain),
-        omega: old.omega * (1 - gain),
-      }
-      return {
-        twist,
-        motors: swerve(
+      const linear = min(1, (accel * dt) / max(1e-8, hypot(old.vx, old.vz)))
+      const angular = min(1, (8 * dt) / max(1e-8, abs(old.omega)))
+      function brake(gain: number) {
+        const v = min(linear, gain),
+          w = min(angular, gain)
+        const twist = {
+          vx: old.vx * (1 - v),
+          vz: old.vz * (1 - v),
+          omega: old.omega * (1 - w),
+        }
+        return {
           twist,
-          yaw,
-          (-gain * old.vx) / dt,
-          (-gain * old.vz) / dt,
-          mass,
-          (-gain * old.omega) / dt,
-        ),
+          motors: swerve(
+            twist,
+            yaw,
+            (-v * old.vx) / dt,
+            (-v * old.vz) / dt,
+            mass,
+            (-w * old.omega) / dt,
+          ),
+        }
       }
+      // With a common gain, wheel angles stay fixed and braking current
+      // scales with the gain. Combined translation and spin can exceed 50 A.
+      const amps = (b: ReturnType<typeof brake>) => max(...b.motors.map((m) => abs(m.current)))
+      const volts = (b: ReturnType<typeof brake>) => max(...b.motors.map((m) => abs(m.volts)))
+      let low = min(linear, angular),
+        high = max(linear, angular)
+      let best = brake(low)
+      const current = amps(best)
+      if (current > neoCurrentLimit) return brake((low * neoCurrentLimit) / current)
+      if (volts(best) <= voltageLimit) return best
+
+      // Back EMF may require stronger braking on the axis with room left.
+      // Try its limit, then find the least extra braking that suffices.
+      // Keep the actual voltage visible if even maximum braking falls short.
+      for (let i = 0; i <= 10 && low < high; i++) {
+        const gain = i ? (low + high) / 2 : high
+        const next = brake(gain)
+        if (amps(next) > neoCurrentLimit) {
+          high = gain
+          continue
+        }
+        const voltage = volts(next)
+        if (voltage <= voltageLimit || voltage < volts(best)) best = next
+        if (voltage > voltageLimit) low = gain
+        else high = gain
+      }
+      return best
     }
   }
 

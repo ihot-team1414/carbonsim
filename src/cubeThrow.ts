@@ -199,10 +199,26 @@ function onCarpet(_: Vector3, p: Vector3) {
   )
 }
 
-function simulate(seed: number) {
+function simulate(seed: number, railPass: boolean) {
   let channel = 100
   const range = (low: number, high: number) => low + (high - low) * draw(seed, channel++)
   for (let attempt = 0; attempt < 20; attempt++) {
+    if (railPass) {
+      // A flatter, low-spin pass through the same single substation.
+      // Aim past the entrance along the rail. As with the normal feed,
+      // generate one in-lane flight per seed without consulting traffic.
+      const p = new Vector3(LOW_X + range(-0.07, 0.07), range(0.89, 0.95), range(5.035, 5.075))
+      const q = new Quaternion().setFromEuler(
+        new Euler(range(-0.025, 0.125), range(0.04, 0.2), range(0.05, 0.15), 'YZX'),
+      )
+      const spin = new Vector3(range(-0.25, 0.25), range(-0.5, 0.5), range(-0.75, 0.75))
+      const v = new Vector3(range(5.3, 5.5), range(0.325, 0.475), range(-0.22, -0.12))
+      const flight = cubeTumble({ p, q, v, spin, restitution: range(0.33, 0.39) }, insideLane)
+      if (!flight) continue
+      const end = flight.frames.at(-1)!.p
+      if (end.x > -7.98 && end.z > 4.31 && end.z < 4.96) return flight
+      continue
+    }
     // Free motion starts just clear of the single chute. Leave room for
     // every corner inside the 0.58 × 0.46 m opening above the 0.69 m lip.
     const p = new Vector3(LOW_X + range(-0.09, 0.09), range(0.88, 0.96), range(5.02, 5.08))
@@ -233,19 +249,22 @@ function simulate(seed: number) {
   })!
 }
 
-const cache = new Map<number, { flight: Tumble; toss: typeof cubeThrow }>()
-function original(seed: number) {
+type CachedThrow = { flight: Tumble; toss: typeof cubeThrow }
+const tosses = new Map<number, CachedThrow>()
+const passes = new Map<number, CachedThrow>()
+function original(seed: number, railPass: boolean) {
+  const cache = railPass ? passes : tosses
   const cached = cache.get(seed)
   if (cached) return cached
-  const flight = simulate(seed)
+  const flight = simulate(seed, railPass)
   const value = { flight, toss: replay(flight, flight.frames.at(-1)!) }
   if (cache.size >= 8) cache.delete(cache.keys().next().value!)
   cache.set(seed, value)
   return value
 }
 
-export function throwFor(seed = 0) {
-  return seed ? original(seed).toss : cubeThrow
+export function throwFor(seed = 0, railPass = false) {
+  return seed ? original(seed, railPass).toss : cubeThrow
 }
 
 export type DeflectedThrow = typeof cubeThrow & {
@@ -313,10 +332,15 @@ function firstHit(
 }
 
 // Screen candidate cues without paying for a redirected trajectory.
-export function freeThrowClear(seed: number, peers: Forecast, until: number): boolean {
+export function freeThrowClear(
+  seed: number,
+  peers: Forecast,
+  until: number,
+  railPass = false,
+): boolean {
   if (!seed || until <= 0) return true
   if (!Number.isFinite(until) || until > maxExposure) return false
-  return firstHit(original(seed).flight, cubeBumpers(peers), 0, until) === undefined
+  return firstHit(original(seed, railPass).flight, cubeBumpers(peers), 0, until) === undefined
 }
 
 // Keyframes are the pose at each impulse, plus enough intermediate
@@ -435,11 +459,12 @@ export function deflectedThrow(
   peers: Forecast,
   until: number,
   recordLoss = false,
+  railPass = false,
 ): DeflectedThrow | null | undefined {
   if (!seed || until <= 0) return
   if (!Number.isFinite(until) || until > maxExposure) return null
   const probe = cubeBumpers(peers)
-  let { flight } = original(seed)
+  let { flight } = original(seed, railPass)
   let start = 0,
     impact = Infinity
   const hits: DeflectedThrow['hits'] = []

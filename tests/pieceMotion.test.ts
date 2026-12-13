@@ -17,7 +17,9 @@ test('the powered rollers lift the cube off its support before the wrist reaches
    const s=p.sample(p.intakeStart+.2)
    expect(s.cargo[1]).toBeGreaterThan(y+.02)
    expect(s.drawForce).toBeGreaterThan(0)
-   expect(p.sample(p.grab-1e-5).cargo[1]).toBeCloseTo(y,6)
+   expect(p.sample(p.capture!.contact).cargo[1]).toBeCloseTo(y, 8)
+   expect(p.sample(p.grab).cargo[1]).toBeGreaterThan(y + 0.025)
+   expect(p.sample(p.grab - 1e-5).cargo[1]).toBeCloseTo(p.sample(p.grab).cargo[1], 6)
    expect(p.sample(p.grab).insertion).toBe(1)
  }
 })
@@ -34,13 +36,19 @@ test('launch velocity is continuous with roller feed and contacts retain the exa
    const m=new Match()
    m.record(p)
    const {cargo,roll}=p.sample(p.total)
-   expect(m.scores.get(idOf(p.c))?.landing).toEqual({cargo,roll})
+   const landing=m.scores.get(idOf(p.c))!.landing!
+   expect(landing).toEqual({cargo,roll,printFrame:p.printFrame})
+   if (piece==='cube') expect(Math.hypot(...landing.printFrame!)).toBeCloseTo(1,8)
    expect(p.settled).toBeLessThanOrEqual(p.total)
-   if(piece==='cube'&&row===0) expect(cargo[0]-p.goal.x).toBeGreaterThan(.025)
+   if(piece==='cube'&&row===0) {
+     // The tuned launch is close to center but still records the actual rebound.
+     expect(Math.abs(cargo[0]-p.goal.x)).toBeGreaterThan(.001)
+     expect(Math.abs(cargo[0]-p.goal.x)).toBeLessThan(.01)
+   }
  }
 })
 test('a speed experiment can miss and never earns points, while the standard plan compensates for a shallow launch',()=>{
- const miss=plan(defaults,{mode:'cycle',exitSpeed:1.35})
+ const miss=plan(defaults,{mode:'cycle',exitSpeed:0.3})
  const m=new Match()
  m.record(miss)
  expect(miss.flight.scored).toBeFalse()

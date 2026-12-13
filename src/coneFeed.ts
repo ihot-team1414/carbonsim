@@ -47,9 +47,14 @@ export function coneFeed(seed = 0) {
     const u = Math.max(0, remaining / seatTime)
     return u * u * ((3 - 2 * u) * CHUTE_OVERHANG + (u - 1) * seatTime * lipSpeed)
   }
-  return { duration, left }
+  return { duration, left, contact: push + glide }
 }
 
-// Aim for the same grip time. Change the feed cue so the wrist is ready
-// before the tip reaches the rollers, even on the fastest human pushes.
+// In the gravity exercise the cone always passes the same mark at lock.
 export const slideTime = coneFeed().duration - Math.sqrt((2 * (run - CHUTE_SLIDE)) / gravity)
+
+// Start the push while the wrist is still aiming. Budget a little time
+// for spin-up before contact, with variation in the player's timing.
+export function timeToSeat(feed: ReturnType<typeof coneFeed>, seed = 0) {
+  return seed ? feed.duration - feed.contact + 0.017 + 0.038 * draw(seed, 49) : slideTime
+}

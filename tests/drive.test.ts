@@ -8,6 +8,7 @@ import {
   EXTEND_SPEED,
   sourcePoint,
   grip,
+  objectRoll,
   plan,
   inside,
   blocked,
@@ -22,6 +23,7 @@ import {
 } from '../src/motion'
 import { Driver, INCH, extent } from '../src/drive'
 import { chassis, swerve, dynamics } from '../src/physics'
+import { outfeed } from '../src/pieceMotion'
 test('swerve inverse and forward maps round trip field-relative body twists', () => {
   for (const yaw of [-2.7, -0.52, 0, 0.5, 3])
     for (const t of [
@@ -83,7 +85,9 @@ test('the middle row is reached at contact, two inches behind, and two inches la
         const path = plan(c, { mode: 'score', x, z })
         expect(path.dock[3]).toBeCloseTo(x, 8)
         expect(path.place[3]).toBeCloseTo(x, 8)
-        expect(path.sample(path.drop).f.x).toBeCloseTo(path.goal.x, 8)
+        expect(path.flight.scored).toBeTrue()
+        expect(Math.abs(path.sample(path.total).cargo[0] - path.goal.x))
+          .toBeLessThan(piece === 'cone' ? 0.001 : 0.045)
         expect(path.sample(path.drop).f.z).toBeCloseTo(path.goal.z, 8)
         expect(path.sample(path.total).q[3]).toBeCloseTo(x, 8)
       }
@@ -105,18 +109,23 @@ test('both loading stations, all twelve piece/node choices, alignment errors and
                 expect(reach).toBeGreaterThan(0)
                 expect(grasp.q[3] + reach * Math.cos(grasp.yaw)).toBeCloseTo(point[0], 7)
                 expect(grasp.q[4] + reach * Math.sin(grasp.yaw)).toBeCloseTo(point[2], 7)
-                expect(grasp.f.y - grip(piece)).toBeCloseTo(point[1], 7)
-                for (let i = 0; i < 3; i++) expect(grasp.cargo[i]).toBeCloseTo(point[i], 7)
+                const bite = path.sample(path.capture!.contact)
+                for (const i of [0, 2]) expect(grasp.cargo[i]).toBeCloseTo(point[i], 7)
+                expect(grasp.f.y - grip(piece)).toBeCloseTo(grasp.cargo[1], 7)
+                if (piece !== 'cone' || source !== 'low') {
+                  expect(bite.cargo[1]).toBeCloseTo(point[1], 7)
+                  expect(grasp.cargo[1]).toBeGreaterThan(point[1] + 0.025)
+                } else expect(grasp.cargo[1]).toBeCloseTo(point[1], 7)
                 expect(grasp.speed).toBe(0)
                 const after = path.sample(path.total)
                 expect(inside(after.q, piece, false)).toBe(true)
                 expect(path.flight.scored).toBeTrue()
                 expect(after.cargo[1]).toBeCloseTo(path.goal.rest, 3)
-                expect(path.sample(path.drop).f.x).toBeCloseTo(path.flight.at(0).x, 8)
-                const lead = path.goal.x - path.sample(path.drop).f.x
-                if (piece === 'cone' && row === 0 && gap > 2 * INCH)
-                  expect(Math.abs(lead)).toBeLessThan(0.046)
-                else expect(lead).toBeCloseTo(0, 8)
+                const pose = path.sample(path.drop).f
+                const roll = objectRoll(piece, pose.pitch)
+                expect(pose.x + outfeed(piece) * Math.sin(roll)).toBeCloseTo(path.flight.at(0).x, 8)
+                expect(pose.y - outfeed(piece) * Math.cos(roll)).toBeCloseTo(path.flight.at(0).y, 8)
+                expect(Math.abs(after.cargo[0] - path.goal.x)).toBeLessThan(0.045)
                 expect(path.sample(path.drop).f.z).toBeCloseTo(path.goal.z, 8)
                 expect(path.phases.find((s) => s.name === 'Strafe')).toBeDefined()
                 for (let t = 0; t < path.total; t += 0.012) {

@@ -2,17 +2,19 @@
 
 **A 30-minute lab for an FRC programming team**
 
-Open [Carbon](https://carbon.ihot1414.com/?seed=1414) or the offline **Arm Lab.html**. Pair a driver with a student who watches the joint angles and calls out when the game piece changes hands. Swap roles after each experiment. Press **Backslash** for the driver station and **?** for shortcuts.
+Open [Carbon locally](README.md#run-and-package) or use the matching offline **Arm Lab.html**. Append each example query to that URL. Pair a driver with an observer who calls out first contact, grip, release and settlement. Swap roles after each experiment. Press **Backslash** for the driver station and **?** for shortcuts.
 
 ## 1. Predict a landing · 5 minutes
 
-Open [a cube throw](https://carbon.ihot1414.com/?start=toss&traffic=0&seed=1414). Watch the robot leave the grid. Pause with **Space** as the cube leaves the low side chute. Have each student point at the spot where the robot should stop. Step forward in tenths of a second with **→**. Mark first impact, final rest and the moment the intake closes.
+Open `?start=toss&traffic=0&seed=1414`. The player throws from the low chute as the run starts. During the opening attempt, press **R** to rewind and pause at release. Point to where the robot should stop. Step forward in tenths of a second with **→**. Mark first impact, final rest and the instant the rollers take hold.
 
-What happens if the robot aims at the first bounce? Use **Feed alignment → Shuffle run** to get another throw. Compare the launch height, direction, spin and number of bounces. **Replay seed** repeats the starting conditions. In the offline file you can append the same query parameters to the file URL.
+What happens if the robot aims at the first bounce? **Feed alignment → Shuffle run** changes the seed. Compare direction, spin and bounces. **Replay seed** repeats the initial conditions. **R** rewinds the current plan. **Previous cycle** (**Shift+R**) steps through up to six earlier Auto plans, including retries.
 
-Try the [traffic example](https://carbon.ihot1414.com/?start=toss&seed=23). Look for team 125 at about 1.30 s. Which way does the cube move after contact? Rewind to the first bounce. Watch the speed ribbon change ahead of the robot. Auto checks the predicted pickup before launch. While driving, it samples the cube twice to estimate its velocity and tries a steering correction when there is room.
+Try `?start=toss&seed=23&view=top&speed=0.25&allies=0`. Watch team 125 near 0.45 s. Compare the cube’s trail (**T**) with the floor ribbon (**N**). Behind the wheels you see where 1414 drove. The fading tip ahead shows up to 0.4 s of steering. Press **Backslash** to open the controls and watch the speed readout. How long after the hit does 1414 start braking for the missing cube? Why can the wait be longer than the camera’s 80 ms delay?
 
-For the [calibration throw](https://carbon.ihot1414.com/?start=toss&traffic=0&seed=0), seed zero uses a fixed overhead launch. The cube center starts 2.30 m up, moving forward at 6.09 m/s and upward at 2.00 m/s. Before impact, estimate height using metres and seconds.
+With a nonzero seed the player can throw as soon as Auto assigns the pickup. The cube can come to rest before 1414 arrives. The driver responds to delayed observations. A blocked pass can require another low throw with a different aim. An earlier cube that stayed in bounds can still be knocked away.
+
+For a fixed overhead calibration throw use `?start=toss&traffic=0&seed=0`. The cube center starts 2.30 m up, moving forward at 6.09 m/s and upward at 2.00 m/s. Before impact, estimate height using metres and seconds.
 
 ```text
 y(t) = 2.30 + 2.00t − 4.903325t²
@@ -23,13 +25,13 @@ At 0.90 s the center is about 13 cm off the floor. The rounded cube rotates, so 
 
 ## 2. Find out whether the grip worked · 4 minutes
 
-Press **I** for the intake view as the cube settles. Its side enters the pocket between a large front roller and a smaller rear roller. Compare the cube's 242 mm width with the modeled gap of 181.55 mm. What must deform to make that possible?
+Press **I** for the intake view. A cube can meet a powered roller on one shoulder before it centers between a large front roller and a smaller rear one. Compare its 242 mm width with the modeled gap of 181.55 mm. What must deform to make that possible?
 
-Open [the chute feed](https://carbon.ihot1414.com/?traffic=0&seed=0). The cone slides tip-first. The front roller axes are 82.6 mm apart and each roller has a 22.7 mm radius. Calculate the gap. The tip seats against the rear pair 166 mm from the wrist. A 326 mm cone then puts its open base 492 mm from the wrist.
+Open `?traffic=0&seed=0`. The cone slides tip-first. The front roller axes are 82.6 mm apart and each roller has a 22.7 mm radius. Calculate the gap. The tip seats against the rear pair 166 mm from the wrist. A 326 mm cone puts its open base 492 mm from the wrist.
 
-Compare a [gentle push](https://carbon.ihot1414.com/?traffic=0&seed=1065&speed=0.25) with a [firmer push](https://carbon.ihot1414.com/?traffic=0&seed=2488&speed=0.25). Watch when the cone starts moving. Why would the human player begin the faster feed later? The rollers spin up to match the tip at first contact.
+Add `&feed=20` to each calibration query, then try `&feed=32`. In these two simulations the rollers draw in both pieces at a 20 cm offset and miss both at 32 cm. Watch the first contact on the cone tip or cube. How do tread overlap, compression and traction affect the result? Auto can try the fallen cone or call for a fresh throw after a missed pass. In Live drive use **8** for a tracked dropped piece.
 
-Press **7** to offset a feed by 32 cm. If a piece is already in flight the change applies to the next delivery. Try the [miss and recovery](https://carbon.ihot1414.com/?traffic=0&seed=0&feed=32) directly. Watch which face rests on the carpet. How should the robot know it needs to try again? In Live drive, press **Space** to recover a miss or **8** for the nearest tracked dropped piece.
+At the grid, call out when the rollers eject the piece and when it settles. Watch the wrist withdraw. Which event changes **1414 scored**? If the next plan has already started, pause and use **Shift+R** to replay the handoff.
 
 ## 3. Work forward, then backward · 7 minutes
 
@@ -78,11 +80,13 @@ Calculate the other elbow solution on paper. The simulator selects the negative 
 
 ## 4. Miss by two inches · 6 minutes
 
-Return to **Simulator → Auto cycle**, select a rear floor cone and the first middle pole of the center section. Open **Planning**. Select **Try 2″ back and 2″ to the side**. Use **Space** to play from the drive phase, or jump to **Strafe**, **Deploy** and **Place**.
+Open `?traffic=0&seed=0` so every column is available. In **Simulator → Auto cycle**, select a rear floor cone and the first middle pole of the center section. Open **Planning**. Select **Try 2″ back and 2″ to the side**. Use **Space** to play from the drive phase, or jump to **Strafe**, **Deploy** and **Place**.
 
-The arm has no independent lateral joint. The modules remove the 50.8 mm lateral error. Pause when the shoulder starts opening and read the remaining distance in **Planning**. The arm aims for the predicted stop, so it can start moving several metres before the chassis arrives. Try the same run over the charge station and compare how far the wrist reaches while the chassis tilts. The other 50.8 mm changes the reach required of the arm. At zero heading, subtract the measured chassis X from the field target X before solving.
+The arm has no independent lateral joint. The modules remove the 50.8 mm lateral error. Pause when the shoulder starts opening and read the remaining distance in **Planning**. The arm aims for the predicted stop, so it can start moving several metres before the chassis arrives. Try the same run over the charge station. Does the shoulder start opening before or after the last wheel leaves the ramp? The other 50.8 mm changes the reach required of the arm. At zero heading, subtract the measured chassis X from the field target X before solving.
 
-| At the start of release | Bumper touching | Bumper 2″ short |
+For a calculation on paper, hold the pitch at −70° and put the cone’s open base directly above the middle pole at (2.147, 0.94294) m. Use the inverse equations from section 3. The simulator also considers other pitches and starts the release farther back to allow for roller travel and the short flight to the pole.
+
+| Fixed-pitch example | Bumper touching | Bumper 2″ short |
 | --- | ---: | ---: |
 | Chassis X | 1.11915 m | 1.06835 m |
 | Target X | 2.147 m | 2.147 m |
@@ -91,7 +95,9 @@ The arm has no independent lateral joint. The modules remove the 50.8 mm lateral
 | Elbow | −74.56° | −71.53° |
 | Wrist | −82.10° | −82.41° |
 
-In a single planning replay the chassis holds position through stow. Auto can start the next trip during the last part of the fold. If the requested gap exceeds reach, the planner tries closer stops in 1 cm increments before deployment.
+In a single planning replay the chassis holds position through stow. Auto can start the next trip as the arm folds. If the requested gap exceeds reach, the planner tries closer stops in 1 cm increments.
+
+Compare `?seed=1414&traffic=0` with `?seed=1414&traffic=0&arm=stopped`. Pause at the first shoulder movement and check the chassis speed. How much time passes between consecutive scores? The control disables scheduled overlap and keeps the clearance checks. Compare your intervals with the [fixed high-node example](README.md#measure-arm-and-drive-overlap). The classroom run can choose other nodes.
 
 For a module mounted at (xᵢ, zᵢ), first rotate the desired field velocity into the robot frame. For yaw rate ω in radians per second, compute the wheel velocity.
 
@@ -104,23 +110,31 @@ steering angle = atan2(vᵢ, uᵢ)
 
 Predict the four steering angles during a pure strafe. Then try a pure turn with **Q** in Live drive. Why are the speeds equal but the angles different?
 
-## 5. Check the whole trajectory · 5 minutes
+## 5. Test one prediction · 5 minutes
 
-Choose a rear floor cone and a hybrid target, then open **Planning**. Compare the planned curve with straight interpolation of joint angles. Check several intermediate poses. Can both endpoints pass the clearance test while a roller hits the grid in between?
+Choose one experiment per pair and share the result.
 
-The planner tests several wrist pitches. If the direct transfer fails, weighted A* searches joint angles, checks edges and rounds the route with a cubic spline. The retimer stretches moves to satisfy modeled motor and stability limits. **Find best pickup distance** checks reaches at 1 cm spacing. A shorter reach can cost more joint rotation. Test both game pieces.
+### How many pieces did 1414 score?
 
-Open the camera menu and choose **Top**. Press **4** to compare the clear lane, the cable bump and the charge station. The wide ribbon shows chassis speed and the fading 3D trace follows the tool or piece. Use **N** and **T** to hide each. Why might a longer route finish sooner? Calculate lateral acceleration, speed² / radius, at 4 m/s on turns of radius 1 m and 4 m. A turn can consume the available traction even while speed remains constant.
+Suppose 1414's pieces settle 5, 18 and 34 seconds into a 135-second period. The third trip includes a retry. **1414 scored** is 3. Exclude the first 5 s because the opening trip is partial. The two complete cycles took 13 and 16 s, so **Avg** is 14.5 s and **Last** is 16 s. At that instant **Pace** projects about 10 pieces, from 1 + (135 − 5) / 14.5. Why might it fall before the next score?
 
-Try the same scoring run over the station and through a clear lane. Pause when the shoulder starts to move. Which wheels are still on the ramp? Use **0** to show where the driver expects each robot to be in 1.6 seconds. Watch for a lane change, a pause in the reach or a reversal of the wrist as traffic crosses the route.
+Compare `?seed=1414` with `?seed=1414&allies=0`. Both use the same five Zebra robots. In the first run, pause and read the **Plan** row to find each team’s three adjacent columns. The [pre-game agreement](README.md#what-the-replay-knows) keeps teammates in separate sections with only two shared boundaries. It uses only visits from earlier semifinals and a fixed fallback when evidence is missing. The second run turns off both assignments and inferred scoring.
 
-Compare [an assisted pass](https://carbon.ihot1414.com/?seed=0) with [the direct line](https://carbon.ihot1414.com/?seed=0&assist=0). Around 2.7 seconds into the direct run, look for contact with 3655. Read the impulse in the driver station. Which chassis gains sideways velocity? Which one starts rotating? A force applied away from the center of mass also changes angular momentum. **9** toggles passing assist. **5** removes the five replay robots.
+After an inferred pickup, a teammate stops in 1414’s column. How many points? **Zero.** On its next delivery, it stops for half a second at its own cube column outside camera view. The high cube completes a new link between two settled cones. The field adds 10 points and reports the occupied node and link. **1414 scored** stays put. Why can 1414 use that score yet still miss an approaching robot? Steering sees other robots only through delayed camera measurements.
 
-Pause as the other machine approaches. At 4 m/s, how far can it travel during the simulated camera’s 80 ms delay? Use its last few positions to sketch where it might be in half a second. Resume and compare your prediction with the crossing. Auto repeats that estimate ten times a second. A hidden robot, a sudden stop or a turn can change the answer.
+Suppose 1414 fills its nine nodes in the first period. After the ninth piece settles, the next Auto loop clears the practice grid and keeps the agreement, replay clock and period stats. Live drive and Auto with Loop off leave the completed grid in place. Two more scores on the fresh grid before the horn bring **1414 scored** to 11 while only two of its nodes are occupied. After the horn the grid stays in place and **Prev** shows the previous total. Which period gets a piece released before the horn that settles just after it?
 
-[Replay the direct pass at ¼×](https://carbon.ihot1414.com/?seed=0&assist=0&t=2.25&speed=0.25). Write down the shoulder angle just before impact, about 0.05 s later and again 0.2 s later. The base changes speed first. How does the upper arm move relative to it? Try a sideways reversal in [Live drive](https://carbon.ihot1414.com/?mode=live&traffic=0&seed=1414), first empty and then with **P** to preload. Compare the swing after braking with the swing at steady speed.
+### Can the driver recover from a shove?
 
-Open **Dynamics**. The blue dot is the estimated center of mass. Orange shows the resultant load point on the carpet. Blue planes show the front and rear bumper boundaries. Pause near maximum extension. Reduce the chassis mass, then raise the moving mass. Compare tip margin, shoulder torque and total time. A useful first estimate for gravitational torque is the sum of each downstream mass times 9.81 times its horizontal lever arm. During a rapid transfer, acceleration and rotational inertia also matter.
+Use `?seed=0&view=top&t=2.25&speed=0.25&allies=0`, then add `&assist=0`. Look for contact with 3655 around 2.7 s in the second run. Press **0** to toggle the 1.6 s predictions. At 4 m/s a robot travels 32 cm during the camera's 80 ms delay. Mark its expected position half a second ahead, then play the crossing. Which part of the reach would you pause if that forecast changed?
+
+After a side hit, compare chassis direction with heading. Watch for the tucked robot steering along and away from sustained bumper contact while correcting yaw. If the loading area stays blocked, compare **Preferred pickup** with **Using**. Why must the planner check the turn out of a bay as well as the drive in?
+
+### Can both endpoints be clear while the path fails?
+
+Choose a rear floor cone and a hybrid target in **Planning**. Compare the planned path with straight interpolation of the angles. Check the roller clearance halfway through. If a direct transfer fails, weighted A* searches joint angles and the planner rounds the route with a cubic spline. **Find best pickup distance** tests reaches at 1 cm spacing.
+
+In **Dynamics**, pause near maximum extension. The blue dot marks the estimated center of mass and orange marks the resultant load point on the carpet. Reduce chassis mass, then raise moving mass. Compare tip margin, shoulder torque and time. Estimate gravitational torque by summing each downstream mass times 9.81 times its horizontal lever arm. Rapid transfers also involve acceleration and rotational inertia.
 
 | Model input | Starting estimate |
 | --- | --- |
@@ -145,4 +159,6 @@ Pair a student writing a specification with one trying to break it. Choose a pro
 
 > Replan halfway through a seeded throw. Assert that the cube position and velocity stay continuous, and that it cannot be held before roller contact. Repeat after seeking backward and after a missed pickup.
 
-**Before using hardware**, measure masses, gear ratios, encoder zeroes, travel limits and braking distances. Compare predicted demands with logged current and position. The simulator uses estimated launch distributions, simplified contacts, ideal localization and limited compliance. Use a separate feedback controller with validated limits on a real robot.
+> Keep the roster and prior scouting fixed. Change the replay start time and simulate a shove during a retry. Verify that column ownership stays fixed, a teammate’s stop in 1414’s column scores zero and replaying a valid link counts it once.
+
+**Simulation only.** The model uses idealized localization, estimated grip forces, simplified robot surfaces and planar scoring contacts. Loose cubes react independently to robots. Pieces do not collide with each other. A replay cannot establish a team's actual scoring or validate hardware safety, timing or control limits.

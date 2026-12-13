@@ -1,4 +1,4 @@
-import { fieldClear } from './navigation'
+import { fieldClear, UnreachableRoute, type Parked } from './navigation'
 import { FIELD_MAX_Z } from './fieldLayout'
 import {
   CUBE_REACH,
@@ -26,12 +26,15 @@ export function intercept(
   from: Base,
   error = 0,
   flight = throwFor(seed),
+  parked?: Parked[],
 ) {
   const { x, z } = flight.landing
   const rest = flight.at(flight.duration).cargoYaw
   const preferred = from.x < x ? 0 : PI
-  const distance = 0.85
-  let best: (Base & { face: number }) | undefined
+  // Meet an incoming cube with an extended intake. An already deflected
+  // cube can be pinned against a rail, so retain the tighter rescue reach.
+  const distance = 'hits' in flight ? 0.85 : 1.03
+  let best: (Base & { face: number; reach: number }) | undefined
   let cost = Infinity
   for (let i = -2; i <= 2; i++) {
     const side = (round((preferred - rest) / face) + i) * face
@@ -67,6 +70,12 @@ export function intercept(
       const bx = x - (distance + setback) * u + slip * v
       const bz = z - (distance + setback) * v - slip * u
       if (!fieldClear(bx, bz, extent(yaw) + 0.016)) continue
+      // A different face of the same cube can leave us room to turn
+      // away from a robot that has closed the loading lane.
+      if (
+        parked?.some((b) => Math.max(abs(bx - b.x), abs(bz - b.z)) < extent(yaw) + b.radius + 0.17)
+      )
+        continue
       const arrival = hypot(from.x - bx, from.z - bz)
       const turnCost = abs(turn(yaw - from.yaw))
       const effort =
@@ -78,10 +87,10 @@ export function intercept(
         4 * setback
       if (effort < cost) {
         cost = effort
-        best = { x: bx, z: bz, yaw, face: side }
+        best = { x: bx, z: bz, yaw, face: side, reach: distance }
       }
     }
   }
-  if (!best) throw Error('No clear bumper position beside the cube.')
+  if (!best) throw new UnreachableRoute('No clear bumper position beside the cube.')
   return best
 }

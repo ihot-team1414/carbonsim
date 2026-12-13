@@ -37,12 +37,22 @@
         <button data-tab="plan" title="Planning"><i data-icon="Path"></i>Planning</button>
         <button data-tab="power" title="Dynamics"><i data-icon="Pulse"></i>Dynamics</button>
       </nav>
-      <div id="scoreboard" role="group" aria-label="Game statistics"
-        title="The first 2:15 of this grid. Cycle times run from one settled piece to the next, including retries.">
-        <span><span id="gameLabel">Time left</span><b id="gameTime">2:15</b></span>
-        <span>Pieces<b id="gamePieces">0</b></span>
-        <span>Last cycle<b id="lastCycle">—</b></span>
-        <span>Avg cycle<b id="avgCycle">—</b></span>
+      <div id="scoreboard" role="group" aria-label="Team 1414 match statistics"
+        title="Only 1414’s settled pieces count here. Each match lasts 135 seconds. Cycle times include every retry.">
+        <span><span id="gameLabel">Match 1</span><b id="gameTime">2:15</b></span>
+        <span title="Pieces scored by 1414 this match">1414<small> scored</small><b id="gamePieces">0</b></span>
+        <span title="Projected pieces this match, available after two scores.">Pace<small> / 135s</small><b id="gamePace">—</b></span>
+        <span>Avg<small> cycle</small><b id="avgCycle">—</b></span>
+        <span>Last<small> cycle</small><b id="lastCycle">—</b></span>
+        <span id="priorMatch" hidden>Prev<small> match</small><b id="priorPieces">0</b></span>
+        <button id="previousCycle" aria-label="Previous cycle" title="Previous cycle (Shift + R)" aria-keyshortcuts="Shift+R" disabled>
+          <i data-icon="SkipBack"></i>
+        </button>
+      </div>
+      <div id="gridTotal" role="group" aria-label="Shared alliance grid"
+        title="Points and links include inferred teammate scores on this grid. Once 1414 fills its section, Auto starts a new practice grid and keeps the 135-second clock and personal totals.">
+        <span id="gridLabel">Alliance grid 1</span>
+        <strong id="gridPoints"></strong>
       </div>
       <div class="header-right">
         <div class="popover">
@@ -117,6 +127,7 @@
         <div id="scene">
           <div id="loading"><span></span>Loading robot assembly…</div>
           <div id="labels"></div>
+          <div id="gridOwners" aria-hidden="true" hidden></div>
           <button
             id="handle"
             hidden
@@ -148,7 +159,10 @@
             <button id="preload">Preload</button>
           </div>
           <div id="pieces"></div>
-          <h3>Pickup source <kbd>X</kbd></h3>
+          <div class="heading pickup-heading">
+            <h3><span id="pickupLabel">Preferred pickup</span> <kbd>X</kbd></h3>
+            <span id="pickupUsed" role="status"></span>
+          </div>
           <div id="sources">
             <button data-source="rear"><i data-icon="ArrowLeft"></i>Rear floor</button
             ><button data-source="front"><i data-icon="ArrowRight"></i>Front floor</button>
@@ -157,14 +171,21 @@
           </div>
           <button class="inlineAction" id="findPiece" hidden>Recover a dropped piece <kbd>8</kbd></button>
           <div class="heading grid-heading">
-            <h3>Scoring grid</h3>
+            <h3 id="gridHeading">Alliance grid 1</h3>
             <span id="destination"></span>
           </div>
+          <p id="completedGrid" role="status" hidden></p>
+          <div id="columnOwners" role="group" aria-label="Pre-match column assignments" hidden></div>
           <div id="nodes"></div>
+          <div id="teammates" hidden>
+            <span title="Estimated from each teammate’s stops in the Zebra replay">Inferred</span>
+            <div id="teamPlays" role="group" aria-label="Inferred teammate pickups and placements"></div>
+          </div>
           <button id="snap">
             <i data-icon="CrosshairSimple"></i>Auto snap <kbd>G</kbd><span class="switch"></span>
           </button>
           <p class="note" id="simNote"></p>
+          <p id="agreementNote" class="note" hidden></p>
           <div class="heading routeHeading">
             <h3>Preferred route <kbd>4</kbd></h3>
             <div class="selectWrap"><select id="passage" aria-label="Preferred route">
@@ -179,6 +200,10 @@
             <button id="trafficToggle" aria-label="Enable match traffic" aria-pressed="false" aria-controls="trafficNote"><span class="switch"></span></button>
           </div>
           <div id="trafficNote" hidden>
+            <div class="heading trafficHeading" title="Assign columns before play and infer teammate pickups and scores from replay stops.">
+              <h3>Teammate scoring</h3>
+              <button id="allies" aria-label="Teammate scoring" aria-pressed="true" aria-controls="teammates"><span class="switch"></span></button>
+            </div>
             <div class="heading trafficHeading">
               <h3>Passing assist <kbd>9</kbd></h3>
               <button id="assist" aria-label="Passing assist" aria-pressed="true"><span class="switch"></span></button>
@@ -198,14 +223,12 @@
           </div>
           <details id="intakeLab">
             <summary>Feed alignment <kbd>7</kbd><span id="feedState"></span><i data-icon="CaretDown"></i></summary>
-            <div class="heading"><h3>Throw cubes downfield</h3>
-              <button id="cubeFeed" aria-label="Throw cubes downfield instead of sliding them down the low chute" aria-pressed="true"><span class="switch"></span></button>
-            </div>
             <div id="feedControls"></div>
             <div class="row note"><a id="repeatRun" title="Restart with this seed"></a><a id="shuffleRun">Shuffle run</a></div>
+            <div class="row note"><span>Arm timing</span><a id="compareRun" title="Restart with the same seed and the other arm timing"></a></div>
             <div class="row"><button class="inlineAction" id="offCenter">Test a miss</button>
               <button class="inlineAction" id="centerFeed">Center feed</button></div>
-            <p class="note">Offset one feed across the rollers. Auto tracks and retrieves a miss. In Live, press Space to collect it.</p>
+            <p class="note">Offset one feed across the rollers. Auto can recover a fallen cone or request another cube throw. In Live, press 8 to recover a tracked piece.</p>
           </details>
         </section>
         <section id="kin" hidden></section>

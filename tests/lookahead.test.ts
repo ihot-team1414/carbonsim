@@ -1,12 +1,14 @@
 import { expect, test } from 'bun:test'
 import { contactReplay, type ContactData } from '../src/contacts'
+import { throwFor } from '../src/cubeThrow'
 import { Lookahead } from '../src/lookahead'
-import { Match, departure, endBase, launchTime, nodeInfo } from '../src/match'
-import { BUMPER, GRID, defaults, laneZ, plan, startingBase } from '../src/motion'
-import { checkRoute, rejoin, restoreRun, type Recording } from '../src/rejoin'
+import { Match, departure, endBase, idOf, launchTime, nodeInfo } from '../src/match'
+import { BUMPER, GRID, defaults, laneZ, plan, startingBase, type Plan } from '../src/motion'
+import { reloadInterval } from '../src/playerRelease'
+import { checkRoute, rejoin, restoreRun, retryThrow, type Recording, type Run } from '../src/rejoin'
 import { Traffic } from '../src/traffic'
 import { packContact, solve, unpackContact, type Job, type Reply } from '../src/trafficWorker'
-import { nextDelivery } from '../src/variation'
+import { alternateAim, nextDelivery } from '../src/variation'
 import { zebraMatches } from '../src/zebra'
 
 function start(config = defaults) {
@@ -78,7 +80,7 @@ test('a warm worker preserves the armed launch, impacts and seeded toss through 
   // Start at the third dock of seed 1414 with a fixed SF12 launch.
   // A toss and a bumper hit exercise two clocks on the same live worker.
   const gap = 0.04611711721592767
-  let cycle = plan(
+  let cycle: Plan = plan(
     { ...defaults, ...nodeInfo(5), toss: true, seed: 874375115, gap },
     { mode: 'score', x: GRID - BUMPER - gap, z: laneZ(0, 2), yaw: 0 },
   )
@@ -349,6 +351,86 @@ test('a later seek cannot reuse the accepted contact clock', () => {
   expect(ahead.checked(next, traffic)).toBeUndefined()
 })
 
+test('prefetch includes only played scores and stops at an agreement change or the last owned node', () => {
+  const recording = zebraMatches.find((m) => m.match.endsWith('sf12m1'))!
+  const traffic = new Traffic(true, recording, 2075, true)
+  const board = new Match(traffic.agreement)
+  const cycle = board.auto(defaults, startingBase(defaults))!
+  const handoff = launchTime(cycle)
+  const future = board.copy()
+  const pickup = { team: 973, source: 'field' as const, x: -5, z: 4 }
+  cycle.teammateScores = [
+    { time: handoff, placement: future.recordDelivery(pickup, 0)! },
+    { time: handoff + 0.01, placement: future.recordDelivery(pickup, 0)! },
+  ]
+  const jobs: Job[] = []
+  let stopped = 0
+  const ahead = new Lookahead(() => ({
+    postMessage: (job: Job) => jobs.push(structuredClone(job)),
+    terminate: () => stopped++,
+  }) as unknown as Worker)
+  ahead.prefetch(cycle, traffic, board, handoff)
+  expect(jobs).toHaveLength(1)
+  expect(jobs[0].scores).toEqual(board.projected(cycle, handoff).scores)
+  expect(jobs[0].scores.has(4)).toBeTrue()
+  expect(jobs[0].scores.has(13)).toBeFalse()
+  const changed = board.agreement!.map((team) => team === 1414 ? team : 0)
+  expect(solve({ ...jobs[0], agreement: changed })).toBeUndefined()
+  ahead.prefetch({ ...cycle, agreement: changed }, traffic, board, handoff)
+  expect(stopped).toBe(1)
+  expect(jobs).toHaveLength(1)
+  for (let id = 0; id < 27; id++) {
+    if (id !== idOf(cycle.c) && board.canScore(id)) board.scores.set(id, { ...defaults, ...nodeInfo(id) })
+  }
+  expect(board.remaining).toBe(1)
+  ahead.prefetch(cycle, traffic, board, handoff)
+  expect(jobs).toHaveLength(1)
+})
+
+test('a real worker preserves both pending carries and the frozen agreement at launch', async () => {
+  const recording = zebraMatches.find((m) => m.match.endsWith('sf12m1'))!
+  const traffic = new Traffic(true, recording, 2075, true)
+  const board = new Match(traffic.agreement)
+  const config = { ...defaults, seed: 1414, toss: true }
+  traffic.now = 17
+  const first = traffic.start(board.auto(config, startingBase(config))!, 0, board)
+  const cycle = checkRoute(first, traffic.world(board), 0, true, undefined, undefined, board).plan
+  const handoff = launchTime(cycle)
+  const initial = cycle.historyAt!(handoff)!
+  expect(initial.allies!.robots.filter((r) => r.pickup)).toHaveLength(2)
+  const worker = new Worker(new URL('../src/trafficWorker.ts', import.meta.url))
+  try {
+    const ahead = new Lookahead(() => worker)
+    const reply = response(worker)
+    ahead.prefetch(cycle, traffic, board, handoff)
+    expect((await reply).result).toBeDefined()
+    expect(traffic.now).toBe(17)
+    expect(board.scores.size).toBe(0)
+    const projected = board.projected(cycle, handoff)
+    traffic.sample(handoff)
+    const next = ahead.take(cycle, traffic, projected)!
+    const checked = ahead.checked(next, traffic)!
+    const direct = checkRoute(next, traffic.world(projected), 0, true, undefined, initial, projected)
+    expect(checked.plan.teammateScores).toEqual(direct.plan.teammateScores)
+    expect(checked.plan.teammateScores!.map((s) => s.placement.teammate!.team).sort())
+      .toEqual([973, 4607].sort())
+    for (const p of [next, checked.plan, ...checked.stages.flatMap((s) => [s.command, s.plan])]) {
+      expect(p.agreement).toBe(board.agreement)
+      expect(Reflect.set(p.agreement!, idOf(p.c) % 9, 0)).toBeFalse()
+      expect(projected.canScore(idOf(p.c))).toBeTrue()
+    }
+    for (const event of checked.plan.teammateScores!) {
+      for (const t of [event.time, event.time - 1e-6, 0]) {
+        expect(checked.plan.historyAt!(t)!.allies).toEqual(direct.plan.historyAt!(t)!.allies)
+        expect(checked.plan.alliesAt!(t)).toEqual(direct.plan.alliesAt!(t))
+      }
+    }
+    expect(projected.scores.size).toBe(1)
+  } finally {
+    worker.terminate()
+  }
+}, 20000)
+
 test('unavailable worker leaves the synchronous planner in control', () => {
   const { match, traffic, cycle } = start()
   let attempts = 0
@@ -363,3 +445,229 @@ test('unavailable worker leaves the synchronous planner in control', () => {
   expect(attempts).toBe(1)
   expect(ahead.take(cycle, traffic, match)).toBeUndefined()
 })
+
+// The seed-23 opening loses the pass after three strikes. SF4 loses its
+// replacement as well, while a teammate carries a piece across the cut.
+function lostPass(allies = false) {
+  const recording = zebraMatches.find((m) => m.match.endsWith(allies ? 'sf4m1' : 'sf8m1'))!
+  const traffic = new Traffic(true, recording, recording.teams[0].team, allies)
+  const board = new Match(traffic.agreement)
+  const c = {
+    ...defaults,
+    ...nodeInfo(allies ? 1 : 7),
+    piece: 'cube' as const,
+    seed: 23,
+    toss: true,
+    distance: 0.8,
+    passage: 'auto' as const,
+    moveArmWhileDriving: true,
+  }
+  traffic.now = allies ? 35.4 : 36.41816539247199
+  const first = traffic.start(plan(c, { mode: 'cycle', x: GRID - BUMPER, z: laneZ(1, 2), yaw: 0 }))
+  const { plan: cycle } = checkRoute(first, traffic.world(board))
+  expect(cycle.lostThrow).toBeTrue()
+  return { traffic, board, cycle }
+}
+
+function retryQueue() {
+  const requests: Job[] = []
+  const worker = {
+    postMessage: (job: Job) => requests.push(structuredClone(job)),
+    terminate() {},
+  } as unknown as Worker
+  const ahead = new Lookahead(() => worker)
+  const reply = (data: Reply) => worker.onmessage!(new MessageEvent('message', { data }))
+  return { requests, ahead, reply }
+}
+
+// A matching job id, clock, preparation key and duration are insufficient
+// if the worker solved a command that skips a real reload.
+function rejectEarlyRetry(lost: Plan, traffic: Traffic, board: Match) {
+  const { requests, ahead, reply } = retryQueue()
+  ahead.prefetch(lost, traffic, board, lost.total, 'both')
+  const job = requests[0]
+  expect(job.epoch).toBe(traffic.now)
+  expect(job.retry!.cue.signal).toBeGreaterThan(0)
+  job.retry!.cue.signal = 0 // Change only the worker's copy.
+  const result = solve(job)!
+  expect(result.signal).toBe(0)
+  reply({ id: job.id, result })
+  expect(ahead.take(lost, traffic, board, 'both')).toBeUndefined()
+}
+
+function checkDeliveries({ plan: p, impacts }: Run, traffic: Traffic, board: Match) {
+  // 973 returns from two different field pickups during this drive.
+  const partner = traffic.roster!.partners.find((r) => r.team === 973)!
+  const carry = (t: number) => p.alliesAt!(t)!.find((r) => r.team === partner.team)!.pickup
+  const events = p.teammateScores!
+  expect(events).toHaveLength(2)
+  expect(events[0].placement.teammate).not.toEqual(events[1].placement.teammate)
+  const earned = board.copy()
+  for (const { time, placement } of events) {
+    const before = time - 1e-6
+    const pickup = carry(before)!
+    expect(pickup).toMatchObject({ team: partner.team, piece: 'cube', source: 'field' })
+    expect(carry(time)).toBeUndefined()
+    expect(board.withTeammates(p, before).scores).toEqual(earned.scores)
+    const peer = (t: number) => impacts!.sample(t)!.peers[partner.index]
+    const start = peer(time - 0.5)
+    for (let i = 0; i <= 10; i++) {
+      const at = peer(time - i / 20)
+      expect(at.x).toBeGreaterThanOrEqual(GRID - 0.96)
+      expect(Math.hypot(at.x - start.x, at.z - start.z)).toBeLessThanOrEqual(0.15)
+    }
+    expect(board.canScore(idOf(placement), partner.team)).toBeTrue()
+    expect(earned.recordDelivery(pickup, peer(time).z, idOf(p.c))).toEqual(placement)
+    expect(board.withTeammates(p, time).scores).toEqual(earned.scores)
+  }
+  const played = board.withTeammates(p, p.total)
+  played.recordTeammates(p, p.total)
+  expect(played.scores).toEqual(earned.scores)
+  expect(played.scores.size).toBe(events.length)
+  expect(played.projected(p).scores.size).toBe(events.length + 1)
+}
+
+for (const auto of [undefined, 'pickup', 'both'] as const) {
+  test(`a worker retries only at the lost pass boundary, preserving ${auto ?? 'fixed'} commands`, async () => {
+    const allies = auto === 'both'
+    const { traffic, board, cycle } = lostPass(allies)
+    const worker = new Worker(new URL('../src/trafficWorker.ts', import.meta.url))
+    const ahead = new Lookahead(() => worker)
+    const targets = auto === 'both' ? board : auto
+    let lost = cycle
+    try {
+      for (let attempt = 0; attempt < (allies ? 2 : 1); attempt++) {
+        const epoch = traffic.timeAt(0)
+        const before = lost.observedAt!(0).plan
+        const reply = response(worker)
+        ahead.prefetch(lost, traffic, board, lost.total, auto)
+        expect((await reply).result).toBeDefined()
+        expect(traffic.now).toBe(epoch)
+        expect(board.scores.size).toBe(0)
+        // Repeated frames and reverse seeks must neither replace the job
+        // nor expose its new release before the old withdrawal finishes.
+        for (const t of [lost.total - 0.01, 0, lost.total / 2, 0]) {
+          traffic.sample(t)
+          ahead.prefetch(lost, traffic, board, lost.total, auto)
+          expect(lost.observedAt!(0).plan).toBe(before)
+          expect(lost.observedAt!(0).plan.req.deflection).toBeUndefined()
+          expect(traffic.timeAt(0)).toBe(epoch)
+        }
+        const initial = lost.historyAt!(lost.total)!
+        if (attempt) expect(initial.allies!.robots.some((r) => r.pickup)).toBeTrue()
+        traffic.sample(lost.total)
+        board.recordTeammates(lost, lost.total)
+        if (attempt) rejectEarlyRetry(lost, traffic, board)
+        const next = ahead.take(lost, traffic, board, auto)!
+        const run = ahead.checked(next, traffic)!
+        expect(ahead.checked(next, traffic)).toBeUndefined()
+        expect(traffic.timeAt(0)).toBe(epoch + lost.total)
+        expect(next.sample(0).q).toEqual(lost.sample(lost.total).q)
+        expect(next.sample(0).yaw).toBe(lost.sample(lost.total).yaw)
+        expect(next.c.seed).toBe(23)
+        expect(idOf(next.c)).toBe(idOf(lost.c))
+        const priorAim = lost.req.throwSeed ?? lost.c.seed!
+        expect(next.req.throwSeed).not.toBe(priorAim)
+        expect(next.req.throwSeed).toBe(alternateAim(priorAim, 0))
+        expect(next.incoming).toBe(throwFor(next.req.throwSeed, next.c.pickupVariant === 'railPass'))
+        // The first withdrawal outlasts the reload. SF4 loses its second
+        // pass sooner and must wait out the remaining player clock.
+        const remaining = Math.max(0, reloadInterval(lost) - (lost.total - lost.feedStart))
+        if (attempt) expect(remaining).toBeGreaterThan(0)
+        else expect(remaining).toBe(0)
+        expect(next.req.signal).toBeCloseTo(remaining, 12)
+        expect(next.feedStart).toBe(next.req.signal!)
+        expect(run.plan.feedStart).toBe(next.feedStart)
+        const direct = traffic.start(retryThrow(lost), 0, targets, true, initial.camera)
+        const expected = checkRoute(direct, traffic.world(board), 0, true, undefined, initial, targets)
+        expect(next.prepared.key).toBe(direct.prepared.key)
+        expect(next.feedStart).toBe(direct.feedStart)
+        const p = run.plan
+        expect(p.agreement).toBe(board.agreement)
+        for (const { plan, command } of run.stages) {
+          expect(board.canScore(idOf(command.c))).toBeTrue()
+          expect(plan.agreement).toBe(board.agreement)
+          expect(command.agreement).toBe(board.agreement)
+        }
+        expect(p.teammateScores).toEqual(expected.plan.teammateScores)
+        if (attempt) checkDeliveries(run, traffic, board)
+        expect(p.total).toBe(expected.plan.total)
+        expect(p.lostThrow).toBe(expected.plan.lostThrow)
+        const times = [p.total, p.feedStart, 0, ...run.stages.map((s) => s.start)]
+        for (let t = 0; t < p.total; t += 0.077) times.push(t)
+        for (const t of times) {
+          const { phase, ...s } = p.sample(t)
+          const { phase: ref, ...e } = expected.plan.sample(t)
+          expect([phase.name, s]).toEqual([ref.name, e])
+          expect(run.impacts?.sample(t)).toEqual(expected.impacts?.sample(t))
+          expect(p.observedAt!(t).plan.prepared.key).toBe(expected.plan.observedAt!(t).plan.prepared.key)
+        }
+        lost = p
+      }
+      expect(lost.sample(lost.grab).held).toBeTrue()
+      expect(lost.flight.scored).toBeTrue()
+      expect(board.scores.size).toBe(0)
+    } finally {
+      worker.terminate()
+    }
+  }, 30000)
+}
+
+test('a late retry cannot replace a changed command, assignment, clock or grid', () => {
+  const { traffic, board, cycle } = lostPass()
+  const { requests, ahead, reply } = retryQueue()
+  const ask = (auto?: 'pickup' | 'both') => {
+    ahead.prefetch(cycle, traffic, board, cycle.total, auto)
+    return requests.at(-1)!
+  }
+  // Even the precomputed outcome may only supply recorded observations.
+  // The active field must never be queried to decide the next pass.
+  const at = traffic.replay.at
+  traffic.replay.at = () => { throw Error('read from the active tape') }
+  ahead.prefetch(cycle, traffic, board, cycle.total - 0.001)
+  ahead.prefetch({ ...cycle, c: { ...cycle.c, source: 'floor' } }, traffic, board)
+  ahead.prefetch({ ...cycle, historyAt: undefined }, traffic, board)
+  expect(requests).toHaveLength(0)
+  const first = ask()
+  const result = solve(first)!
+  expect(ask().id).toBe(first.id)
+  reply({ id: first.id, result })
+  traffic.replay.at = at
+  traffic.sample(cycle.total - 0.001)
+  expect(ahead.take(cycle, traffic, board)).toBeUndefined()
+  const stale = ask()
+  const current = ask('pickup')
+  expect(current.id).not.toBe(stale.id)
+  reply({ id: stale.id, result })
+  traffic.sample(cycle.total)
+  expect(ahead.take(cycle, traffic, board, 'pickup')).toBeUndefined()
+  reply({ id: current.id, result })
+  expect(ahead.take(cycle, traffic, board, 'pickup')).toBeUndefined()
+  reply({ id: ask().id, result })
+  expect(ahead.take(cycle, traffic, board, 'both')).toBeUndefined()
+  reply({ id: ask().id, result })
+  expect(ahead.take({ ...cycle }, traffic, board)).toBeUndefined()
+  expect(ahead.take(cycle, new Traffic(true), board)).toBeUndefined()
+  board.scores.set(2, { ...defaults, ...nodeInfo(2) })
+  expect(ahead.take(cycle, traffic, board)).toBeUndefined()
+  board.reset()
+  for (const invalid of [
+    { ...result, throwSeed: cycle.c.seed },
+    { ...result, signal: result.signal! - 0.001 },
+    { ...result, signal: result.signal! + 0.001 },
+    { ...result, signal: undefined },
+    { ...result, recording: [{ target: 4 }, ...result.recording] },
+  ]) {
+    const job = ask()
+    expect(job.epoch).toBe(traffic.now)
+    reply({ id: job.id, result: invalid })
+    expect(ahead.take(cycle, traffic, board)).toBeUndefined()
+  }
+  reply({ id: ask().id, result })
+  const next = ahead.take(cycle, traffic, board)!
+  expect(next).toBeDefined()
+  traffic.sample(0.1)
+  expect(ahead.checked(next, traffic)).toBeUndefined()
+  traffic.sample(0)
+  expect(ahead.checked(next, traffic)).toBeUndefined()
+}, 15000)

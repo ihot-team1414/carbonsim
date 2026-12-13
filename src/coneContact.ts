@@ -1,5 +1,14 @@
+import { FIELD_MAX_Z, LOW_Z } from './fieldLayout'
+
 type State = { x: number; y: number; roll: number; vx: number; vy: number; omega: number }
-type Release = State & { row: number; goalX: number; goalY: number; rest: number; gridX?:number }
+type Release = State & {
+  row: number
+  goalX: number
+  goalY: number
+  rest: number
+  gridX?: number
+  chute?: { z: number; yaw: number }
+}
 
 const { sin, cos, abs, min, max, hypot } = Math
 // Integrate at the mass center (90 mm up the axis, as in physics.ts).
@@ -12,6 +21,19 @@ const dt = 1 / 1000,
 const pole = 0.022,
   wall = 0.004,
   lip = 0.008
+
+// Approximate the transition from the chute lip to the top of the
+// FE-00010 panel by a slope. Project the far corners of the square rim
+// onto the plane of fall, including the bevel and 1.5 mm of solver slop.
+const rim = 0.1064,
+  panelTop = 0.4826
+function chuteWall({ z, yaw }: NonNullable<Release['chute']>) {
+  const along = sin(yaw)
+  return {
+    x: (FIELD_MAX_Z - z - rim * abs(cos(yaw)) - 0.0015) / along,
+    slope: (LOW_Z - FIELD_MAX_Z) / ((0.695 - panelTop) * along),
+  }
+}
 
 /** Sample the open base center, including its velocity from rotation. */
 export function coneContact(input: Release) {
@@ -41,9 +63,11 @@ export function coneContact(input: Release) {
   const seat = top - rest
   const mouth = slope * seat + (pole + wall) * hypot(1, slope)
   let impacts = 0,
+    firstImpact = Infinity,
     lastImpact = -1,
     still = 0
   const floor = row === 2 ? rest : 0
+  const chute = input.chute && chuteWall(input.chute)
   let contact = false
 
   // Unilateral normal impulse with a small bounce on fresh impacts.
@@ -61,6 +85,7 @@ export function coneContact(input: Release) {
     )
     if (!j) return
     contact = true
+    if (firstImpact === Infinity) firstImpact = (frames.length - 1) * dt
     // Count one impact for the near-simultaneous contacts of a flexible rim.
     if (vn < -0.18 && frames.length * dt - lastImpact > 0.012) {
       impacts++
@@ -123,6 +148,13 @@ export function coneContact(input: Release) {
         const u = sign * c,
           v = sign * s
         arena(baseX + u * 0.104, baseY + v * 0.104)
+        if (chute) {
+          const px = baseX + u * rim,
+            py = baseY + v * rim
+          const slope = py > panelTop ? chute.slope : 0
+          const n = 1 / hypot(1, slope)
+          hit(px, py, -n, slope * n, (px - chute.x - slope * (py - panelTop)) * n, 0.15)
+        }
         const tipX = baseX - 0.326 * s + u * 0.019,
           tipY = baseY + 0.326 * c + v * 0.019
         arena(tipX,tipY)
@@ -194,5 +226,5 @@ export function coneContact(input: Release) {
       omega: a.omega + t * (b.omega - a.omega),
     }
   }
-  return { at, impacts, scored, duration: (frames.length - 1) * dt }
+  return { at, impacts, firstImpact, scored, duration: (frames.length - 1) * dt }
 }

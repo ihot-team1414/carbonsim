@@ -1,9 +1,14 @@
 import { clearance, otherHalf, type Robot, type Forecast } from './avoidance'
+import { Alliance, allianceHistory, type AllianceMemory, type AllianceWorld, type Roster } from './alliance'
+import { Match, fixedAgreement, idOf, type Placement, type TeammateScore } from './match'
+import type { Traffic } from './traffic'
 import { collide, type Body } from './bumperContact'
-import { DockTracker, startAtContact, type Point } from './contactTracking'
+import { BumperRoll, type Pressure } from './glance'
+import { ContactEscape, DockTracker, startAtContact, type Point } from './contactTracking'
 import {
   BUMPER,
   DRIVE_ACCEL,
+  PATH_ACCEL,
   clamp,
   extent,
   fk,
@@ -13,7 +18,10 @@ import {
   type Config,
   type Pose,
 } from './kinematics'
-import { fieldClear, fitField } from './navigation'
+import { constrainField } from './fieldContact'
+import { GRID } from './fieldLayout'
+import { rollerContact } from './intake'
+import { clearSegment, fieldClear } from './navigation'
 import { driveDemand, dynamics, swerve, weights, type Twist } from './physics'
 import {
   blendEstimate,
@@ -27,8 +35,9 @@ import {
 import { interval, Passing, progressRate, type Response } from './passing'
 import { approachingRamp, ReachGuard, type ReachClocks } from './reachGuard'
 import type { Scoring } from './scoring'
+import type { Loading } from './loading'
 import { revise } from './rolling'
-import type { Plan } from './motion'
+import { timedThrow, type Plan } from './motion'
 import type { Driver } from './drive'
 
 const { abs, atan2, cos, sin, hypot, min, max } = Math
@@ -52,16 +61,20 @@ function reference(at: Forecast, t: number) {
   return at(t).map((r, i) => ({ ...r, omega: before[i] ? turn(r.yaw - before[i].yaw) / step : 0 }))
 }
 function robot(p: Plan, t: number, mass: number) {
-  const { q, yaw } = p.sample(t),
+  const { q, yaw, speed } = p.sample(t),
     a = p.sample(t - step / 2),
     b = p.sample(t + step / 2)
+  // The centred difference can straddle a completed stop and command
+  // one more push into the wall. Keep the incoming twist at a handoff
+  // and the centred estimate through departures and moving joins.
+  const stopped = t > 0 && speed === 0 && b.q[3] === q[3] && b.q[4] === q[4]
   return body(
     {
       x: q[3],
       z: q[4],
       yaw,
-      vx: (b.q[3] - a.q[3]) / step,
-      vz: (b.q[4] - a.q[4]) / step,
+      vx: stopped ? 0 : (b.q[3] - a.q[3]) / step,
+      vz: stopped ? 0 : (b.q[4] - a.q[4]) / step,
       omega: turn(b.yaw - a.yaw) / step,
     },
     mass,
@@ -72,7 +85,9 @@ function robot(p: Plan, t: number, mass: number) {
 // Track error relative to the unmodified Zebra data. Exact tracking requires
 // no integration until contact. The perturbed robot uses limited traction to
 // recover its line instead of snapping back to a recorded pose on the next tick.
-function follow(previous: Body, goal: Body, dt: number, dock = false) {
+function follow(previous: Body, goal: Body, dt: number, dock = false,
+  roll?: Pick<BumperRoll, 'steer'>, slide = false, record?: (v: WheelRequest) => void,
+) {
   // Compensate for the motion between encoder samples. Otherwise a
   // tracking controller adds an extra frame of forward speed after a tap.
   const own = goal.half === BUMPER
@@ -82,9 +97,15 @@ function follow(previous: Body, goal: Body, dt: number, dock = false) {
   // On the final correction use the stopping distance, so the chassis
   // brakes into the target instead of creeping along the last few cm.
   const gainP = dock ? min(14, Math.sqrt(9 / max(0.001, hypot(dx, dz)))) : 4.8
-  const vx = goal.vx + clamp(gainP * dx, -2, 2),
-    vz = goal.vz + clamp(gainP * dz, -2, 2)
+  const cap = slide ? min(3.5, Math.sqrt(9 * hypot(dx,dz))) : 2
+  let vx = goal.vx + clamp(gainP * dx, -cap, cap),
+    vz = goal.vz + clamp(gainP * dz, -cap, cap)
+  const wantX = vx, wantZ = vz
+  if (roll) ({ vx, vz } = roll.steer(previous, { vx, vz }))
   const limit = min(1, 5.12 / max(0.001, hypot(vx, vz)))
+  // Preview only the resolved request, after local steering and before
+  // acceleration limits. A later contact may change the measured velocity.
+  record?.({ vx: vx * limit, vz: vz * limit, override: wantX !== vx || wantZ !== vz })
   const ax = vx * limit - previous.vx,
     az = vz * limit - previous.vz
   const gain = min(1, (5.7 * dt) / max(0.001, hypot(ax, az)))
@@ -110,18 +131,17 @@ function follow(previous: Body, goal: Body, dt: number, dock = false) {
     return { ...goal }
   return out
 }
-function walls(b: Body) {
-  const r = (extent(b.yaw) * b.half) / BUMPER
-  if (fieldClear(b.x, b.z, r)) return
-  const { x, z } = b
-  fitField(b, r)
-  const dx = b.x - x,
-    dz = b.z - z
-  const into = min(0, (b.vx * dx + b.vz * dz) / max(1e-14, dx * dx + dz * dz))
-  b.vx -= into * dx
-  b.vz -= into * dz
+function walls(b: Body, prior?: Body, exposed = false) {
+  // A gyro wrap is still a short turn. Preserve unwrapped angles in the
+  // recording and sweep from the equivalent heading beside this sample.
+  const start =
+    prior && abs(b.yaw - prior.yaw) > Math.PI
+      ? { x: prior.x, z: prior.z, yaw: b.yaw - turn(b.yaw - prior.yaw) }
+      : prior
+  constrainField(b, start, exposed, b.half === otherHalf ? 'peer' : 'own')
 }
 
+type WheelRequest = Pick<Twist, 'vx' | 'vz'> & { override: boolean }
 type Frame = {
   own: Body
   reach?: ReachClocks
@@ -136,18 +156,31 @@ type Frame = {
 export type Continuation = {
   camera: CameraMemory
   peers: Body[]
+  allies?: AllianceMemory
   // A change to assist or the active field preserves wheel odometry.
   own?: Body
   lead?: number
+  armRate?: number
   cube?: Omit<import('./throwTraffic').ThrowHistory, 'at'>
 }
 
 // All state needed to replay the solve without observing the tape again.
 export type ContactData = {
   initial?: Continuation
+  agreement?: Plan['agreement']
+  roster?: Roster
+  teammateScores?: TeammateScore[]
   opening?: CameraMemory
   chuteRelease?: number
+  chuteTouch?: number
+  chuteMiss?: boolean
   intents?: Passing['intents']
+  // Display only. Each pair holds the velocity request for an issued
+  // tick. A missing pair or NaN means the normal drive trial applies.
+  wheelRequests?: Float64Array<ArrayBuffer>
+  // Disagreement with the active drive trial in m/s. An independent
+  // waypoint or local steering override owns the wheels even if parallel.
+  trackingErrors?: Float32Array<ArrayBuffer>
   changes?: Response[]
   from: number
   start: number
@@ -265,13 +298,17 @@ function limitMotion(prior: Body, driven: Body, dt: number, support?: Support) {
 }
 
 class World {
+  pressure?: Pressure
+  wheelRequest?: WheelRequest
   private poses?: Body[]
+  private lastGoal?: Point
   private previous: (Body | undefined)[] = []
   last?: Impact
   constructor(
     private readonly initial?: Body[],
     private readonly own?: Body,
     private readonly strikes?: Impact[],
+    private readonly recordRequests = false,
   ) {}
   advance(
     own: Body,
@@ -279,20 +316,29 @@ class World {
     time: number,
     dt: number,
     live = false,
-    waypoint?: Point,
-    support?: Support,
+    waypoint?: Point & {slide?:boolean},
+    support?: Support & { exposed: boolean },
+    roll?: Pick<BumperRoll, 'steer'>,
+    // An approach can end at zero speed while its target still moved
+    // this tick. Switch gains only after a full interval at the same
+    // position, even when contact splits the tick into two solves.
+    fixedTarget = this.lastGoal?.x === own.x && this.lastGoal.z === own.z,
   ): Frame {
     const goals = [own, ...peers.map((p) => body(p))]
+    this.wheelRequest = undefined
     const bodies = goals.map((g, i) => {
       if (!this.poses && !i && this.own) return { ...this.own }
       if (!this.poses && i && this.initial?.[i - 1]) return { ...this.initial[i - 1] }
-      const prior = this.previous[i]
+      const prior = i === 0 && waypoint?.slide ? this.poses?.[0] : this.previous[i]
       if (!prior || (live && i === 0)) return { ...g }
       return follow(
         prior,
         i === 0 && waypoint ? { ...g, ...waypoint, vx: 0, vz: 0 } : g,
         dt,
-        i === 0 && !g.vx && !g.vz,
+        i === 0 && fixedTarget && !g.vx && !g.vz,
+        i ? undefined : roll,
+        !i && waypoint?.slide,
+        !i && this.recordRequests ? (v) => (this.wheelRequest = v) : undefined,
       )
     })
     // Only chassis motion commanded before a collision is drive torque.
@@ -310,6 +356,7 @@ class World {
       }
     let last = this.last
     const mark = this.strikes?.length
+    let pressure: Pressure | undefined
     // A switch begins at the measured instant, with no elapsed time.
     // Resolve a newly introduced crossing on the first forward step.
     const passes = this.own && !this.poses ? 0 : 36
@@ -317,8 +364,16 @@ class World {
       let touched = false
       for (let i = 0; i < bodies.length; i++) {
         const a = bodies[i]
-        if (!i || this.previous[i]) walls(a)
+        const { x, z, yaw } = a
+        walls(a, this.poses?.[i], !i && support?.exposed)
+        // Earlier pairs were checked before this chassis met the wall.
+        // A divider can push it back into them, even on a split tick.
+        if (!touched && i && (x !== a.x || z !== a.z || yaw !== a.yaw))
+          for (let j = 0; j < i; j++)
+            if (clearance(bodies[j], a, bodies[j].half) < 0) touched = true
         for (let j = i + 1; j < bodies.length; j++) {
+          const motorX = a.vx,
+            motorZ = a.vz
           const hit = collide(a, bodies[j])
           if (!hit) continue
           touched = true
@@ -327,10 +382,24 @@ class World {
             this.strikes?.push(strike)
             if (!last || time - last.time > 0.65 || hit.impulse > last.impulse) last = strike
           }
+          // Sample this tick's bumper load separately from the HUD peak.
+          // Even a gentle sustained push can keep us pinned after a hit.
+          if (!i && hit.impulse > (pressure?.impulse ?? 0.05))
+            pressure = {
+              impulse: hit.impulse,
+              x: hit.x - a.x,
+              z: hit.z - a.z,
+              dx: motorX - a.vx,
+              dz: motorZ - a.vz,
+              vx: motorX,
+              vz: motorZ,
+              yaw: a.yaw,
+            }
         }
       }
       if (!touched) break
-      for (const b of bodies) walls(b)
+      for (let i = 0; i < bodies.length; i++)
+        walls(bodies[i], this.poses?.[i], !i && support?.exposed)
       // Only a stack wedged against a rail needs extra constraint passes.
       if (pass >= 5 && !bodies.some((b, i) => i && clearance(bodies[0], b) < -0.001)) break
     }
@@ -342,12 +411,26 @@ class World {
       const [mid, ...others] = goals.map((g, i) =>
         before[i] && !this.previous[i] ? interpolate(before[i], g, u) : g,
       )
-      const frame = this.advance(mid, others, time - dt * (1 - u), dt * u, false, waypoint, support)
-      const end = this.advance(own, peers, time, dt * (1 - u), false, waypoint, support)
+      const frame = this.advance(
+        mid,
+        others,
+        time - dt * (1 - u),
+        dt * u,
+        false,
+        waypoint,
+        support,
+        roll,
+        fixedTarget,
+      )
+      const first = this.pressure
+      const end = this.advance(own, peers, time, dt * (1 - u), false, waypoint, support, roll, fixedTarget)
+      if (first && first.impulse > (this.pressure?.impulse ?? 0)) this.pressure = first
       end.split = { fraction: u, frame }
       return end
     }
+    this.pressure = pressure
     this.last = last
+    this.lastGoal = own
     this.poses = bodies
     this.previous = bodies.map((b, i) => {
       const g = goals[i]
@@ -381,12 +464,52 @@ class World {
 // Manual control feeds impulses back into the next motor solve, including
 // when 1414 is stationary and a crossing robot is the one that hits it.
 export class LiveContact {
-  private world = new World()
+  private world: World
   private current?: Frame
-  private vision = new Perception()
+  private vision: Perception
+  private allies?: Alliance
+  private pendingAllies?: AllianceMemory
+  private origin?: number
+  constructor(private readonly initial?: Continuation) {
+    this.world = new World(initial?.peers)
+    this.vision = new Perception(0, initial?.camera)
+    this.pendingAllies = initial?.allies
+    if (!initial) this.origin = 0
+  }
+  private local(t: number) {
+    return t - (this.origin ??= t)
+  }
+  // Observe after the contact step so the estimate follows the robots
+  // the driver sees, including a teammate displaced from a scoring bay.
+  observeTeammates(traffic: Traffic, t: number, board: Match, reserved?: number): Placement[] {
+    if (!traffic.roster) {
+      this.allies = undefined
+      this.pendingAllies = undefined
+      return []
+    }
+    if (!this.current) return []
+    if (this.allies?.roster.key !== traffic.roster.key) {
+      board.agreement = traffic.agreement
+      this.allies = new Alliance(traffic.roster, this.pendingAllies)
+      this.pendingAllies = undefined
+    }
+    return this.allies.observe(this.local(t), this.current.peers, board, reserved) ?? []
+  }
+  alliesAt(t: number) {
+    return this.allies?.memory(this.local(t)).robots ?? this.pendingAllies?.robots
+  }
+  historyAt(t: number): Continuation | undefined {
+    if (!this.current) return this.initial && { ...this.initial, allies: this.pendingAllies }
+    const now = this.local(t)
+    return {
+      peers: this.current.peers,
+      camera: this.vision.memory(now),
+      allies: this.allies?.memory(now),
+    }
+  }
   estimate?: Estimate
   prediction(now: number) {
-    this.estimate = this.vision.snapshot(now)
+    this.estimate = this.vision.snapshot(this.local(now))
     return forecast(this.estimate.tracks)
   }
   get last() {
@@ -396,13 +519,16 @@ export class LiveContact {
     return this.current?.peers
   }
   advance(driver: Driver, c: Config, at: Forecast, t: number, dt: number) {
+    this.origin ??= t - dt
     const incoming = body({ ...driver.pose, ...driver.twist }, massOf(c, driver.held), BUMPER)
     this.current = this.world.advance(incoming, reference(at, t), t, dt, true)
-    this.vision.record(t, this.current)
+    driver.roll?.record(dt, this.world.pressure)
+    this.vision.record(this.local(t), this.current)
     const { x, z, yaw, vx, vz, omega } = this.current.own
     if (
       x === incoming.x &&
       z === incoming.z &&
+      yaw === incoming.yaw &&
       vx === incoming.vx &&
       vz === incoming.vz &&
       omega === incoming.omega
@@ -416,6 +542,8 @@ export class LiveContact {
 }
 
 function interpolate(a: Body, b: Body, u: number): Body {
+  // At a handoff the measured pose and twist own the entire first tick.
+  if (!u) return { ...a }
   const result = {
     x: a.x + u * (b.x - a.x),
     z: a.z + u * (b.z - a.z),
@@ -428,7 +556,12 @@ function interpolate(a: Body, b: Body, u: number): Body {
   }
   // The support radius is nonlinear in yaw. A straight interpolation
   // between two wall contacts can put a rotating corner outside the rail.
+  const { vx, vz, omega } = result
   walls(result)
+  // Position projection is not a second velocity impulse.
+  result.vx = vx
+  result.vz = vz
+  result.omega = omega
   return result
 }
 
@@ -446,7 +579,7 @@ function dockingWindows(p: Plan) {
     docks.push({
       pickup,
       stop: reach.approach?.stop ?? reach.start,
-      commit: pickup ? p.grab : score ? p.drop : phase.end,
+      commit: pickup ? min(p.grab, p.capture?.contact ?? Infinity) : score ? p.drop : phase.end,
     })
   }
   return docks
@@ -458,8 +591,22 @@ export function contactReplay(p: Plan, at: Forecast, from = 0, sink?: (data: Con
   return observedDrive(p, at, from, false, sink)
 }
 
+// Interpolation needs both poses, but the next steering decision must
+// remain private until its issue tick, including on a fractional cut.
+export function issuedTicks(start: number, t: number, stageStart = 0) {
+  const tick = Math.round((t - stageStart - start) / step)
+  // Subtracting a stage offset can round an exact issue time down.
+  // Compare in the caller's clock so even a seek one ulp early stays early.
+  const issue = stageStart + (start + tick * step)
+  return Math.max(0, t < issue ? tick : tick + 1)
+}
+
 // Use the same playback code for local solves and worker results.
 export function restoreContact(original: Plan, data: ContactData) {
+  // Structured clone drops Object.freeze. The plan and every scrubbed
+  // command must still carry a read-only pre-match assignment.
+  const agreement = fixedAgreement(original.agreement ?? data.agreement)
+  if (agreement !== original.agreement) original = { ...original, agreement }
   const p = data.changes?.length
     ? revise(
         original,
@@ -554,17 +701,29 @@ export function restoreContact(original: Plan, data: ContactData) {
   }
   const total = min(elapsed(p.total), start + (frames.length - 1) * step)
   const preloaded = p.req.mode === 'score'
+  const timed = timedThrow(p)
   const release =
-      data.chuteRelease ?? (preloaded || p.feedStart <= from ? p.feedStart : elapsed(p.feedStart)),
-    grab = preloaded ? p.grab : elapsed(p.grab),
+      timed
+        ? p.feedStart <= total ? p.feedStart : Infinity
+        : data.chuteRelease ?? (preloaded || p.feedStart <= from ? p.feedStart : elapsed(p.feedStart)),
+    falling = data.chuteMiss ? p.unclaimed!(release) : undefined,
+    grab = falling ? Infinity : preloaded ? p.grab : elapsed(p.grab),
     drop = elapsed(p.drop),
     free = elapsed(p.free)
-  const captureClock = (t: number, nominal: number) =>
-    (p.incoming || data.chuteRelease !== undefined) &&
-    nominal <= p.intakeStart &&
-    nominal >= p.feedStart
-      ? min(p.intakeStart, p.feedStart + max(0, t - release))
-      : nominal
+  const capture = p.capture
+  const slideStart = p.slideStart ?? p.feedStart
+  const touch = data.chuteTouch === undefined ? undefined : slideStart + (data.chuteTouch - release)
+  function captureClock(t: number, nominal: number) {
+    // The player releases on the agreed cue, even if the wheels are held
+    // before it. The rollers still need to physically reach the piece.
+    if (timed && nominal <= p.intakeStart) return min(p.intakeStart, t)
+    if (nominal < p.feedStart) return nominal
+    if (data.chuteRelease !== undefined && (p.missed || nominal < p.grab))
+      return slideStart + max(0, t - release)
+    if (p.incoming && nominal <= p.intakeStart)
+      return min(p.intakeStart, p.feedStart + max(0, t - release))
+    return nominal
+  }
   const scheduled = p.phases.map((ph) => ({
     ...ph,
     start: elapsed(ph.start),
@@ -603,11 +762,21 @@ export function restoreContact(original: Plan, data: ContactData) {
       s.face = free.face
       if (data.chuteRelease !== undefined) s.rollerAngle = free.rollerAngle
     }
+    if (falling) Object.assign(s, falling.at(t), { held: false })
     const b = physical.own
     const arm = reachClock(t, 'arm', nominal)
     const joints = arm === nominal ? s.q : p.sample(arm).q
     const q: Pose = [joints[0], joints[1], joints[2], b.x, b.z]
     const f = fk(q, p.c.piece)
+    // Once a tread has caught the piece it moves with the real wrist,
+    // including a glancing blow during the remaining draw.
+    if (
+      !falling &&
+      capture?.caught &&
+      (flightTime >= capture.contact || data.chuteTouch !== undefined) &&
+      nominal < p.grab
+    )
+      Object.assign(s, capture.at(flightTime, q, b.yaw, touch))
     const cargo = s.held
       ? [b.x + cos(b.yaw) * (f.x - b.x), f.y - grip(p.c.piece), b.z + sin(b.yaw) * (f.x - b.x)]
       : s.cargo
@@ -622,7 +791,6 @@ export function restoreContact(original: Plan, data: ContactData) {
       speed: hypot(b.vx, b.vz),
     }
   }
-  const capture = p.capture
   const revisions: Plan[] = [original]
   // Recreate the camera from the same exposures as the pilot, including
   // the pre-roll. A scrub never queries the recording or the live tracker.
@@ -642,9 +810,13 @@ export function restoreContact(original: Plan, data: ContactData) {
     }
     return packet
   }
+  const allies = data.roster && allianceHistory(data.roster, data.initial?.allies, frames, start, step)
   const plan: Plan = {
     ...p,
-    observedAt(t) {
+    agreement,
+    teammateScores: data.teammateScores?.filter((event) => event.time <= total),
+    alliesAt: allies && ((t) => t >= start ? allies(min(t, total)).robots : undefined),
+    observedAt(t, readTwist, playback) {
       const count = (data.changes?.findLastIndex((r) => r.time <= t) ?? -1) + 1
       const last = data.intents?.findLast((r) => r.time <= t)
       const intent = last && t < last.time + interval * (last.knots.length - 1) ? last : undefined
@@ -654,7 +826,15 @@ export function restoreContact(original: Plan, data: ContactData) {
           data.changes!.slice(0, count).map((r) => r.change),
         )
       const elapsed = clock(t)
+      const requests = readTwist && data.wheelRequests
+      const i = requests ? 2 * (issuedTicks(start, playback?.time ?? t, playback?.start) - 1) : -1
+      const issued = requests && Number.isFinite(requests[i])
       return {
+        wheelRequest: issued
+          ? { vx: requests[i], vz: requests[i + 1] }
+          : undefined,
+        trackingError: issued ? data.trackingErrors?.[i / 2] : undefined,
+        twist: readTwist ? sample(t)?.own : undefined,
         plan: revisions[count],
         elapsed,
         drive: reachClock(t, 'drive', elapsed),
@@ -684,20 +864,33 @@ export function restoreContact(original: Plan, data: ContactData) {
       const current = sample(t)
       if (!current) return
       const index = min(frames.length - 1, Math.floor((t - start) / step + 1e-9))
-      return { camera: cameraThrough(index).memory(t), peers: current.peers }
+      const field = allies?.(min(t, total))
+      // Use the measured release and the free body's own clock. No
+      // subsequent bumper motion is needed to predict its landing.
+      if (field && free <= t && p.flight.scored && t + 1e-9 < free + p.flight.duration)
+        field.rebound = { node: idOf(p.c), settles: field.elapsed + (free + p.flight.duration - t) }
+      return {
+        camera: cameraThrough(index).memory(t),
+        peers: current.peers,
+        allies: field,
+      }
     },
     sample: resolved,
     phases,
-    capture: capture && {
-      ...capture,
-      drop: elapsed(capture.drop),
-      impact: elapsed(capture.impact),
-      settled: elapsed(capture.settled),
-      at: (t) => capture.at(captureClock(t, clock(t))),
-    },
+    missed: !!falling || p.missed,
+    capture:
+      falling ??
+      (capture && {
+        ...capture,
+        contact: data.chuteTouch ?? elapsed(capture.contact),
+        drop: elapsed(capture.drop),
+        impact: elapsed(capture.impact),
+        settled: elapsed(capture.settled),
+        at: (t, q, yaw) => capture.at(captureClock(t, clock(t)), q, yaw, touch),
+      }),
     total,
     flight:
-      Number.isFinite(unaligned) && !Number.isFinite(free)
+      falling || (Number.isFinite(unaligned) && !Number.isFinite(free))
         ? { ...p.flight, scored: false }
         : p.flight,
     drop,
@@ -752,29 +945,67 @@ export function restoreContact(original: Plan, data: ContactData) {
   }
 }
 
+// Reserve enough of the acceleration circle to brake at the measured
+// bumper clearance. A sideways correction can otherwise use all of it.
+function brakeToDock(x: number, mass: number, roll?: BumperRoll): Pick<BumperRoll, 'steer'> {
+  const accel = min(PATH_ACCEL, 324 / mass)
+  return {
+    steer(b, goal) {
+      const v = roll?.steer(b, goal) ?? goal
+      if (v !== goal) return v
+      // Reserve one tick of travel and 10% braking margin for wheel
+      // load. Ease off over the last few cm as the bumper turns in.
+      const room = max(0, min(x, GRID - extent(b.yaw)) - b.x - max(0, b.vx) * step)
+      const limit = min(12 * room, Math.sqrt(2 * 0.9 * accel * room))
+      // Test the next attainable speed. Even a request below the
+      // limit can overshoot it when most of the thrust goes sideways.
+      const dv = accel * step
+      const scale = min(1, dv / max(0.001, hypot(v.vx - b.vx, v.vz - b.vz)))
+      if (b.vx + (v.vx - b.vx) * scale <= limit) return v
+      const vx = max(b.vx - dv, limit)
+      const side = Math.sqrt(max(0, dv ** 2 - (vx - b.vx) ** 2))
+      return { ...v, vx, vz: b.vz + clamp((v.vz - b.vz) * scale, -side, side) }
+    },
+  }
+}
+
 // Replay is the simulated world. Decisions run in timestamp order, past
 // observations go to the controller, and only physics sees the current
 // exact robots. The worker may integrate ahead for smooth playback, but
 // no action can depend on a later frame or overwrite a previous one.
 export function observedDrive(
   base: Plan,
-  worldAt: Forecast,
+  worldAt: AllianceWorld,
   from = 0,
   assist = true,
   sink?: (data: ContactData) => void,
   initial?: Continuation,
   until = Infinity,
   scoring?: Scoring,
+  loading?: Loading,
+  shared = worldAt.alliance && {
+    roster: worldAt.alliance.roster,
+    board: worldAt.alliance.board?.copy() ?? new Match(),
+  },
 ) {
+  const allies = shared && new Alliance(shared.roster, initial?.allies)
+  if (shared && worldAt.alliance?.agreement) shared.board.agreement = worldAt.alliance.agreement
+  const teammateScores: TeammateScore[] = []
   const strikes: Impact[] = []
-  const world = new World(initial?.peers, initial?.own, strikes)
+  const requests: number[] = []
+  const errors: number[] = []
+  const world = new World(initial?.peers, initial?.own, strikes, assist)
   const sensor = new Perception(base.c.seed, initial?.camera)
   const pilot = assist ? new Passing(base, from) : undefined
-  const reach = new ReachGuard(initial?.lead)
+  const reach = new ReachGuard(initial?.lead, initial?.armRate)
   const windows = dockingWindows(base)
   const chute =
     !base.incoming && base.c.source === 'low' && base.req.mode !== 'score' && from < base.feedStart
-  let chuteRelease: number | undefined
+  let chuteRelease = base.unclaimed && from >= base.feedStart ? base.feedStart : undefined
+  let chuteMiss = false
+  let checkedBite = from >= (base.capture?.contact ?? Infinity)
+  let chuteTouch = base.slideStart !== undefined && checkedBite ? base.capture?.contact : undefined
+  let loose: ReturnType<NonNullable<Plan['unclaimed']>> | undefined
   let resumeFeed = 0
   const mass = [massOf(base.c, false), massOf(base.c, true)]
   const frames: Frame[] = [],
@@ -793,12 +1024,21 @@ export function observedDrive(
   let paused = 0,
     changed = false,
     tracker = new DockTracker()
+  let lastVia: Point | undefined
+  let roll: BumperRoll | undefined
+  const escape =
+    pilot && (!base.c.passage || base.c.passage === 'auto') ? new ContactEscape() : undefined
   let estimate: Estimate | undefined
   function recording(): ContactData {
     return {
       initial,
+      agreement: shared?.board.agreement ?? base.agreement,
+      roster: shared?.roster,
+      teammateScores: shared && teammateScores,
       opening,
       chuteRelease,
+      chuteTouch,
+      chuteMiss,
       from,
       start: from,
       times,
@@ -840,10 +1080,18 @@ export function observedDrive(
     const dock = windows.find((d) => drive >= d.stop && progress < d.commit)
     const s = p.sample(progress)
     const command = robot(p, drive, mass[+s.held])
+    // A retry clamps negative time, halving the centred difference.
+    // A redirected throw can supply the actual preceding encoder sample.
+    if (!i && !from && !initial?.own && p.req.brake) {
+      const { vx, vz, omega } = p.req.brake
+      const before = p.sample(-step / 2)
+      if (before.q[3] === command.x && before.q[4] === command.z && before.yaw === command.yaw)
+        Object.assign(command, { vx, vz, omega })
+    }
     command.vx *= rate
     command.vz *= rate
     command.omega *= rate
-    const d = pilot?.offset(now)
+    let d = pilot?.offset(now)
     if (d) {
       command.x += d.x
       command.z += d.z
@@ -855,10 +1103,51 @@ export function observedDrive(
     const exposed = !inside(arm === progress ? s.q : p.sample(arm).q, p.c.piece, s.held)
     const correcting =
       previous && (paused || hypot(previous.own.x - command.x, previous.own.z - command.z) > 0.32)
-    // Brake a recovery before the first wheel climbs the ramp. Follow()
-    // still applies the traction limit and any new contact impulses.
+    // Only back out to turn if the arm is already tucked. A displaced
+    // reach near the ramp must retract before we can drive onto it.
+    const retreat =
+      correcting &&
+      pilot &&
+      paused > 0.52 &&
+      !exposed &&
+      s.held &&
+      command.x > 0.5 &&
+      abs(turn(previous.own.yaw - command.yaw)) > 0.11
+        ? tracker.turnSpace(previous.own, command, observe())
+        : undefined
+    // A moving bumper can carry us sideways without much tracking error.
+    // Even during a redirected throw the wrist can still be safely tucked.
+    // Leave the last two metres to the pickup and contact controllers.
+    const transit = s.held
+      ? ['Drive', 'Strafe', 'Deploy'].includes(s.phase.name)
+      : ['To pickup', 'Approach'].includes(s.phase.name) &&
+        previous &&
+        hypot(previous.own.x - p.pick[3], previous.own.z - p.pick[4]) > 2
+    const goal = s.held ? p.dock : p.pick
+    const via =
+      previous && !exposed && transit
+        ? escape?.steer(now, previous.own, observe, { x: goal[3], z: goal[4] }, s.held, p.req.lanes?.Drive)
+        : undefined
+    // A stopped approach can still have a moving offset. If escape
+    // steering has left it behind, return via the last checked turn.
+    if (
+      lastVia && !via && !retreat && !dock && s.held && !exposed && transit && paused && rate === 0 &&
+      previous && d && hypot(command.x - previous.own.x, command.z - previous.own.z) > 0.32 &&
+      escape?.blockedReturn(now, previous.own, command, lastVia) && pilot?.abandonOffset(now, drive)
+    ) {
+      const q = p.sample(drive).q
+      command.x = q[3]
+      command.z = q[4]
+      command.vx = command.vz = 0
+      d = pilot.offset(now)
+      tracker.resume(now, lastVia)
+      escape.finishSlide()
+    }
+    lastVia = via
     const waypoint =
-      correcting && pilot && exposed && approachingRamp(previous.own)
+      (via && {...via,slide:s.held}) ??
+      retreat ??
+      (correcting && pilot && exposed && approachingRamp(previous.own)
         ? { x: previous.own.x, z: previous.own.z }
         : correcting
           ? tracker.steer(
@@ -866,13 +1155,34 @@ export function observedDrive(
               previous.own,
               observe().tracks.map((b) => body(b)),
               command,
-              paused > 1,
+              paused > 0.55,
             )
-          : undefined
+          : undefined)
     const support =
       exposed || (s.phase.name !== 'Drive' && s.phase.name !== 'To pickup')
-        ? supportAt(p, frames, times, i, arm, !!reach.clocks)
+        ? { ...supportAt(p, frames, times, i, arm, !!reach.clocks), exposed }
         : undefined
+    // Only an assisted, tucked chassis on a driving leg may roll off a
+    // bumper. Leave the approach to an incoming cube on its catch line.
+    const cruise =
+      (s.phase.approach && !p.incoming) ||
+      ['Drive', 'To pickup', 'Return', 'Strafe'].includes(s.phase.name)
+    roll =
+      pilot && cruise && !exposed && !dock && !waypoint ? (roll ?? new BumperRoll()) : undefined
+    // Leave close-in turns, reverse legs and active avoidance to their
+    // existing controllers. Only a clear forward approach can keep rolling.
+    const guide = escape?.guide(now, odom && !exposed && transit ? odom : undefined, step, roll) ?? roll
+    const approach =
+      pilot && odom && s.held && s.phase.name === 'Deploy' && s.phase.approach && reach.clocks &&
+      !waypoint && guide === roll && !escape?.bypass(now) && !world.pressure &&
+      command.vx >= 0 && odom.x < goal[3] && s.phase.at(s.phase.start)[3] + BUMPER < goal[3] &&
+      pilot.rateAt(now) === undefined && !observe().tracks.length && !approachingRamp(odom)
+    // A turning corner may still be inside the planner's clearance margin.
+    // Keep braking there if the wheels have already lost the reference.
+    const brake = approach && (fieldClear(odom.x, odom.z, extent(odom.yaw)) ||
+      abs(odom.vx - command.vx) > PATH_ACCEL * step)
+    const clear = brake && !exposed &&
+      clearSegment(odom.x, odom.z, extent(odom.yaw) - 1e-6, goal[3], goal[4], BUMPER - 1e-6)
     const frame = world.advance(
       command,
       reference(worldAt, now),
@@ -881,13 +1191,43 @@ export function observedDrive(
       false,
       waypoint,
       support,
+      brake ? brakeToDock(goal[3], command.mass, roll) : guide,
     )
+    escape?.record(now, world.pressure)
+    roll?.record(step, world.pressure)
     sensor.record(now, frame)
+    if (allies) {
+      // The observer runs on the field clock after contact. Steering
+      // still has only the delayed camera frames. Share a node once its
+      // delivery is confirmed, including links with 1414's settled piece.
+      if (progress >= p.settled && p.flight.scored) shared!.board.record(p)
+      const reserved = p.req.mode === 'pickup' ? undefined : idOf(p.c)
+      const placed = allies.observe(now, frame.peers, shared!.board, reserved)
+      if (placed) for (const placement of placed) teammateScores.push({ time: now, placement })
+    }
     if (reach.clocks) frame.reach = reach.clocks
     frames.push(frame)
     times.push(progress)
     const b = frame.own
     const delta = hypot(b.x - command.x, b.z - command.z)
+    // Record only the committed step. At a displaced handoff or first
+    // impact the drive goal is still the only request issued.
+    if (pilot && (world.wheelRequest || delta)) {
+      const v = world.wheelRequest ?? command
+      while (errors.length < i) {
+        requests.push(NaN, NaN)
+        errors.push(Infinity)
+      }
+      requests.push(v.vx, v.vz)
+      errors.push(
+        waypoint || world.wheelRequest?.override
+          ? Infinity
+          : max(
+              hypot(v.vx - command.vx, v.vz - command.vz),
+              hypot(b.vx - command.vx, b.vz - command.vz),
+            ),
+      )
+    }
     const angle = abs(turn(b.yaw - command.yaw))
     const displaced =
       delta > 1e-8 ||
@@ -899,45 +1239,95 @@ export function observedDrive(
     // The goal selector only sees this tick's odometry and the same
     // delayed detections as the steering controller. End this command
     // here if a different legal bay has become a better destination.
-    if (
-      scoring &&
-      pilot &&
-      i > 0 &&
-      i % Math.round(decisionPeriod / step) === 0 &&
-      s.held &&
-      ['Drive', 'Deploy', 'Strafe'].includes(s.phase.name) &&
-      scoring.observe(
-        p,
-        b,
-        observe(),
-        !!d && (hypot(d.x, d.z) > 0.55 || delta > 0.45),
-        () => restoreContact(base, recording()).plan,
+    if (pilot && i > 0 && i % Math.round(decisionPeriod / step) === 0) {
+      const measured = () => restoreContact(base, recording()).plan
+      if (
+        loading &&
+        !s.held &&
+        (progress < p.feedStart || chuteRelease === Infinity || !!p.incoming) &&
+        ['To pickup', 'Approach', 'Intake'].includes(s.phase.name) &&
+        loading.observe(p, b, observe(), measured, progress)
       )
-    )
-      break
+        break
+      if (scoring && s.held && (transit || (s.phase.name === 'Place' && paused > 0.55 && !exposed))) {
+        const bypass = escape?.bypass(now) ??
+          (transit && !exposed && p.req.lanes?.Drive === undefined
+            ? escape?.atDivider(b, { x: goal[3], z: goal[4] }, observe())
+            : undefined)
+        const diverted = !!d && (hypot(d.x, d.z) > 0.55 || delta > 0.45)
+        if (
+          (bypass !== 'ramp' || escape?.crossingReady(now)) &&
+          scoring.observe(p, b, observe(), diverted, measured, bypass)
+        ) break
+      }
+    }
     if (now > base.total + 45 || paused > 20) {
       unaligned = now
       break
     }
-    // Pause the commanded reach when a shove has taken the base away
-    // from its intended orientation. The driver has the gyro and encoders
-    // immediately, even while the next camera exposure is in flight.
-    const unstable =
-      s.phase.approach &&
-      displaced &&
-      (angle > 0.24 || delta > 0.28 || abs(b.omega - command.omega) > 1.75)
+    // A swerve chassis can keep translating while the gyro loop restores
+    // its heading. Hold the wrist independently. The dock still requires
+    // both position and heading before a grip or release.
+    const turning = angle > 0.24 || abs(b.omega - command.omega) > 1.75
+    const unstable = s.phase.approach && displaced && (delta > 0.28 || (!pilot && turning))
     if (chute && progress >= p.feedStart && progress < p.grab) {
       // A displaced base must finish docking before calling for the
       // gravity feed. The piece travels on its own clock once released.
-      if (chuteRelease === undefined)
+      if (chuteRelease === undefined) {
+        // The final brake already leaves time for the gravity slide.
+        // A small swerve correction needn't turn a rolling approach into
+        // a second, stationary feed. Hold the signal on a real diversion.
+        const linedUp =
+          p.c.piece === 'cone' &&
+          delta < 0.035 &&
+          angle < 0.03 &&
+          rate > 0.84 &&
+          Math.abs(arm - progress) < 0.015 &&
+          hypot(b.x - p.pick[3], b.z - p.pick[4]) < 0.19 &&
+          (!frame.last || now - frame.last.time > 0.35)
         chuteRelease =
-          displaced || rate < 0.99999 || reach.clocks ? Infinity : now - (progress - p.feedStart)
+          !linedUp && (displaced || rate < 0.99999 || reach.clocks)
+            ? Infinity
+            : now - (progress - p.feedStart)
+      }
       if (chuteRelease === Infinity && dock?.pickup && !displaced && !reach.clocks) {
         resumeFeed = i + Math.ceil((progress - p.feedStart) / step)
         chuteRelease = from + resumeFeed * step - (progress - p.feedStart)
       }
     }
-    if ((dock && displaced) || unstable || i < resumeFeed) {
+    // A released cone cannot wait in mid-air for odometry to recover.
+    // If the hand fell behind, test the moving tip against the measured
+    // rollers for a short window before retracting the empty wrist.
+    if (p.unclaimed && chuteRelease !== undefined && isFinite(chuteRelease) && progress < p.grab) {
+      const target = p.capture!.contact
+      const slide = (p.slideStart ?? p.feedStart) + (now - chuteRelease)
+      if (!checkedBite && slide >= target - 0.045) {
+        if (!displaced && !reach.clocks && abs(slide - progress) < 1e-8) {
+          checkedBite = progress >= target
+        } else {
+          loose ??= p.unclaimed(chuteRelease)
+          const [shoulder, elbow, wrist] = arm === progress ? s.q : p.sample(arm).q
+          const q: Pose = [shoulder, elbow, wrist, b.x, b.z]
+          if (rollerContact('cone', q, b.yaw, loose.at(now))) {
+            chuteTouch = now
+            checkedBite = true
+          } else if (slide > target + 0.045) {
+            chuteMiss = true
+            break
+          }
+        }
+      }
+      if (chuteTouch !== undefined) {
+        progress = slide + step
+        reach.seat(arm, p.intakeStart, progress, step)
+        rate = 1
+        changed = true
+        continue
+      }
+    }
+    // Keep the wheel reference moving on a clear scoring approach.
+    // A transverse error still holds the wrist on its independent clock.
+    if ((dock && displaced) || (unstable && !clear) || i < resumeFeed) {
       if (i >= resumeFeed)
         progress = reach.advance(
           p,
@@ -969,8 +1359,9 @@ export function observedDrive(
       ? drive < s.phase.approach.stop
       : ['Drive', 'To pickup', 'Strafe', 'Return'].includes(s.phase.name) ||
         (s.phase.name === 'Tuck' && pilot?.rateAt(now) !== undefined)
-    const followRate = displaced ? 1 - clamp((max(delta, 0.3 * angle) - 0.01) * 1.8, 0, 0.86) : 1
-    const scheduled = !displaced && pilot?.rateAt(now + step)
+    const lag = pilot ? delta : max(delta, 0.3 * angle)
+    const followRate = displaced ? 1 - clamp((lag - 0.01) * 1.8, 0, 0.86) : 1
+    const scheduled = (!displaced || delta <= 0.01) && pilot?.rateAt(now + step)
     const next = driving
       ? typeof scheduled === 'number'
         ? scheduled
@@ -995,7 +1386,7 @@ export function observedDrive(
       b,
       pilot,
       observe,
-      false,
+      !!via || !!unstable || (!!pilot && turning),
       frame.last?.time,
     )
     if (reach.clocks) changed = true
@@ -1019,6 +1410,12 @@ export function observedDrive(
   )
     return
   const data = recording()
+  if (requests.length) {
+    data.wheelRequests = new Float64Array(requests)
+    data.trackingErrors = new Float32Array(errors)
+  }
+  const result = restoreContact(base, data)
+  if (allies) data.teammateScores = result.plan.teammateScores
   sink?.(data)
-  return restoreContact(base, data)
+  return result
 }

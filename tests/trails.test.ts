@@ -4,6 +4,7 @@ import { DriveRibbon, speedColor, Trails, objectCenter } from '../src/trails'
 import {
   plan,
   defaults,
+  folded,
   GRID,
   BUMPER,
   DRIVE_SPEED,
@@ -16,6 +17,7 @@ import { stations, terrainHeight, terrainPose, maxTilt } from '../src/terrain'
 import { Match, nodeInfo, redirect } from '../src/match'
 import { Driver } from '../src/drive'
 import { contactReplay, observedDrive, restoreContact, type ContactData } from '../src/contacts'
+import { revise } from '../src/rolling'
 import { interval, type Intent } from '../src/passing'
 import { decisionPeriod } from '../src/perception'
 import { playback } from '../src/rejoin'
@@ -943,4 +945,272 @@ test('an issued change of passage shows the real deck crossing immediately, incl
   replay(worker.plan.total, true)
   expect(strip(replay(t, false))).toEqual(strip(out))
   expect(strip(replay(t - 1e-5, false))).toEqual(before)
+})
+
+test('assisted recovery keeps the issued tip through 32 mm of slip, including packed reverse seeks', () => {
+  const raw = plan(defaults, { mode: 'score', x: -6, z: 0, yaw: 0 })
+  const from = 0.82, h = 1 / 180
+  const { q, yaw } = raw.sample(from)
+  const a = raw.sample(from - 0.001).q, b = raw.sample(from + 0.001).q
+  const own = {
+    x: q[3], z: q[4] + 0.034, yaw, omega: 0, half: BUMPER, mass: 58,
+    vx: (b[3] - a[3]) / 0.002, vz: (b[4] - a[4]) / 0.002,
+  }
+  let data!: ContactData
+  const result = observedDrive(raw, () => [], from, true, (d) => (data = d), {
+    own, peers: [], camera: { seed: 1414, elapsed: 0, frames: [] },
+  }, from + 0.25)!
+  const copy = restoreContact(raw, unpackContact(structuredClone(packContact(data))))
+  const live = setup(), replay = setup()
+  live.trails.plan(result.plan, false)
+  replay.trails.plan(copy.plan, false)
+  const at = (scene: typeof live, t: number, animate: boolean) => {
+    scene.trails.show(true, false, true, true, false, t, animate)
+    wheelRow(scene.out, result.plan.sample(t))
+    return (scene.out.material as ShaderMaterial).uniforms.forecast.value as number
+  }
+  let previous = at(live, from, true)
+  expect(previous).toBeGreaterThan(1)
+  for (let i = 1; i <= 24; i++) {
+    const t = from + i * h
+    const length = at(live, t, true)
+    expect(Math.abs(length - previous)).toBeLessThan(0.09)
+    previous = length
+  }
+  expect(data.frames.some((f) => 'wheelRequest' in f || 'trackingError' in f)).toBeFalse()
+  expect(data.trackingErrors?.length).toBe(data.wheelRequests!.length / 2)
+  expect(copy.plan.observedAt!(from).trackingError).toBeUndefined()
+  expect(copy.plan.observedAt!(from, true).trackingError).toBe(data.trackingErrors![0])
+  const requestAt = (t: number) => copy.plan.observedAt!(t, true).wheelRequest
+  expect(requestAt(from)).toBeDefined()
+  expect(requestAt(from + h - 1e-9)).toEqual(requestAt(from))
+  expect(requestAt(from + h)).toEqual(result.plan.observedAt!(from + h, true).wheelRequest)
+  expect(requestAt(from + h)).not.toEqual(requestAt(from))
+  for (const i of [20, 7, 0, 4, 22, 7]) {
+    const t = from + i * h
+    replay.trails.show(false, false, true, true, false, t, true)
+    expect(at(replay, t, false)).toBe(at(live, t, true))
+    expect(strip(replay.out)).toEqual(strip(live.out))
+  }
+})
+
+test('without wheel requests a tracking error tapers the trial before it loses the lane', () => {
+  const raw = plan(defaults, { mode: 'score', x: -6, z: 0, yaw: 0 })
+  const p: Plan = {
+    ...raw,
+    sample(t) {
+      const s = raw.sample(t)
+      const q: Pose = [...s.q]
+      q[4] += Math.max(0, Math.min(0.034, t - 0.8))
+      return { ...s, q }
+    },
+    observedAt: (t) => ({ plan: raw, elapsed: t, drive: t }),
+  }
+  const { trails, out } = setup()
+  trails.plan(p, false)
+  let last = 0
+  for (let mm = 16; mm <= 34; mm++) {
+    const t = 0.8 + mm / 1000
+    trails.show(true, false, true, true, false, t, false)
+    wheelRow(out, p.sample(t))
+    const next = (out.material as ShaderMaterial).uniforms.forecast.value
+    if (mm === 16) expect(next).toBeGreaterThan(1)
+    else expect(Math.abs(last - next)).toBeLessThan(0.2)
+    last = next
+  }
+  expect(last).toBe(0)
+})
+
+test('the issued wheel request brakes on the command tick and can slide only along a clear wall', () => {
+  const p = plan(defaults, { mode: 'score', x: -5, z: 0, yaw: 0 })
+  const cut = 0.5
+  const { trails, out } = setup()
+  const drive = (x: number, vz: number) => {
+    trails.plan({
+      ...p,
+      sample(t) {
+        const s = p.sample(t)
+        const q: Pose = [...s.q]
+        q[3] = x + 2.9 * Math.min(t - cut, 0)
+        q[4] = vz * Math.min(t - cut, 0)
+        return { ...s, q, yaw: 0, speed: Math.hypot(2.9, vz) }
+      },
+      observedAt: (t) => ({
+        plan: p, elapsed: t, drive: t, twist: { vx: 2.9, vz, omega: 0 },
+        wheelRequest: { vx: t < cut || vz ? 2 : -1.65, vz },
+      }),
+    }, false)
+  }
+  const draw = (t: number) => {
+    trails.show(true, false, true, false, false, t, false)
+    const g = out.geometry, last = (g.drawRange.count / 24 - 4) * 5 + 2
+    const points = g.getAttribute('position')
+    return [points.getX(last), points.getZ(last)]
+  }
+  drive(-5, 0)
+  const before = draw(cut - 1e-8)
+  expect(draw(cut)[0]).toBeCloseTo(-5 + 2.9 * 0.4 - 0.5 * 5.7 * 0.4 ** 2, 4)
+  expect(before[0]).toBeGreaterThan(-4.15)
+  expect(draw(cut - 1e-8)).toEqual(before)
+  drive(GRID - BUMPER - 0.04, 2)
+  const [x, z] = draw(cut)
+  expect(x + BUMPER).toBeCloseTo(GRID, 5)
+  expect(z).toBeGreaterThan(0.75)
+})
+
+test('a joined replay selects the wheel request on the absolute issue tick', () => {
+  const raw = plan(defaults, { mode: 'score', x: -6, z: 0, yaw: 0 })
+  const start = 1.291111111111111, h = 1 / 180, at = start + 2 * h
+  expect(at - start).toBeLessThan(2 * h)
+  const own = { x: -6, z: 0, yaw: 0, vx: 0, vz: 0, omega: 0, mass: 58, half: BUMPER }
+  const data: ContactData = {
+    start: 0, from: 0, maxOffset: 0, unaligned: Infinity,
+    times: [0, h, 2 * h, 3 * h],
+    frames: [0, 1, 2, 3].map(() => ({ own, peers: [], maxOffset: 0 })),
+    wheelRequests: new Float64Array([0, 0, 0, 3, 0, -3, 0, -3]),
+    trackingErrors: new Float32Array([0, 3, Infinity, 3]),
+  }
+  const packed = packContact(structuredClone(data))
+  const copy = unpackContact(structuredClone(packed, {
+    transfer: [packed.samples.buffer, packed.wheelRequests!.buffer, packed.trackingErrors!.buffer],
+  }))
+  for (const record of [data, copy]) {
+    const response = restoreContact(raw, record)
+    const p = playback([
+      { start: 0, command: raw, plan: { ...raw, total: start }, response: undefined },
+      { start, command: raw, plan: response.plan, response },
+    ]).plan
+    const { trails, out } = setup()
+    trails.plan(p, false)
+    for (const dt of [1e-9, 0, -Number.EPSILON, Number.EPSILON, -1e-9, 0]) {
+      const t = at + dt
+      expect(p.observedAt!(t).wheelRequest).toBeUndefined()
+      expect(p.observedAt!(t, true).wheelRequest?.vz).toBe(dt < 0 ? 3 : -3)
+      expect(p.observedAt!(t, true).trackingError).toBe(dt < 0 ? 3 : Infinity)
+      trails.show(true, false, true, true, false, t, dt > 0)
+      wheelRow(out, p.sample(t))
+      expect(landing(out).z).toBeCloseTo(own.z + (dt < 0 ? 1 : -1) * 0.456, 5)
+    }
+  }
+})
+
+test('a tracked braking phase keeps its issued deceleration through a small encoder correction', () => {
+  const first = plan(defaults, { mode: 'cycle', x: -6, z: 0, yaw: 0 })
+  const brake = {
+    ...first.phases[0],
+    name: 'Redirect' as const, start: 0, end: 0.6,
+    at: (t: number): Pose => [0, 0, 0, -6 + 3 * t - 2.875 * t * t, 0],
+    speed: (t: number) => 3 - 5.75 * t,
+    yaw: () => 0,
+  }
+  const issued = { ...first, phases: [brake, ...first.phases.slice(1)] }
+  const t = 0.009
+  const { trails, out } = setup()
+  const draw = (vx?: number, offset = 0, error?: number, intent?: Intent) => {
+    trails.plan({
+      ...first, total: 0.45, req: { ...first.req, mode: 'score' },
+      sample(time) {
+        const q = brake.at(time)
+        q[4] += offset
+        return { ...first.sample(time), q, speed: brake.speed(time), yaw: 0 }
+      },
+      observedAt: (time) => ({
+        plan: issued, elapsed: time, drive: time, twist: { vx: brake.speed(time), vz: 0, omega: 0 },
+        wheelRequest: vx === undefined ? undefined : { vx, vz: 0 },
+        trackingError: error ?? (vx === undefined ? undefined : Math.abs(vx - brake.speed(time))),
+        intent, since: time,
+      }),
+    }, false)
+    trails.show(true, false, true, true, false, t, false)
+    const g = out.geometry, i = (g.drawRange.count / 24 - 4) * 5 + 2
+    return g.getAttribute('position').getX(i)
+  }
+  const tracked = brake.speed(1 / 180) + 0.00021
+  expect(draw(tracked)).toBe(draw())
+  expect(draw(-2)).toBeCloseTo(brake.at(t)[3] + 0.4 * brake.speed(t) - 0.456, 5)
+  expect(draw(4)).toBeGreaterThan(brake.at(t + 0.4)[3] + 0.5)
+  expect(draw(tracked, 0.034)).toBeGreaterThan(brake.at(t + 0.4)[3] + 0.4)
+  // A still-active trial may be tracked on any phase. An independent
+  // steering override wins even when its first velocity is identical.
+  issued.phases[0] = { ...brake, name: 'To pickup' }
+  const intent: Intent = {
+    time: 0, progress: 0, goal: 1,
+    knots: Array.from({ length: 11 }, (_, i) => ({
+      x: 0, z: 0, vx: 0, vz: 0, t: i * interval, rate: 1,
+    })),
+  }
+  const speed = brake.speed(t)
+  const trial = draw(undefined, 0, undefined, intent)
+  expect(draw(speed, 0, 0, intent)).toBe(trial)
+  expect(draw(speed, 0, Infinity, intent)).toBeGreaterThan(trial + 0.4)
+  for (const velocity of [false, true]) {
+    let prior = trial
+    for (let mm = 0; mm <= 34; mm++) {
+      const gap = mm / 1000
+      const tip = draw(speed, velocity ? 0 : gap, velocity ? gap / decisionPeriod : 0, intent)
+      expect(Math.abs(tip - prior)).toBeLessThan(0.05)
+      prior = tip
+    }
+    expect(prior).toBeGreaterThan(trial + 0.4)
+  }
+})
+
+test('a revised pickup can clear a guard on the bumper diagonal without losing the passage', () => {
+  const p = plan(defaults, { mode: 'score', x: -6, z: 0, yaw: 0 })
+  const station = stations[0]
+  const x = station.x - station.guardHalfLength, z = station.z - station.halfWidth
+  const issue = 0.1, end = 1.1, yaw = Math.PI / 4
+  const intent: Intent = {
+    time: 0, progress: 0, goal: 1, passage: 2,
+    knots: Array.from({ length: 23 }, (_, i) => ({
+      t: i * interval, rate: 1, x: 0, z: 0, vx: 0, vz: 0,
+    })),
+  }
+  // The tucked chassis passes diagonally outside the lower guard. A small
+  // throw correction moves the same passage inside its axis-aligned box.
+  function show(distance: number, override = false, tilted = false) {
+    const at = (t: number) => {
+      const u = tilted ? 0.225 + (t - 0.6) * 0.16 : (t - 0.6) * 0.3
+      return folded(x - distance * Math.SQRT1_2 - u, z - distance * Math.SQRT1_2 + u)
+    }
+    const phase = {
+      ...p.phases[0], name: 'To pickup', start: 0, end, at, loaded: false,
+      yaw: () => yaw, speed: () => (tilted ? 0.16 : 0.3) * Math.SQRT2,
+    }
+    const base: Plan = {
+      ...p, req: { mode: 'cycle', x: at(0)[3], z: at(0)[4], yaw }, phases: [phase],
+      grab: end, total: end,
+      sample: (t) => ({ ...p.sample(t), q: at(t), phase, yaw, held: false, speed: phase.speed() }),
+    }
+    const revised = revise(base, [
+      { leg: 0, from: issue, until: end, x: 0.05, z: 0.05, reason: 'throw' },
+    ])
+    const { trails, back } = setup()
+    trails.plan({
+      ...base,
+      observedAt: (t) => ({
+        plan: t < issue ? base : revised, elapsed: t, drive: t, since: t, intent,
+        wheelRequest: override ? { vx: -0.3, vz: 0.3 } : undefined,
+        trackingError: override ? Infinity : undefined,
+      }),
+    }, false)
+    return (t: number) => {
+      trails.show(true, false, true, true, true, t, false)
+      return landing(back).z
+    }
+  }
+  const draw = show(0.94)
+  const before = draw(issue - 1e-8)
+  expect(before).toBeCloseTo(z - 0.94 * Math.SQRT1_2 + 0.15, 5)
+  expect(draw(issue)).toBeCloseTo(before, 5)
+  expect(draw(issue + 0.017)).toBeCloseTo(before, 5)
+  expect(draw(issue - 1e-8)).toBe(before)
+  expect(show(0.94, true)(issue)).toBeLessThan(before - 0.1)
+  const touch = BUMPER + 0.05 * Math.SQRT2
+  for (const gap of [touch, touch - 0.02]) {
+    const middle = z - gap * Math.SQRT1_2
+    expect(show(gap)(issue)).toBeLessThan(middle)
+    // Here the minimum-width square passes. The angled bumper still hits.
+    expect(show(gap, false, true)(issue)).toBeLessThan(middle + 0.225)
+  }
 })

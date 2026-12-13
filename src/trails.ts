@@ -1,10 +1,22 @@
 import { courseAt } from './course'
+import { constrainField } from './fieldContact'
 import { clearSegment, fieldClear } from './navigation'
 import { interval } from './passing'
 import { decisionPeriod } from './perception'
 import { stations, terrainHeight, terrainPose } from './terrain'
 import * as T from 'three'
-import { type Piece, type Plan, type Pose, CONE_HEIGHT, DRIVE_SPEED, extent, fk } from './motion'
+import {
+  type Piece,
+  type Plan,
+  type Pose,
+  BUMPER,
+  CONE_HEIGHT,
+  DRIVE_SPEED,
+  PATH_ACCEL,
+  extent,
+  fk,
+  inside,
+} from './motion'
 type Frame = {
   q: Pose
   cargo: number[]
@@ -427,12 +439,58 @@ type Waypoint = DrivePoint & {
   change?: { from: number; before: DrivePoint; after: DrivePoint }
 }
 
-// The contact solver can take a local escape waypoint that isn't present
-// in the steering packet. Don't connect a displaced robot to the old line.
-// A committed passage, in contrast, has its own checked spline to the dock.
+type View = ReturnType<NonNullable<Plan['observedAt']>>
+
+// While a local controller is driving, the old trial no longer describes
+// the wheel request. Predict holding only this tick's command, allowing
+// for the time the chassis needs to reach the requested velocity.
+function localPreview(
+  track: DriveRibbon,
+  s: ReturnType<Plan['sample']>,
+  twist: NonNullable<View['twist']>,
+  target: NonNullable<View['wheelRequest']>,
+  trust = 0,
+  issued?: (dt: number) => { x: number; z: number; r: number; speed: number },
+) {
+  const n = Math.ceil(previewTime / samplePeriod)
+  const dt = previewTime / n
+  let p = { ...twist, x: s.q[3], z: s.q[4], yaw: s.yaw, half: BUMPER }
+  let x = p.x, z = p.z, r = extent(s.yaw)
+  for (let i = 0; i < n; i++) {
+    const dx = target.vx - p.vx,
+      dz = target.vz - p.vz
+    const u = Math.min(1, PATH_ACCEL * dt / Math.max(1e-8, Math.hypot(dx, dz)))
+    const vx = p.vx + u * dx,
+      vz = p.vz + u * dz
+    const next = {
+      ...p,
+      vx,
+      vz,
+      x: p.x + 0.5 * (p.vx + vx) * dt,
+      z: p.z + 0.5 * (p.vz + vz) * dt,
+      yaw: p.yaw + p.omega * dt,
+    }
+    constrainField(next, p, true)
+    const q = issued?.((i + 1) * dt)
+    const px = q ? T.MathUtils.lerp(next.x, q.x, trust) : next.x
+    const pz = q ? T.MathUtils.lerp(next.z, q.z, trust) : next.z
+    const radius = q ? T.MathUtils.lerp(extent(next.yaw), q.r, trust) : extent(next.yaw)
+    if (!fieldClear(px, pz, radius) || !clearSegment(x, z, r - 1e-6, px, pz, radius - 1e-6)) break
+    const speed = Math.hypot(next.vx, next.vz)
+    track.point(px, pz, q ? T.MathUtils.lerp(speed, q.speed, trust) : speed, false)
+    // Retain contact corners. Resampling a turn across the tip of a
+    // guard could cut straight through it, even when both chords clear.
+    if (!clearSegment(x, z, r + spacing, px, pz, radius + spacing)) track.anchor()
+    x = px
+    z = pz
+    r = radius
+    p = next
+  }
+}
+
 function steeringPreview(
   track: DriveRibbon,
-  view: ReturnType<NonNullable<Plan['observedAt']>>,
+  view: View,
   s: ReturnType<Plan['sample']>,
 ) {
   const { plan, intent, since = 0, drive = view.elapsed } = view
@@ -451,7 +509,7 @@ function steeringPreview(
   const short = intent?.passage === undefined && !redirect
   const step = knots ? interval : samplePeriod
   const offset = knots ? since / step : 0
-  const end = short ? offset + previewTime / step : Infinity
+  let end = short ? offset + previewTime / step : Infinity
   const last = knots ? knots.length - 1 : 0
   const tail = knots?.[last]
   // A knot is fixed in the issuing decision's clock. Sliding the whole
@@ -461,9 +519,52 @@ function steeringPreview(
     const t = Math.min(stop, k?.t ?? (tail?.t ?? drive) + (i - last) * samplePeriod)
     const phase = plan.phases.find((p) => p.end > t) ?? plan.phases.at(-1)!
     const q = phase.at(t)
-    return { x: q[3] + (k?.x ?? 0), z: q[4] + (k?.z ?? 0), r: extent(phase.yaw(t)), t }
+    const yaw = phase.yaw(t)
+    return { x: q[3] + (k?.x ?? 0), z: q[4] + (k?.z ?? 0), r: extent(yaw), t, yaw, phase, q }
   }
   const first = Math.floor(offset)
+  const { wheelRequest: request, twist } = view
+  if (short && request && twist) {
+    // A brief encoder correction can track an already issued curve.
+    // Check both velocities against that trial, not just one another.
+    // Between ticks, half the separation of the two velocities
+    // is a lower bound on their maximum error against any trial.
+    const error = Math.max(
+      view.trackingError ?? Infinity,
+      Math.hypot(request.vx - twist.vx, request.vz - twist.vz) / 2,
+    )
+    if (error * decisionPeriod >= spacing) {
+      localPreview(track, s, twist, request)
+      return true
+    }
+    const a = at(first), b = at(first + 1)
+    const gap = Math.hypot(
+      T.MathUtils.lerp(a.x, b.x, offset - first) - s.q[3],
+      T.MathUtils.lerp(a.z, b.z, offset - first) - s.q[4],
+    )
+    // One steering decision can correct this error. Projecting it
+    // over the entire forecast makes a short tracking correction flash.
+    const drift = Math.max(gap, error * decisionPeriod)
+    const trust = 1 - T.MathUtils.smoothstep(drift, spacing / 2, spacing)
+    if (trust < 1) {
+      // Correct only at equal times within this same issued packet.
+      // No interpolation across a change of controller or decision.
+      const issued = (dt: number) => {
+        const t = offset + dt / step
+        const i = Math.floor(t)
+        const a = at(knots ? Math.min(i, last) : i)
+        const b = at(knots ? Math.min(i + 1, last) : i + 1)
+        return {
+          x: T.MathUtils.lerp(a.x, b.x, t - i),
+          z: T.MathUtils.lerp(a.z, b.z, t - i),
+          r: T.MathUtils.lerp(a.r, b.r, t - i),
+          speed: Math.hypot(b.x - a.x, b.z - a.z) / step,
+        }
+      }
+      localPreview(track, s, twist, request, trust, trust ? issued : undefined)
+      return true
+    }
+  }
   let prev = at(first)
   let x = s.q[3],
     z = s.q[4],
@@ -477,13 +578,37 @@ function steeringPreview(
       const u = offset - first
       const dx = T.MathUtils.lerp(prev.x, next.x, u) - x
       const dz = T.MathUtils.lerp(prev.z, next.z, u) - z
-      if (Math.hypot(dx, dz) > spacing) return false
+      // Older recordings have no local request. Taper a trial as it
+      // loses the wheels, instead of blinking by a full preview at one row.
+      const gap = Math.hypot(dx, dz)
+      if (gap >= spacing) return false
+      if (short) end -= (previewTime / step) * T.MathUtils.smoothstep(gap, spacing / 2, spacing)
     }
-    const u = Math.min(1, end - (i - 1))
-    const px = T.MathUtils.lerp(prev.x, next.x, u)
-    const pz = T.MathUtils.lerp(prev.z, next.z, u)
-    const radius = T.MathUtils.lerp(prev.r, next.r, u)
-    if (!fieldClear(px, pz, radius) || !clearSegment(x, z, r, px, pz, radius)) return true
+    // A shortened preview can end inside the first partial interval.
+    const start = Math.max(offset, i - 1)
+    const u = Math.min(1, (end - start) / (i - start))
+    const px = T.MathUtils.lerp(x, next.x, u)
+    const pz = T.MathUtils.lerp(z, next.z, u)
+    const radius = T.MathUtils.lerp(r, next.r, u)
+    if (!fieldClear(px, pz, radius) || !clearSegment(x, z, r, px, pz, radius)) {
+      // A throw correction can move the square turning envelope over a
+      // guard tip while the rotated bumper still clears it. Only retry
+      // issued, folded pickup chords, never a reach or a wheel correction.
+      if (
+        intent?.passage === undefined || request || i > last || s.held ||
+        next.phase !== prev.phase || next.phase.name !== 'To pickup' || next.phase.loaded ||
+        !inside(s.q, plan.c.piece, false) ||
+        s.q.slice(0, 3).some((joint, j) => joint !== prev.q[j] || joint !== next.q[j])
+      ) return true
+      const yaw = i === first + 1 ? s.yaw : prev.yaw
+      // Keep the minimum chassis width plus one row for resampling.
+      const half = BUMPER + spacing
+      if (!clearSegment(x, z, half, px, pz, half)) return true
+      // Test a copy. Any wall response invalidates the issued chord.
+      const probe = { x: px, z: pz, yaw: next.yaw, half, vx: 0, vz: 0, omega: 0 }
+      constrainField(probe, { x, z, yaw })
+      if (probe.x !== px || probe.z !== pz || probe.yaw !== next.yaw) return true
+    }
     const dt = i <= last ? step : next.t - prev.t
     track.point(px, pz, Math.hypot(next.x - prev.x, next.z - prev.z) / dt, false)
     prev = next
@@ -836,7 +961,7 @@ export class Trails {
     // lanes the driver abandoned and makes a seek depend on frame cadence.
     const plan = this.current!
     if (t >= plan.total) return
-    const view = plan.observedAt!(t)
+    const view = plan.observedAt!(t, true)
     if (view.intent || view.drive !== undefined) {
       this.projected.short = steeringPreview(track, view, s)
       return

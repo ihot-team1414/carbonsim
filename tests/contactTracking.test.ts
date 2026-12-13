@@ -1,6 +1,9 @@
 import { expect, test } from 'bun:test'
 import { clearance, otherHalf, type Forecast } from '../src/avoidance'
 import { contactReplay, restoreContact, type ContactData } from '../src/contacts'
+import { ContactEscape } from '../src/contactTracking'
+import { stations } from '../src/fieldLayout'
+import { gripFrame, rollerContact } from '../src/intake'
 import { departure, launchTime, Match } from '../src/match'
 import {
   BUMPER,
@@ -14,7 +17,8 @@ import {
   startingBase,
   type Plan,
 } from '../src/motion'
-import { fieldClear } from '../src/navigation'
+import { clearSegment, fieldClear } from '../src/navigation'
+import type { Track } from '../src/perception'
 import { Traffic } from '../src/traffic'
 import { zebraMatches } from '../src/zebra'
 
@@ -23,11 +27,69 @@ const base = { mode: 'cycle', x: GRID - BUMPER, z: 0, yaw: 0 } as const
 const parked = () =>
   plan(defaults, { ...base, mode: 'score', z: laneZ(defaults.section, defaults.col) })
 
+test('a loaded slide clears the grid and rechecks its chosen side as the bumper turns', () => {
+  const escape = new ContactEscape()
+  const own = { x: 0.8, z: 2.12, yaw: 0, vx: 0, vz: 0, omega: 0, half: BUMPER, mass: 54 }
+  const pressure = { x: 0, z: -BUMPER, dx: 0, dz: -0.5, impulse: 22, yaw: 0, vx: 0, vz: 0 }
+  const target = (time: number) =>
+    escape.steer(time, own, () => ({ time, tracks: [], predict: () => [] }), { x: 1.09, z: 0.56 }, true)
+  escape.record(0, pressure)
+  expect(target(0.01)).toBeUndefined()
+  escape.record(0.025, pressure)
+  escape.record(0.05, pressure)
+  const first = target(0.05)!
+  expect(first.x).toBeLessThan(own.x)
+  expect(fieldClear(first.x, first.z, BUMPER)).toBeTrue()
+  // The cached endpoint now clips the divider. Re-evaluate before
+  // the next ordinary decision, while retaining the same lateral exit.
+  own.yaw = 0.35
+  const r = extent(own.yaw)
+  expect(fieldClear(own.x, own.z, r)).toBeTrue()
+  expect(fieldClear(first.x, first.z, r)).toBeFalse()
+  const turn = target(0.06)!
+  expect(turn.x).toBeLessThan(own.x)
+  expect(fieldClear(turn.x, turn.z, r)).toBeTrue()
+  expect(clearSegment(own.x, own.z, r, turn.x, turn.z, r)).toBeTrue()
+})
+
+test('a push can select the ramp only with an open channel and an unpinned drive', () => {
+  const station = stations[0]
+  const own = { x: station.x, z: 1.8, yaw: 0, vx: -1.4, vz: 0, omega: 0, half: BUMPER, mass: 54 }
+  const pushing = { ...own, x: own.x + BUMPER + otherHalf, index: 0, uncertainty: 0.02, seen: 0 }
+  const tracks: Track[] = [pushing]
+  function start() {
+    const escape = new ContactEscape()
+    for (const time of [0, 0.025, 0.05])
+      escape.record(time, { x: BUMPER, z: 0, dx: 0.5, dz: 0, impulse: 22, yaw: 0, vx: -1.4, vz: 0 })
+    return escape
+  }
+  const aim = (escape: ContactEscape, time: number, pin?: number) =>
+    escape.steer(time, own, () => ({ time, tracks, predict: () => tracks }), { x: 1, z: 1.68 }, true, pin)
+  const pinned = start()
+  aim(pinned, 0.05, 3)
+  expect(pinned.bypass(0.05)).not.toBe('ramp')
+  const free = start()
+  const to = aim(free, 0.05)!
+  expect(free.bypass(0.05)).toBe('ramp')
+  expect(to.x).toBeLessThan(station.x - station.guardHalfLength - BUMPER)
+  expect(clearSegment(own.x, own.z, BUMPER, to.x, to.z, BUMPER)).toBeTrue()
+  // Subsequent camera evidence of a parked chassis must cancel the
+  // earlier choice, even while the original pressure is still recent.
+  const stationary = { x: station.x, z: station.z, yaw: 0 }
+  tracks.push({ ...pushing, ...stationary, vx: 0, index: 1, stationary })
+  aim(free, 0.16)
+  expect(free.bypass(0.16)).not.toBe('ramp')
+})
+
 function checkDock(p: Plan, original: Plan) {
   expect(p.sample(p.drop - 1e-6).held).toBeTrue()
   expect(p.sample(p.drop).held).toBeFalse()
   expect(p.sample(p.drop).phase.name).toBe('Release')
-  for (const t of [p.drop - 0.05, p.drop, p.free - 0.01]) {
+  const locked = p.phases.find((phase) => phase.name === 'Place')!
+  expect(locked.end - locked.start).toBeGreaterThanOrEqual(0.04 - 1e-7)
+  // A hit may interrupt Place. Check the final two controller frames
+  // after the chassis has reacquired the dock and through the outfeed.
+  for (const t of [p.drop - 0.02, p.drop, p.free - 0.01]) {
     const s = p.sample(t)
     expect(s.q[3]).toBeCloseTo(original.dock[3], 7)
     expect(s.q[4]).toBeCloseTo(original.dock[4], 7)
@@ -276,7 +338,12 @@ test('a structured clone of SF10 contact data reproduces the exact replay on a f
   )
   traffic.now = 28.476
   traffic.startPrepared()
-  const makePlan = () => plan({ ...defaults, piece: 'cube', col: 1, toss: true, seed: 1414 }, base)
+  // Rewind to the historical release cue so the same split strike is replayed.
+  const makePlan = () =>
+    plan({ ...defaults, piece: 'cube', col: 1, toss: true, seed: 1414 }, {
+      ...base,
+      signal: 0.6448947503953244,
+    })
   let saved!: ContactData
   const local = contactReplay(makePlan(), traffic.world(), 1.4, (data) => {
     saved = structuredClone(data)
@@ -341,12 +408,29 @@ test('Einstein SF6 contact on the way to the chute defers the feed until lined u
   expect(p.feedStart).toBeGreaterThan(raw.feedStart + 0.1)
   expect(p.grab - p.feedStart).toBeCloseTo(raw.grab - raw.feedStart, 8)
   expect(p.sample(p.grab).held).toBeTrue()
+  const touch = p.capture!.contact
+  const hit = p.sample(touch)
+  expect(touch).toBeGreaterThan(p.feedStart)
+  expect(touch).toBeLessThan(p.grab)
+  expect(rollerContact(p.c.piece, hit.q, hit.yaw, hit)).toBeDefined()
+  // Before roller contact gravity sets the cone's clock. From the
+  // first bite the draw ends on the wrist measured after the shove.
+  const loose = raw.unclaimed!(p.feedStart)
   for (let age = 0; age < raw.grab - raw.feedStart; age += 0.013) {
-    const actual = p.sample(p.feedStart + age)
-    const expected = raw.sample(raw.feedStart + age)
+    const t = p.feedStart + age
+    const actual = p.sample(t)
+    const expected = t < touch
+      ? loose.at(t)
+      : raw.capture!.at(raw.feedStart + age, actual.q, actual.yaw, raw.feedStart + (touch - p.feedStart))
     expected.cargo.forEach((c, i) => expect(actual.cargo[i]).toBeCloseTo(c, 8))
   }
-  for (let i = 0; i < 5; i++) expect(p.sample(p.grab).q[i]).toBeCloseTo(raw.pick[i], 7)
+  const grab = p.sample(p.grab)
+  for (let i = 0; i < 3; i++) expect(grab.q[i]).toBeCloseTo(raw.pick[i], 7)
+  const seated = gripFrame(p.c.piece, grab.q, grab.yaw, grab)
+  for (const d of [seated.along, seated.normal, seated.across]) expect(d).toBeCloseTo(0, 8)
+  const bumper = r.sample(p.grab)!.own
+  expect(grab.q[3]).toBeCloseTo(bumper.x, 8)
+  expect(grab.q[4]).toBeCloseTo(bumper.z, 8)
   checkDock(p, raw)
 })
 

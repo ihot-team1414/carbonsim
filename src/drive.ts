@@ -1,11 +1,10 @@
-import { offset } from './variation'
+import { BumperRoll } from './glance'
+import { chuteSkew, offset } from './variation'
 import { steer, type Forecast } from './avoidance'
-import { FIELD_MIN_Z, FIELD_MAX_Z } from './fieldLayout'
-import { fieldClear } from './navigation'
+import { constrainField } from './fieldContact'
 import {
   DRIVE_SPEED,
   DRIVE_ACCEL,
-  HIGH_X,
   extent,
   floorClear,
   waitingRoll,
@@ -32,6 +31,8 @@ export { extent }
 export class Driver {
   pose = { ...origin }
   twist = { ...stop }
+  roll?: BumperRoll
+  private heading?: number
   moved = false
   held = false
   printFrame?: PrintFrame
@@ -47,6 +48,8 @@ export class Driver {
     this.halt()
   }
   halt() {
+    this.roll = undefined
+    this.heading = undefined
     this.twist = { ...stop }
     this.wheels = swerve(stop, this.pose.yaw)
   }
@@ -70,6 +73,20 @@ export class Driver {
       vz: z * v,
       omega: (fine ? 0.45 : 3.3) * (value('KeyE') - value('KeyQ')),
     }
+    // Live keeps the arm folded. Releasing the keys, selecting fine
+    // control or disabling assist cancels any pending bumper response.
+    this.roll =
+      traffic && contact && !fine && (x || z) ? (this.roll ?? new BumperRoll()) : undefined
+    // Keep the driver's field heading through a side impact. A deliberate
+    // turn takes over until the wheels finish decelerating from that turn.
+    if (!this.roll || goal.omega) this.heading = undefined
+    else if (this.heading === undefined && !this.twist.omega) this.heading = this.pose.yaw
+    if (this.heading !== undefined) {
+      const delta = this.heading - this.pose.yaw
+      const error = Math.atan2(sin(delta), cos(delta))
+      const limit = min(3.3, Math.sqrt(13 * abs(error)))
+      goal.omega = clamp(5 * error, -limit, limit)
+    }
     const resting = !this.twist.vx && !this.twist.vz && !this.twist.omega
     if (!contact && resting && !traffic && !x && !z && !goal.omega) return false
     const mass = weights(c, this.held).reduce((a, b) => a + b)
@@ -82,8 +99,10 @@ export class Driver {
     const start = this.pose
     for (let i = 0; i < count; i++) {
       const dt = seconds / count
-      if (commanded || this.twist.vx || this.twist.vz || this.twist.omega)
-        this.integrate(c, target, dt, mass, accel)
+      if (commanded || this.twist.vx || this.twist.vz || this.twist.omega) {
+        const aim = this.roll?.steer({ ...this.pose, ...this.twist }, target, DRIVE_SPEED)
+        this.integrate(c, aim ?? target, dt, mass, accel)
+      }
       contact?.((i + 1) * dt, dt)
     }
     return this.pose !== start
@@ -93,47 +112,35 @@ export class Driver {
       old = this.twist
     const { motors } = driveDemand(old, goal, yaw, dt, mass, accel)
     const actual = chassis(motors, yaw)
-    let heading = yaw + actual.omega * dt
-    const back = HIGH_X
-    if (!fieldClear(x, z, extent(heading))) heading = yaw
-    const edge = extent(heading)
-    let nx = clamp(x + actual.vx * dt, back + edge, GRID - edge)
-    let nz = clamp(z + actual.vz * dt, FIELD_MIN_Z + edge, FIELD_MAX_Z - edge)
-    if (!fieldClear(nx, nz, edge)) {
-      if (fieldClear(x, nz, edge)) nx = x
-      else if (fieldClear(nx, z, edge)) nz = z
-      else {
-        nx = x
-        nz = z
+    const move = (vx: number, vz: number) => {
+      const b = {
+        x: x + vx * dt,
+        z: z + vz * dt,
+        yaw: yaw + actual.omega * dt,
+        vx,
+        vz,
+        omega: actual.omega,
+        half: BUMPER,
       }
+      constrainField(b, this.pose, false, 'own')
+      return b
     }
+    let b = move(actual.vx, actual.vz)
     if (!this.held && !this.placed && c.source === 'floor' && c.piece === 'cone') {
-      if (!floorClear(c, nx, nz, heading)) {
-        if (floorClear(c, x, nz, heading)) nx = x
-        else if (floorClear(c, nx, z, heading)) nz = z
-        else {
-          nx = x
-          nz = z
-          heading = yaw
-        }
-      }
+      const clear = () => floorClear(c, b.x, b.z, b.yaw)
+      if (!clear()) b = move(0, actual.vz)
+      if (!clear()) b = move(actual.vx, 0)
+      if (!clear()) b = { x, z, yaw, ...stop, half: BUMPER }
     }
     const clean = (d: number) => (abs(d) < 1e-6 ? 0 : d)
-    this.twist = {
-      vx: clean((nx - x) / dt),
-      vz: clean((nz - z) / dt),
-      omega: clean((heading - yaw) / dt),
-    }
-    this.wheels = swerve(
-      this.twist,
-      yaw,
-      (this.twist.vx - old.vx) / dt,
-      (this.twist.vz - old.vz) / dt,
-      mass,
-      (this.twist.omega - old.omega) / dt,
-    )
+    this.twist = { vx: clean(b.vx), vz: clean(b.vz), omega: clean(b.omega) }
+    // A field impulse is independent of motor torque, as in LiveContact.
+    this.wheels =
+      b.vx === actual.vx && b.vz === actual.vz && b.omega === actual.omega
+        ? motors
+        : swerve(this.twist, b.yaw)
     this.moved = true
-    this.pose = { x: nx, z: nz, yaw: Math.atan2(sin(heading), cos(heading)) }
+    this.pose = { x: b.x, z: b.z, yaw: Math.atan2(sin(b.yaw), cos(b.yaw)) }
   }
   sample(c: Config, lost = false) {
     const { x, z, yaw } = this.pose
@@ -156,7 +163,7 @@ export class Driver {
       awaitingThrow: thrown(c) && !this.held,
       lost: lost && !this.held,
       cargo,
-      cargoYaw: this.held ? yaw : this.placed ? 0 : startingYaw(c),
+      cargoYaw: this.held ? yaw : this.placed ? 0 : startingYaw(c) + chuteSkew(c),
       bank: !this.held && !this.placed ? (c.loose?.bank ?? 0) : 0,
       rollerAngle: this.held ? feedLength(c.piece) / ROLLER_RADIUS : 0,
       roll: this.held

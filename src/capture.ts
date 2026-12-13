@@ -1,23 +1,18 @@
 import {
   clamp,
-  CONE_HEIGHT,
-  CONE_REACH,
-  CUBE_FEED,
-  CUBE_GAP,
-  CUBE_OFFSET,
   FEED,
+  feedLength,
   fk,
   grip,
-  HAND,
   objectRoll,
   RAD,
-  ROLLER_HALF_SPACING,
-  ROLLER_RADIUS,
   smooth,
   thrown,
   type Config,
   type Pose,
 } from './kinematics'
+import { rollerContact, type IncomingBody } from './intake'
+import { rollerDraw } from './rollerDraw'
 import { weights } from './physics'
 import { coneContact } from './coneContact'
 import { cubeContact } from './cubeContact'
@@ -26,17 +21,26 @@ import { GRID } from './fieldLayout'
 export const MAX_FEED_ERROR = 0.35
 // Travel along the chute axis from the unsupported lip to the seated rim.
 export const CHUTE_OVERHANG = 0.078
-type Body = { cargo: number[]; roll: number; cargoYaw: number; insertion: number }
-type Sample = (t: number) => Body & { q: Pose; yaw: number; held: boolean }
-const { abs, sin, cos, min, max, sqrt } = Math
+type Body = IncomingBody & { insertion: number; drawForce?: number }
+type Sample = (
+  t: number,
+) => Body & { q: Pose; yaw: number; held: boolean; phase?: { start: number } }
+type Flight = { at: (t: number) => IncomingBody; settled: number }
+type Capture = {
+  caught: boolean
+  contact: number
+  drop: number
+  impact: number
+  settled: number
+  at: (t: number, q?: Pose, yaw?: number, touch?: number) => Body
+}
+const { abs, sin, cos, min, max, sqrt, hypot, atan2 } = Math
 const g = 9.80665
-// Seven 58 mm tread bands on 63 mm centers, between the two 6 mm side plates.
-const tread = 3 * 0.063 + 0.029,
-  plate = 0.255 - 0.003
+const turn = (a: number) => atan2(sin(a), cos(a))
 
 function shift(s: Body, transverse: number, forward = 0, vertical = 0, axis = s.cargoYaw): Body {
   const [x, y, z] = s.cargo,
-    { roll, cargoYaw, insertion } = s
+    { roll, cargoYaw, insertion, bank = 0, face = 0 } = s
   const u = cos(axis),
     v = sin(axis)
   return {
@@ -44,20 +48,30 @@ function shift(s: Body, transverse: number, forward = 0, vertical = 0, axis = s.
     roll,
     cargoYaw,
     insertion,
+    bank,
+    face,
   }
 }
 
-// Time of first passage through a given feed depth. Stay on the free side
-// of grab, where the intended sample still holds the independent source pose.
-function crossing(sample: Sample, stop: number, depth: number) {
-  let low = 0,
-    high = stop
-  for (let i = 0; i < 28; i++) {
-    const mid = (low + high) / 2
-    if (sample(mid).insertion > depth) high = mid
-    else low = mid
+// Locate the *first* bite. Testing only the final pose loses a rolling
+// cube that crosses the hand, or pulls in a piece the wheels never touched.
+function firstContact(start: number, stop: number, touches: (t: number) => boolean) {
+  if (touches(start)) return start
+  const steps = Math.ceil((stop - start) * 250)
+  let a = start
+  for (let i = 1; i <= steps; i++) {
+    let b = start + (stop - start) * (i / steps)
+    if (touches(b)) {
+      for (let j = 0; j < 17; j++) {
+        const mid = (a + b) / 2
+        if (touches(mid)) b = mid
+        else a = mid
+      }
+      return b
+    }
+    a = b
   }
-  return low
+  return Infinity
 }
 
 export function createCapture(
@@ -65,111 +79,169 @@ export function createCapture(
   sample: Sample,
   grab: number,
   offset: number,
-  tossed = thrown(c),
-) {
+  tossed: boolean | Flight = thrown(c),
+  rollers = true,
+): Capture {
   offset = clamp(offset, -MAX_FEED_ERROR, MAX_FEED_ERROR)
   const stop = max(0, grab - 1e-7),
     end = sample(stop),
-    start = crossing(sample, stop, 0)
-  const cone = c.piece === 'cone',
-    mass = weights(c, true)[4],
-    h = grip(c.piece)
-  const { q, yaw, cargo, roll, cargoYaw } = end,
-    wrist = fk(q, c.piece)
-  const x = cargo[0] - q[3],
-    z = cargo[2] - q[4],
-    pitch = wrist.pitch * RAD
-  const forward = x * cos(yaw) + z * sin(yaw) - (wrist.x - q[3])
-  const vertical = cargo[1] + h - wrist.y
-  const along = forward * cos(pitch) + vertical * sin(pitch)
-  const normal = vertical * cos(pitch) - forward * sin(pitch)
-  const across = z * cos(yaw) - x * sin(yaw)
-  const radius = cone ? 0.104 : h
-  const allowance = cone ? ROLLER_HALF_SPACING - ROLLER_RADIUS : h - CUBE_GAP / 2
-  // A tip has to clear both leading wheels. For a cube both shoulders
-  // must overlap the two sides of the pocket, even at the far edge.
-  const angle = roll - objectRoll(c.piece, wrist.pitch)
-  const skew = (cone ? CONE_HEIGHT : h) * abs(sin(angle)) + radius * abs(sin(cargoYaw - yaw))
-  const aligned =
-    cos(angle) > 0 &&
-    abs(cone ? normal : along) + skew <= allowance &&
-    abs(cone ? along : normal) < ROLLER_RADIUS &&
-    abs(across + offset) + radius <= plate + allowance
+    start = end.phase?.start ?? 0
+  const { piece } = c,
+    cone = piece === 'cone',
+    h = grip(piece),
+    tipFirst = c.source === 'low' && cone,
+    fallen = cone && abs(c.loose?.roll ?? 0) > 0.6,
+    vertical = !tipFirst && !fallen
+  const { yaw, cargoYaw } = end
+  const flightIn = typeof tossed === 'object' ? tossed : undefined
+  const supply = (t: number, command?: Body) => {
+    const free = flightIn
+      ? { ...flightIn.at(t), insertion: 0 }
+      : (command ?? sample(clamp(t, 0, stop)))
+    return shift(free, offset, 0, 0, yaw)
+  }
+  const contact = rollers
+    ? firstContact(start, stop, (t) => {
+        const s = sample(t)
+        return !s.held && !!rollerContact(piece, s.q, s.yaw, supply(t, s))
+      })
+    : Infinity
+  if (contact < stop) {
+    const first = supply(contact)
+    const rising = first.cargo[1] <= fk(sample(contact).q, piece).y - h
+    const dt = min(0.001, contact)
+    const previous = dt ? supply(contact - dt) : first
+    const velocity = first.cargo.map((x, i) => (dt ? (x - previous.cargo[i]) / dt : 0))
+    const hand = fk(end.q, piece)
+    const bx = end.q[3] + cos(yaw) * (hand.x - end.q[3]),
+      bz = end.q[4] + sin(yaw) * (hand.x - end.q[3])
+    // The chute supplies the component along its slope. Only the error
+    // perpendicular to that line needs to be removed by the guides.
+    const error = tipFirst
+      ? abs((first.cargo[2] - bz) * cos(yaw) - (first.cargo[0] - bx) * sin(yaw))
+      : hypot(first.cargo[0] - bx, first.cargo[2] - bz)
+    const seconds = grab - contact
 
-  // Integrate the guided lateral slip during the driven feed. Limit the
-  // centering impulse by rubber traction, reserving force to lift the load.
-  const n = Math.max(1, Math.ceil((stop - start) * 500)),
-    dt = (stop - start) / n
-  const initialSlip = offset + (tossed ? across : 0)
-  const path = [abs(initialSlip)]
-  let error = path[0],
-    speed = 0,
-    load = 0
-  if (aligned)
-    for (let i = 1; i <= n; i++) {
-      const s = sample(start + i * dt)
-      // Resolve the incoming body in the moving tool frame. The planned
-      // insertion alone cannot load a roller that never reached the piece.
-      const f = fk(s.q, c.piece),
-        theta = f.pitch * RAD
-      const dx =
-        (s.cargo[0] - s.q[3]) * cos(s.yaw) + (s.cargo[2] - s.q[4]) * sin(s.yaw) - (f.x - s.q[3])
-      const dy = s.cargo[1] + h - f.y
-      const gap = cone ? dx * cos(theta) + dy * sin(theta) : dx * sin(theta) - dy * cos(theta)
-      const depth = min(s.insertion, clamp(1 - gap / (cone ? FEED : CUBE_FEED), 0, 1))
-      const ring = CONE_REACH + FEED * (1 - depth) - HAND
-      const taper = clamp(0.078 - ((ring - 0.036) * 0.058) / 0.27, 0.019, 0.078)
-      const shoulder = CUBE_OFFSET + (1 - depth) * CUBE_FEED - ROLLER_HALF_SPACING
-      const corner = 0.039 + ROLLER_RADIUS
-      const dent = cone
-        ? ring > CONE_HEIGHT
-          ? 0
-          : taper - ROLLER_HALF_SPACING + ROLLER_RADIUS
-        : 0.082 +
-          sqrt(max(0, corner ** 2 - max(0, shoulder - 0.082) ** 2)) -
-          CUBE_GAP / 2 -
-          ROLLER_RADIUS
-      const overlap = clamp((tread + radius - error) / (2 * radius), 0, 1)
-      load = max(0, dent) * (cone ? 1500 : 300) * overlap
-      const acceleration = max(0, load / mass - g)
-      const target = min(1.3, sqrt(2 * acceleration * error))
-      speed += clamp(target - speed, -acceleration * dt, acceleration * dt)
-      error = max(0, error - speed * dt)
-      path.push(error)
-    }
-  if (aligned && load > mass * g && error < 0.0001) {
-    function at(t: number) {
-      const u = dt ? clamp((t - start) / dt, 0, n) : 0,
-        i = min(n - 1, Math.floor(u))
-      const remaining = path[i] + (u - i) * (path[i + 1] - path[i])
-      const state = sample(clamp(t, 0, grab))
-      if (!tossed) return shift(state, Math.sign(offset) * remaining)
-      if (t >= grab) return shift(state, 0)
-      const body = shift(state, Math.sign(initialSlip) * remaining - across, 0, 0, yaw)
-      // A free cube retains its spin and final heading. Only the roller
-      // squeeze can center the last few degrees of skew during insertion.
-      const seated = smooth(clamp((body.insertion - 0.23) / 0.77, 0, 1))
-      body.cargoYaw += Math.atan2(sin(yaw - cargoYaw), cos(yaw - cargoYaw)) * seated
-      if (seated && abs(forward) > 1e-7) {
-        body.cargo[0] -= forward * cos(yaw) * seated
-        body.cargo[2] -= forward * sin(yaw) * seated
-      }
+    function guided(t: number, q: Pose, heading: number, lift: number, centered: number, touch = contact) {
+      const f = fk(q, piece)
+      const u = smooth(clamp((t - touch) / (grab - touch), 0, 1))
+      const body = tipFirst ? supply(t) : shift(first, 0)
+      const [x, y, z] = body.cargo
+      const pitch = f.pitch * RAD
+      const reach = f.x - q[3]
+      const run = tipFirst ? (x - bx) * cos(yaw) + (z - bz) * sin(yaw) : 0
+      const tx = q[3] + cos(heading) * (reach + run)
+      const tz = q[4] + sin(heading) * (reach + run)
+      // The rim of a fallen cone pivots on the carpet as the rollers lift
+      // its tip. The chute and all free arrivals retain their own paths
+      // until contact. A moving cube initially retains its measured speed.
+      const coast = tossed ? (t - contact) * max(0, 1 - (t - contact) / min(0.06, seconds)) ** 2 : 0
+      body.cargo[0] += ((fallen ? bx : tx) - x) * centered + velocity[0] * coast
+      body.cargo[2] += ((fallen ? bz : tz) - z) * centered + velocity[2] * coast
+      if (vertical) body.cargo[1] = rising ? min(y + lift, f.y - h) : y + lift
+      else if (fallen) body.cargo[1] += (hand.y - y) * u
+      const remaining = cone
+        ? ((body.cargo[0] - q[3]) * cos(heading) + (body.cargo[2] - q[4]) * sin(heading) - reach) *
+            cos(pitch) +
+          (body.cargo[1] - f.y) * sin(pitch)
+        : f.y - h - body.cargo[1]
+      body.insertion = clamp(1 - remaining / feedLength(piece), 0, 1)
+      body.roll += turn(objectRoll(piece, f.pitch) - body.roll) * u
+      body.cargoYaw += turn(heading - body.cargoYaw) * u
+      body.bank = (body.bank ?? 0) * (1 - u)
       return body
     }
-    return { caught: true, drop: Infinity, impact: Infinity, settled: grab, at }
+
+    const drive = rollerDraw(
+      piece,
+      seconds,
+      weights(c, true)[4],
+      error,
+      (time, state) => {
+        const t = min(stop, contact + time)
+        const { q, yaw } = sample(t)
+        const body = guided(t, q, yaw, state.lift, state.centered)
+        const patch = rollerContact(piece, q, yaw, body)
+        return {
+          gap: fk(q, piece).y - h - first.cargo[1],
+          dent: patch?.dent ?? 0,
+          overlap: patch?.overlap ?? 0,
+        }
+      },
+      {
+        vertical,
+        initialSpeed: velocity[1],
+        support: tossed ? -first.cargo[1] : 0,
+        lead: contact - start,
+      },
+    )
+    if (drive.seated) {
+      function at(t: number, q?: Pose, heading?: number, touch = contact) {
+        if (t < touch) return supply(t)
+        const s = sample(min(t, grab))
+        // A moving wrist may meet a chute feed slightly early or late.
+        // The slide keeps its gravity clock. Start centering at the actual
+        // first touch so the free cone never snaps onto a displaced wrist.
+        const elapsed = touch === contact ? t - contact : (seconds * (t - touch)) / (grab - touch)
+        const { lift, centered, force } = drive.at(elapsed)
+        const body = guided(min(stop, t), s.q, s.yaw, lift, centered, touch)
+        if (t >= grab || q) {
+          // Replay may have a different wrist after a bumper contact.
+          // Start at the independent body, converge on the actual tool,
+          // and never apply a chassis correction to cargo before touch.
+          const actual = q ?? s.q,
+            angle = heading ?? s.yaw
+          const f = fk(actual, piece),
+            reach = f.x - actual[3]
+          const target = [actual[3] + cos(angle) * reach, f.y - h, actual[4] + sin(angle) * reach]
+          if (t >= grab)
+            return {
+              cargo: target,
+              roll: objectRoll(piece, f.pitch),
+              cargoYaw: angle,
+              insertion: 1,
+            }
+          const nominal = fk(s.q, piece),
+            r = nominal.x - s.q[3]
+          const u = smooth((t - touch) / (grab - touch))
+          body.cargo[0] += (target[0] - s.q[3] - cos(s.yaw) * r) * u
+          body.cargo[1] += (f.y - nominal.y) * u
+          body.cargo[2] += (target[2] - s.q[4] - sin(s.yaw) * r) * u
+          body.cargoYaw += turn(angle - s.yaw) * u
+          body.roll += turn((f.pitch - nominal.pitch) * RAD) * u
+        }
+        return { ...body, drawForce: force }
+      }
+      return { caught: true, contact, drop: Infinity, impact: Infinity, settled: grab, at }
+    }
   }
 
-  // An ungripped cube never receives the nominal roller lift. It remains
-  // supported until its center passes the edge of the shelf or chute.
-  const tipFirst = c.source === 'low' && cone
-  const leave = tipFirst ? crossing(sample, stop, 1 - CHUTE_OVERHANG / FEED) : start
-  const source = (t: number) => ({
-    ...shift(sample(clamp(t, 0, leave)), offset, 0, 0, yaw),
-    insertion: 0,
-  })
+  // A missed throw keeps its independent pose, spin and rebound clock
+  // through the end of the empty retraction. It is never lifted or squared.
+  const miss = { caught: false, contact: Infinity }
+  if (tossed || c.source === 'floor') {
+    const settled = max(grab, flightIn?.settled ?? 0)
+    function at(t: number) {
+      const free = supply(min(t, tossed ? settled : start))
+      free.insertion = 0
+      return free
+    }
+    return { ...miss, drop: grab, impact: settled, settled, at }
+  }
+
+  // The ramp supports the rim up to its lip. An ungripped piece continues
+  // off the edge instead of receiving the nominal final roller draw.
+  let leave = start
+  if (tipFirst) {
+    let high = stop
+    for (let i = 0; i < 28; i++) {
+      const mid = (leave + high) / 2
+      if (sample(mid).insertion > 1 - CHUTE_OVERHANG / FEED) high = mid
+      else leave = mid
+    }
+  }
+  const source = (t: number) => ({ ...supply(min(t, leave)), insertion: 0 })
   const initial = source(leave)
-  if (c.source === 'floor' || thrown(c))
-    return { caught: false, drop: grab, impact: grab, settled: grab, at: source }
 
   // The double station's sliding tray continues to the 0.901 m lip.
   // A loose cube rolls down the last section of the chute. A tip-first
@@ -190,7 +262,7 @@ export function createCapture(
   // In the local vertical plane, travel is toward negative x. The row-2
   // solver supplies bare carpet behind the grid and the same restitution,
   // rounded corners, inertia and Coulomb impulses as a missed score.
-  const flight = (cone ? coneContact : cubeContact)({
+  const release = {
     row: 2,
     goalX: GRID + 0.154,
     goalY: 0.004,
@@ -201,16 +273,15 @@ export function createCapture(
     vy,
     omega: 0,
     roll: edge.roll,
-  })
-  const clearance =
-    edge.cargo[1] +
-    (cone
-      ? min(
-          -0.104 * abs(sin(edge.roll)),
-          CONE_HEIGHT * cos(edge.roll) - 0.019 * abs(sin(edge.roll)),
-        )
-      : 0)
-  const impact = drop + (vy + sqrt(vy * vy + 2 * g * max(0, clearance))) / g
+    chute: tipFirst ? { z: edge.cargo[2], yaw: edge.cargoYaw } : undefined,
+  }
+  const flight = cone
+    ? coneContact(release)
+    : {
+        ...cubeContact(release),
+        firstImpact: (vy + sqrt(vy * vy + 2 * g * max(0, edge.cargo[1]))) / g,
+      }
+  const impact = drop + flight.firstImpact
   const settled = drop + flight.duration
   function at(t: number): Body {
     if (t <= leave) return source(t)
@@ -229,5 +300,5 @@ export function createCapture(
     }
     return result
   }
-  return { caught: false, drop, impact, settled, at }
+  return { ...miss, drop, impact, settled, at }
 }

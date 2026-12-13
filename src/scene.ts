@@ -1,9 +1,11 @@
 import { Compliance } from './compliance'
 import { roadInput } from './roadInput'
 import { FieldTour } from './camera'
+import { cameraSpeed, droppedFeed, ThrowCamera } from './replayView'
 import { trafficModel } from './trafficModel'
 import { zebraTeams } from './zebra'
 import type { Robot } from './avoidance'
+import type { AllyState } from './alliance'
 import { createReflections } from './reflections'
 import type { Placement } from './match'
 import { Trails } from './trails'
@@ -13,15 +15,12 @@ import type { RollingPlan } from './rolling'
 import type { Driver } from './drive'
 import { gamePiece, setCubePrintFrame } from './gamePiece'
 import {
-  feedPoint,
   folded,
   grip,
   tool,
   HAND,
   type Config,
   thrown,
-  waitingRoll,
-  startingYaw,
   HIGH_X,
   LOW_X,
   LOW_Z,
@@ -223,6 +222,7 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
   const { rollers, wheels, deckReady } = robotDetails(base, upper, lower, hand)
   gridDetails(field)
   const settled = group(scene)
+  const onGrid = new Map<Placement, T.Group>()
   const loosePieces = group(scene)
   const looseModels = new Map<NonNullable<Config['loose']>, T.Group>()
   const cargo = { cone: gamePiece(scene, 'cone'), cube: gamePiece(scene, 'cube') }
@@ -232,6 +232,17 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
   const waiting = { cone: gamePiece(scene, 'cone'), cube: gamePiece(scene, 'cube') }
   waiting.cone.userData.compress(0)
   waiting.cube.userData.grip(0, 0)
+  // The replay does not show which piece came from a double shelf.
+  // Carry a model only when the pickup itself identified the piece.
+  let roster = zebraTeams
+  const carried = Array.from({ length: 2 }, () => {
+    const pieces = { cone: waiting.cone.clone(), cube: waiting.cube.clone() }
+    for (const model of Object.values(pieces)) {
+      model.visible = false
+      traffic.group.add(model)
+    }
+    return pieces
+  })
   // The previous score still moves after the next pickup leg has begun.
   // Share the resting meshes, never the live intake's deformable geometry.
   const falling = { cone: waiting.cone.clone(), cube: waiting.cube.clone() }
@@ -258,6 +269,7 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
     hoop.castShadow = false
   }
   const occupied = new Set<number>()
+  let columns: readonly number[] | undefined
   const trails = new Trails(scene)
   const comparison = group(scene)
   let groundPath = true
@@ -309,9 +321,11 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
   const current = new V(),
     center = new V()
   let recent: Plan | undefined
+  let cameraPlan: Plan | undefined
   let recentRoute: RollingPlan | undefined
   let recentTime = 0
   const labels = Array.from(host.querySelectorAll<HTMLElement>('.joint'))
+  const gridOwners = host.querySelector<HTMLElement>('#gridOwners')!
   const gizmo = host.querySelector<SVGSVGElement>('#xyz')!
   let showLabels = false
   let availableAspect = 1
@@ -377,6 +391,7 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
     changed = true
   })
   const aside = document.querySelector('aside')!
+  const toolbar = document.querySelector('header')!
   let reveal = 0,
     shiftFrame = 0
   // Keep the focus on the robot as the inspector slides in. Moving the
@@ -387,7 +402,7 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
     if (!w || !h) return
     const phone = w <= 800
     const right = phone ? 0 : (aside.offsetWidth + 22) * reveal
-    const top = phone ? 54 : 62
+    const top = toolbar.offsetTop + toolbar.offsetHeight + 5
     const sheet = phone && h >= 640
     const bottom = 30 + (sheet ? aside.offsetHeight * reveal : 0)
     const visibleWidth = w - right,
@@ -425,10 +440,16 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
     panel(!document.body.classList.contains('quiet'), true)
   }
   new ResizeObserver(resize).observe(host)
+  let toolbarHeight = 0
+  new ResizeObserver(() => {
+    if (toolbarHeight === toolbar.offsetHeight) return
+    toolbarHeight = toolbar.offsetHeight
+    frameView()
+  }).observe(toolbar)
   resize()
   let shotSpeed = 0
-  const tossFocus = new V()
-  let tossBlend = 0
+  const throwCamera = new ThrowCamera()
+  const tossOffset = new V()
   function followPerspective(x: number, z: number, radius: number) {
     // Stay on the open (-Z) side of both stations. Spread the change of
     // bearing across the whole field, independent of the swerve heading.
@@ -444,23 +465,22 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
       0.083 * speed
     // Widen to put the throw and the approaching chassis in the same shot.
     // Change lens zoom rather than accumulating distance on each frame.
-    const blend = watching === -1 ? tossBlend : 0
-    const span = Math.hypot(tossFocus.x - x, tossFocus.z - z)
+    const span = watching === -1 ? 2 * Math.hypot(tossOffset.x, tossOffset.z) : 0
     const zoom =
       (1.025 - 0.144 * speed) /
-      (1 + (blend * span) / (radius * Math.max(0.58, availableAspect * 0.65)))
+      (1 + span / (radius * Math.max(0.58, availableAspect * 0.65)))
     if (camera.zoom !== zoom) {
       camera.zoom = zoom
       camera.updateProjectionMatrix()
     }
-    const chute = watching === -1 && recent?.c.source === 'low'
+    const chute = watching === -1 && cameraPlan?.c.source === 'low'
     const h = T.MathUtils.smoothstep(u, 0, 1)
     control.target.set(
       x + (watching === -1 ? T.MathUtils.lerp(chute ? -0.1 : -0.44, 0.56, h) : 0),
       watching !== -1 ? 0.45 : compare ? 1.09 : 0.74,
       z + (chute ? 0.35 : -0.1) * (1 - h),
     )
-    if (blend) control.target.lerp(tossFocus, 0.5 * blend)
+    if (watching === -1) control.target.add(tossOffset)
     const dir = new V(Math.sin(angle), height, Math.cos(angle))
     camera.position.copy(control.target).addScaledVector(dir.normalize(), radius)
   }
@@ -482,7 +502,7 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
       const h = u * u * (3 - 2 * u)
       // The single substation faces across the field. Look along its
       // wall to see the joint plane without looking through the mesh.
-      const chute = recent?.c.source === 'low' && q[3] < -7
+      const chute = cameraPlan?.c.source === 'low' && q[3] < -7
       const sideAngle = chute ? (Math.PI / 2) * (1 - clamp((q[3] + 10) / 3, 0, 1)) : 0
       const radius = camera.position.distanceTo(control.target)
       const dir =
@@ -522,7 +542,7 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
       const distance = camera.position.distanceTo(control.target)
       // A downfield pickup faces along the lane. Look across the roller
       // shafts from the field side so the carbon tube cannot hide the cube.
-      const angle = recent?.incoming
+      const angle = cameraPlan?.incoming
         ? -0.36 - 2.42 * T.MathUtils.smoothstep(-current.x, 1.2, 6.5)
         : 2.6 * blend - 0.36
       const dir = new V(Math.sin(angle), 0.26 + 0.12 * blend, Math.cos(angle)).normalize()
@@ -599,6 +619,23 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
     axis = new V()
   function annotate() {
     diagrams()
+    gridOwners.hidden = !columns || manual || view !== 'Grid' || focus || compare || dynamicsOn
+    if (!gridOwners.hidden) {
+      // Grid view looks along +X. Project the edges of every assigned run
+      // so the numbers stay over the posts as the panel opens or zooms.
+      for (const child of gridOwners.children) {
+        const label = child as HTMLElement
+        const edge = (Number(label.dataset.start) - 4.5) * STEP
+        pnt.set(GRID + 1.009, 1.495, edge).project(camera)
+        const left = (pnt.x + 1) * host.clientWidth / 2
+        const top = (1 - pnt.y) * host.clientHeight / 2
+        pnt.set(GRID + 1.009, 1.495, edge + Number(label.dataset.span) * STEP).project(camera)
+        const width = (pnt.x + 1) * host.clientWidth / 2 - left
+        label.style.transform = 'translate(' + (left + 2) + 'px,' + (top - 16) + 'px)'
+        label.style.width = Math.max(0, width - 4) + 'px'
+        label.hidden = width < 22
+      }
+    }
     ;[upper, lower, hand].forEach((joint, i) => {
       joint.localToWorld(pnt.set(0, 0, [0.19, 0.054, 0.056][i]))
       pnt.project(camera)
@@ -647,9 +684,13 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
     traffic.group.visible = !!others
     otherTilts = others ? traffic.update(others) : []
     dynamicsOn = physics
+    const viewPlan = live ? undefined : plan.observedAt?.(t)
+    const aim = viewPlan?.plan ?? plan
+    // Frame the station the driver is heading for at the scrub cursor.
+    cameraPlan = aim
     const atStation = (live ?? plan.sample(t)).q[3] < -8
-    high.visible = !focus && (view !== 'Side' || (atStation && plan.c.source === 'high'))
-    low.visible = !focus && (view !== 'Side' || (atStation && plan.c.source === 'low'))
+    high.visible = !focus && (view !== 'Side' || (atStation && aim.c.source === 'high'))
+    low.visible = !focus && (view !== 'Side' || (atStation && aim.c.source === 'low'))
     perimeter.visible = !focus && view !== 'Side' && view !== 'Grid'
     terrain.group.visible = !focus
     settled.visible = !focus && !compare && !physics
@@ -666,19 +707,13 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
     const forces = live ? undefined : plan.forces(t)
     const data = live ?? plan.sample(t)
     const age = t - plan.feedStart
-    const viewPlan = live ? undefined : plan.observedAt?.(t)
-    const incoming = (viewPlan?.plan ?? plan).incoming
-    tossBlend =
-      !live && incoming
-        ? T.MathUtils.smoothstep(age, -0.95, 0.08) *
-          (1 - T.MathUtils.smoothstep(age, incoming.duration - 0.88, incoming.duration + 0.28))
-        : 0
-    if (tossBlend) tossFocus.set(data.cargo[0], data.cargo[1] + 0.121, data.cargo[2])
-    // A slight pullback opens the frame for field travel. Average both
-    // sides of the cursor so that seeking lands on the same framing.
-    shotSpeed = animate
-      ? 0.5 * data.speed + 0.25 * (plan.sample(t - 0.28).speed + plan.sample(t + 0.28).speed)
-      : 0
+    if (live) tossOffset.set(0, 0, 0)
+    else {
+      const offset = throwCamera.at(plan, t, route?.base)
+      tossOffset.set(offset.x, offset.y, offset.z)
+    }
+    // Widen the shot using only chassis speeds measured through this frame.
+    shotSpeed = animate ? cameraSpeed(plan, t, data.speed) : 0
     const moduleStates = live?.wheels ?? forces!.wheels
     wheels.forEach((w, i) => {
       if (moduleStates[i].speed > 0.005) w.rotation.y = -moduleStates[i].angle
@@ -692,6 +727,7 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
       m.visible =
         !!live &&
         !occupied.has(i) &&
+        (!columns || columns[i % 9] === 1414) &&
         !track &&
         (view === 'Top' || view === 'Grid' || data.q[3] > -4) &&
         (!live.held || matches(plan.c.piece, row, col))
@@ -728,15 +764,18 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
     waiting.cone.visible = restock && p === 'cone'
     waiting.cube.visible = restock && p === 'cube'
     if (restock) {
-      const [x, y, z] = feedPoint(plan.c, 1)
+      const { cargo: [x, y, z], cargoYaw, roll } = plan.sample(0)
       waiting[p].position.set(x, y, z)
-      waiting[p].rotation.set(0, -startingYaw(plan.c), waitingRoll(plan.c), 'YXZ')
+      waiting[p].rotation.set(0, -cargoYaw, roll, 'YXZ')
     }
     const refill =
-      plan.c.source !== 'high' ||
+      aim.c.source !== 'high' ||
       (live
         ? live.placed || (live.held && data.q[3] > STATION_X + 2)
         : (t >= plan.driveStart && data.q[3] > STATION_X + 2) || t >= plan.stowed)
+    const swap = aim.c.source === 'high' && aim.c.pickupVariant === 'otherShelf'
+    stock.cone.position.z = (swap ? CUBE_Z : CONE_Z) - HIGH_Z
+    stock.cube.position.z = (swap ? CONE_Z : CUBE_Z) - HIGH_Z
     stock.cone.visible = p !== 'cone' || refill
     stock.cube.visible = p !== 'cube' || refill
     if (plan !== recent && recent && route && recentRoute === route && !compare) {
@@ -770,7 +809,6 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
         comparison.add(line)
       }
     }
-    const aim = viewPlan?.plan ?? plan
     dot.position.set(aim.goal.x, aim.goal.y + 0.016, aim.goal.z)
     trails.show(
       groundPath && visible,
@@ -789,7 +827,8 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
         ? flex.step(data.q, data.yaw, data.held, plan.c, 0)
         : flex.at(plan, t, data, route?.base))
     roadGain = q ? 0 : flex.gain
-    const releaseTime = plan.missed ? plan.capture!.drop : plan.drop
+    const miss = droppedFeed(plan, t)
+    const releaseTime = miss?.drop ?? plan.drop
     const released = track && !q && !live && t >= releaseTime
     const center = released
       ? new V(
@@ -806,7 +845,7 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
         ? T.MathUtils.smoothstep(
             t,
             releaseTime,
-            plan.missed ? releaseTime + 0.15 : plan.free + 0.08,
+            miss ? releaseTime + 0.15 : plan.free + 0.08,
           )
         : 0,
     )
@@ -819,7 +858,7 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
       if (view === 'Side' && Math.floor((i % 9) / 3) - 1 !== activeSection) m.visible = false
     })
     cargo.cone.visible = !focus && !live?.placed && p === 'cone'
-    const awaitingThrow = live ? live.awaitingThrow : thrown(plan.c) && !!plan.incoming && age < 0
+    const awaitingThrow = live ? live.awaitingThrow : thrown(aim.c) && !!aim.incoming && age < 0
     const lost = live ? live.lost : plan.req.deflection?.lost && age >= plan.req.deflection.duration
     cargo.cube.visible = !focus && !live?.placed && p === 'cube' && !awaitingThrow && !lost
     cargo[p].position.set(data.cargo[0], data.cargo[1], data.cargo[2])
@@ -857,15 +896,19 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
       !focus &&
       (view === 'Top' || view === 'Grid' || data.q[3] > -4) &&
       t < plan.drop &&
-      !plan.missed &&
+      !miss &&
       plan.req.mode !== 'pickup'
     // The target ring comes into focus during final approach and closes
     // down as the arm releases. Leave it steady for classroom inspection.
-    const approach = T.MathUtils.smoothstep(plan.drop - t, 0, 0.48)
-    const acquired = T.MathUtils.smoothstep(t - plan.deploy, -0.9, 0.16)
+    const armTime = viewPlan?.arm ?? viewPlan?.elapsed ?? t
+    const approach = T.MathUtils.smoothstep(aim.drop - armTime, 0, 0.48)
+    const acquired = T.MathUtils.smoothstep(armTime - aim.deploy, -0.9, 0.16)
     ringMat.opacity = animate ? approach * (0.45 + 0.46 * acquired) : 0.88
     dot.scale.setScalar(animate ? (0.47 + 0.53 * approach) * (1.55 - 0.55 * acquired) : 1)
-    const rollerAngle = data.rollerAngle
+    // Cone enters between the front pair. A cube enters below them,
+    // on the rearward side of the lower front roller. Reverse the pair
+    // for that pocket, including its opposite travel during release.
+    const rollerAngle = p === 'cube' ? -data.rollerAngle : data.rollerAngle
     rollers.forEach((roller, i) => (roller.rotation.z = (i ? -1 : 1) * rollerAngle))
     return pose
   }
@@ -911,8 +954,10 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
     update,
     advanceTour,
     resetFlex: () => flex.reset(),
-    handoffArm: (previous: Plan, t: number, next: Plan, base: Plan) =>
-      flex.handoff(previous, t, next, base),
+    handoff: (previous: Plan, t: number, next: Plan, base: Plan) => {
+      flex.handoff(previous, t, next, base)
+      throwCamera.handoff(previous, t, next, base)
+    },
     get settling() {
       return flex.settling
     },
@@ -938,8 +983,40 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
       } else if (recent) joints(pose, -base.rotation.y)
     },
     roster(teams: typeof zebraTeams) {
+      roster = teams
       traffic.roster(teams)
       predictions.roster(teams)
+    },
+    teammates(states: AllyState[] | undefined, now: number, times: WeakMap<Placement, number>) {
+      carried.forEach((pieces, i) => {
+        pieces.cone.visible = pieces.cube.visible = false
+        const pickup = states?.[i]?.pickup
+        if (!pickup?.piece) return
+        const slot = roster.findIndex(robot => robot.team === pickup.team)
+        const robot = traffic.group.children[slot]
+        if (!robot?.visible) return
+        const model = pieces[pickup.piece]
+        model.visible = true
+        model.quaternion.copy(robot.quaternion)
+        // Use the same terrain roll and deck pitch as the folded intake.
+        model.position.set(pickup.piece === 'cone' ? 0.213 : 0.248, 0.306, 0)
+          .applyQuaternion(robot.quaternion).add(robot.position)
+      })
+      // A stop identifies a delivery, not an arm trajectory. Show only
+      // the final drop over the open post or shelf. The short rebound is
+      // a function of simulation time, so pause and rewind are exact.
+      for (const [c, model] of onGrid) {
+        if (!c.teammate || !c.landing) continue
+        const age = Math.max(0, now - (times.get(c) ?? -Infinity))
+        const post = c.piece === 'cone' && c.row !== 2
+        const height = post ? 0.255 : 0.115
+        const fall = Math.sqrt(2 * height / 9.81)
+        const rebound = (post ? 0.13 : 0.24) * fall
+        const after = age - fall
+        const lift = after < 0 ? height - 4.905 * age * age
+          : Math.max(0, 4.905 * after * (2 * rebound - after))
+        model.position.y = c.landing.cargo[1] + lift
+      }
     },
     landing: (plan?: Plan, t = 0) => {
       falling.cone.visible = falling.cube.visible = false
@@ -976,11 +1053,17 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
         }
       }
     },
-    scores: (list: Placement[]) => {
-      settled.clear()
+    scores: (list: Placement[], agreement?: readonly number[]) => {
+      columns = agreement
+      for (const [placement, model] of onGrid) {
+        if (list.includes(placement)) continue
+        settled.remove(model)
+        onGrid.delete(placement)
+      }
       occupied.clear()
       for (const c of list) {
         occupied.add(c.row * 9 + (c.section + 1) * 3 + c.col)
+        if (onGrid.has(c)) continue
         const v = target(c)
         const copy = waiting[c.piece].clone()
         copy.visible = true
@@ -990,6 +1073,7 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
         const pivot = c.piece === 'cube' ? copy.children[0] : copy
         pivot.rotation.z = c.landing?.roll ?? 0
         settled.add(copy)
+        onGrid.set(c, copy)
       }
     },
     resize,

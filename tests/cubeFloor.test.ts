@@ -5,6 +5,7 @@ import { LiveContact } from '../src/contacts'
 import { cubeBumpers } from '../src/cubeBumpers'
 import { FloorCubes } from '../src/cubeFloor'
 import { Driver } from '../src/drive'
+import { FIELD_MAX_Z } from '../src/fieldLayout'
 import {
   BUMPER,
   defaults,
@@ -16,7 +17,7 @@ import {
   type Config,
   type Plan,
 } from '../src/motion'
-import { recoverPiece } from '../src/recovery'
+import { recoverPiece, retryMiss } from '../src/recovery'
 import { checkRoute, restoreRun, type Recording } from '../src/rejoin'
 import { switchField } from '../src/switching'
 import { reactToThrow } from '../src/throwTraffic'
@@ -166,6 +167,29 @@ test('an inescapable pin cannot push the body through the grid or keep it rollin
   expect(field.rolling).toBeFalse()
 })
 
+test('a rail pin retains the same last contact on a direct seek and during playback', () => {
+  const field = new FloorCubes()
+  const start = FIELD_MAX_Z - 0.55
+  const pose = { x, y: 0, z: start, roll: 0, yaw: 0, origin: 'low' as const }
+  field.dropped.set(pose, { ...floor, loose: pose })
+  field.start(parked, undefined, (t) => [
+    { x, z: start - 0.41 - half + 0.8 * (t - 0.25), yaw: 0, vx: 0, vz: 0.8 },
+  ])
+  field.seek(0.6)
+  expect(field.moving(pose)).toBeTrue()
+  field.seek(1)
+  expect(field.lost(pose)).toBeTrue()
+  expect(field.moving(pose)).toBeFalse()
+  expect(pose.z).toBeGreaterThan(FIELD_MAX_Z - half - 0.01)
+  const contact = { ...pose }
+  field.seek(0)
+  expect(field.lost(pose)).toBeFalse()
+  expect(pose.z).toBe(start)
+  field.seek(1)
+  expect(field.lost(pose)).toBeTrue()
+  expect(pose).toEqual(contact)
+})
+
 test('without traffic, a loaded 1414 can deflect a separate abandoned cube and scrub the blow', () => {
   const field = new FloorCubes()
   const pose = { x, y: 0, z, yaw: 0, roll: 0, origin: 'low' as const }
@@ -252,6 +276,36 @@ test('an abandoned cube wakes twice, preserves its identity and scrubs on the re
   expect(pose).toEqual(finish)
 })
 
+test('previous cycle restores the abandoned cube and the same motion through handoff', () => {
+  const field = new FloorCubes()
+  const pose = { x, y: 0, z, roll: 0, yaw: 0, origin: 'low' as const }
+  const initial = { ...pose }
+  const dropped = { ...floor, loose: pose }
+  field.dropped.set(pose, dropped)
+  field.start(parked, undefined, crossing)
+  field.seek(0.32)
+  expect(field.rolling).toBeTrue()
+  const moving = { ...pose }
+  const restore = field.bookmark()
+  field.start(parked)
+  field.seek(2)
+  const settled = { ...pose }
+  expect(settled.z).toBeGreaterThan(moving.z)
+  field.reset()
+  field.dropped.set({ ...pose }, floor)
+
+  restore()
+  expect(field.dropped.size).toBe(1)
+  expect(field.dropped.get(pose)).toBe(dropped)
+  expect(pose).toEqual(initial)
+  expect(field.rolling).toBeFalse()
+  field.seek(0.32)
+  expect(pose).toEqual(moving)
+  field.start(parked)
+  field.seek(2)
+  expect(pose).toEqual(settled)
+})
+
 test('a missed floor feed stays physical through empty retraction and a subsequent pickup', () => {
   const miss = plan({ ...floor, feedError: 0.32 }, { mode: 'cycle', ...startingBase(floor) })
   const fallen = recoverPiece(miss)
@@ -278,6 +332,32 @@ test('a missed floor feed stays physical through empty retraction and a subseque
   expect(pose).toEqual(original)
   expect(reactToThrow(pickup, () => [])).toBeUndefined()
   expect(pickup.sample(pickup.grab).held).toBeTrue()
+})
+
+test('a missed cube retry keeps the saved map key and refuses a substituted body or print', () => {
+  const c = { ...floor, seed: 1414, feedError: 0.32 }
+  const miss = plan(c, { mode: 'pickup', ...startingBase(c) })
+  const fallen = recoverPiece(miss)
+  const loose = fallen.loose!
+  const field = new FloorCubes()
+  field.dropped.set(loose, fallen)
+  const next = retryMiss(miss, fallen)
+  expect(next.req.mode).toBe('pickup')
+  expect(next.c.loose).toBe(loose)
+  expect(field.dropped.get(next.c.loose!)).toBe(fallen)
+  expect(next.sample(next.grab).held).toBeTrue()
+  for (const wrong of [
+    { ...fallen, seed: 1415 },
+    { ...fallen, source: 'low' as const },
+    { ...fallen, piece: 'cone' as const },
+    { ...fallen, loose: undefined },
+    { ...fallen, loose: { ...loose, x: loose.x + 0.01 } },
+    { ...fallen, loose: { ...loose, yaw: loose.yaw + 0.01 } },
+    { ...fallen, loose: { ...loose, bank: 0.1 } },
+    { ...fallen, loose: { ...loose, origin: 'low' as const } },
+    { ...fallen, loose: { ...loose, printFrame: [0, 1, 0, 0] as const } },
+  ])
+    expect(() => retryMiss(miss, wrong)).toThrow('The retry must use the settled cube.')
 })
 
 test('a field switch during camera latency keeps the actual floor strike and the original target', () => {

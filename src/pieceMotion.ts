@@ -3,7 +3,6 @@ import { coneContact } from './coneContact'
 import {
   clamp,
   CONE_HEIGHT,
-  CUBE_FEED,
   CUBE_GAP,
   feedLength,
   objectRoll,
@@ -13,48 +12,15 @@ import {
 } from './kinematics'
 import { draw } from './variation'
 
-const gravity = 9.80665
-const {sin,cos, min, max} = Math
-
-// The cube enters perpendicular to the plane of the wrist. The front and rear
-// rollers pull in the same direction at the two patches. Symmetric loads leave
-// one free coordinate until lift. Integrate in the field frame so the support
-// can push up on the shell while the intake is still descending.
-export function cubePickup(seconds:number,mass:number,traction=1) {
-  const n=Math.ceil(seconds*1000)
-  const dt=seconds/n
-  const samples=[{lift:0,travel:0,force:0}]
-  let lift=0, speed=0,travel=0
-  const gap=(u:number)=>CUBE_FEED*(1-smooth(u))
-  // A speed-controlled roller spins up before the rounded shoulders touch.
-  // Wheel travel includes slip. It is independent of the measured grip depth.
-  const run=(u:number)=>.94*smooth(clamp(u/.23,0,1))*smooth(clamp((1-u)/.32,0,1))
-  for(let i=1;i<=n;i++) {
-    const u=i/n, before=gap((i-1)/n), after=gap(u)
-    const wristSpeed=(after-before)/dt
-    const surface=run((i-.5)/n)
-    travel+=surface*dt
-    // The first 24 mm approach the free skin. Approximate both roller
-    // normals with a compliant spring, capped as the air redistributes.
-    const squeeze=clamp(CUBE_FEED-before+lift-.024,0,.032)
-    const limit=traction*300*squeeze
-    const slip=surface+wristSpeed-speed
-    const force=clamp(mass*slip/dt,-limit,limit)
-    speed+=(force/mass-gravity)*dt
-    lift+=speed*dt
-    // Unilateral constraints at the floor/shelf and the end of the pocket.
-    if(lift<=0){lift=0;speed=max(0,speed)}
-    if(lift>=after){lift=after;speed=min(speed,wristSpeed)}
-    samples.push({lift,travel,force})
-  }
-  return (time:number)=>{
-    const f=clamp(time/dt,0,n),i=Math.min(Math.floor(f),n-1),u=f-i
-    const a=samples[i],b=samples[i+1]
-    return {lift:a.lift+(b.lift-a.lift)*u,travel:a.travel+(b.travel-a.travel)*u,force:a.force+(b.force-a.force)*u}
-  }
-}
+export { cubePickup } from './rollerDraw'
+const { sin, cos, min } = Math
 
 type Goal = { x: number; y: number; rest: number }
+
+// Part of the distance out of the pocket comes from pushing the piece
+// toward the grid. The wrist only needs to clear the remaining distance.
+export const outfeed = (piece: Piece) => piece === 'cone' ? 0.166 : 0.068
+export const nominalExit = (piece: Piece) => piece === 'cube' ? 1.18 : 1.08
 
 function rollerRelease(
   piece: Piece,
@@ -63,7 +29,7 @@ function rollerRelease(
   requested: number | undefined,
   seed: number,
 ) {
-  const nominal = piece === 'cube' ? 0.72 : 0.65
+  const nominal = nominalExit(piece)
   if (!seed || requested !== undefined)
     return { speed: requested ?? nominal, omega: 0, travelRatio: 1 }
 
@@ -95,12 +61,13 @@ export function releaseMotion(
   const roll = objectRoll(piece, grip.pitch)
   const { speed, omega, travelRatio } = rollerRelease(piece, row, roll, exitSpeed, seed)
   const dx = sin(roll),
-    dy = -cos(roll)
+    dy = -cos(roll),
+    push = outfeed(piece)
   const input = {
     row,
     gridX: goal.x - [1.009, 0.577, 0.205][row],
-    x: grip.x,
-    y: grip.y,
+    x: grip.x + dx * push,
+    y: grip.y + dy * push,
     roll,
     vx: dx * speed,
     vy: dy * speed,
@@ -120,10 +87,13 @@ export function releaseMotion(
   const length = feedLength(piece)
   function eject(elapsed: number, seconds: number) {
     const u = clamp(elapsed / seconds, 0, 1)
-    // The wrist withdraws along its quintic. Axial and angular lag both
-    // vanish at each endpoint, with speed and omega at separation.
-    const lag = speed * seconds * u ** 4 * (1 - u)
-    const travel = length * smooth(u) - lag
+    // Integrate a smooth ramp to the exit velocity. On slower arm paths
+    // the wheels can start later. This keeps travel monotone even when
+    // the motor scheduler stretches the wrist's clearance move.
+    const ramp = speed > 0 ? min(seconds, 2 * push / speed) : seconds
+    const v = clamp((elapsed - seconds + ramp) / ramp, 0, 1)
+    const shift = (push - speed * ramp / 2) * smooth(u) + speed * ramp * v ** 3 * (1 - v / 2)
+    const travel = (length - push) * smooth(u) + shift
     const insertion = clamp(1 - travel / length, 0, 1)
     // Include tread slip in wheel travel only. Coast down over 80 ms.
     const coast = 0.08,
@@ -138,10 +108,10 @@ export function releaseMotion(
         angle,
       }
     }
-    const x = grip.x - dx * lag,
-      y = grip.y - dy * lag
+    const x = grip.x + dx * shift,
+      y = grip.y + dy * shift
     if (!omega) return { x, y, roll, insertion, angle }
-    const tilt = roll - omega * seconds * u ** 4 * (1 - u)
+    const tilt = roll - omega * seconds * u ** 3 * (1 - u) * (4 - 3 * u)
     return {
       x: x + pivot * (sin(tilt) - dx),
       y: y - pivot * (cos(tilt) + dy),

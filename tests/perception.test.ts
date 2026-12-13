@@ -6,6 +6,33 @@ const own = { x: -6, z: 2, yaw: 0 }
 const peer = (t: number) => ({ x: -4, z: 2 + 2 * t, yaw: 0 })
 const scene = (t: number) => ({ own, peers: [peer(t)] })
 
+test('a parked pose needs sustained recent observations and expires on movement or occlusion', () => {
+  const read = (t: number) => ({
+    own,
+    peers: [{ x: -4, z: 2, yaw: t < -0.3 ? -Math.PI + 0.01 : Math.PI - 0.01 }],
+  })
+  const camera = new Perception(1414)
+  const parked = camera.snapshot(0, read).tracks[0].stationary!
+  expect(parked.x).toBeCloseTo(-4, 1)
+  expect(parked.z).toBeCloseTo(2, 1)
+  expect(Math.cos(parked.yaw)).toBeLessThan(-0.99)
+  const occluded = camera.snapshot(0.2, () => ({ own, peers: [] })).tracks
+  expect(occluded).toHaveLength(1)
+  expect(occluded[0].stationary).toBeUndefined()
+  expect(camera.snapshot(0.5, () => ({ own, peers: [] })).tracks).toHaveLength(0)
+  const moving = new Perception(1414)
+  moving.snapshot(0, read)
+  expect(
+    moving.snapshot(0.2, (t) => ({
+      own,
+      peers: [{ ...read(t).peers[0], x: -4 + Math.max(0, t) * 3 }],
+    })).tracks[0].stationary,
+  ).toBeUndefined()
+  const live = new Perception(1414)
+  for (let i = 0; i < 7; i++) live.record(i / 20, read(0))
+  expect(live.snapshot(0.3 + latency).tracks[0].stationary).toBeUndefined()
+})
+
 test('a frozen traffic prediction cannot read ahead, even for an optimizer querying a later lap', () => {
   const frames: number[] = []
   const measured = new Perception(1414).snapshot(0, (t) => {

@@ -1,8 +1,8 @@
 // Predict the clearance of two oriented square bumpers on all four separating
 // axes. A negative value means overlap. Distances are in metres.
-import { BUMPER, DRIVE_ACCEL, clamp, extent } from './kinematics'
+import { BUMPER, DRIVE_ACCEL, clamp } from './kinematics'
 import { type Base, type Twist } from './physics'
-import { fieldClear } from './navigation'
+import { constrainField } from './fieldContact'
 
 const { abs, cos, sin, hypot, min, max } = Math
 export const otherHalf = 0.41
@@ -56,32 +56,17 @@ export function steer(
         dw = dz * k
       const turn = clamp(command.omega - omega, -8 * dt, 8 * dt)
       const angle = yaw + (omega + turn / 2) * dt
-      if (fieldClear(x, z, extent(angle))) {
-        yaw = angle
-        omega += turn
-      } else omega = 0
-      // A wall can stop one component while the other keeps sliding.
-      const edge = extent(yaw)
-      let nx = x + (u + du / 2) * dt,
-        nz = z + (w + dw / 2) * dt
-      u += du
-      w += dw
-      if (!fieldClear(nx, nz, edge)) {
-        if (fieldClear(x, nz, edge)) {
-          nx = x
-          u = 0
-        } else if (fieldClear(nx, z, edge)) {
-          nz = z
-          w = 0
-        } else {
-          nx = x
-          nz = z
-          u = w = 0
-        }
+      const pose = {
+        x: x + (u + du / 2) * dt,
+        z: z + (w + dw / 2) * dt,
+        yaw: angle,
+        vx: u + du,
+        vz: w + dw,
+        omega: omega + turn,
+        half: BUMPER,
       }
-      x = nx
-      z = nz
-      const pose = { x, z, yaw }
+      constrainField(pose, { x, z, yaw }, false, 'own')
+      ;({ x, z, yaw, vx: u, vz: w, omega } = pose)
       const gap = trafficRisk(pose, bots)
       const danger = max(0, margin - gap)
       if (!speed && best === Infinity && danger > worst && gap < 0)

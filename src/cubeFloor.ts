@@ -2,11 +2,13 @@ import { Euler, Quaternion, Vector3 } from 'three'
 import type { Forecast, Robot } from './avoidance'
 import type { Body } from './bumperContact'
 import type { Driver } from './drive'
-import { BUMPER, grip, type Config } from './kinematics'
+import { FIELD_MAX_Z, FIELD_MIN_Z, GRID, HIGH_X } from './fieldLayout'
+import { BUMPER, clamp, grip, type Config } from './kinematics'
 import type { Plan } from './motion'
 import { cubeBumpers } from './cubeBumpers'
 import { restingFrame } from './cubeThrow'
 import { cubeBody, support } from './cubeTumble'
+import { releasedCube } from './throwTraffic'
 
 const { abs, atan2, cos, max, min, sin } = Math
 const half = grip('cube')
@@ -78,6 +80,9 @@ class FloorCube {
     }
     if (!this.lost && h && this.body.advance(t, h, probe) === -Infinity) this.lost = true
     if (this.lost) {
+      // Save the terminal contact even if a single seek skipped the
+      // entire shove. Otherwise the pose depends on the last drawn frame.
+      this.publish()
       this.moving = false
       return Infinity
     }
@@ -88,6 +93,12 @@ class FloorCube {
       this.body.spin.set(0, 0, 0)
       p.y = half
       q.multiplyQuaternions(rest, print)
+      // Release residual wall compression only once the cube is level.
+      // X and Z then have equal support. Round it outward so reconstructing
+      // the printed corners from yaw cannot put them back across a wall.
+      const side = support(q, true) + 2 * Number.EPSILON
+      p.x = clamp(p.x, HIGH_X + side, GRID - side)
+      p.z = clamp(p.z, FIELD_MIN_Z + side, FIELD_MAX_Z - side)
       Object.assign(this.pose, {
         x: p.x,
         y: 0,
@@ -178,6 +189,51 @@ export class FloorCubes {
     this.dropped.clear()
     this.bodies = new WeakMap()
     this.source = this.previous = this.playback = undefined
+  }
+
+  // The next pass owns a different body. Hand the old one to the floor
+  // at the last executed pose, even if it's still tumbling or was never
+  // struck. A projected out-of-bounds event has no effect before its time.
+  leaveThrow(p: Plan) {
+    const flight = p.incoming
+    const age = p.total - p.feedStart
+    if (!flight || !p.lostThrow || age < 0) return
+    if (p.req.deflection?.lost && age >= flight.duration) {
+      if (p.c.loose) this.dropped.delete(p.c.loose)
+      return
+    }
+    const { cargo: [x, y, z], cargoYaw: yaw, roll, bank } = flight.at(age)
+    const pose = { x, y, z, yaw, roll, bank, printFrame: flight.printFrame(0), origin: p.c.loose?.origin ?? p.c.source }
+    const loose = p.c.loose ? Object.assign(p.c.loose, pose) : pose
+    const cube = new FloorCube(loose)
+    if (age < flight.duration) {
+      cube.body = cubeBody(releasedCube(p, p.total))
+      cube.moving = true
+      cube.publish()
+    }
+    this.bodies.set(loose, cube)
+    this.dropped.set(loose, { ...p.c, loose, source: 'floor', feedError: 0 })
+    return loose
+  }
+
+  // The previous cycle can share a moving, abandoned cube with several
+  // later cycles. Keep its original impulses and any mid-cycle field edits.
+  bookmark() {
+    const dropped = new Map(this.dropped)
+    const { playback, bodies } = this
+    const poses = [...dropped.keys()].map(pose => ({ pose, start: { ...pose } }))
+    return () => {
+      this.reset()
+      this.bodies = bodies
+      for (const [pose, config] of dropped) this.dropped.set(pose, config)
+      for (const { pose, start } of poses) Object.assign(pose, start)
+      if (playback) {
+        this.playback = playback
+        for (const reset of playback.reset) reset()
+        playback.next = 1
+        this.seek(0)
+      }
+    }
   }
 
   // A new lap inherits the last displayed state, even mid-bounce. A field

@@ -1,11 +1,11 @@
 import {expect,test} from 'bun:test'
 import { Match, endBase } from '../src/match'
 import {defaults,minReach,plan,startingBase} from '../src/motion'
-import {recoverPiece,resumeSource} from '../src/recovery'
+import {recoverPiece,resumeSource,retryCone} from '../src/recovery'
 
 for(const source of ['low','high','floor'] as const)for(const piece of ['cone','cube'] as const){
   test(`${source} ${piece} stays at the measured landing until recaptured and scores exactly once`,()=>{
-    for (const feedError of [-.35,-.2,.2,.35]){
+    for (const feedError of [-.35,-.32,.32,.35]){
       const c={...defaults,source,piece,feedError,col:piece==='cone'?2:1,distance:minReach(piece)}
       const miss=plan(c,{mode:'cycle',...startingBase(c)})
       const m=new Match()
@@ -22,7 +22,8 @@ for(const source of ['low','high','floor'] as const)for(const piece of ['cone','
       expect(m.points).toBe(0)
       const landing=miss.sample(miss.total)
       const goal=recoverPiece(miss)
-      const recovery=plan(goal,{mode:'cycle',...endBase(miss)})
+      const recovery=piece==='cone'?retryCone(miss,goal):plan(goal,{mode:'cycle',...endBase(miss)})
+      expect(recovery.c.loose).toBe(goal.loose)
       expect(recovery.missed).toBeFalse()
       for(const t of [0,recovery.intakeStart*.5,recovery.intakeStart]){
         const before=recovery.sample(t)

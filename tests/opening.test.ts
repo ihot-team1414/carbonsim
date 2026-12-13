@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test'
 import { trafficRisk } from '../src/avoidance'
-import { fromBase, Match } from '../src/match'
+import { fromBase, idOf, Match } from '../src/match'
 import { BUMPER, defaults, GRID, laneZ, minReach, startingBase } from '../src/motion'
 import { openingTime } from '../src/opening'
-import { checkRoute } from '../src/rejoin'
+import { checkRoute, retryThrow } from '../src/rejoin'
 import { Traffic } from '../src/traffic'
 import { zebraMatches } from '../src/zebra'
 
@@ -75,7 +75,27 @@ for (const toss of [false, true]) {
       expect([...sampled].at(-1)).toBe(time)
       traffic.now = time
       const route = traffic.start(raw, 0, toss ? undefined : board)
-      const checked = checkRoute(route, traffic.world())
+      let checked = checkRoute(route, traffic.world())
+      let epoch = time
+      // An early pass can meet a crossing robot well before 1414 gets
+      // there. A second pass must use this same field and running clock.
+      for (let tries = 0; checked.plan.lostThrow && tries < 4; tries++) {
+        const miss = checked.plan
+        expect(miss.free).toBe(Infinity)
+        expect(miss.sample(miss.total).held).toBeFalse()
+        expect(miss.flight.scored).toBeFalse()
+        expect(checked.impacts?.aligned).not.toBe(false)
+        expect(traffic.sample(miss.total)).toEqual(at(epoch + miss.total))
+        epoch += miss.total
+        const history = miss.historyAt?.(miss.total)
+        const next = traffic.start(retryThrow(miss), 0, undefined, true, history?.camera)
+        expect(next.c.source).toBe('low')
+        expect(next.incoming).toBeDefined()
+        expect(idOf(next.c)).toBe(idOf(raw.c))
+        expect(next.c.seed).toBe(seed)
+        expect(traffic.timeAt(0)).toBe(epoch)
+        checked = checkRoute(next, traffic.world(), 0, true, undefined, history)
+      }
       expect(checked.impacts?.aligned).not.toBe(false)
       expect(Number.isFinite(checked.plan.settled)).toBeTrue()
       expect(checked.plan.flight.scored).toBeTrue()
@@ -84,9 +104,9 @@ for (const toss of [false, true]) {
       )
       expect(Math.hypot(q[3] - base.x, q[4] - base.z)).toBeGreaterThan(0.25)
       for (const t of [0, 0.47, checked.plan.total, 0.2]) {
-        expect(traffic.sample(t)).toEqual(at(time + t))
+        expect(traffic.sample(t)).toEqual(at(epoch + t))
       }
     }
     expect(forward).toBeGreaterThan(zebraMatches.length / 2)
-  }, 15000)
+  }, 30000)
 }

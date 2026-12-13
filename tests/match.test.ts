@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import {
   Match,
   departure,
+  launchTime,
   nodeInfo,
   idOf,
   linkCount,
@@ -136,7 +137,8 @@ test('finish a carried piece before swapping pickups, allow compatible in-flight
   const mid = redirect(cycle, t, { ...defaults, row: 1 }, 'cycle')!
   expect(mid.sample(0).cargo).toEqual(cycle.sample(t).cargo)
   expect(mid.req.mode).toBe('score')
-  expect(mid.sample(mid.drop).cargo[0]).toBeCloseTo(mid.goal.x, 7)
+  expect(mid.sample(mid.drop).cargo[0]).toBeLessThan(mid.goal.x)
+  expect(Math.abs(mid.sample(mid.settled).cargo[0] - mid.goal.x)).toBeLessThan(0.001)
   expect(mid.phases.some((p) => p.name === 'Intake')).toBeFalse()
 })
 test('both decks permit end-on climbs, block sideways crossing and allow a planned exit', () => {
@@ -174,31 +176,46 @@ test('a high cone opens before hard braking and the next trip starts before stow
   expect(p.sample(p.driveStart).speed).toBeGreaterThan(0.7)
   expect(p.settled).toBeLessThan(7)
   m.record(p)
-  const departing = m.auto(p.c, endBase(p), departure(p, p.settled))!
+  const launch = launchTime(p)
+  expect(launch).toBeLessThan(p.settled)
+  // Use a full-field departure for the speed check. A low cube now
+  // lands near midfield, with a shorter run-up to its approach.
+  const departing = m.auto({ ...p.c, source: 'high' }, endBase(p, launch), departure(p, launch))!
   const join = departing.phases[0]
   expect(join.name).toBe('Retract')
-  const end = p.sample(p.settled),
+  const end = p.sample(launch),
     dt = 0.00001
   const one = departing.sample(0),
     two = departing.sample(dt)
   for (let i = 0; i < 5; i++) {
     expect(one.q[i]).toBeCloseTo(end.q[i], 7)
     expect((two.q[i] - one.q[i]) / dt).toBeCloseTo(
-      (p.sample(p.settled + dt).q[i] - end.q[i]) / dt,
+      (p.sample(launch + dt).q[i] - end.q[i]) / dt,
       3,
     )
   }
-  // The faster empty fold now finishes less than 300 ms after landing.
-  // Check launch against the scoring clock as well as physical overlap.
-  expect(join.end).toBeLessThan(0.35)
+  // Measure the launch at the same handoff as Auto, while the cone
+  // is settling onto the post and the wrist is still outside.
+  expect(join.end + launch - p.settled).toBeLessThan(0.35)
   expect(join.speed(join.end)).toBeGreaterThan(0.7)
   expect(departing.sample(0.36).speed).toBeGreaterThan(1)
   expect(departing.sample(1).speed).toBeGreaterThan(3)
   for (let t = 0; t < join.end; t += 0.005) expect(departing.forces(t).usage).toBeLessThanOrEqual(1)
+  const toss = m.auto(p.c, endBase(p, launch), departure(p, launch))!
+  expect(toss.incoming).toBeDefined()
+  expect(toss.sample(0).q).toEqual(end.q)
+  expect(toss.sample(join.end).speed).toBeGreaterThan(0.7)
+  expect(toss.sample(0.6).speed).toBeGreaterThan(1)
 })
 test('full field splines keep carrying speed around the dividers with bounded acceleration', () => {
   for (let id = 0; id < 9; id++) {
-    const c: Config = { ...defaults, ...nodeInfo(id), piece: id % 3 === 1 ? 'cube' : 'cone' }
+    // A thrown cube turns around before the second divider. Take the
+    // full cable-side crossing to the double shelf for the cube runs.
+    const c: Config = {
+      ...defaults,
+      ...nodeInfo(id),
+      ...(id % 3 === 1 && { piece: 'cube', source: 'high', passage: 'bump' }),
+    }
     const p = fromBase(c, { x: GRID - BUMPER, z: laneZ(c.section, c.col), yaw: 0 })
     let min = Infinity,
       peak = 0,

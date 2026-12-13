@@ -13,7 +13,7 @@ import {
   plan,
   type Piece,
 } from '../src/motion'
-import { releaseMotion } from '../src/pieceMotion'
+import { outfeed, releaseMotion } from '../src/pieceMotion'
 
 function placement(piece: Piece, row: number, gap = 0, seed = 0) {
   const col = piece === 'cube' ? 1 : 2
@@ -31,9 +31,9 @@ test('calibration and explicit speed trials retain their exact launch, coast and
     const p = placement(piece, 0)
     const pose = fk(p.place, piece),
       seconds = p.free - p.drop
-    const nominal = piece === 'cone' ? 0.65 : 0.72
+    const nominal = piece === 'cone' ? 1.08 : 1.18
     expect(p.flight.exitSpeed).toBe(nominal)
-    for (const speed of [0, nominal, 1.35]) {
+    for (const speed of [0, 0.3, nominal, 1.35]) {
       const reference = speed === nominal ? p.flight : releaseMotion(piece, 0, p.goal, pose, speed)
       const trial = releaseMotion(piece, 0, p.goal, pose, speed, 1414)
       expect(trial.exitSpeed).toBe(speed)
@@ -42,7 +42,7 @@ test('calibration and explicit speed trials retain their exact launch, coast and
       for (const t of [0, seconds / 2, seconds, seconds + 0.04, seconds + 0.23, seconds + 2])
         expect(trial.eject(t, seconds)).toEqual(reference.eject(t, seconds))
       expect(trial.scored).toBe(reference.scored)
-      if (piece === 'cone' && speed === 1.35) expect(trial.scored).toBeFalse()
+      if (piece === 'cone' && speed === 0.3) expect(trial.scored).toBeFalse()
     }
   }
   const p = placement('cone', 1)
@@ -66,7 +66,13 @@ test('a seeded stroke keeps the grip on axis and hands its velocity and spin to 
         insertion: 1,
         angle: 0,
       })
-      expect(start).toMatchObject({ x: pose.x, y: pose.y, roll })
+      expect(start).toMatchObject({
+        x: pose.x + outfeed(piece) * Math.sin(roll),
+        y: pose.y - outfeed(piece) * Math.cos(roll),
+        roll,
+      })
+      expect(seconds).toBeLessThanOrEqual(piece === 'cone' ? 0.2 : 0.15)
+      expect(p.drop - p.phases.find((v) => v.name === 'Deploy')!.end).toBeCloseTo(0.04, 8)
       expect(start.omega).not.toBe(0)
       const replay = releaseMotion(piece, row, p.goal, pose, undefined, 1414)
       for (const t of [2, 0.18, 0, 0.05]) expect(replay.at(t)).toEqual(p.flight.at(t))

@@ -1,9 +1,10 @@
 import * as Inline from './trafficWorker.ts?worker&inline'
-import { unpackContact, type Job, type Reply, type Result } from './trafficWorker'
-import { resumeSource } from './recovery'
+import { unpackContact, type Job, type Reply, type Result, type Retry } from './trafficWorker'
+import { brakeReading, measuredBrake } from './braking'
+import { replacementCue, resumeSource } from './recovery'
 import { restoreRun, type checkRoute } from './rejoin'
-import { departure, endBase, idOf, launchTime, Match } from './match'
-import { plan, type Plan } from './motion'
+import { departure, endBase, idOf, launchTime, Match, sameAgreement } from './match'
+import { plan, thrown, type Plan } from './motion'
 import type { Traffic } from './traffic'
 
 type Ready = { plan: Plan; checked?: ReturnType<typeof checkRoute> }
@@ -11,18 +12,48 @@ type Pending = { handoff: number; cycle: Plan; traffic: Traffic; job: Job; ready
 
 // During the approach the current node is reserved. At launch it may
 // already be recorded, or still be part of the outgoing piece's flight.
-function sameBoard(job: Job, match: Match, cycle?: Plan) {
+function sameBoard(job: Job, match: Match, cycle?: Plan, through = 0) {
+  if (!sameAgreement(job.agreement, match.agreement)) return false
+  if (cycle?.teammateScores?.length) match = match.withTeammates(cycle, through)
   const reserve = cycle?.flight.scored && !match.scores.has(idOf(cycle.c))
   if (job.scores.size !== match.scores.size + (reserve ? 1 : 0)) return false
-  for (const id of match.scores.keys()) if (!job.scores.has(id)) return false
+  if (reserve && !job.scores.has(idOf(cycle.c))) return false
+  for (const [id, p] of match.scores) {
+    const saved = job.scores.get(id)
+    if (saved?.piece !== p.piece || saved.teammate?.team !== p.teammate?.team) return false
+  }
   return true
 }
 
 function restore({ cycle, job, handoff }: Pending, result: Result): Ready | undefined {
-  if (job.scores.has(idOf(result.config))) return
-  const p = plan(
+  const board = new Match(job.agreement)
+  if (job.scores.has(idOf(result.config)) || !board.canScore(idOf(result.config))) return
+  if (job.retry) {
+    const { cue, auto } = job.retry
+    if (
+      !thrown(result.config) ||
+      result.config.seed !== job.config.seed ||
+      idOf(result.config) !== idOf(job.config) ||
+      !cue.aims.includes(result.throwSeed) ||
+      result.signal === undefined ||
+      result.signal < cue.signal ||
+      result.recording.some(
+        (r) => (r.target !== undefined && auto !== 'both') || (r.pickup && !auto),
+      )
+    ) return
+  }
+  const p: Plan = plan(
     result.config,
-    { mode: 'cycle', ...job.base, brake: departure(cycle, handoff), lanes: result.lanes },
+    {
+      mode: 'cycle',
+      ...job.base,
+      brake: job.retry ? measuredBrake(cycle, handoff, false) : departure(cycle, handoff),
+      exitSpeed: job.retry?.exitSpeed,
+      lanes: result.lanes,
+      parked: result.parked,
+      signal: result.signal,
+      throwSeed: result.throwSeed,
+    },
     result.prepared,
   )
   if (
@@ -31,6 +62,7 @@ function restore({ cycle, job, handoff }: Pending, result: Result): Ready | unde
     p.prepared.key !== result.prepared.key
   )
     return
+  if (job.agreement) p.agreement = job.agreement
   const checked = restoreRun(
     p,
     result.recording.map(({ contact, ...rest }) => ({
@@ -38,7 +70,14 @@ function restore({ cycle, job, handoff }: Pending, result: Result): Ready | unde
       contact: contact && unpackContact(contact),
     })),
   )
-  if (job.scores.has(idOf(checked.plan.c))) return
+  for (const { plan } of checked.stages)
+    if (!board.canScore(idOf(plan.c)) || job.scores.has(idOf(plan.c))) return
+  const taken = new Set(job.scores.keys())
+  for (const { placement } of checked.plan.teammateScores ?? []) {
+    const id = idOf(placement)
+    if (!placement.teammate || !board.canScore(id, placement.teammate.team) || taken.has(id)) return
+    taken.add(id)
+  }
   return { plan: p, checked }
 }
 
@@ -65,7 +104,13 @@ export class Lookahead {
     this.accepted = undefined
   }
 
-  prefetch(cycle: Plan, traffic: Traffic, match: Match, handoff = cycle.settled) {
+  prefetch(
+    cycle: Plan,
+    traffic: Traffic,
+    match: Match,
+    handoff = cycle.lostThrow ? cycle.total : cycle.settled,
+    auto?: Retry['auto'],
+  ) {
     if (this.disabled) return
     const current = this.pending
     let epoch = traffic.timeAt(handoff)
@@ -73,20 +118,21 @@ export class Lookahead {
       current?.cycle === cycle &&
       current.traffic === traffic &&
       current.handoff === handoff &&
+      (!current.job.retry || current.job.retry.auto === auto) &&
       current.job.epoch === epoch &&
-      sameBoard(current.job, match, cycle)
+      sameBoard(current.job, match, cycle, handoff)
     if (continuing) {
       // Only a playing lap can request one more search. Wait until halfway
       // and use the actual post-contact plan, including its delayed stow.
       const checked = current.ready?.checked
       const next = checked?.plan
       if (
+        current.job.retry ||
         this.following ||
         !next?.c.seed ||
         checked?.impacts?.aligned === false ||
         !next.flight.scored ||
         next.missed ||
-        current.job.scores.size >= 26 ||
         traffic.now < traffic.timeAt(handoff / 2) ||
         traffic.now >= epoch ||
         handoff !== launchTime(cycle)
@@ -95,22 +141,51 @@ export class Lookahead {
       cycle = next
       handoff = launchTime(next)
       epoch += handoff
-      match = new Match()
+      match = new Match(current.job.agreement)
       match.scores = current.job.scores
     } else this.clear()
-    if (!traffic.enabled || !Number.isFinite(cycle.settled) || match.scores.size >= 26) return
-    const projected = match.projected(cycle)
-    const brake = departure(cycle, handoff)
+    if (
+      !traffic.enabled ||
+      !Number.isFinite(handoff) ||
+      !sameAgreement(match.agreement, traffic.agreement) ||
+      !sameAgreement(cycle.agreement, match.agreement) ||
+      !match.canScore(idOf(cycle.c)) ||
+      (!cycle.lostThrow && (!Number.isFinite(cycle.settled) || match.remaining <= 1))
+    ) return
+    let retry: Retry | undefined
+    if (cycle.lostThrow) {
+      // Floor recoveries can resume the original throw. Only prepare a
+      // new low pass after the recorded withdrawal ends with an empty grip.
+      if (
+        !thrown(cycle.c) ||
+        cycle.req.mode !== 'cycle' ||
+        handoff !== cycle.total ||
+        cycle.sample(handoff).held ||
+        match.scores.has(idOf(cycle.c))
+      ) return
+      const reading = brakeReading(cycle, handoff)
+      if (reading.folding) return // The prior arm trajectory cannot be cloned.
+      const cue = replacementCue(cycle, reading.speed)
+      retry = { auto, reading, cue, exitSpeed: cycle.req.exitSpeed }
+    }
+    const projected = match.projected(cycle, handoff)
+    if (projected.full) return
+    const initial = cycle.historyAt?.(handoff)
+    if (retry && !initial) return
+    const brake = retry ? undefined : departure(cycle, handoff)
     const job: Job = {
       id: ++this.serial,
-      config: resumeSource(cycle.c),
+      config: retry ? cycle.c : resumeSource(cycle.c),
+      retry,
       base: endBase(cycle, handoff),
-      initial: cycle.historyAt?.(handoff),
+      initial,
       retract: brake?.phase.end,
       retractFinal: brake?.final,
       scores: projected.scores,
       recording: traffic.replay.match.match,
       replace: traffic.replay.replace,
+      teammateScoring: traffic.teammateScoring,
+      agreement: projected.agreement,
       epoch,
     }
     const task = { cycle, traffic, job, handoff }
@@ -154,12 +229,14 @@ export class Lookahead {
     if (!this.pending?.ready) this.pending = undefined
   }
 
-  take(cycle: Plan, traffic: Traffic, match: Match) {
+  take(cycle: Plan, traffic: Traffic, match: Match, auto?: Retry['auto']) {
     const pending = this.pending
     if (!pending || pending.cycle !== cycle || pending.traffic !== traffic) return
     const { ready, job } = pending
     if (
       !ready ||
+      !!job.retry !== !!cycle.lostThrow ||
+      (job.retry && (job.retry.auto !== auto || cycle.total !== pending.handoff)) ||
       job.epoch !== traffic.now ||
       job.epoch !== traffic.timeAt(pending.handoff) ||
       !sameBoard(job, match)

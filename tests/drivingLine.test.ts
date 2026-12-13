@@ -22,6 +22,7 @@ import { Traffic } from '../src/traffic'
 import { zebraMatches } from '../src/zebra'
 import { Match, departure, launchTime, nodeInfo, endBase } from '../src/match'
 import { checkRoute } from '../src/rejoin'
+import { routeClear } from './routeClearance'
 
 type Line = NonNullable<ReturnType<typeof lanePath>>
 const seeds = Array.from({ length: 32 }, (_, i) => i + 1)
@@ -168,14 +169,17 @@ for (const [label, a, b, straight, alternative] of [
 }
 
 test('a diagonal return from a short throw can use a faster crossing', () => {
-  const c = { ...defaults, seed: 1508454715, piece: 'cube', toss: true } as const
+  const c = { ...defaults, seed: 21, piece: 'cube', toss: true } as const
   const base = { x: GRID - BUMPER - 0.064 * draw(c.seed, 4) ** 2, z: laneZ(-1, 0), yaw: 0 }
   const { x, z } = intercept(c.seed, base, offset(c))
   const pickup = folded(x, z)
   const grid = folded(base.x, base.z)
   const line = lanePath(pickup, grid, false, 0, (c.seed ^ 0x381ac747) >>> 0)!
   checkDrive(line, pickup, grid)
-  expect(line.minTime).toBeLessThanOrEqual(lanePath(pickup, grid)!.minTime)
+  const carpet = lanePath(pickup, grid)!
+  expect(cross(carpet, stations[0].x)).toBeLessThan(-1.8)
+  expect(Math.abs(cross(line, stations[0].x))).toBeLessThan(0.8)
+  expect(line.minTime).toBeLessThan(carpet.minTime)
 })
 
 test('an explicit passage keeps its side while turn-in and approach vary within it', () => {
@@ -232,6 +236,29 @@ test('rotating bumpers and motor loads stay clear through pickup and scoring', (
   }
 })
 
+test('a folded bumper can clear a divider tip but still stops at its face', () => {
+  // At 45° the divider's near corner lies on the centreline of the front
+  // bumper. Its signed distance to that face is exactly the offset.
+  function at(offset: number) {
+    const d = (BUMPER + offset) * Math.SQRT1_2
+    return { q: folded(-0.411 - d, 2.739 - d), yaw: Math.PI / 4, held: true }
+  }
+  const pass = at(0.04)
+  expect(fieldClear(pass.q[3], pass.q[4], extent(pass.yaw))).toBeFalse()
+  expect(routeClear(pass, 'cone')).toBeTrue()
+  expect(routeClear(at(0), 'cone')).toBeTrue()
+  expect(routeClear(at(-0.00048), 'cone')).toBeFalse()
+  expect(routeClear(at(-1.5e-6), 'cone')).toBeFalse()
+  expect(routeClear(at(-1.5e-6), 'cone', 2e-6)).toBeTrue()
+  // The rollers fit at this wrist angle, but a carried piece protrudes.
+  pass.q[2] = 121
+  expect(routeClear({ ...pass, held: false }, 'cone')).toBeTrue()
+  expect(routeClear(pass, 'cone')).toBeFalse()
+  expect(routeClear(pass, 'cube')).toBeFalse()
+  pass.q[2] = 105
+  expect(routeClear({ ...pass, held: false }, 'cone')).toBeFalse()
+})
+
 test('a passing bend cannot clip a divider corner between traffic samples', () => {
   // SF13 lap 23 formerly crossed the last 0.48 mm of the divider for
   // less than 2.5 ms. A 10 ms motor sample on either side was clear.
@@ -255,9 +282,14 @@ test('a passing bend cannot clip a divider corner between traffic samples', () =
   const resolved = checkRoute(picked, tr.world())
   expect(resolved.impacts?.aligned).not.toBe(false)
   for (const p of [picked, resolved.plan]) {
-    for (let i = 0; i < Math.ceil(p.total * 1000); i++) {
-      const { q, yaw } = p.sample(i / 1000)
-      if (!fieldClear(q[3], q[4], extent(yaw))) throw Error('Guard at ' + i + ' ms')
+    for (let i = 0; i <= Math.ceil(p.total * 1000); i++) {
+      const s = p.sample(Math.min(i / 1000, p.total))
+      // Keep the planned bend's entire turning envelope. The measured
+      // drive can turn past a guard tip with the arm and load tucked.
+      const clear = p === picked
+        ? fieldClear(s.q[3], s.q[4], extent(s.yaw))
+        : routeClear(s, p.c.piece)
+      if (!clear) throw Error('Guard at ' + i + ' ms')
     }
   }
 }, 15000)

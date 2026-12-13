@@ -8,6 +8,7 @@ import { draw } from './variation'
 // derivative of a recording or anyone else's commanded motion.
 export const framePeriod = 1 / 20
 export const latency = 0.08
+export const cameraRange = 7.5
 export const horizon = 1.6
 export const decisionPeriod = 0.1
 const history = 12
@@ -22,14 +23,45 @@ export type CameraMemory = {
 }
 export type Track = Robot & {
   index: number
+  stationary?: Base
+  ax?: number
+  az?: number
   seen: number
   omega: number
   uncertainty: number
 }
+
+// For a tight pass beside a parked bumper, a tiny apparent velocity
+// error can move its predicted position across the entire aisle. Offer
+// a second, static estimate only while recent camera readings agree.
+function stationaryPose(samples: Reading[], age: number, speed: number, omega: number) {
+  if (age >= 0.15 || samples.length < 8 || abs(omega) >= 0.68) return
+  // Differentiating noisy positions exaggerates apparent speed at range.
+  // Allow for that error over 125 ms, but keep the same 10 cm spread
+  // limit on the positions themselves at every distance.
+  const speedLimit = 0.74 + 8 * max(0, samples[0].sigma - 0.02)
+  if (speed >= speedLimit) return
+  const heading = samples[0].yaw
+  let x = 0,
+    z = 0,
+    angle = 0
+  for (const r of samples) {
+    x += r.x
+    z += r.z
+    angle += atan2(sin(r.yaw - heading), cos(r.yaw - heading))
+  }
+  x /= samples.length
+  z /= samples.length
+  const yaw = heading + angle / samples.length
+  for (const r of samples) {
+    if (hypot(r.x - x, r.z - z) >= 0.1 || cos(r.yaw - yaw) < cos(0.17)) return
+  }
+  return { x, z, yaw }
+}
 export type Estimate = { time: number; tracks: Track[]; predict: Forecast }
 
-function visible(view: View, target: Base, range: number) {
-  if (range > 7.5) return false
+export function visible(view: View, target: Pick<Base, 'x' | 'z'>, range: number) {
+  if (range > cameraRange) return false
   // A closer bumper can mask a detection in a low, wide-angle camera.
   const x = target.x - view.own.x,
     z = target.z - view.own.z
@@ -128,6 +160,12 @@ function estimate(index: number, samples: Reading[], now: number): Track | undef
   const ahead = age - dt / w
   return {
     index,
+    stationary: stationaryPose(samples, age, speed, omega),
+    // Retain the fitted acceleration for the final pickup decision.
+    // Long-range forecasts still coast instead of integrating noisy
+    // second derivatives for the entire steering horizon.
+    ax: 2 * x2 * scale,
+    az: 2 * z2 * scale,
     seen: latest.time,
     x: x / w + scale * (tx * ahead + x2 * (age ** 2 - q)),
     z: z / w + scale * (tz * ahead + z2 * (age ** 2 - q)),

@@ -6,7 +6,6 @@ import { departure, endBase, idOf, launchTime, Match, nodeInfo, redirect } from 
 import {
   BUMPER,
   defaults,
-  extent,
   GRID,
   laneZ,
   matches,
@@ -14,10 +13,10 @@ import {
   plan,
   startingBase,
 } from '../src/motion'
-import { fieldClear } from '../src/navigation'
 import { Traffic, pathGap } from '../src/traffic'
-import { alternateAim } from '../src/variation'
+import { alternateAim, nextDelivery, preferredPickup } from '../src/variation'
 import { zebraMatches } from '../src/zebra'
+import { routeClear } from './routeClearance'
 
 test('changing the recording retains the drive up to the cursor', () => {
   const match = new Match()
@@ -107,7 +106,9 @@ test('Auto preserves the cube and requested node when redirected at the instant 
 
 test('an unseeded lost throw earns no points and retries with a fresh aim from the measured pose', () => {
   const traffic = new Traffic(true, zebraMatches[0], 2075)
-  const epoch = 315.3097950455602
+  // One driver update earlier than the clear crossing, the impact
+  // still takes this cube out of play.
+  const epoch = 315.2097950455602
   const initial = { camera: { seed: 0, elapsed: epoch - traffic.now, frames: [] }, peers: [] }
   traffic.now = epoch
   const match = new Match()
@@ -141,25 +142,37 @@ test('Auto finishes every open node using successive camera histories and no ear
     sum = 0,
     samples = 0
   let initial: Continuation | undefined
-  for (let lap = 0; lap < 27; lap++) {
+  for (let lap = 0; lap < 27;) {
     const route = traffic.start(raw, 0, match, true, initial?.camera)
     const {
       plan: p,
       impacts,
       stages,
     } = checkRoute(route, traffic.world(), 0, true, undefined, initial, match)
-    const handoff = lap === 26 ? p.total : launchTime(p)
+    const handoff = p.lostThrow || lap === 26 ? p.total : launchTime(p)
     const commanded = stages.at(-1)!.command
-    expect(p.c).toEqual({ ...raw.c, ...nodeInfo(idOf(p.c)) })
+    // A replacement can already be an alternate rail pass on assignment.
+    const chosen = raw.c.preferredPickup ? p.c : preferredPickup(p.c)
+    expect(chosen).toEqual({ ...raw.c, ...nodeInfo(idOf(p.c)) })
+    if (raw.req.throwSeed !== undefined) {
+      expect(p.req.throwSeed).toBe(raw.req.throwSeed)
+      expect(p.feedStart).toBeCloseTo(raw.feedStart, 10)
+    }
     expect(matches(p.c.piece, p.c.row, p.c.col)).toBeTrue()
     expect(idOf(p.observedAt!(0).plan.c)).toBe(idOf(raw.c))
     for (const stage of stages.slice(0, -1))
       expect(match.projected(stage.plan).points).toBe(match.points)
     expect(match.scores.has(idOf(p.c))).toBeFalse()
     expect(impacts?.aligned).toBeTrue()
-    expect(p.flight.scored).toBeTrue()
-    expect(p.sample(p.grab).held).toBeTrue()
-    expect(p.sample(p.drop).q).toEqual(commanded.sample(commanded.drop).q)
+    if (p.lostThrow) {
+      expect(p.sample(p.total).held).toBeFalse()
+      expect(p.flight.scored).toBeFalse()
+      expect(match.projected(p).points).toBe(match.points)
+    } else {
+      expect(p.flight.scored).toBeTrue()
+      expect(p.sample(p.grab).held).toBeTrue()
+      expect(p.sample(p.drop).q).toEqual(commanded.sample(commanded.drop).q)
+    }
     if (!lap) {
       const index = traffic.replay.teams.findIndex((team) => team.team === 3655)
       let closest = 1
@@ -178,8 +191,9 @@ test('Auto finishes every open node using successive camera histories and no ear
       ).toBeTrue()
     }
     for (let t = 0; t < handoff; t += 0.005) {
-      const { q, yaw, speed } = p.sample(t)
-      if (!fieldClear(q[3], q[4], extent(yaw) - 1e-6))
+      const s = p.sample(t)
+      const { q, speed } = s
+      if (!routeClear(s, p.c.piece, 2e-6))
         throw Error(`Guard contact on lap ${lap + 1} at ${t}`)
       if (q[3] >= -9.5 && q[3] <= -2.5) {
         sum += speed
@@ -188,12 +202,28 @@ test('Auto finishes every open node using successive camera histories and no ear
       const frame = impacts!.sample(t)!
       worst = Math.min(worst, trafficRisk(frame.own, frame.peers))
     }
+    expect(routeClear(p.sample(handoff), p.c.piece, 2e-6)).toBeTrue()
     traffic.sample(handoff)
     initial = p.historyAt!(handoff)!
     expect(initial.camera.elapsed).toBeCloseTo(traffic.now - epoch, 8)
+    if (p.lostThrow) {
+      // A genuine block requires another throw, even if other nodes
+      // needed retries earlier in the match. Keep the full-grid time cap.
+      expect(traffic.now - epoch).toBeLessThan(430)
+      raw = retryThrow(p)
+      expect(raw.c.source).toBe('low')
+      expect(raw.c.seed).toBe(p.c.seed)
+      expect(raw.req.throwSeed).toBeDefined()
+      expect(raw.req.throwSeed).not.toBe(p.req.throwSeed ?? p.c.seed)
+      expect(p.total - p.feedStart + raw.feedStart).toBeGreaterThanOrEqual(1.35)
+      expect(idOf(raw.c)).toBe(idOf(p.c))
+      expect(raw.sample(0).q).toEqual(p.sample(p.total).q)
+      continue
+    }
     match = match.projected(p)
     if (lap === 2) expect(match.points).toBe(20)
-    if (lap < 26) raw = match.auto(p.c, endBase(p, handoff), departure(p, handoff))!
+    lap++
+    if (lap < 27) raw = match.auto(nextDelivery(p.c), endBase(p, handoff), departure(p, handoff))!
   }
   expect(worst).toBeGreaterThan(-0.01)
   expect(sum / samples).toBeGreaterThan(2.1)

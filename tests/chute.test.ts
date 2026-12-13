@@ -84,10 +84,11 @@ test('a different push changes the arrival speed while the rollers match the tip
   const speeds: number[] = []
   const cues: number[] = []
   // Include the fastest arrival from a million simulated deliveries.
-  for (const seed of [625, 1065, 1330, 1414, 2488, 736359]) {
+  for (const seed of [625, 773, 1065, 1163, 1330, 1414, 2488, 736359]) {
     const c = { ...defaults, seed, feedError: 0 }
     const p = plan(c, req)
-    expect(p.grab).toBe(reference.grab)
+    expect(p.grab).toBeLessThan(reference.grab - 0.035)
+    expect(p.capture!.contact).toBeGreaterThan(p.intakeStart)
     expect(p.sample(p.grab).held).toBeTrue()
     expect(p.sample(p.feedStart).cargo).toEqual(feedPoint(c, 1))
     expect(p.sample(p.feedStart).rollerAngle).toBe(0)
@@ -101,7 +102,8 @@ test('a different push changes the arrival speed while the rollers match the tip
       if (left(t) > HAND - REAR_ROLLER) a = t
       else b = t
     }
-    expect(a - p.intakeStart).toBeGreaterThan(0.09)
+    expect(a - p.intakeStart).toBeGreaterThanOrEqual(0.017)
+    expect(a - p.intakeStart).toBeLessThanOrEqual(0.055)
     const dt = 0.00001
     const speed = (left(a - dt) - left(a)) / dt
     const tread = (ROLLER_RADIUS * (angle(a) - angle(a - dt))) / dt
@@ -126,7 +128,7 @@ test('a different push changes the arrival speed while the rollers match the tip
 })
 
 test('a strong push still drops a missed cone and leaves it for recovery', () => {
-  const c = { ...defaults, seed: 736359, feedError: 0.25 }
+  const c = { ...defaults, seed: 736359, feedError: 0.32 }
   const p = plan(c, { mode: 'pickup', ...startingBase(c) })
   expect(p.missed).toBeTrue()
   expect(p.sample(p.grab).held).toBeFalse()
@@ -139,7 +141,7 @@ test('a strong push still drops a missed cone and leaves it for recovery', () =>
 
 test('off-center cones clear the trim and bumper, then resume at their actual landing pose', () => {
   for (const sign of [-1, 1]) {
-    const c = { ...defaults, feedError: sign * 0.17 }
+    const c = { ...defaults, feedError: sign * 0.32 }
     const p = plan(c, { mode: 'pickup', ...startingBase(c) })
     expect(p.missed).toBeTrue()
     for (let t = p.intakeStart; t < p.total; t += 0.001) {

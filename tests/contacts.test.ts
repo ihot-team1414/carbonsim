@@ -1,9 +1,11 @@
 import { expect, test } from 'bun:test'
 import { clearance } from '../src/avoidance'
-import { LiveContact, observedDrive, contactReplay } from '../src/contacts'
+import { LiveContact, observedDrive, contactReplay, type ContactData } from '../src/contacts'
 import { Driver } from '../src/drive'
 import { Match } from '../src/match'
-import { defaults, fk, grip, startingBase } from '../src/motion'
+import { BUMPER, defaults, DRIVE_ACCEL, fk, GRID, grip, laneZ, plan, startingBase } from '../src/motion'
+import { Perception } from '../src/perception'
+import { weights } from '../src/physics'
 import { Traffic } from '../src/traffic'
 
 test('a clear route needs no correction or replay time change', () => {
@@ -15,6 +17,72 @@ test('a clear route needs no correction or replay time change', () => {
   const steered = observedDrive(p, traffic.world())!
   expect(steered.last).toBeUndefined()
   expect(steered.plan.flight.scored).toBeTrue()
+})
+test('a pickup stop removes residual translation but preserves a rolling join and a departure from rest', () => {
+  const dt = 1 / 180
+  // A distant peer keeps the measured wheel samples even on a clear route.
+  const far = () => [{ x: -12, z: -1.2, vx: 0, vz: 0, yaw: 0 }]
+  for (const moveArmWhileDriving of [false, true]) {
+    const p = plan({ ...defaults, moveArmWhileDriving }, { mode: 'cycle', x: -4, z: 2 })
+    const reach = p.phases.find((ph) => ph.name === 'Approach')!
+    const stop = reach.approach?.stop ?? reach.start
+    const start = p.phases.find((ph) => ph.name === 'Drive')!.start
+    const wheels = (t: number) => observedDrive(p, far, t, false, undefined, undefined, t + dt)!.sample(t)!.own
+    expect(!!reach.approach).toBe(moveArmWhileDriving)
+    expect(p.sample(start).speed > 0).toBe(moveArmWhileDriving)
+    expect(p.sample(stop - dt / 4).speed).toBeGreaterThan(0)
+    for (const t of [stop - dt / 4, start]) {
+      const a = p.sample(t - dt / 2), b = p.sample(t + dt / 2)
+      const { vx, vz } = wheels(t)
+      expect(Math.hypot(vx, vz)).toBeGreaterThan(0)
+      expect(vx).toBe((b.q[3] - a.q[3]) / dt)
+      expect(vz).toBe((b.q[4] - a.q[4]) / dt)
+    }
+    for (const t of [stop, stop + dt / 4]) {
+      const { vx, vz } = wheels(t)
+      expect([vx, vz]).toEqual([0, 0])
+    }
+  }
+})
+test('docking feedback waits for a held translation even while the chassis turns', () => {
+  const dt = 1 / 180
+  const p = plan(defaults, {
+    mode: 'score', x: GRID - BUMPER, z: laneZ(defaults.section, defaults.col), yaw: Math.PI / 2,
+  })
+  // Back away from the rail, then turn in place. The second tick ends
+  // just after the stop, with a small measured drift still to brake.
+  const turn = p.phases.find((ph) => ph.name === 'Square')!
+  const from = turn.start - 1.75 * dt
+  const { q, yaw } = p.sample(from)
+  const own = {
+    x: q[3] + 0.006, z: q[4] - 0.004, yaw, vx: 0.08, vz: -0.04, omega: 0,
+    half: BUMPER, mass: weights(p.c, true).reduce((a, b) => a + b),
+  }
+  let data!: ContactData
+  const run = observedDrive(p, () => [], from, true, (d) => (data = d), {
+    camera: new Perception(1).memory(0), peers: [], own,
+  }, from + 3 * dt)!
+  expect(data.frames[0].own).toEqual(own)
+  for (const i of [1, 2, 3]) {
+    const t = data.times[i]
+    const s = p.sample(t)
+    expect(s.speed > 0).toBe(i === 1)
+    const vx = i === 1 ? (p.sample(t + dt / 2).q[3] - p.sample(t - dt / 2).q[3]) / dt : 0
+    // Compare the actual request before traction limits. The arrival
+    // has zero feedforward but the same tracking gain as the approach.
+    const prior = data.frames[i - 1].own
+    const gain = i === 3 ? 14 : 4.8
+    const dx = s.q[3] - prior.x - (vx + prior.vx) * dt / 2
+    const dz = s.q[4] - prior.z - prior.vz * dt / 2
+    expect(data.wheelRequests![2 * i]).toBeCloseTo(vx + gain * dx, 10)
+    expect(data.wheelRequests![2 * i + 1]).toBeCloseTo(gain * dz, 10)
+    const b = data.frames[i].own
+    expect(Math.hypot(b.vx - prior.vx, b.vz - prior.vz)).toBeLessThanOrEqual(DRIVE_ACCEL * dt + 1e-8)
+    expect(Math.abs(b.omega - prior.omega)).toBeLessThanOrEqual(8 * dt + 1e-8)
+    expect(run.plan.forces(from + (i - 0.5) * dt).usage).toBeLessThanOrEqual(1.000001)
+  }
+  expect(data.frames[2].own.vx).toBeGreaterThan(0)
+  expect(data.frames[3].own.omega).toBeLessThan(0)
 })
 test('a direct run transfers momentum to 3655, tracks the grip and recovers at the grid', () => {
   const traffic = new Traffic(true),

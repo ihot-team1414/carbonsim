@@ -1,6 +1,9 @@
 import { trafficRisk, type Forecast, type Robot } from './avoidance'
+import type { AllianceWorld, Roster } from './alliance'
+import { gridAgreement, type GridAgreement } from './agreement'
 import { FIELD_CENTER_X } from './fieldLayout'
-import type { Match } from './match'
+import { choosePickup } from './loading'
+import { Match, idOf, type AutoTargets } from './match'
 import { plan, type Plan } from './motion'
 import { Perception, horizon, type CameraMemory, type Estimate } from './perception'
 import { zebraMatches } from './zebra'
@@ -86,12 +89,25 @@ export class Traffic {
   private epoch: number
   private peers?: Robot[]
   readonly replay: ReturnType<typeof replay>
+  readonly roster?: Roster
+  readonly agreement?: GridAgreement
   constructor(
     readonly enabled = false,
     match = zebraMatches[0],
     replace = match.teams[0].team,
+    readonly teammateScoring = false,
   ) {
     this.replay = replay(match, replace)
+    if (enabled && teammateScoring) {
+      this.agreement = gridAgreement(match.match, replace)
+      this.roster = {
+        key: match.match + ':' + replace,
+        mirror: this.replay.mirror,
+        partners: this.replay.teams.flatMap(({ team, alliance }, index) =>
+          alliance === 'blue' ? [{ team, index }] : [],
+        ),
+      }
+    }
     this.epoch = this.now = openings[match.match] ?? (this.replay.mirror ? 25.75 : 7.5)
   }
   // The world owns the recording. The route search gets a frozen camera
@@ -103,16 +119,28 @@ export class Traffic {
       return { own: { x: q[3], z: q[4], yaw }, peers: this.replay.at(epoch + t) }
     })
   }
-  start(p: Plan, cursor = 0, auto?: Match, assist = true, camera?: CameraMemory) {
+  start(p: Plan, cursor = 0, auto?: AutoTargets, assist = true, camera?: CameraMemory) {
     // Keep the recording synchronized across an off/on switch without
     // handing any poses to the driver while traffic is disabled.
     this.epoch = this.now - cursor
+    if (!cursor && p.agreement && !this.agreement) p = { ...p, agreement: undefined }
     if (!this.enabled) return p
+    if (this.agreement && !cursor) {
+      const board = auto && auto !== 'pickup' ? auto.copy() : new Match()
+      board.agreement = this.agreement
+      if (p.req.mode !== 'pickup' && (!board.canScore(idOf(p.c)) || board.scores.has(idOf(p.c)))) {
+        const legal = board.next(p.c)
+        if (!legal) throw Error('No open node in 1414’s columns fits this piece.')
+        p = plan(legal, p.req)
+      }
+      p = { ...p, agreement: this.agreement }
+    }
     if (!auto || !assist || cursor || p.req.throwElapsed !== undefined) return p
-    return departureLine(
-      p,
-      camera ? new Perception(p.c.seed, camera).snapshot(cursor) : this.observe(p, cursor),
-    )
+    const view = camera
+      ? new Perception(p.c.seed, camera).snapshot(cursor)
+      : this.observe(p, cursor)
+    const next = departureLine(choosePickup(p, view), view)
+    return this.agreement ? { ...next, agreement: this.agreement } : next
   }
   timeAt(t: number) {
     return this.epoch + t
@@ -128,9 +156,11 @@ export class Traffic {
   }
   // Exact states exist only in the simulator (collision response, camera
   // exposures and replay). Capture this lap's origin before advancing it.
-  world(): Forecast {
+  world(board?: Match): AllianceWorld {
     const epoch = this.epoch
-    return (t) => this.replay.at(epoch + t)
+    const at: AllianceWorld = (t) => this.replay.at(epoch + t)
+    if (this.roster) at.alliance = { roster: this.roster, board, agreement: this.agreement }
+    return at
   }
   advance(dt: number) {
     if (!this.enabled) return

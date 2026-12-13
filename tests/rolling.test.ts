@@ -31,6 +31,8 @@ const cube = {
   distance: minReach('cube'),
 }
 const start = { mode: 'cycle' as const, x: GRID - BUMPER, z: laneZ(1, 2), yaw: 0 }
+// Give the wheels a head start for tests of a new observation at speed.
+const inMotion = { ...start, signal: 0.5 }
 const difference = (a: Plan, b: Plan, t: number) => {
   const q = a.sample(t).q,
     r = b.sample(t).q
@@ -70,13 +72,16 @@ test('a fresh observation changes the interception estimate after the bounce', (
 })
 
 test('the actual wheels change line in flight without rewriting the driven prefix, grip or worker handoff', () => {
-  const p = plan(cube, start),
+  const p = plan(cube, inMotion),
     driver = new RollingPlan(p)
+  expect(p.feedStart).toBe(inMotion.signal)
   expect(driver.at(p.feedStart).plan).toBe(p)
   const first = driver.at(p.feedStart + 0.2),
     change = first.change!
   expect(change.reason).toBe('throw')
-  expect(p.sample(change.from).speed).toBeGreaterThan(2)
+  // The earlier cue reaches the camera during acceleration.
+  expect(p.sample(change.from).speed).toBeGreaterThan(1.5)
+  expect(p.sample(change.from + 0.2).speed).toBeGreaterThan(2)
   expect(difference(p, first.plan, (change.from + change.until) / 2)).toBeGreaterThan(0.2)
   for (let t = 0; t <= change.from; t += 0.01) expect(first.plan.sample(t).q).toEqual(p.sample(t).q)
   for (const edge of [change.from, change.until]) {
@@ -100,7 +105,7 @@ test('the actual wheels change line in flight without rewriting the driven prefi
 })
 
 test('redirecting while chasing a bouncing cube inherits position, velocity and flight clock', () => {
-  const p = plan(cube, start),
+  const p = plan(cube, inMotion),
     t = p.feedStart + 0.88
   const latest = new RollingPlan(p).at(t).plan
   expect(difference(p, latest, t)).toBeGreaterThan(0.08)
@@ -185,7 +190,9 @@ test('a late SF9 interception leaves the deck guard clear between steering sampl
   )
   traffic.now = 293.29551006733374
   const raw = board.auto(nextDelivery(prev.c), endBase(prev), departure(prev, launchTime(prev)))!
-  const base = traffic.start(raw, 0, board)
+  // This correction follows the early throw, while the cube is rolling.
+  const base = traffic.start(raw)
+  expect(base.feedStart).toBe(0)
   const { plan: corrected, change } = new RollingPlan(base).at(1.695)
   expect(change?.reason).toBe('throw')
   expect(difference(base, corrected, 1.695)).toBeGreaterThan(0.03)

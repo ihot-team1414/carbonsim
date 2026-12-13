@@ -4,6 +4,9 @@ export type Piece = 'cone' | 'cube'
 // Rotation of the original printed panels in the local roller frame.
 export type PrintFrame = readonly [number, number, number, number]
 export type Config = {
+  // Disable only the scheduled overlap for a paired timing comparison.
+  // Collision response and the independent reach guard stay active.
+  moveArmWhileDriving?: boolean
   piece: Piece
   row: number
   col: number
@@ -16,8 +19,12 @@ export type Config = {
   lateral: number
   ballast: number
   seed?: number
+  // Older saved requests included a feed switch. It never changes a
+  // delivery now. Low cubes always leave the player's hand in flight.
   toss?: boolean
-  resumeChute?: boolean
+  // Only set while Auto is using a different feed for this delivery.
+  preferredPickup?: { source: Config['source']; toss?: boolean }
+  pickupVariant?: 'otherShelf' | 'railPass'
   feedError?: number
   loose?: {
     x: number
@@ -33,9 +40,7 @@ export type Config = {
   reserve?: number
   massScale: number
 }
-// In the mixed loading drill cones use the chute and cubes are thrown
-// down the protected lane. Explicit shelf and floor requests still win.
-export const thrown = (c: Config) => !!c.toss && c.source === 'low' && c.piece === 'cube'
+export const thrown = (c: Config) => c.source === 'low' && c.piece === 'cube'
 export type Pose = [number, number, number, number, number] // shoulder, elbow, wrist, base X, base Z
 export const H = 0.14605,
   L1 = 1.09041,
@@ -59,6 +64,16 @@ export const limits = [
   [-143, 143],
 ]
 const { cos, sin, acos, atan2, abs, max, min } = Math
+// Joint rates in degrees per second. The motor, current and stability
+// checks further constrain these ceilings under the actual load.
+const jointRates = [78, 290, 510]
+export function jointTime(a: Pose, b: Pose) {
+  return max(
+    abs(a[0] - b[0]) / jointRates[0],
+    abs(a[1] - b[1]) / jointRates[1],
+    abs(a[2] - b[2]) / jointRates[2],
+  )
+}
 export const grip = (piece: Piece) => (piece === 'cone' ? 0 : 0.121)
 export const ROLLER_HALF_SPACING = 0.0413,
   ROLLER_RADIUS = 0.0227,

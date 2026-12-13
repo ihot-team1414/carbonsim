@@ -2,6 +2,8 @@ import type { Phase } from './motion'
 import { type Config, type Pose, extent, inside } from './kinematics'
 import { dynamics } from './physics'
 import { fieldClear } from './navigation'
+import { sweptClear } from './approach'
+import { terrainPose } from './terrain'
 
 // Superpose the end of one motion and the beginning of the next. Both
 // have zero first and second derivatives at the shared nominal stop.
@@ -29,7 +31,7 @@ export function joinDrive(
     (b.end - b.start) * (align ? 0.68 : 0.46),
     tuck ? 0.8 : 1.65,
   )
-  for (let overlap = limit; overlap > 0.055; overlap *= 0.8) {
+  for (let overlap = limit; overlap > 0.055; overlap *= tuck && overlap > 0.36 ? 0.93 : 0.8) {
     const start = stop - overlap
     const at = (t: number): Pose => {
       if (t <= start) return a.at(t)
@@ -55,13 +57,24 @@ export function joinDrive(
     for (let t = start; t <= stop + dt; t += dt) {
       const q = at(t),
         angle = yaw(t)
-      if (
-        !fieldClear(q[3], q[4], extent(angle)) ||
-        !valid(q, angle) ||
-        (tuck && Math.abs(angle - heading) > 0.001 && !inside(q, c.piece, true))
-      ) {
+      if (!fieldClear(q[3], q[4], extent(angle)) || !valid(q, angle)) {
         peak = Infinity
         break
+      }
+      // A small heading correction can overlap a fold once its entire
+      // sweep clears the shelf, field and grid. A wheel on the station
+      // still requires the arm and any held piece inside the bumpers.
+      const exposed = tuck && !inside(q, c.piece, b.loaded)
+      if (exposed) {
+        const ground = terrainPose(q[3], q[4], angle)
+        if (
+          ground.surface === 'charge station' ||
+          (Math.abs(angle - heading) > 0.001 &&
+            !sweptClear(q, c, b.loaded, heading, angle, speed(t), ground))
+        ) {
+          peak = Infinity
+          break
+        }
       }
       const l = at(t - dt),
         r = at(t + dt)
@@ -75,7 +88,7 @@ export function joinDrive(
         Math.abs(alpha) > 8.01 ||
         accel > accelLimit ||
         load.speed > speedLimit ||
-        (tuck && load.speed > extendSpeed)
+        (exposed && load.speed > extendSpeed)
       ) {
         peak = Infinity
         break

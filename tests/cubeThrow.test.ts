@@ -214,6 +214,29 @@ test('airborne motion is ballistic with a constant world-space spin until first 
   }
 })
 
+test('rail passes stay inside the loading lane and leave the regular throw unchanged', () => {
+  expect(throwFor(0, true)).toBe(cubeThrow)
+  for (let seed = 1; seed <= 64; seed++) {
+    const regular = throwFor(seed)
+    const pass = throwFor(seed, true)
+    expect(throwFor(seed)).toBe(regular)
+    expect(pass).not.toBe(regular)
+    let laneZ = Infinity,
+      edge = -Infinity,
+      rail = -Infinity
+    for (let i = 0; i <= Math.ceil(pass.duration * 180); i++) {
+      const p = pass.at(i / 180)
+      if (p.cargo[0] > -10.234) laneZ = Math.min(laneZ, p.cargo[2])
+      edge = Math.max(edge, p.cargo[0] + extent(p, 0))
+      rail = Math.max(rail, p.cargo[2] + extent(p, 2))
+    }
+    expect(laneZ).toBeGreaterThanOrEqual(3.9856)
+    expect(edge).toBeLessThan(-6.8812)
+    expect(rail).toBeLessThanOrEqual(FIELD_MAX_Z + 1e-9)
+    expect(pass.landing.x).toBeGreaterThan(-7.98)
+  }
+})
+
 test('tumbling, rail deflection and sleep stay continuous through Euler wraps', () => {
   let deflections = 0,
     wraps = 0

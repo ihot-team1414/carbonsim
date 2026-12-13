@@ -1,12 +1,21 @@
 import { nextDelivery } from './variation'
+import { brakeFrom, type brakeReading } from './braking'
+import { planReplacement, type replacementCue } from './recovery'
+import type { GridAgreement } from './agreement'
 import type { ContactData, Continuation } from './contacts'
-import { Match, departure, type Placement } from './match'
+import { Match, departure, sameAgreement, type Placement } from './match'
 import { plan, type Config, type Plan, type Pose } from './motion'
 import { type Base } from './physics'
 import { checkRoute, type Recording } from './rejoin'
 import { Traffic } from './traffic'
 import { zebraMatches } from './zebra'
 
+export type Retry = {
+  auto?: 'pickup' | 'both'
+  reading: ReturnType<typeof brakeReading>
+  cue: ReturnType<typeof replacementCue>
+  exitSpeed?: number
+}
 export type Job = {
   id: number
   config: Config
@@ -16,13 +25,19 @@ export type Job = {
   scores: Map<number, Placement>
   recording: string
   replace: number
+  teammateScoring?: boolean
+  agreement?: GridAgreement
   epoch: number
   initial?: Continuation
+  retry?: Retry
 }
 export type Result = {
   config: Config
   prepared: Plan['prepared']
   lanes?: Record<string, number>
+  parked?: Plan['req']['parked']
+  signal?: number
+  throwSeed?: number
   total: number
   settled: number
   recording: Recording<PackedContact>[]
@@ -158,9 +173,10 @@ export function unpackContact({
 export function solve(job: Job): Result | undefined {
   const recording = zebraMatches.find((m) => m.match === job.recording)
   if (!recording) return
-  const traffic = new Traffic(true, recording, job.replace)
+  const traffic = new Traffic(true, recording, job.replace, job.teammateScoring)
   traffic.now = job.epoch
-  const match = new Match()
+  if (job.agreement && !sameAgreement(job.agreement, traffic.agreement)) return
+  const match = new Match(traffic.agreement)
   match.scores = job.scores
   // A retraction is a closure over the preceding Stow. Recreate that arm
   // movement from the scoring pose, without planning the previous drive.
@@ -178,13 +194,24 @@ export function solve(job: Job): Result | undefined {
       brake.phase.at = (t) => (t >= end ? final : at(t))
     }
   }
-  const raw = match.auto(nextDelivery(job.config), job.base, brake)
+  // A replacement uses the failed delivery's seed and the same freedom
+  // to change targets. The player sees only the delayed camera estimate.
+  const retry = job.retry
+  const targets = !retry || retry.auto === 'both' ? match : retry.auto
+  const raw = retry
+    ? planReplacement(retry.cue, {
+        mode: 'cycle',
+        ...job.base,
+        brake: brakeFrom(job.config, retry.reading, false),
+        exitSpeed: retry.exitSpeed,
+      })
+    : match.auto(nextDelivery(job.config), job.base, brake)
   if (!raw) return
-  const p = traffic.start(raw, 0, match, true, job.initial?.camera)
+  const p = traffic.start(raw, 0, targets, true, job.initial?.camera)
   const attempts: Result['recording'] = []
   checkRoute(
     p,
-    traffic.world(),
+    traffic.world(match),
     0,
     true,
     (data) => {
@@ -192,12 +219,15 @@ export function solve(job: Job): Result | undefined {
         attempts.push({ ...rest, contact: contact && packContact(contact) })
     },
     job.initial,
-    match,
+    targets,
   )
   return {
     config: p.c,
     prepared: p.prepared,
     lanes: p.req.lanes,
+    parked: p.req.parked,
+    signal: p.req.signal,
+    throwSeed: p.req.throwSeed,
     total: p.total,
     settled: p.settled,
     recording: attempts,
@@ -219,6 +249,8 @@ if (
     for (const { contact, reaction } of result?.recording ?? []) {
       if (contact) transfer.push(contact.samples.buffer)
       if (contact?.steering) transfer.push(contact.steering.buffer)
+      if (contact?.wheelRequests) transfer.push(contact.wheelRequests.buffer)
+      if (contact?.trackingErrors) transfer.push(contact.trackingErrors.buffer)
       if (reaction) transfer.push(reaction.observed.buffer)
       if (reaction?.physical) transfer.push(reaction.physical.buffer)
     }

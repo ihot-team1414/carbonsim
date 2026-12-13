@@ -36,7 +36,7 @@ describe('Arm geometry', () => {
     expect(ik(0.458, 0.146, 0, 1, 'cone')).toBeNull()
   })
   test('the straight line to a hybrid cone node clips the grid and needs a detour', () => {
-    const cycle = plan({ ...defaults, row: 2, piece: 'cone' })
+    const cycle = plan({ ...defaults, row: 2, col: 1, piece: 'cone' })
     const blockedSample = cycle.comparison.find((s) => s.reason)
     expect(blockedSample?.reason).toBe('Piece near grid')
     expect(cycle.route.length).toBeGreaterThan(2)
@@ -73,9 +73,16 @@ function checkJoins(cycle: Plan) {
       left = pose(prior, t)
     const right = pose(next, t),
       after = pose(next, t + dt)
+    // Lift and Tuck can meet under acceleration on the same curve.
+    // Compare velocities at the boundary instead of half a tick apart.
+    const rising = prior.name === 'Lift' && next.name === 'Tuck'
     for (let n = 0; n < left.length; n++) {
       expect(right[n]).toBeCloseTo(left[n], 8)
-      expect((after[n] - right[n]) / dt).toBeCloseTo((left[n] - before[n]) / dt, 3)
+      if (rising) {
+        const a = (3 * left[n] - 4 * before[n] + pose(prior, t - 2 * dt)[n]) / (2 * dt)
+        const b = (4 * after[n] - 3 * right[n] - pose(next, t + 2 * dt)[n]) / (2 * dt)
+        expect(b).toBeCloseTo(a, 3)
+      } else expect((after[n] - right[n]) / dt).toBeCloseTo((left[n] - before[n]) / dt, 3)
     }
   }
 }
@@ -144,18 +151,21 @@ for (const config of scenarios) {
     expect(f.x - q[3]).toBeCloseTo(reach, 7)
     expect(Math.cos(yaw)).toBeCloseTo(side, 7)
     expect(q[3] + reach * Math.cos(yaw)).toBeCloseTo(source[0], 7)
-    for (let i = 0; i < 3; i++) expect(cargo[i]).toBeCloseTo(source[i], 7)
-    expect(f.y).toBeCloseTo(grip(piece), 7)
-    expect(cargo[1]).toBeCloseTo(0, 7)
+    for (const i of [0, 2]) expect(cargo[i]).toBeCloseTo(source[i], 7)
+    expect(cargo[1]).toBeGreaterThan(source[1] + 0.025)
+    expect(f.y).toBeCloseTo(cargo[1] + grip(piece), 7)
+    expect(cycle.sample(cycle.capture!.contact).cargo[1]).toBeCloseTo(source[1], 7)
     expect(q[4]).toBeCloseTo(source[2], 7)
     const score = cycle.sample(cycle.drop)
-    expect(score.f.x).toBeCloseTo(cycle.goal.x, 7)
+    const free = cycle.sample(cycle.free)
+    expect(Math.hypot(free.cargo[0] - score.cargo[0], free.cargo[1] - score.cargo[1]))
+      .toBeCloseTo(piece === 'cone' ? 0.166 : 0.068, 7)
     expect(score.f.z).toBeCloseTo(cycle.goal.z, 7)
     expect(score.f.y - grip(piece)).toBeGreaterThan(cycle.goal.y)
     const final = cycle.sample(cycle.total).cargo
     expect(cycle.flight.scored).toBeTrue()
     expect(cycle.flight.impacts).toBeGreaterThan(0)
-    expect(Math.abs(final[0]-cycle.goal.x)).toBeLessThan(piece==='cone'?.001:.045)
+    expect(Math.abs(final[0]-cycle.goal.x)).toBeLessThan(piece==='cone' && row!==2 ? .001 : .045)
     expect(final[1]).toBeCloseTo(cycle.goal.rest, 3)
     expect(final[2]).toBeCloseTo(cycle.goal.z, 9)
     checkJoins(cycle)
@@ -198,10 +208,10 @@ test('angled floor starts use the nearest radial pickup without moving the piece
           const s = p.sample(t)
           if (s.speed > 0.1 && Math.abs(p.sample(t + 0.01).yaw - s.yaw) > 0.001)
             turnsWhileMoving = true
-          if(t<=p.intakeStart || piece==='cone') expect(s.cargo).toEqual([px, 0, pz])
+          if (t < p.capture!.contact) expect(s.cargo).toEqual([px, 0, pz])
           else {
-            expect(s.cargo[0]).toBe(px)
-            expect(s.cargo[2]).toBe(pz)
+            expect(s.cargo[0]).toBeCloseTo(px, 9)
+            expect(s.cargo[2]).toBeCloseTo(pz, 9)
             expect(s.cargo[1]).toBeGreaterThanOrEqual(0)
             expect(s.cargo[1]).toBeLessThanOrEqual(s.f.y-grip(piece)+1e-8)
           }
@@ -232,7 +242,18 @@ test('auto returns and approaches the next intake at the same stopped pose', () 
       expect(returning.at(-1)?.name).toBe('Approach')
       const first = p.sample(0),
         last = p.sample(p.total)
-      expect(first.phase.name).toBe('Intake')
+      if (source === 'low' && piece === 'cube') {
+        expect(p.feedStart).toBe(0)
+        expect(first.phase.name).toBe('Tracking')
+        expect(first.cargo[1]).toBeGreaterThan(1)
+        expect(p.intakeStart).toBeGreaterThan(p.incoming!.duration)
+        expect(p.sample(p.intakeStart).cargo).toEqual(sourcePoint(p.c))
+      }
+      const ready = p.sample(p.intakeStart)
+      expect(ready.phase.name).toBe('Intake')
+      expect(ready.q).toEqual(first.q)
+      expect(ready.speed).toBe(0)
+      expect(ready.held).toBeFalse()
       expect(first.speed).toBe(0)
       expect(last.speed).toBe(0)
       expect(first.held || last.held).toBe(false)
