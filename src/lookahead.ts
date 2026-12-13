@@ -4,7 +4,7 @@ import { unpackContact, type Job, type Reply, type Result } from './trafficWorke
 import { resumeSource } from './recovery'
 import type { checkRoute } from './rejoin'
 import { replayDetours } from './avoidance'
-import { departure, endBase, idOf, type Match } from './match'
+import { departure, endBase, idOf, launchTime, Match } from './match'
 import { plan, type Plan } from './motion'
 import { pathGap, yieldBrake, type Traffic } from './traffic'
 
@@ -43,7 +43,7 @@ function restore({ cycle, traffic, job, handoff }: Pending, result: Result): Rea
   if (p.total !== result.total || p.settled !== result.settled) return
   const gap = pathGap(p, traffic.replay.at, job.epoch).min
   if (Math.abs(gap - result.gap) >= 1e-8) return
-  if (result.contact === undefined || p.prepared.key !== result.prepared.key) return { plan: p }
+  if (p.prepared.key !== result.prepared.key) return { plan: p }
   const impacts = result.contact ? restoreContact(p, unpackContact(result.contact)) : undefined
   return { plan: p, checked: { plan: impacts?.plan ?? p, impacts } }
 }
@@ -51,6 +51,7 @@ function restore({ cycle, traffic, job, handoff }: Pending, result: Result): Rea
 export class Lookahead {
   private worker?: Worker
   private pending?: Pending
+  private following?: Pending
   private accepted?: Ready & { traffic: Traffic; epoch: number }
   private running = false
   private serial = 0
@@ -66,78 +67,115 @@ export class Lookahead {
       this.running = false
     }
     this.pending = undefined
+    this.following = undefined
     this.accepted = undefined
   }
 
   prefetch(cycle: Plan, traffic: Traffic, match: Match, handoff = cycle.settled) {
-    if (
-      this.pending?.cycle === cycle &&
-      this.pending.traffic === traffic &&
-      this.pending.handoff === handoff &&
-      this.pending.job.epoch === traffic.timeAt(handoff) &&
-      sameBoard(this.pending.job, match, cycle)
-    )
-      return
-    this.clear()
-    if (
-      this.disabled ||
-      !traffic.enabled ||
-      !Number.isFinite(cycle.settled) ||
-      match.scores.size >= 26
-    )
-      return
+    if (this.disabled) return
+    const current = this.pending
+    let epoch = traffic.timeAt(handoff)
+    const continuing =
+      current?.cycle === cycle &&
+      current.traffic === traffic &&
+      current.handoff === handoff &&
+      current.job.epoch === epoch &&
+      sameBoard(current.job, match, cycle)
+    if (continuing) {
+      // Only a playing lap can request one more search. Wait until halfway
+      // and use the actual post-contact plan, including its delayed stow.
+      const checked = current.ready?.checked
+      const next = checked?.plan
+      if (
+        this.following ||
+        !next?.c.seed ||
+        checked?.impacts?.aligned === false ||
+        !next.flight.scored ||
+        next.missed ||
+        current.job.scores.size >= 26 ||
+        traffic.now < traffic.timeAt(handoff / 2) ||
+        traffic.now >= epoch ||
+        handoff !== launchTime(cycle)
+      )
+        return
+      cycle = next
+      handoff = launchTime(next)
+      epoch += handoff
+      match = new Match()
+      match.scores = current.job.scores
+    } else this.clear()
+    if (!traffic.enabled || !Number.isFinite(cycle.settled) || match.scores.size >= 26) return
     const projected = match.projected(cycle)
+    const brake = departure(cycle, handoff)
     const job: Job = {
       id: ++this.serial,
       config: resumeSource(cycle.c),
       base: endBase(cycle),
-      retract: departure(cycle, handoff)?.phase.end,
+      retract: brake?.phase.end,
+      retractFinal: brake?.final,
       scores: projected.scores,
       recording: traffic.replay.match.match,
       replace: traffic.replay.replace,
-      epoch: traffic.timeAt(handoff),
+      epoch,
     }
-    this.pending = { cycle, traffic, job, handoff }
+    const task = { cycle, traffic, job, handoff }
+    if (continuing) this.following = task
+    else this.pending = task
     try {
       if (!this.worker) {
         const worker = (this.worker = this.create())
         worker.onmessage = ({ data }: MessageEvent<Reply>) => {
-          const pending = this.pending
-          if (!this.running || !pending || data.id !== pending.job.id) return
+          const current = this.pending
+          if (!this.running || !current) return
+          const target = this.following ?? current
+          if (data.id !== target.job.id) return
           this.running = false
-          if (!data.result || pending.job.epoch !== pending.traffic.timeAt(pending.handoff)) return
+          if (!data.result || current.job.epoch !== current.traffic.timeAt(current.handoff)) return
           try {
-            pending.ready = restore(pending, data.result)
+            target.ready = restore(target, data.result)
           } catch {
             /* Use the synchronous fallback. */
           }
         }
         worker.onerror = worker.onmessageerror = () => {
-          if (this.worker === worker) this.disable()
+          if (this.worker === worker) this.workerFailed()
         }
       }
       this.running = true
       this.worker.postMessage(job)
     } catch {
-      this.disable()
+      this.workerFailed()
     }
   }
 
-  private disable() {
-    this.disabled = true
+  private workerFailed() {
     this.running = false
     this.worker?.terminate()
     this.worker = undefined
-    this.clear()
+    // Leave a failed extra slot occupied until the checked departure.
+    // The next immediate search can then start on a fresh worker.
+    if (this.following) return
+    this.disabled = true
+    if (!this.pending?.ready) this.pending = undefined
   }
 
   take(cycle: Plan, traffic: Traffic, match: Match) {
     const pending = this.pending
     if (!pending || pending.cycle !== cycle || pending.traffic !== traffic) return
-    this.clear()
     const { ready, job } = pending
-    if (!ready || job.epoch !== traffic.now || job.epoch !== traffic.timeAt(pending.handoff)) return
-    if (!sameBoard(job, match)) return
+    if (
+      !ready ||
+      job.epoch !== traffic.now ||
+      job.epoch !== traffic.timeAt(pending.handoff) ||
+      !sameBoard(job, match)
+    ) {
+      this.clear()
+      return
+    }
+    // Promote the one queued search even if the worker is still solving.
+    // A redirect or changed clock will replace it on the next prefetch.
+    this.pending = this.running || this.following?.ready ? this.following : undefined
+    this.following = undefined
     traffic.startPrepared()
     this.accepted = { ...ready, traffic, epoch: job.epoch }
     return ready.plan

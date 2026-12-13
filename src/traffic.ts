@@ -106,6 +106,7 @@ type Routing = (
   lanes?: Request['lanes'],
   limit?: number,
   maxWait?: number,
+  extra?: number,
 ) => NonNullable<Request['coordinate']>
 
 // Before a delivery is committed, a different piece can clear both the
@@ -116,13 +117,19 @@ function movingCycle(p: Plan, match: Match, predict: Forecast, routing: Routing)
   const gain = match.gain(p.c).total
   const frames: Robot[][] = []
   let best: Plan | undefined,
-    cost = Infinity
+    cost = Infinity,
+    margin = Infinity
   const done = () => cost < baseline + 0.62
 
-  function probe(c: Plan['c'], lanes = p.req.lanes, wait = 0.12, limit = 1.23) {
+  function probe(c: Plan['c'], lanes = p.req.lanes, wait = 0.12, limit = 1.23, extra = 0) {
     let candidate: Plan
     try {
-      candidate = plan(c, { ...p.req, lanes, predict, coordinate: routing(lanes, limit, wait) })
+      candidate = plan(c, {
+        ...p.req,
+        lanes,
+        predict,
+        coordinate: routing(lanes, limit, wait, extra),
+      })
     } catch {
       // The requested passage may be blocked by a guard.
       return
@@ -148,10 +155,14 @@ function movingCycle(p: Plan, match: Match, predict: Forecast, routing: Routing)
     const leg = outbound ? 'To pickup' : 'Drive'
     if (price >= cost || gap.min < -0.4) return leg
     if (gap.min < 0.015) {
-      // A corner brush in transit can be recoverable. Keep the rollers
-      // and arm clear at both docks and account for the actual time lost.
+      // Keep the rollers and arm clear at both docks.
       const nearest = candidate.sample(gap.time)
       if (nearest.speed < 0.5 || !['To pickup', 'Drive'].includes(nearest.phase.name)) return leg
+    }
+    // A small nominal gap can disappear when nearby robots make contact.
+    // Check tight standing starts too, while there is still time to swap lanes.
+    const stopped = pickup?.avoidance?.fromRest || drive?.avoidance?.fromRest
+    if (gap.min < (stopped ? 0.06 : 0.015)) {
       const response = contactReplay(candidate, predict)
       if (response) {
         const lag = response.plan.total - candidate.total
@@ -161,6 +172,7 @@ function movingCycle(p: Plan, match: Match, predict: Forecast, routing: Routing)
     }
     if (price < cost) {
       cost = price
+      margin = gap.min
       best = candidate
     }
     return leg
@@ -211,6 +223,26 @@ function movingCycle(p: Plan, match: Match, predict: Forecast, routing: Routing)
       if (done()) return best
     }
   }
+  if (!best) {
+    // Stagger the pickup to clear a blocked return crossing. If that
+    // still grazes a bumper, try one later arrival without a long launch.
+    for (const [c] of routes) {
+      const prior = cost
+      probe(c, p.req.lanes, 1.08, Infinity, 1.23)
+      if (cost < prior && margin < 0.015) probe(c, p.req.lanes, 0.12, Infinity, 2.15)
+      if (done()) return best
+    }
+  }
+  // A wide approach from a folded stop can leave the return lane
+  // untested. Try the ramp with a refined pickup before taking that detour.
+  if (
+    best &&
+    p.c.passage === 'auto' &&
+    cost > baseline + 3 &&
+    best.phases.some((phase) => phase.name === 'To pickup' && phase.avoidance?.fromRest)
+  ) {
+    probe(best.c, { ...p.req.lanes, Drive: 4 }, 0.12, Infinity)
+  }
   return best
 }
 
@@ -254,11 +286,11 @@ export class Traffic {
     const route = (extra = 0, limit = Infinity, wait = maxHold) =>
       routeTraffic(predict, cursor, extra, limit, wait)
     // Node alternatives share their entire pickup leg. Reuse that solution
-    // within this search only. A different lane, piece or departure window
-    // needs a new trajectory, even for the same loading station.
+    // within this search only. The short, moving probes also need a new
+    // solve when the later search allows more travel or local refinement.
     const pickups = new Map<string, Phase>()
-    const routing: Routing = (lanes, limit = Infinity, maxWait) => {
-      const solve = route(0, limit, maxWait)
+    const routing: Routing = (lanes, limit = Infinity, maxWait, extra = 0) => {
+      const solve = route(extra, limit, maxWait)
       return (leg, c, clear, rest) => {
         if (cursor || leg.name !== 'To pickup') return solve(leg, c, clear, rest)
         const key = [
@@ -269,6 +301,8 @@ export class Traffic {
           leg.start,
           leg.end,
           maxWait,
+          maxWait !== undefined ? limit : undefined,
+          extra,
         ].join('/')
         const cached = pickups.get(key)
         if (cached) return cached
@@ -562,21 +596,39 @@ export class Traffic {
           { delay: 0.36 },
           { delay: 1.65 },
         ]
+        // A robot parked on the last open node can block it for several
+        // crossings. Only widen the search when recovery alone costs more
+        // than the extra travel, and no shorter approach has worked.
+        if (maxHold !== undefined && impact.plan.total - next.total > 5.4)
+          shelf.push({ delay: 5.4, through: true })
+        const tried = new Set<string>()
         search: for (const [i, { delay, through }] of shelf.entries()) {
           if (recoverable && i >= 2) break
           for (const lane of [3, 2, 4]) {
             for (const { config } of alternatives) {
               if (config.source !== 'low') continue
               try {
+                const lanes: Request['lanes'] = through
+                  ? { 'To pickup': lane, Drive: lane }
+                  : { 'To pickup': lane }
                 const alternate = plan(
                   { ...config, source: 'high', resumeChute: true },
                   {
                     ...p.req,
                     predict,
-                    lanes: through ? { 'To pickup': lane, Drive: lane } : { 'To pickup': lane },
-                    coordinate: route(delay, Infinity, through ? 0.12 : maxHold),
+                    lanes,
+                    coordinate: routing(lanes, Infinity, through ? 0.12 : maxHold, delay),
                   },
                 )
+                // All nodes share this shelf approach. If the first one
+                // got the same path again, each automatic return would
+                // repeat its earlier solve and contact simulation.
+                if (!through && config === alternatives[0].config) {
+                  const pickup = alternate.phases.find((ph) => ph.name === 'To pickup')
+                  const key = JSON.stringify([lane, pickup?.detour])
+                  if (tried.has(key)) break
+                  tried.add(key)
+                }
                 if (!alternate.flight.scored || !Number.isFinite(alternate.settled)) continue
                 if (check(alternate).min >= 0.015) {
                   next = alternate

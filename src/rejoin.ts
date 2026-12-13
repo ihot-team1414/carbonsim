@@ -1,5 +1,5 @@
 import { type Forecast, routeTraffic } from './avoidance'
-import { contactReplay } from './contacts'
+import { contactReplay, type ContactData } from './contacts'
 import { idOf, type Match } from './match'
 import { brakeTail, plan, withdrawFrom, type Plan, type Request } from './motion'
 
@@ -9,9 +9,26 @@ type Run = { plan: Plan; impacts: Response }
 // Repeated hits can close a station for longer than the tracker can
 // forecast. Before launch we can still take another lane or open node.
 // Once a feed has started its piece, physical trajectory and epoch are fixed.
-export function checkRoute(p: Plan, at: Forecast, cursor = 0, board?: Match): Run {
-  const impact = contactReplay(p, at, cursor)
-  if (!impact || impact.aligned || cursor > 0) return { plan: impact?.plan ?? p, impacts: impact }
+export function checkRoute(
+  p: Plan,
+  at: Forecast,
+  cursor = 0,
+  board?: Match,
+  sink?: (base: Plan, data?: ContactData) => void,
+): Run {
+  // Keep the raw route and its physical clock together. Only the chosen
+  // route may be sent back to the driver, never a rejected trial's frames.
+  function check(base: Plan) {
+    let data: ContactData | undefined
+    const impacts = contactReplay(base, at, cursor, (value) => (data = value))
+    return { base, impacts, data }
+  }
+  function select({ base, impacts, data }: ReturnType<typeof check>) {
+    sink?.(base, data)
+    return { plan: impacts?.plan ?? base, impacts }
+  }
+  const first = check(p)
+  if (!first.impacts || first.impacts.aligned || cursor > 0) return select(first)
   const start = p.sample(0)
   const canSwap = board && !p.c.loose && p.req.mode === 'cycle' && p.req.throwElapsed === undefined
   const options = canSwap
@@ -23,6 +40,7 @@ export function checkRoute(p: Plan, at: Forecast, cursor = 0, board?: Match): Ru
     : []
   for (const c of [p.c, ...options]) {
     for (const lane of [3, 4, 2]) {
+      let trial: ReturnType<typeof check>
       try {
         const other = plan(c, {
           ...p.req,
@@ -30,17 +48,17 @@ export function checkRoute(p: Plan, at: Forecast, cursor = 0, board?: Match): Ru
           predict: at,
           coordinate: routeTraffic(at, 0, 0, 1.23),
         })
-        const response = contactReplay(other, at)
-        if (!response || response.aligned)
-          return { plan: response?.plan ?? other, impacts: response }
+        trial = check(other)
       } catch {
         // A preferred passage may be unreachable from this pose.
+        continue
       }
+      if (!trial.impacts || trial.impacts.aligned) return select(trial)
     }
   }
   // Play the physical attempt through the last measured state. The next
   // search inherits that pose. Never substitute a nominal grip or score.
-  return { plan: impact.plan, impacts: impact }
+  return select(first)
 }
 
 export function rejoin(p: Plan, board?: Match) {

@@ -1,4 +1,5 @@
-import { Compliance } from './compliance'
+import { Compliance, contactGain } from './compliance'
+import { roadInput } from './roadInput'
 import { FieldTour } from './camera'
 import { trafficModel } from './trafficModel'
 import { zebraTeams } from './zebra'
@@ -11,6 +12,11 @@ import type { Driver } from './drive'
 import { gamePiece, setCubePrintFrame } from './gamePiece'
 import {
   feedPoint,
+  folded,
+  grip,
+  tool,
+  HAND,
+  type Config,
   thrown,
   waitingRoll,
   startingYaw,
@@ -69,8 +75,9 @@ function gridDetails(g: T.Group) {
 }
 export const colors = ['#59afff', '#ffa464', '#37d5b5']
 export type View = 'Perspective' | 'Side' | 'Top' | 'Front' | 'Intake' | 'Grid'
-export async function createScene(host: HTMLElement) {
-  const flex = new Compliance()
+export async function createScene(host: HTMLElement, runSeed = 0) {
+  const flex = new Compliance(runSeed)
+  let roadGain = 0
   const scene = new T.Scene(),
     camera = new T.PerspectiveCamera(32, 1, 0.03, 150)
   const renderer = new T.WebGLRenderer({
@@ -92,7 +99,8 @@ export async function createScene(host: HTMLElement) {
   const traffic = trafficModel(scene, zebraTeams)
   let otherTilts: number[] = []
   const base = group(scene),
-    upper = group(base, 0, H),
+    mount = group(base, 0, H),
+    upper = group(mount),
     lower = group(upper, L1),
     hand = group(lower, L2),
     field = group(scene, GRID)
@@ -486,16 +494,19 @@ export async function createScene(host: HTMLElement) {
     }
     const ground = terrainPose(focus ? FIELD_CENTER_X : q[3], q[4], yaw)
     terrain.update(ground.tilts.map((a, i) => a || otherTilts[i] || 0))
-    base.rotation.set(ground.roll, -yaw, ground.pitch, 'YZX')
-    base.position.set(q[3], ground.height, q[4])
+    const road = roadInput(q[3], q[4], yaw, focus ? 0 : runSeed)
+    base.rotation.set(
+      ground.roll + roadGain * road.roll,
+      -yaw,
+      ground.pitch + roadGain * road.pitch,
+      'YZX',
+    )
+    base.position.set(q[3], ground.height + roadGain * road.height, q[4])
+    mount.rotation.set(focus ? 0 : flex.sway, focus ? 0 : -flex.twist, 0, 'YXZ')
     upper.rotation.z = q[0] * RAD
     lower.rotation.z = q[1] * RAD
     hand.rotation.z = q[2] * RAD
-    const f = fk(q, 'cone')
-    current
-      .set(f.mx - q[3], f.my, 0)
-      .applyQuaternion(base.quaternion)
-      .add(base.position)
+    hand.localToWorld(current.set(HAND, 0, 0))
     if (track) {
       if (follow) current.lerp(follow, progress)
       // Look in from the field to keep the loading-station frame behind the grip.
@@ -623,7 +634,6 @@ export async function createScene(host: HTMLElement) {
     active = -1,
     animate = false,
     others?: Robot[],
-    dt = 0,
     route?: RollingPlan,
   ) {
     othersNow = others
@@ -767,18 +777,13 @@ export async function createScene(host: HTMLElement) {
       t,
       animate,
     )
-    // Keep the grip constraint stiff against the rollers during capture
-    // and release. Continue integrating the free-joint response underneath.
-    let gain = 1
-    if (!live)
-      for (const phase of plan.phases) {
-        if (!['Intake', 'Grip', 'Place', 'Release'].includes(phase.name)) continue
-        gain = Math.min(
-          gain,
-          T.MathUtils.smoothstep(Math.max(phase.start - t, t - phase.end), 0, 0.12),
-        )
-      }
-    pose = q ?? flex.step(data.q, data.yaw, data.held, plan.c, dt, gain)
+    // Fixed-step response follows the corrected path, even when scrubbing.
+    roadGain = q ? 0 : live ? 1 : contactGain(plan, t)
+    pose =
+      q ??
+      (live
+        ? flex.step(data.q, data.yaw, data.held, plan.c, 0)
+        : flex.at(plan, t, data, route?.base))
     const releaseTime = plan.missed ? plan.capture!.drop : plan.drop
     const released = track && !q && !live && t >= releaseTime
     const center = released
@@ -819,25 +824,27 @@ export async function createScene(host: HTMLElement) {
       if (frame !== cargoPrint) setCubePrintFrame(cargo.cube, (cargoPrint = frame))
       const face = 'face' in data ? data.face : 0
       cargo.cube.rotation.set(0, face - data.cargoYaw, 0)
-      cargo.cube.userData.grip(data.insertion, data.roll, 'bank' in data ? data.bank : 0, face)
+      const roll = data.held && !q ? fk(pose, p).pitch * RAD : data.roll
+      cargo.cube.userData.grip(data.insertion, roll, 'bank' in data ? data.bank : 0, face)
     }
     if (data.held && !q) {
-      const local = new V()
-      const carried = fk(pose, p)
-      local
-        .set(carried.x - data.q[3], carried.y, 0)
-        .applyQuaternion(base.quaternion)
-        .add(base.position)
+      // Use the actual hand frame so the pocket, cargo, printed panels and
+      // intake view stay together through side bending, lift and braking.
+      const [reach, normal] = tool(p)
       const piece = cargo[p]
-      piece.position.copy(local)
-      if (p === 'cube') piece.position.y -= 0.121
-      piece.quaternion.copy(base.quaternion)
-      if (p === 'cone') piece.rotateZ(data.roll + (carried.pitch - fk(data.q, p).pitch) * RAD)
+      hand.localToWorld(piece.position.set(reach, normal, 0))
+      if (p === 'cube') {
+        piece.quaternion.copy(base.quaternion).multiply(mount.quaternion)
+        piece.translateY(-grip(p))
+      } else {
+        hand.getWorldQuaternion(piece.quaternion)
+        piece.rotateZ(Math.PI / 2)
+      }
     }
     shade.visible = !focus && !live?.placed && !awaitingThrow
-    shade.position.x = data.cargo[0]
-    shade.position.z = data.cargo[2]
-    shade.material.opacity = 0.3 * clamp(1 - data.cargo[1] * 2, 0, 1)
+    shade.position.x = cargo[p].position.x
+    shade.position.z = cargo[p].position.z
+    shade.material.opacity = 0.3 * clamp(1 - cargo[p].position.y * 2, 0, 1)
     dot.visible =
       !live &&
       !focus &&
@@ -897,6 +904,12 @@ export async function createScene(host: HTMLElement) {
     update,
     advanceTour,
     resetFlex: () => flex.reset(),
+    get settling() {
+      return flex.settling
+    },
+    driveArm({ pose, held }: Driver, c: Config, dt: number) {
+      flex.step(folded(pose.x, pose.z), pose.yaw, held, c, dt, 0)
+    },
     onFree(fn: () => void) {
       onFree = fn
     },

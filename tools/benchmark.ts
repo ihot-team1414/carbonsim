@@ -1,76 +1,146 @@
-// bun tools/benchmark.ts [seed] [cycles] [match index]
+// bun tools/benchmark.ts [seed] [cycles] [match index] [team index]
+// Mirror Auto's handoffs, observations and collision clock. The launch
+// interval starts at the preceding release and ends at 0.2 m/s.
 import { Traffic } from '../src/traffic'
-import { contactReplay } from '../src/contacts'
-import { Match, departure, endBase, idOf } from '../src/match'
-import { defaults, startingBase, extent } from '../src/motion'
+import { Match, departure, endBase, idOf, launchTime } from '../src/match'
+import { defaults, startingBase, extent, blocked, inside, RAD } from '../src/motion'
 import { trafficRisk } from '../src/avoidance'
 import { fieldClear } from '../src/navigation'
 import { draw, nextDelivery } from '../src/variation'
 import { zebraMatches } from '../src/zebra'
+import { checkRoute } from '../src/rejoin'
+import { resumeSource } from '../src/recovery'
+import { RollingPlan } from '../src/rolling'
+import { openingTime } from '../src/opening'
+import { Compliance } from '../src/compliance'
 
 const seed = Number(process.argv[2] ?? 0) >>> 0
 const cycles = Number(process.argv[3] ?? 27)
 const index = Number(
   process.argv[4] ?? (seed ? Math.floor(draw(seed, 5) * zebraMatches.length) : 0),
 )
-const match = new Match(),
-  traffic = new Traffic(true, zebraMatches[index])
+const recording = zebraMatches[index]
+const team = recording.teams[Number(process.argv[5] ?? 0)].team
+const traffic = new Traffic(true, recording, team)
 const initial = { ...defaults, seed, toss: true }
-let raw = match.auto(initial, startingBase(initial))!
+let match = new Match()
+const arm = new Compliance(seed)
+const start = startingBase(initial)
+let raw = match.auto(initial, start)!
+traffic.now = openingTime(seed, traffic.replay.at, recording.period, start, traffic.now, raw)
 let seconds = 0,
-  near = 1,
+  near = Infinity,
   elapsed = 0,
   distance = 0,
   slow = 0,
   peak = 0,
-  hits = 0
-console.log({ seed, recording: traffic.replay.match.match })
+  hits = 0,
+  adjustments = 0,
+  prior = 0,
+  flex = 0,
+  sway = 0,
+  twist = 0
+const launches: number[] = []
+const step = 0.005
 for (let n = 1; n <= cycles; n++) {
   const before = performance.now()
   const candidate = traffic.start(raw, 0, match)
-  const impact = contactReplay(candidate, traffic.predict)
-  const p = impact?.plan ?? candidate
-  if (impact) hits++
+  const epoch = traffic.timeAt(0)
+  const predict = (t: number) => traffic.replay.at(epoch + t)
+  const { plan: base, impacts } = checkRoute(candidate, predict, 0, match)
+  const route = seed && !impacts ? new RollingPlan(base, predict) : undefined
+  if (impacts?.last) hits++
   const planning = performance.now() - before
-  if (impact && !impact.aligned) throw Error('Blocked on lap ' + n + ' at ' + impact.unaligned)
-  if (!Number.isFinite(p.settled) || p.missed || !p.flight.scored)
-    throw Error('Could not score node ' + idOf(p.c))
-  const handoff = impact ? p.total : p.settled
-  let gap = 1
-  for (let step = 0; step * 0.005 < handoff; step++) {
-    const t = step * 0.005
-    const { q, yaw, speed, phase } = p.sample(t)
+  if (impacts && !impacts.aligned) throw Error('Blocked on lap ' + n + ' at ' + impacts.unaligned)
+  if (!Number.isFinite(base.settled) || base.missed || !base.flight.scored)
+    throw Error('Could not score node ' + idOf(base.c))
+  const handoff = n === 27 ? base.total : launchTime(base)
+  let gap = Infinity,
+    moved = Infinity,
+    turns = 0
+  let p = base
+  for (let i = 0; i * step < handoff; i++) {
+    const t = i * step
+    const current = route?.at(t).plan ?? base
+    if (p !== current) {
+      p = current
+      turns++
+    }
+    const s = p.sample(t)
+    const { q, yaw, speed, phase, held } = s
+    if (speed >= 0.2 && moved === Infinity) moved = t
     if (!fieldClear(q[3], q[4], extent(yaw) - 1e-6)) throw Error('Field contact at ' + n + ' ' + t)
-    const d = trafficRisk({ x: q[3], z: q[4], yaw }, impact?.sample(t)?.peers ?? traffic.predict(t))
+    const d = trafficRisk({ x: q[3], z: q[4], yaw }, impacts?.sample(t)?.peers ?? predict(t))
     gap = Math.min(gap, d)
     if (q[3] >= -9.5 && q[3] <= -2.5 && ['Drive', 'To pickup'].includes(phase.name)) {
-      elapsed += 0.005
-      distance += speed * 0.005
-      if (speed < 2.65) slow += 0.005
+      elapsed += step
+      distance += speed * step
+      if (speed < 2.65) slow += step
     }
-    if (step % 2 === 0) peak = Math.max(peak, p.forces(t).usage)
+    const a = arm.at(p, t, s, base)
+    if (
+      (blocked(a, p.c, held) && !blocked(q, p.c, held)) ||
+      (inside(q, p.c.piece, held) && !inside(a, p.c.piece, held))
+    )
+      throw Error('Arm interference on lap ' + n + ' at ' + t)
+    flex = Math.max(flex, ...a.slice(0, 3).map((v, j) => Math.abs(v - q[j])))
+    sway = Math.max(sway, Math.abs(arm.sway / RAD))
+    twist = Math.max(twist, Math.abs(arm.twist / RAD))
+    if (i % 2 === 0) peak = Math.max(peak, p.forces(t).usage)
   }
+  if (n > 1) launches.push(prior + moved)
   seconds += handoff
   near = Math.min(near, gap)
+  adjustments += turns
   traffic.sample(handoff)
-  match.record(p)
+  // On early departure the outgoing score is reserved until landing.
+  match = match.projected(p)
   console.log(
-    n,
-    idOf(p.c),
-    handoff.toFixed(3),
-    gap.toFixed(3),
-    planning.toFixed(0),
-    p.incoming?.landing ?? 'cone',
+    JSON.stringify({
+      seed,
+      index,
+      team,
+      lap: n,
+      epoch,
+      node: idOf(p.c),
+      delivery: p.c.seed,
+      duration: handoff,
+      gap: prior + moved,
+      launch: moved,
+      settle: handoff - p.free,
+      clearance: gap,
+      hit: impacts?.maxOffset,
+      impulse: impacts?.last?.impulse,
+      ms: Math.round(planning),
+      turns,
+      piece: p.c.piece,
+      landing: p.incoming?.landing,
+    }),
   )
-  if (n < cycles) raw = match.auto(nextDelivery(p.c), endBase(p), departure(p, handoff))!
+  prior = handoff - p.free
+  if (n < cycles)
+    raw = match.auto(nextDelivery(resumeSource(p.c)), endBase(p), departure(p, handoff))!
 }
-console.log({
-  score: match.points,
-  links: match.links,
-  seconds,
-  near,
-  peak,
-  hits,
-  driveMean: distance / elapsed,
-  slow,
-})
+launches.sort((a, b) => a - b)
+console.log(
+  JSON.stringify({
+    seed,
+    recording: recording.match,
+    team,
+    score: match.points,
+    links: match.links,
+    seconds,
+    near,
+    peak,
+    hits,
+    adjustments,
+    flex,
+    sway,
+    twist,
+    driveMean: distance / elapsed,
+    slow,
+    launchMedian: launches[Math.floor(launches.length * 0.5)],
+    launchP90: launches[Math.floor(launches.length * 0.9)],
+    launchMax: launches.at(-1),
+  }),
+)

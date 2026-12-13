@@ -2,17 +2,50 @@ import { expect, test } from 'bun:test'
 import { replayDetours, type Detour } from '../src/avoidance'
 import { contactReplay } from '../src/contacts'
 import { departure, endBase, idOf, launchTime, Match, nodeInfo } from '../src/match'
-import { BUMPER, defaults, DRIVE_ACCEL, extent, GRID, laneZ, minReach, plan } from '../src/motion'
+import {
+  BUMPER,
+  defaults,
+  DRIVE_ACCEL,
+  extent,
+  GRID,
+  laneZ,
+  minReach,
+  plan,
+  type Plan,
+} from '../src/motion'
 import { fieldClear } from '../src/navigation'
 import { pathGap, Traffic } from '../src/traffic'
 import { nextDelivery } from '../src/variation'
 import { zebraMatches } from '../src/zebra'
 
+function checkReplay(cycle: Plan, traffic: Traffic, epoch: number) {
+  const routes: Record<string, Detour> = {}
+  for (const ph of cycle.phases) if (ph.detour) routes[ph.name] = ph.detour
+  const restored = plan(
+    cycle.c,
+    {
+      ...cycle.req,
+      coordinate: replayDetours(traffic.predict, structuredClone(routes)),
+    },
+    structuredClone(cycle.prepared),
+  )
+  expect(restored.total).toBe(cycle.total)
+  expect(pathGap(restored, traffic.replay.at, epoch)).toEqual(
+    pathGap(cycle, traffic.replay.at, epoch),
+  )
+  for (let t = 0; t < cycle.total; t += 0.031) {
+    const a = cycle.sample(t),
+      b = restored.sample(t)
+    expect([b.q, b.speed, b.yaw]).toEqual([a.q, a.speed, a.yaw])
+  }
+}
+
 // Recorded second deliveries. The original choices waited 2–3 seconds at
 // the grid for the same feeding lane even though other routes were open.
-for (const [match, epoch, seed, gap] of [
-  ['2023cmptx_sf6m1', 14.119644907330436, 1200054268, 0.04112309137270506],
-  ['2023cmptx_sf4m1', 67.167754213289, 1199800285, 0.051421789903957835],
+// Use the recorded remaining stow, independent of how long the piece bounces.
+for (const [match, epoch, seed, gap, retract] of [
+  ['2023cmptx_sf6m1', 14.119644907330436, 4458, 0.04112309137270506, 0.2203185806657615],
+  ['2023cmptx_sf4m1', 67.167754213289, 4459, 0.051421789903957835, 0.13964782080282667],
 ] as const) {
   test(`${match} launches during the next open crossing and replays the same curve`, () => {
     const traffic = new Traffic(
@@ -29,15 +62,16 @@ for (const [match, epoch, seed, gap] of [
       yaw: 0,
     })
     board.record(previous)
-    const brake = departure(previous, previous.settled)
-    const raw = board.auto(config, endBase(previous), brake)!
+    const handoff = previous.stowed - retract
+    const brake = departure(previous, handoff)
+    const raw = board.auto(nextDelivery(config), endBase(previous), brake)!
     const cycle = traffic.start(raw, 0, board)
     expect(traffic.now).toBe(epoch)
     expect(traffic.timeAt(0)).toBe(epoch)
-    expect(cycle.sample(0).q).toEqual(previous.sample(previous.settled).q)
+    expect(cycle.sample(0).q).toEqual(previous.sample(handoff).q)
     expect(board.scores.has(idOf(cycle.c))).toBeFalse()
     expect(board.gain(cycle.c).total).toBeGreaterThanOrEqual(5)
-    expect(cycle.c.seed).toBe(seed)
+    expect(cycle.c.seed).toBe(raw.c.seed)
     expect(cycle.flight.scored).toBeTrue()
     expect(cycle.settled).toBeLessThan(12.5)
     const contact = contactReplay(cycle, traffic.predict)
@@ -71,26 +105,46 @@ for (const [match, epoch, seed, gap] of [
     expect(acceleration).toBeLessThanOrEqual(DRIVE_ACCEL)
     expect(speed).toBeGreaterThan(3.5)
 
-    const routes: Record<string, Detour> = {}
-    for (const ph of cycle.phases) if (ph.detour) routes[ph.name] = ph.detour
-    const restored = plan(cycle.c, {
-      ...cycle.req,
-      coordinate: replayDetours(traffic.predict, structuredClone(routes)),
-    })
-    expect(restored.total).toBe(cycle.total)
-    expect(pathGap(restored, traffic.replay.at, epoch)).toEqual(
-      pathGap(cycle, traffic.replay.at, epoch),
-    )
-    for (let t = 0; t < cycle.total; t += 0.031) {
-      const a = cycle.sample(t),
-        b = restored.sample(t)
-      expect([b.q, b.speed, b.yaw]).toEqual([a.q, a.speed, a.yaw])
-    }
+    checkReplay(cycle, traffic, epoch)
   }, 15000)
 }
 
-// At these handoffs a second wait inside the drive kept the chassis at
-// the grid for 9.82, 4.22 and 3.56 seconds, including the previous stow.
+// The last open column is occupied from 9 to 22.5 s. A direct return
+// produces an 18 s recovery even though the rollers eventually line up.
+test('SF10 keeps moving and approaches the last node after it clears', () => {
+  const traffic = new Traffic(
+    true,
+    zebraMatches.find((m) => m.match === '2023cmptx_sf10m1')!,
+  )
+  const epoch = 365.87419454364317
+  traffic.now = epoch
+  const board = new Match()
+  for (let id = 0; id < 27; id++)
+    if (id !== 20) board.scores.set(id, { ...defaults, ...nodeInfo(id) })
+  const base = { x: 1.092493305320411, z: laneZ(-1, 2), yaw: 0 }
+  const c = {
+    ...defaults,
+    ...nodeInfo(11),
+    gap: GRID - BUMPER - base.x,
+    seed: 3418254471,
+    toss: true,
+  }
+  const previous = plan(c, { mode: 'score', ...base })
+  const brake = departure(previous, previous.stowed - 0.16194673963847706)
+  const raw = board.auto(nextDelivery(c), base, brake)!
+  const cycle = traffic.start(raw, 0, board)
+  expect(traffic.timeAt(0)).toBe(epoch)
+  expect(cycle.sample(0.5).speed).toBeGreaterThan(0.2)
+  expect(pathGap(cycle, traffic.replay.at, epoch).min).toBeGreaterThan(0.015)
+  expect(cycle.settled).toBeLessThan(28)
+  expect(nextDelivery(cycle.c).source).toBe('low')
+  board.record(cycle)
+  expect(board.points).toBe(135)
+  checkReplay(cycle, traffic, epoch)
+}, 15000)
+
+// In the first three cases, waiting again inside the drive held the chassis
+// at the grid for 9.82, 4.22 and 3.56 seconds including the previous stow.
 for (const { match, epoch, seed, gap, piece, prior } of [
   {
     match: '2023cmptx_sf4m1',
@@ -118,6 +172,34 @@ for (const { match, epoch, seed, gap, piece, prior } of [
     piece: 'cube',
     prior: [6, 7, 5, 8, 4, 3, 0, 2, 17, 14, 15, 16, 26, 1, 25, 24, 10, 13, 12, 9, 11, 23, 19],
   },
+  // A slow return crossing stretched this cycle to 23.86 seconds.
+  {
+    match: '2023cmptx_sf8m1',
+    epoch: 100.31146571242353,
+    seed: 1714102616,
+    gap: 0.03908698050494749,
+    piece: 'cone',
+    prior: [6, 8, 5, 7, 17],
+  },
+  // Taking the first open pickup lane led to a 3.27 m shove on return.
+  {
+    match: '2023cmptx_sf9m1',
+    epoch: 115.57958628678401,
+    seed: 3965151084,
+    gap: 0.010347684242011896,
+    piece: 'cone',
+    prior: [8, 6, 7, 2],
+  },
+  // Two other robots collide near the pickup. A nominal 3 cm gap
+  // resulted in a 2.19 m shove once their contact was simulated.
+  {
+    match: '2023cmptx_sf5m1',
+    epoch: 57.30501677159159,
+    seed: 4460,
+    gap: 0.009767134499390163,
+    piece: 'cube',
+    prior: [7],
+  },
 ] as const) {
   test(`${match} leaves the grid promptly after score ${prior.length} without stacking waits`, () => {
     const traffic = new Traffic(
@@ -137,8 +219,10 @@ for (const { match, epoch, seed, gap, piece, prior } of [
     const cycle = traffic.start(raw, 0, board)
     expect(traffic.timeAt(0)).toBe(epoch)
     expect(pathGap(cycle, traffic.replay.at, epoch).min).toBeGreaterThan(0.015)
+    expect(contactReplay(cycle, traffic.predict)?.maxOffset ?? 0).toBeLessThan(0.4)
     expect(cycle.flight.scored).toBeTrue()
-    expect(Number.isFinite(cycle.settled)).toBeTrue()
+    expect(cycle.settled).toBeLessThan(20)
+    checkReplay(cycle, traffic, epoch)
     expect(board.gain(cycle.c).total).toBeGreaterThan(0)
     const a = cycle.sample(0).q,
       b = cycle.sample(1.5).q

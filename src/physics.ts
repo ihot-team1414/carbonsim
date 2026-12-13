@@ -96,7 +96,9 @@ function centers(q: Pose, c: Config) {
     ],
   ]
 }
-export function dynamics(
+// Share the same link centres and inertial forces between motor sizing and
+// elastic motion. Only the latter samples height and tilt under the tires.
+export function linkLoads(
   c: Config,
   held: boolean,
   before: Pose,
@@ -106,6 +108,7 @@ export function dynamics(
   yaw = 0,
   omega = 0,
   alpha = 0,
+  ground?: { heave: number; roll: number; rollAcceleration: number; pivotAcceleration: number },
 ) {
   const m = weights(c, held),
     mass = m.reduce((a, b) => a + b, 0)
@@ -128,7 +131,10 @@ export function dynamics(
     angular = 0,
     roll = 0,
     fx = 0,
-    fz = 0
+    fz = 0,
+    sway = 0,
+    twist = 0
+  const payloadInertia = [0, 0, 0]
   const acc = (a: number, b: number, d: number) => (a - 2 * b + d) / (dt * dt)
   const az = acc(before[4], q[4], after[4]),
     ax = acc(before[3], q[3], after[3])
@@ -138,9 +144,22 @@ export function dynamics(
     const [x, y] = pts[j],
       r = x - q[3]
     const vx = (next[j][0] - prev[j][0] - after[3] + before[3]) / (2 * dt)
-    const horizontal = acc(prev[j][0], x, next[j][0]) - ax + forward - omega ** 2 * r
-    const vertical = acc(prev[j][1], y, next[j][1]) + g
+    const horizontal =
+      acc(prev[j][0], x, next[j][0]) -
+      ax +
+      forward -
+      omega ** 2 * r +
+      (ground?.pivotAcceleration ?? 0)
+    const vertical = acc(prev[j][1], y, next[j][1]) + g + (ground?.heave ?? 0)
     const side = lateral + alpha * r + 2 * omega * vx
+    if (ground && j > 0) {
+      // Positive roll moves the top of the mast toward local +Z. The
+      // reaction at the shoulder opposes acceleration, including a turn
+      // during extension and angular acceleration of the support plane.
+      const transverse = m[j] * (side + y * ground.rollAcceleration - g * Math.sin(ground.roll))
+      sway -= (y - H) * transverse
+      twist -= r * transverse
+    }
     if (j > 0 && j < 4) angular += acc(before[j - 1], q[j - 1], after[j - 1]) * RAD
     const spin = I[j] * angular
     for (let k = 0; k < min(3, j); k++) {
@@ -148,6 +167,7 @@ export function dynamics(
         dy = y - pivot[k][1]
       torque[k] += m[j] * (dx * vertical - dy * horizontal + spin)
       gravity[k] += m[j] * dx * g
+      if (ground && j === 4) payloadInertia[k] = m[j] * (dx * dx + dy * dy)
     }
     cx += m[j] * r
     cy += m[j] * y
@@ -157,6 +177,46 @@ export function dynamics(
     fx += m[j] * horizontal
     fz += m[j] * side
   }
+  return {
+    torque,
+    gravity,
+    sway,
+    twist,
+    payloadInertia,
+    mass,
+    ax,
+    az,
+    cx,
+    cy,
+    norm,
+    moment,
+    roll,
+    fx,
+    fz,
+  }
+}
+export function dynamics(
+  c: Config,
+  held: boolean,
+  before: Pose,
+  q: Pose,
+  after: Pose,
+  dt: number,
+  yaw = 0,
+  omega = 0,
+  alpha = 0,
+) {
+  const { torque, gravity, mass, ax, az, cx, cy, norm, moment, roll, fx, fz } = linkLoads(
+    c,
+    held,
+    before,
+    q,
+    after,
+    dt,
+    yaw,
+    omega,
+    alpha,
+  )
   const arm = torque.map((value, i) => ({
     ...motor(
       i === 2 ? mini : neo,
@@ -236,10 +296,16 @@ export function retime(
 
 // Roller torque includes the inertia of both pairs and a nominal squeeze force.
 // The 6 tooth pinion drives a 40 tooth gear through an idler.
-export function rollerMotor(a: number, b: number, c: number, dt: number, piece: Config['piece'],load=piece==='cone'?18:10) {
+export function rollerMotor(
+  a: number,
+  b: number,
+  c: number,
+  dt: number,
+  piece: Config['piece'],
+  load = piece === 'cone' ? 18 : 10,
+) {
   const speed = (c - a) / (2 * dt),
     accel = (a - 2 * b + c) / (dt * dt)
-  const torque =
-    0.00023 * accel + load * ROLLER_RADIUS * Math.tanh(speed / 2)
+  const torque = 0.00023 * accel + load * ROLLER_RADIUS * Math.tanh(speed / 2)
   return motor(mini, 40 / 6, 1, speed, torque)
 }

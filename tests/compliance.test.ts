@@ -1,6 +1,22 @@
 import { expect, test } from 'bun:test'
-import { Compliance } from '../src/compliance'
-import { type Pose, blocked, defaults, folded, inside, plan, smooth } from '../src/motion'
+import { Compliance, contactGain } from '../src/compliance'
+import {
+  type Pose,
+  RAD,
+  blocked,
+  defaults,
+  folded,
+  inside,
+  plan,
+  smooth,
+  startingBase,
+  GRID,
+  BUMPER,
+} from '../src/motion'
+import { contactReplay } from '../src/contacts'
+import { Match } from '../src/match'
+import { Traffic } from '../src/traffic'
+import { RollingPlan } from '../src/rolling'
 import { stations } from '../src/terrain'
 
 const reach: Pose = [100, -84, -26, -4, 0]
@@ -9,7 +25,7 @@ const error = (a: Pose, q: Pose) => Math.max(...a.map((v, i) => Math.abs(v - q[i
 function stroke(hz: number) {
   const response = new Compliance()
   const samples = []
-  for (let i = 0; i <= hz; i++) {
+  for (let i = 0; i <= 2.4 * hz; i++) {
     const q: Pose = [...reach]
     q[0] -= 15 * smooth(Math.min(1, i / (0.4 * hz)))
     const a = response.step(q, 0, true, defaults, 1 / hz)
@@ -20,10 +36,14 @@ function stroke(hz: number) {
 
 test('acceleration, braking, rebound and settling agree in simulation time', () => {
   const ref = stroke(240)
-  expect(ref[2]).toBeGreaterThan(0.7)
-  expect(ref[5]).toBeLessThan(-0.7)
-  expect(ref[7]).toBeGreaterThan(0.15)
-  expect(Math.abs(ref[12] - ref[15])).toBeLessThan(0.01)
+  expect(ref[2]).toBeGreaterThan(1.4)
+  expect(ref[5]).toBeLessThan(-1.4)
+  // The stop now excites a visible second and third swing. Compare the
+  // entire final 0.4 s against rest, not two instants near a zero crossing.
+  expect(ref[8]).toBeGreaterThan(1.1)
+  expect(ref[10]).toBeLessThan(-0.55)
+  expect(ref[13]).toBeGreaterThan(0.2)
+  for (const v of ref.slice(30)) expect(Math.abs(v - ref[36])).toBeLessThan(0.01)
   for (const hz of [30, 60, 120]) {
     const run = stroke(hz)
     for (const [i, v] of run.entries()) expect(Math.abs(v - ref[i])).toBeLessThan(0.12)
@@ -50,13 +70,14 @@ test('uneven frames, pauses and a zero-time handoff do not inject an impulse', (
   const response = new Compliance()
   let x = -6
   let prior = 0
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; i < 150; i++) {
     const dt = i % 2 ? 1 / 30 : 1 / 144
     x += dt
     const q = folded(x, -2)
     const a = response.step(q, 0, true, defaults, dt)
     expect(response.step([...q], 0, true, defaults, 0)).toEqual(a)
-    if (i > 60) expect(a[1]).toBeCloseTo(prior, 5)
+    // Allow the initial gravitational deflection to finish settling.
+    if (i > 115) expect(a[1]).toBeCloseTo(prior, 5)
     prior = a[1]
   }
   response.reset()
@@ -75,7 +96,7 @@ test('a real cable crossing excites the folded arm and stays inside the bumper',
       peak = Math.max(peak, error(a, q))
     }
     expect(peak).toBeGreaterThan(0.4)
-    expect(peak).toBeLessThanOrEqual(1.40001)
+    expect(peak).toBeLessThanOrEqual(2.00001)
   }
 })
 
@@ -103,7 +124,7 @@ test('floor cycles preserve the command, clearance and contact poses', () => {
       peak = Math.max(peak, error(a, q))
     }
     expect(peak).toBeGreaterThan(0.4)
-    expect(peak).toBeLessThanOrEqual(1.40001)
+    expect(peak).toBeLessThanOrEqual(2.00001)
   }
 })
 
@@ -155,4 +176,164 @@ test('chassis acceleration loads the arm in its own plane', () => {
   expect(deflection(0)).toBeGreaterThan(0.15)
   expect(deflection(Math.PI)).toBeLessThan(-0.15)
   expect(Math.abs(deflection(Math.PI / 2))).toBeLessThan(0.01)
+})
+
+test('side load reverses with the chassis heading and rings down after braking', () => {
+  function strafe(yaw: number) {
+    const f = new Compliance()
+    const history: number[] = []
+    let z = -1,
+      v = 0
+    for (let i = 0; i <= 720; i++) {
+      const a = i >= 36 && i < 108 ? 5 : i >= 180 && i < 252 ? -5 : 0
+      v += a / 180
+      if (i < 252) z += v / 180
+      f.step(folded(-5, z), yaw, true, defaults, 1 / 180)
+      history.push(f.sway / RAD)
+      if (i === 260) expect(f.settling).toBeTrue()
+    }
+    expect(f.settling).toBeFalse()
+    return history
+  }
+  const right = strafe(0),
+    left = strafe(Math.PI)
+  expect(right[60]).toBeLessThan(-0.85)
+  expect(right[132]).toBeGreaterThan(0.35)
+  expect(right[204]).toBeGreaterThan(0.85)
+  expect(right[276]).toBeLessThan(-0.35)
+  for (let i = 0; i < right.length; i++) {
+    expect(left[i]).toBeCloseTo(-right[i], 8)
+    expect(Math.abs(right[i])).toBeLessThanOrEqual(1.45)
+    if (i > 620) expect(Math.abs(right[i])).toBeLessThan(0.001)
+  }
+})
+
+test('yaw acceleration twists the mount and crossing ±π injects no impulse', () => {
+  const wrapped = new Compliance(),
+    continuous = new Compliance()
+  let peak = 0
+  for (let i = 0; i <= 240; i++) {
+    const time = i / 180
+    const yaw = Math.PI - 0.16 + 1.7 * smooth(Math.min(1, time))
+    const a = wrapped.step(reach, Math.atan2(Math.sin(yaw), Math.cos(yaw)), true, defaults, 1 / 180)
+    const b = continuous.step(reach, yaw, true, defaults, 1 / 180)
+    peak = Math.max(peak, Math.abs(wrapped.twist / RAD))
+    expect(error(a, b)).toBeLessThan(1e-8)
+    expect(wrapped.sway).toBeCloseTo(continuous.sway, 10)
+    expect(wrapped.twist).toBeCloseTo(continuous.twist, 10)
+  }
+  expect(peak).toBeGreaterThan(0.35)
+  expect(peak).toBeLessThanOrEqual(1.05)
+})
+
+test('carpet excitation depends on position and the run, and stops at rest', () => {
+  const drive = (seed: number) => {
+    const response = new Compliance(seed)
+    const trace: number[] = []
+    for (let i = 0; i <= 900; i++) {
+      const q = folded(-7.6 + Math.min(i, 180) / 45, 1.8)
+      const a = response.step(q, 0, true, defaults, 1 / 180)
+      trace.push(a[0])
+    }
+    expect(response.settling).toBeFalse()
+    expect(Math.max(...trace.slice(810)) - Math.min(...trace.slice(810))).toBeLessThan(1e-5)
+    return trace.slice(25, 175)
+  }
+  const a = drive(1414)
+  expect(a).toEqual(drive(1414))
+  expect(a).not.toEqual(drive(14))
+  expect(Math.max(...a) - Math.min(...a)).toBeGreaterThan(0.05)
+  const flat = drive(0)
+  expect(Math.max(...flat) - Math.min(...flat)).toBeLessThan(0.01)
+})
+
+test('an actual bumper strike excites flex, recovers, and releases at the exact pose', () => {
+  const tr = new Traffic(true)
+  const direct = new Match().auto(defaults, startingBase(defaults))!
+  const hit = contactReplay(direct, tr.predict)!
+  const flex = new Compliance()
+  const at = (t: number) => {
+    const frame = hit.plan.sample(t),
+      q = flex.at(hit.plan, t, frame)
+    return [q[0] - frame.q[0], flex.sway / RAD]
+  }
+  const t = hit.last!.time
+  expect(Math.abs(at(t - 0.02)[1])).toBeLessThan(0.15)
+  const kick = at(t + 0.05)
+  expect(Math.abs(kick[0])).toBeGreaterThan(1)
+  expect(kick[1]).toBeLessThan(-1)
+  expect(at(t + 0.2)[1]).toBeGreaterThan(0.75)
+  expect(at(hit.plan.drop)).toEqual([0, 0])
+  expect(at(t + 0.05)).toEqual(kick)
+})
+
+test('solved responses are identical across scrubs and steering revisions, including pickup and release', () => {
+  const seed = 1414
+  const p = plan(
+    { ...defaults, piece: 'cube', col: 1, toss: true, seed },
+    { mode: 'cycle', x: GRID - BUMPER, z: 2.2352, yaw: 0 },
+  )
+  const route = new RollingPlan(p)
+  const f = new Compliance(seed)
+  const read = (t: number) => {
+    const { plan: current } = route.at(t)
+    const frame = current.sample(t)
+    const q = f.at(current, t, frame, route.base)
+    if (!contactGain(p, t)) {
+      expect(q).toEqual(frame.q)
+      expect(f.sway).toBe(0)
+      expect(f.twist).toBe(0)
+    }
+    return [q, f.sway, f.twist]
+  }
+  const frames = Array.from({ length: Math.floor(p.total * 30) }, (_, i) => read(i / 30))
+  expect(route.current.change).toBeDefined()
+  for (let i = frames.length - 1; i >= 0; i -= 3) expect(read(i / 30)).toEqual(frames[i])
+  const end = new Compliance(seed)
+  const t = p.drop - 0.45
+  const corrected = route.at(t).plan
+  const cold = end.at(corrected, t)
+  expect(read(t)).toEqual([cold, end.sway, end.twist])
+})
+
+test('a Live takeover inherits the swing at the cursor, even after a rewind', () => {
+  const tr = new Traffic(true)
+  const direct = new Match().auto(defaults, startingBase(defaults))!
+  const hit = contactReplay(direct, tr.predict)!
+  const t = hit.last!.time + 0.046
+  const frame = hit.plan.sample(t)
+  const takeover = (rewind: boolean) => {
+    const f = new Compliance(1414)
+    if (rewind) f.at(hit.plan, hit.plan.total)
+    const before = f.at(hit.plan, t, frame)
+    const side = f.sway,
+      twist = f.twist
+    expect(Math.abs(side / RAD)).toBeGreaterThan(0.7)
+    const live = (dt: number) => f.step(frame.q, frame.yaw, frame.held, hit.plan.c, dt)
+    expect(live(0)).toEqual(before)
+    expect(f.sway).toBe(side)
+    expect(f.twist).toBe(twist)
+    const trace = Array.from({ length: 620 }, () => [live(1 / 180), f.sway, f.twist])
+    expect(trace.slice(0, 50).some(([, v]) => Number(v) > 0.4 * RAD)).toBeTrue()
+    expect(f.settling).toBeFalse()
+    return trace
+  }
+  expect(takeover(true)).toEqual(takeover(false))
+})
+
+test('a motion starting from Live inherits the actual pose and settles when a preload changes', () => {
+  const f = new Compliance(1414)
+  const q = folded(-5, 0)
+  for (let i = 0; i < 720; i++) f.step(q, 0, false, defaults, 1 / 180)
+  expect(f.settling).toBeFalse()
+  const empty = f.step(q, 0, true, defaults, 0)
+  expect(f.settling).toBeTrue()
+  let loaded = empty
+  for (let i = 0; i < 720; i++) loaded = f.step(q, 0, true, defaults, 1 / 180)
+  expect(error(loaded, empty)).toBeGreaterThan(0.002)
+  expect(f.settling).toBeFalse()
+  const p = plan(defaults, { mode: 'score', x: q[3], z: q[4], yaw: 0 })
+  expect(f.at(p, 0)).toEqual(loaded)
+  f.at(p, p.total)
+  expect(f.at(p, 0)).toEqual(loaded)
 })

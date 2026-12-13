@@ -1,9 +1,10 @@
 import { nextDelivery } from './variation'
 import { type Detour } from './avoidance'
-import { contactReplay, type ContactData } from './contacts'
+import type { ContactData } from './contacts'
 import { Match, departure, type Placement } from './match'
-import { plan, type Config, type Plan } from './motion'
+import { plan, type Config, type Plan, type Pose } from './motion'
 import { type Base } from './physics'
+import { checkRoute } from './rejoin'
 import { Traffic, pathGap } from './traffic'
 import { zebraMatches } from './zebra'
 
@@ -12,6 +13,7 @@ export type Job = {
   config: Config
   base: Base
   retract?: number
+  retractFinal?: Pose
   scores: Map<number, Placement>
   recording: string
   replace: number
@@ -26,8 +28,8 @@ export type Result = {
   total: number
   settled: number
   gap: number
-  // null is a checked, clear route. A blocked dock still needs checkRoute.
-  contact: PackedContact | null | undefined
+  // null is a checked, clear route.
+  contact: PackedContact | null
 }
 export type Reply = { id: number; result?: Result }
 
@@ -110,18 +112,27 @@ export function solve(job: Job): Result | undefined {
     brake = departure(previous, Math.max(previous.free, previous.stowed - job.retract))
     if (!brake || Math.abs(brake.phase.end - job.retract) > 1e-8) return
     brake.phase.end = job.retract
+    // Contact interpolation can move the final dock by one ulp. Keep
+    // the measured endpoint for the spline and the exact preparation key.
+    if (job.retractFinal) {
+      const { at, end } = brake.phase
+      const final = (brake.final = job.retractFinal)
+      brake.phase.at = (t) => (t >= end ? final : at(t))
+    }
   }
   const raw = match.auto(nextDelivery(job.config), job.base, brake)
   if (!raw) return
-  const p = traffic.start(raw, 0, match)
+  const routed = traffic.start(raw, 0, match)
+  // A blocked dock can require a second lane or node. Do that search
+  // against this same projected grid before publishing a departure.
+  let p = routed
+  let contact: Result['contact'] = null
+  checkRoute(routed, traffic.predict, 0, match, (base, data) => {
+    p = base
+    if (data) contact = packContact(data)
+  })
   const routes: Record<string, Detour> = {}
   for (const phase of p.phases) if (phase.detour) routes[phase.name] = phase.detour
-  // Even a positive 20 ms gap can require fine collision integration.
-  // Do the full check here so a clean pass costs nothing at handoff.
-  let contact: Result['contact'] = null
-  contactReplay(p, traffic.predict, 0, (data) => {
-    contact = data.unaligned === Infinity ? packContact(data) : undefined
-  })
   return {
     config: p.c,
     prepared: p.prepared,

@@ -310,10 +310,21 @@ export function routeTraffic(
       }
       return false
     }
+    function splineFromRest(stop: Phase, wait: number, travel: number, dock: number) {
+      const build = delayedDetour(leg, stop, wait, travel, predict)
+      for (const bias of [0, 1.55, -1.55]) {
+        if (tryRoute(build(bias), dock, { kind: 'spline', delay: travel, bias, wait })) return true
+      }
+      return false
+    }
+    const foldedStart = prompt && !cursor && rest && leg.end < rest.end ? rest : undefined
     const windows = [0, 0.18, 0.36, 0.59, 0.88, 1.23, 1.65, 2.15, 2.75, 3.5, 4.4]
     // If the first two arrival windows are occupied, optimize a longer
     // pass. The same curvature, bumper and voltage constraints still apply.
     if (extra >= 4.4) windows.push(4.65, 4.95, 5.4, 5.95, 6.55, 7.25)
+    // A grid occupied through several crossings can still be reached
+    // from the shelf. Extend travel only, never the standing-start cap.
+    if (extra > 4.4) windows.push(7.75, 8.4, 9.15, 9.95)
     for (const delay of windows) {
       if (delay >= (prompt ? 0.88 : 0.59) && launch(delay + min(0.35, delay * 0.25))) return best
       if (delay > limit) break
@@ -325,13 +336,7 @@ export function routeTraffic(
       if (!cursor && rest && delay >= 0.88) {
         const travel = 0.42
         const wait = leg.end + delay - rest.end - travel
-        if (wait >= 0 && safeUntil >= wait) {
-          const build = delayedDetour(leg, rest, wait, travel, predict)
-          for (const bias of [0, 1.55, -1.55]) {
-            if (tryRoute(build(bias), dock, { kind: 'spline', delay: travel, bias, wait }))
-              return best
-          }
-        }
+        if (wait >= 0 && safeUntil >= wait && splineFromRest(rest, wait, travel, dock)) return best
       }
       if (delay < span * 0.65)
         for (const bend of [0.42, -0.42, 0.84, -0.84, 1.28, -1.28, 1.7, -1.7, 2.1, -2.1]) {
@@ -364,6 +369,12 @@ export function routeTraffic(
         })
       )
         return best
+      // If moving while the arm folds commits us to a blocked crossing,
+      // steer from rest as soon as it folds. Keep the same arrival.
+      if (foldedStart && safeUntil >= 0 && bestGap < 0.015 && delay <= 2.75) {
+        const travel = leg.end + delay - foldedStart.end
+        if (travel > 0.2 && splineFromRest(foldedStart, 0, travel, dock)) return best
+      }
     }
     // A corner may still graze the chosen curve in a narrow lane.
     // Refine locally in both field axes with zero derivatives at the joins.

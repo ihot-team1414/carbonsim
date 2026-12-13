@@ -287,6 +287,9 @@ export type DriveSpline = { controls: Point[]; minTime: number }
 function spline(controls: Point[]) {
   const count = controls.length - 3
   function at(s: number, derivative = false): Point {
+    // The end controls are repeated. Averaging an identical coordinate
+    // can still move it by one ulp and break exact replay at a handoff.
+    if (!derivative && (s === 0 || s === 1)) return controls[s === 0 ? 0 : count + 2]
     const i = Math.min(count - 1, Math.floor(count * s)),
       u = count * s - i,
       v = 1 - u
@@ -436,6 +439,10 @@ function timedPath(pts: Point[], blocks: Box[], seed = 0, scale = 1, passes = 10
   const radius = 3
   const controls: Point[] = []
   for (let i = -radius - 2; i <= ticks + radius + 2; i++) {
+    if (i <= -radius || i >= ticks + radius) {
+      controls.push(i < 0 ? pts[0] : pts.at(-1)!)
+      continue
+    }
     let x = 0,
       z = 0
     for (let k = -radius; k <= radius; k++) {

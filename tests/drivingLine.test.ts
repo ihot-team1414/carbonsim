@@ -16,8 +16,12 @@ import {
   type Config,
   type Pose,
 } from '../src/motion'
-import { fieldClear, lanePath } from '../src/navigation'
-import { draw, offset } from '../src/variation'
+import { fieldClear, lanePath, restoreLine } from '../src/navigation'
+import { draw, offset, nextDelivery } from '../src/variation'
+import { Traffic } from '../src/traffic'
+import { zebraMatches } from '../src/zebra'
+import { Match, departure, launchTime, nodeInfo, endBase } from '../src/match'
+import { checkRoute } from '../src/rejoin'
 
 type Line = NonNullable<ReturnType<typeof lanePath>>
 const seeds = Array.from({ length: 32 }, (_, i) => i + 1)
@@ -29,6 +33,19 @@ function pickup(options: Partial<Config>) {
 const chute = pickup({})
 const shelf = pickup({ source: 'high' })
 const landing = pickup({ piece: 'cube', toss: true })
+
+test('timed lines retain both exact docking coordinates through worker replay', () => {
+  const start = folded(1.0677282100960424, 2.2352)
+  for (const seed of [0, 1199800285]) {
+    const line = lanePath(start, chute, false, 0, seed)!
+    for (const p of [line, restoreLine(start, structuredClone(line.data))]) {
+      expect(p.interpolate(0)).toEqual(start)
+      expect(p.interpolate(1)).toEqual(chute)
+      expect(p.speed(0)).toBe(0)
+      expect(p.speed(1)).toBe(0)
+    }
+  }
+})
 
 // Compare where the chassis crosses a field coordinate. Measuring at a
 // fixed time would count an earlier arrival on the same line as variety.
@@ -201,3 +218,33 @@ test('rotating bumpers and motor loads stay clear through pickup and scoring', (
     expect(usage).toBeLessThanOrEqual(1)
   }
 })
+
+test('a passing bend cannot clip a divider corner between traffic samples', () => {
+  // SF13 lap 23 formerly crossed the last 0.48 mm of the divider for
+  // less than 2.5 ms. A 10 ms motor sample on either side was clear.
+  const seed = 1314460679
+  const gap = 0.064 * draw(seed, 4) ** 2
+  const previous = plan(
+    { ...defaults, ...nodeInfo(14), seed, toss: true, gap },
+    { mode: 'score', x: GRID - BUMPER - gap, z: laneZ(0, 2), yaw: 0 },
+  )
+  const board = new Match()
+  for (const id of [8, 6, 7, 1, 16, 17, 4, 13, 15, 25, 5, 3, 26, 24, 0, 2, 23, 22, 21, 10, 18, 14])
+    board.scores.set(id, { ...defaults, ...nodeInfo(id) })
+  const tr = new Traffic(true, zebraMatches[7])
+  tr.now = 293.3247918768066
+  const raw = board.auto(
+    nextDelivery(previous.c),
+    endBase(previous),
+    departure(previous, launchTime(previous)),
+  )!
+  const picked = tr.start(raw, 0, board)
+  const resolved = checkRoute(picked, tr.predict, 0, board)
+  expect(resolved.impacts?.aligned).not.toBe(false)
+  for (const p of [picked, resolved.plan]) {
+    for (let i = 0; i < Math.ceil(p.total * 1000); i++) {
+      const { q, yaw } = p.sample(i / 1000)
+      if (!fieldClear(q[3], q[4], extent(yaw))) throw Error('Guard at ' + i + ' ms')
+    }
+  }
+}, 15000)

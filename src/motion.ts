@@ -986,12 +986,8 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }, prepared?: Pre
         : approach.initial
     : folded(req.x ?? 0, req.z ?? 0)
   let bearing = auto ? pickupYaw : (req.yaw ?? 0)
-  let bx = GRID - BUMPER - c.gap
-  let result: ReturnType<typeof score> | undefined
-  if (saved) {
-    bx = saved.score.bx
-    result = { ...saved.score, flight: releaseMotion(p, c.row, goal, fk(saved.score.place, p)) }
-  }
+  let bx = saved?.score.bx ?? GRID - BUMPER - c.gap
+  let result: ReturnType<typeof score> | PreparedMotion['score'] | undefined = saved?.score
   // Close excessive standoff in 1 cm steps only if the arm cannot solve at the actual stop.
   while (!result) {
     try {
@@ -1003,10 +999,13 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }, prepared?: Pre
   }
   const dock = folded(bx, goal.z)
   const { place, pre, withdraw, tests, feasible } = result
+  // Select the wrist pose at nominal roller speed. Only the physical
+  // release sees this particular pair of tread contacts. An explicit
+  // Dynamics experiment controls the speed and disables slip variation.
   const flight =
-    req.exitSpeed === undefined
+    !c.seed && req.exitSpeed === undefined && 'flight' in result
       ? result.flight
-      : releaseMotion(p, c.row, goal, fk(place, p), req.exitSpeed)
+      : releaseMotion(p, c.row, goal, fk(place, p), req.exitSpeed, c.seed)
   const phases: Phase[] = []
   let total = 0
   if (req.brake) {
@@ -1068,6 +1067,22 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }, prepared?: Pre
       ? known.line && restoreLine(from, known.line)
       : lanePath(from, to, avoidPiece, lane, line)
     const path = laneCurve ?? fitDrive(from, to, c, loaded, avoidPiece)
+    // A fast bumper can straddle a divider corner between two detour
+    // samples even at constant heading. Reserve the travel to the nearest
+    // sample, tapering only within the last 30 cm of a precise stop.
+    function driveClear(q: Pose, angle: number, guard = 0.01) {
+      const radius = extent(angle)
+      if (!fieldClear(q[3], q[4], radius + (line ? guard : 0))) {
+        if (!line) return false
+        const distance = min(
+          hypot(q[3] - from[3], q[4] - from[4]),
+          hypot(q[3] - to[3], q[4] - to[4]),
+        )
+        if (distance >= 0.3 || !fieldClear(q[3], q[4], radius + (guard * distance) / 0.3))
+          return false
+      }
+      return !avoidPiece || floorClear(c, q[3], q[4], angle)
+    }
     const turnAt = (span: number, offset: number) => (s: number) =>
       smooth(clamp((s - offset) / span, 0, 1))
     function chooseTurn(): Turn | undefined {
@@ -1145,21 +1160,7 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }, prepared?: Pre
           const u = i / checks,
             q = positions?.[i] ?? path.interpolate(u),
             a = bearing + delta * turn(u)
-          // Reserve a few millimetres between the sampled rotating corners
-          // and the guards. Roll the margin off at the exact docking poses.
-          const margin =
-            line && abs(delta) > 1e-7
-              ? 0.004 *
-                min(
-                  1,
-                  hypot(q[3] - from[3], q[4] - from[4]) / 0.3,
-                  hypot(q[3] - to[3], q[4] - to[4]) / 0.3,
-                )
-              : 0
-          if (
-            !fieldClear(q[3], q[4], extent(a) + margin) ||
-            (avoidPiece && !floorClear(c, q[3], q[4], a))
-          ) {
+          if (!driveClear(q, a, 0.004)) {
             valid = false
             break
           }
@@ -1199,13 +1200,7 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }, prepared?: Pre
     }
     if (req.coordinate) {
       const leg = phases.at(-1)!
-      const safer = req.coordinate(
-        leg,
-        c,
-        (q, yaw) =>
-          fieldClear(q[3], q[4], extent(yaw)) && (!avoidPiece || floorClear(c, q[3], q[4], yaw)),
-        rest,
-      )
+      const safer = req.coordinate(leg, c, driveClear, rest)
       if (prior && safer.avoidance?.fromRest) phases[phases.length - 2] = prior
       phases[phases.length - 1] = safer
       total = safer.end

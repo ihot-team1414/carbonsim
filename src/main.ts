@@ -8,6 +8,7 @@ import { FrameRate } from './camera'
 import { Lookahead } from './lookahead'
 import { RollingPlan } from './rolling'
 import { Traffic, matchLabel } from './traffic'
+import { openingTime } from './opening'
 import { clearance } from './avoidance'
 import { zebraMatches } from './zebra'
 import { driveProfile, moveProfile, impactProfile, moveImpact } from './profile'
@@ -312,6 +313,22 @@ $('#findPiece').onclick = () => {
 }
 const driver = new Driver()
 driver.reset(config)
+// Select one real, shared window on a fresh field. Changing a target or
+// taking over from Auto must never move the other robots to a new epoch.
+function openField(first?: typeof cycle) {
+  if (!traffic.enabled) return
+  const { at, match } = traffic.replay
+  traffic.now = openingTime(
+    seed,
+    at,
+    match.period,
+    driver.pose,
+    traffic.now,
+    assist ? first : undefined,
+  )
+  traffic.startPrepared()
+  traffic.sample(0)
+}
 const speedLabel = DRIVE_SPEED.toFixed(2) + ' m/s'
 $('.speed-scale span:last-child').textContent = speedLabel
 const keys = new Set<string>()
@@ -698,9 +715,7 @@ function toggle() {
   html('#play', icon('Pause'))
   $('#play').setAttribute('aria-label', 'Pause cycle')
 }
-let simStep = 0
 function seek(sec: number) {
-  if (!simStep) scene?.resetFlex()
   pause()
   t = clamp(sec, 0, cycle.total)
   dirty = true
@@ -725,6 +740,7 @@ function change(partial: Partial<Config>, reset = false, exitSpeed = cycle.req.e
     cycle = autoCycle ? traffic.start(result) : result
     if (reset) {
       driver.reset(config)
+      scene?.resetFlex()
       scene?.resetTracks()
       aim = { row: config.row, section: config.section, col: config.col }
     }
@@ -1158,7 +1174,8 @@ $('#defaults').onclick = () => {
   bumpers = new LiveContact()
   traffic = new Traffic(traffic.enabled, traffic.replay.match, traffic.replay.replace)
   driver.reset(defaults)
-  change({ ...defaults, ...nearest('cone', 0, driver.pose.z) }, true)
+  openField()
+  change({ ...defaults, seed, ...nearest('cone', 0, driver.pose.z) }, true)
 }
 $('#preload').onclick = () => {
   onStop = undefined
@@ -1424,6 +1441,9 @@ function planning() {
     (b) => (b.onclick = () => seek(cycle.phases[+b.dataset.phase!].start)),
   )
 }
+function nominalExit(piece: Piece) {
+  return piece === 'cone' ? 0.65 : 0.72
+}
 function power() {
   const m = weights(config, true)
   html(
@@ -1478,7 +1498,7 @@ function power() {
         if (config.piece === piece) return
         const next = { ...config, piece, col: piece === 'cube' ? 1 : 2, distance: minReach(piece) }
         try {
-          cycle = plan(next)
+          cycle = plan(next, { mode: 'cycle', exitSpeed: nominalExit(piece) })
           config = next
           setup()
           power()
@@ -1503,7 +1523,7 @@ function power() {
     }
   }
   $('#resetPower').onclick = () =>
-    change({ massScale: 1, ballast: 44 }, false, config.piece === 'cone' ? 0.65 : 0.72)
+    change({ massScale: 1, ballast: 44 }, false, nominalExit(config.piece))
 }
 function wheelTable(w: ReturnType<typeof swerve>) {
   return (
@@ -1595,6 +1615,7 @@ all('[data-tab]').forEach(
         resume = saved.playing
         setup()
       } else if (
+        tab === 'power' ||
         cycle.missed ||
         cycle.c.feedError ||
         cycle.c.loose ||
@@ -1602,7 +1623,10 @@ all('[data-tab]').forEach(
         cycle.req.x !== undefined ||
         cycle.req.exitSpeed !== undefined
       ) {
-        cycle = plan(config)
+        cycle = plan(config, {
+          mode: 'cycle',
+          exitSpeed: tab === 'power' ? nominalExit(config.piece) : undefined,
+        })
         t = 0
         setup()
       }
@@ -2116,7 +2140,6 @@ function update() {
     id,
     tab === 'sim' && !idle && !reducedMotion.matches,
     others,
-    simStep,
     followRoute,
   )
   if (idle) {
@@ -2224,24 +2247,27 @@ function update() {
 }
 let last = 0
 function frame(now: number) {
-  simStep = 0
   if (manual() && !dialog.open) {
     if (onStop) keys.clear()
     const dt = last ? Math.min(0.06, (now - last) / 1000) : 0
-    simStep = dt
-    if (
-      driver.step(
-        config,
-        keys,
-        dt,
-        traffic.enabled && assist ? traffic.predict : undefined,
-        traffic.enabled
-          ? (elapsed, h) =>
+    const { vx, vz, omega } = driver.twist
+    // Keep the arm ringing after the last wheel stops, even on an empty
+    // field. A settled Live scene returns to idle rendering.
+    const settling = scene?.settling
+    const moving = driver.step(
+      config,
+      keys,
+      dt,
+      traffic.enabled && assist ? traffic.predict : undefined,
+      traffic.enabled || settling || keys.size || vx || vz || omega
+        ? (elapsed, h) => {
+            if (traffic.enabled)
               bumpers.advance(driver, config, traffic.replay.at, traffic.now + elapsed, h)
-          : undefined,
-      )
+            scene?.driveArm(driver, config, h)
+          }
+        : undefined,
     )
-      dirty = true
+    if (moving || settling || scene?.settling) dirty = true
     if (traffic.advance(dt)) dirty = true
     if (
       onStop &&
@@ -2258,7 +2284,6 @@ function frame(now: number) {
       ahead.prefetch(workerPlan(), traffic, nextBoard(), handoffTime())
     const dt = last ? Math.min(0.1, (now - last) / 1000) : 0
     if (tab === 'sim' && !live && !reducedMotion.matches) scene?.advanceOrbit(dt)
-    simStep = dt * speed
     const prev = t
     t += dt * speed
     // Back away once clear of the rollers. A replay with looping off
@@ -2316,28 +2341,28 @@ function frame(now: number) {
     scene?.advanceTour(last ? Math.min(0.1, (now - last) / 1000) : 0)
   const rate = fps.sample(now, scene?.draw() ?? false)
   if (rate) $('#fps').textContent = rate
-  simStep = 0
   last = now
   requestAnimationFrame(frame)
 }
-if (live) setup()
-else {
+if (live) {
+  openField()
+  setup()
+} else {
   loop = true
-  if (query.get('start') === 'toss') {
-    driver.pose = { x: GRID - BUMPER, z: laneZ(1, 2), yaw: 0 }
-    run(
-      fromBase(
+  const toss = query.get('start') === 'toss'
+  if (toss) driver.pose = { x: GRID - BUMPER, z: laneZ(1, 2), yaw: 0 }
+  const first = toss
+    ? fromBase(
         { ...config, toss: true, piece: 'cube', col: 1, section: 1, distance: minReach('cube') },
         driver.pose,
-      ),
-      0,
-      false,
-    )
-  } else run(match.auto(config, driver.pose)!, 0, false, true)
+      )
+    : match.auto(config, driver.pose)!
+  openField(first)
+  run(first, 0, false, !toss)
 }
 pause()
 update()
-createScene($('#scene'))
+createScene($('#scene'), seed)
   .then((s) => {
     scene = s
     s.roster(traffic.replay.teams)

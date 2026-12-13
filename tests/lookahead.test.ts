@@ -9,10 +9,10 @@ import { packContact, solve, unpackContact, type Job, type Reply } from '../src/
 import { nextDelivery } from '../src/variation'
 import { zebraMatches } from '../src/zebra'
 
-function start() {
+function start(config = defaults) {
   const match = new Match()
   const traffic = new Traffic(true)
-  const cycle = traffic.start(match.auto(defaults, startingBase(defaults))!, 0, match)
+  const cycle = traffic.start(match.auto(config, startingBase(config))!, 0, match)
   return { match, traffic, cycle }
 }
 
@@ -67,23 +67,15 @@ test('a warm worker preserves the armed launch, impacts and seeded toss through 
   const recording = zebraMatches.find((m) => m.match === '2023cmptx_sf12m1')!
   const traffic = new Traffic(true, recording)
   let match = new Match()
-  for (const id of [6, 4, 5]) match.scores.set(id, { ...defaults, ...nodeInfo(id) })
-  // Start at the fourth dock of seed 1414. The next crossing involves
-  // contact, so the following departure must use its actual launch clock.
-  const gap = 0.0004937325728076257
+  for (const id of [6, 4]) match.scores.set(id, { ...defaults, ...nodeInfo(id) })
+  // Start at the third dock of seed 1414 with a fixed SF12 launch.
+  // A toss and a bumper hit exercise two clocks on the same live worker.
+  const gap = 0.04611711721592767
   let cycle = plan(
-    {
-      ...defaults,
-      ...nodeInfo(7),
-      piece: 'cube',
-      toss: true,
-      seed: 2491200665,
-      distance: 0.8,
-      gap,
-    },
-    { mode: 'score', x: GRID - BUMPER - gap, z: laneZ(1, 1), yaw: 0 },
+    { ...defaults, ...nodeInfo(5), toss: true, seed: 874375115, gap },
+    { mode: 'score', x: GRID - BUMPER - gap, z: laneZ(0, 2), yaw: 0 },
   )
-  traffic.now = 107.53834517523427 - launchTime(cycle)
+  traffic.now = 95 - launchTime(cycle)
   traffic.startPrepared()
   const worker = new Worker(new URL('../src/trafficWorker.ts', import.meta.url))
   let starts = 0
@@ -94,18 +86,26 @@ test('a warm worker preserves the armed launch, impacts and seeded toss through 
   let hit = false,
     toss = false
   try {
+    let reply = response(worker)
     for (let lap = 1; lap <= 2; lap++) {
       const handoff = launchTime(cycle)
       const epoch = traffic.timeAt(handoff)
       const brake = departure(cycle, handoff)!
       expect(brake.phase.name).toBe('Retract')
       expect(handoff).toBeLessThan(cycle.settled)
-      const reply = response(worker)
       ahead.prefetch(cycle, traffic, match, handoff)
       const { id, result } = await reply
       expect(id).toBe(lap)
       expect(traffic.now).toBe(traffic.timeAt(0))
-      expect(match.scores.size).toBe(2 + lap)
+      expect(match.scores.size).toBe(1 + lap)
+      // Finish one extra search before the handoff and carry the next
+      // one across it while the same worker is still calculating.
+      reply = response(worker)
+      traffic.sample(handoff * 0.6)
+      ahead.prefetch(cycle, traffic, match, handoff)
+      if (lap === 1) await reply
+      ahead.prefetch(cycle, traffic, match, handoff)
+      expect(traffic.now).toBe(traffic.timeAt(handoff * 0.6))
       const board = match.projected(cycle)
       traffic.sample(handoff)
       const next = ahead.take(cycle, traffic, board)!
@@ -127,11 +127,19 @@ test('a warm worker preserves the armed launch, impacts and seeded toss through 
       expect(checked.impacts?.last).toEqual(expected.impacts?.last)
       if (checked.impacts) {
         expect(result!.contact!.samples).toBeInstanceOf(Float64Array)
-        hit = true
+        if (checked.impacts.last) hit = true
       }
       if (next.incoming) toss = true
       const p = checked.plan
-      const events = (q: typeof p) => [q.feedStart, q.grab, q.drop, q.free, q.settled, q.total]
+      const events = (q: typeof p) => [
+        q.feedStart,
+        q.grab,
+        q.drop,
+        q.free,
+        q.settled,
+        q.total,
+        launchTime(q),
+      ]
       const times = events(p)
       expect(times).toEqual(events(expected.plan))
       for (let t = 0; t < p.total; t += 0.037) times.push(t)
@@ -144,6 +152,15 @@ test('a warm worker preserves the armed launch, impacts and seeded toss through 
       cycle = p
       match = board
     }
+    const handoff = launchTime(cycle)
+    ahead.prefetch(cycle, traffic, match, handoff)
+    const third = await reply
+    expect(third.id).toBe(3)
+    traffic.sample(handoff)
+    const next = ahead.take(cycle, traffic, match.projected(cycle))!
+    expect(next.prepared.key).toBe(third.result!.prepared.key)
+    expect(next.sample(0).q).toEqual(cycle.sample(handoff).q)
+    expect(ahead.checked(next, traffic)).toBeDefined()
     expect(starts).toBe(1)
     expect(hit).toBeTrue()
     expect(toss).toBeTrue()
@@ -151,6 +168,72 @@ test('a warm worker preserves the armed launch, impacts and seeded toss through 
     worker.terminate()
   }
 }, 20000)
+
+test('a blocked dock publishes only the winning raw route and its own contact clock', () => {
+  const board = new Match()
+  for (let i = 1; i < 27; i++) if (i !== 8) board.scores.set(i, { ...defaults, ...nodeInfo(i) })
+  const first = plan(
+    { ...defaults, ...nodeInfo(8), toss: true, seed: 1414 },
+    { mode: 'cycle', x: GRID - BUMPER, z: laneZ(0, 1), yaw: 0 },
+  )
+  // Pin the first dock closed regardless of how the traffic router evolves.
+  const at = () => [{ x: first.dock[3], z: first.dock[4], yaw: 0, vx: 0, vz: 0 }]
+  expect(contactReplay(first, at)?.aligned).toBeFalse()
+  const sent: { base: typeof first; data?: ContactData }[] = []
+  const checked = checkRoute(first, at, 0, board, (base, data) => sent.push({ base, data }))
+  expect(sent).toHaveLength(1)
+  expect(sent[0].base).toBe(checked.plan)
+  expect(sent[0].data).toBeUndefined()
+  expect(checked.impacts).toBeUndefined()
+  expect(checked.plan.c).toMatchObject(nodeInfo(0))
+  expect(checked.plan.sample(0).q).toEqual(first.sample(0).q)
+  expect(board.scores.size).toBe(25)
+}, 15000)
+
+test('only one extra search can run and a redirect immediately replaces it', () => {
+  const { match, traffic, cycle } = start({ ...defaults, seed: 1414, toss: true })
+  const handoff = launchTime(cycle)
+  const jobs: Job[] = []
+  let stopped = 0
+  const worker = {
+    terminate: () => stopped++,
+    postMessage: (job: Job) => jobs.push(job),
+  } as unknown as Worker
+  const ahead = new Lookahead(() => worker)
+  const request = (p = cycle) => ahead.prefetch(p, traffic, match, handoff)
+  request()
+  const result = solve(jobs[0])!
+  const reply = ({ id }: Job) =>
+    worker.onmessage!(new MessageEvent('message', { data: { id, result } }))
+  reply(jobs[0])
+  request()
+  expect(jobs).toHaveLength(1)
+  traffic.sample(0.7 * handoff)
+  request()
+  request()
+  expect(jobs).toHaveLength(2)
+  expect(jobs[1].scores.size).toBe(2)
+
+  const changed = { ...cycle }
+  request(changed)
+  expect(stopped).toBe(1)
+  expect(jobs).toHaveLength(3)
+  reply(jobs[1])
+  reply(jobs[2])
+  request(changed)
+  expect(jobs).toHaveLength(4)
+  // Losing the speculative worker must leave the first departure intact.
+  worker.onmessageerror!(new MessageEvent('messageerror'))
+  request(changed)
+  expect(jobs).toHaveLength(4)
+  traffic.sample(handoff)
+  const board = match.projected(changed)
+  const ready = ahead.take(changed, traffic, board)!
+  const next = ahead.checked(ready, traffic)!.plan
+  ahead.prefetch(next, traffic, board, launchTime(next))
+  expect(jobs).toHaveLength(5)
+  ahead.clear()
+}, 15000)
 
 test('the transferred contact buffer preserves split steps, delayed reaches and every body', () => {
   const traffic = new Traffic(
