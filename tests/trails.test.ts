@@ -13,9 +13,10 @@ import {
   type Pose,
 } from '../src/motion'
 import { stations, terrainHeight, terrainPose, maxTilt } from '../src/terrain'
-import { Match, redirect } from '../src/match'
+import { Match, nodeInfo, redirect } from '../src/match'
 import { Driver } from '../src/drive'
 import { observedDrive } from '../src/contacts'
+import { playback } from '../src/rejoin'
 
 test('speed colors run from cyan through mint, yellow and orange to red', () => {
   const scale = [0x66e5ff, 0x72ffb9, 0xe8ff76, 0xffbc72, 0xff5558]
@@ -630,4 +631,49 @@ test('rewinding an observed pass clears the later steering and restores the orig
   show(a, p.total, false)
   show(a, 0.44, false)
   expect(strip(a.out)).toEqual(early)
+})
+
+test('an observed scoring splice replaces the abandoned lane on the exact command frame', () => {
+  // The last two commands on the SF12 divider pass targeted nodes 11 and
+  // 26, 3.35 m apart. Exercise the same playback splice between render ticks.
+  const first = plan(
+    { ...defaults, ...nodeInfo(11), seed: 204639954 },
+    { mode: 'score', x: -9.6, z: 2.13, yaw: 0 },
+  )
+  const cut = 1.537
+  const next = redirect(first, cut, { ...first.c, ...nodeInfo(26) }, 'score')!
+  const p = playback([
+    { start: 0, command: first, plan: { ...first, total: cut }, response: undefined },
+    { start: cut, command: next, plan: next, response: undefined },
+  ]).plan
+  const a = setup(),
+    b = setup()
+  a.trails.plan(p, false)
+  b.trails.plan(p, false)
+  const show = (scene: typeof a, t: number, animate = true) =>
+    scene.trails.show(true, false, true, true, false, t, animate)
+  show(a, cut - 0.016)
+  expect(landing(a.out).z).toBeCloseTo(first.dock[4], 5)
+  const before = strip(a.out)
+  show(a, cut)
+  expect(landing(a.out).z).toBeCloseTo(next.dock[4], 5)
+  expect(a.back.visible || a.history.visible || a.spare.visible).toBeFalse()
+  const switched = strip(a.out)
+  show(b, cut, false)
+  expect(switched).toEqual(strip(b.out))
+  const position = a.out.geometry.getAttribute('position') as BufferAttribute
+  const version = position.version
+  show(a, cut)
+  expect(position.version).toBe(version)
+  for (const dt of [0.017, 0.067, 0.12, 0.41, 1.11]) {
+    show(a, cut + dt)
+    expect(landing(a.out).z).toBeCloseTo(next.dock[4], 5)
+    show(b, cut + dt, false)
+    expect(strip(a.out)).toEqual(strip(b.out))
+  }
+  show(a, p.total)
+  show(a, cut - 0.016)
+  expect(strip(a.out)).toEqual(before)
+  show(a, cut)
+  expect(strip(a.out)).toEqual(switched)
 })

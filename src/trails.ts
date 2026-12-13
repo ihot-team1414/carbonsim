@@ -19,6 +19,7 @@ export function speedColor(speed: number, result = new T.Color()) {
 }
 
 const spacing = 0.032
+const samplePeriod = 0.012
 const halfWidth = 0.16
 const dissolve = 0.28
 const correctionTime = 0.32
@@ -59,6 +60,7 @@ function ribbonMaterial() {
     vertexColors: true,
     uniforms: {
       front: { value: 0 },
+      driven: { value: 0 },
       glow: { value: 0 },
       fade: { value: 1 },
       radius: { value: halfWidth },
@@ -76,7 +78,7 @@ function ribbonMaterial() {
       }
     `,
     fragmentShader: `
-      uniform float front, glow, fade, radius;
+      uniform float front, driven, glow, fade, radius;
       varying float along;
       varying vec3 fill;
       varying vec2 offset;
@@ -86,7 +88,10 @@ function ribbonMaterial() {
         float aa = clamp(fwidth(d), 0.001, 0.25);
         float light = glow * (1.0 - smoothstep(0.0, 0.82, front - along));
         vec3 ink = mix(fill, vec3(1.0), 0.22 * light);
-        gl_FragColor = vec4(ink, 0.62 * fade * (1.0 - smoothstep(1.0 - aa, 1.0, d)));
+        // A retraced lane can pass under the wheels more than once. Keep
+        // the full history, but give the latest pass the strongest ink.
+        float alpha = mix(0.62, 0.27, smoothstep(0.45, 3.6, driven - along));
+        gl_FragColor = vec4(ink, alpha * fade * (1.0 - smoothstep(1.0 - aa, 1.0, d)));
         #include <colorspace_fragment>
       }
     `,
@@ -215,7 +220,7 @@ export class DriveRibbon {
   get hasPath() {
     return this.samples.length > 1 || this.remainder >= 0.001
   }
-  show(visible: boolean, tilts = [0, 0], elapsed = Infinity, fade = 1) {
+  show(visible: boolean, tilts = [0, 0], elapsed = Infinity, fade = 1, progress?: Bookmark) {
     this.mesh.visible = visible
     if (!visible) return
     this.updateGeometry(tilts)
@@ -224,8 +229,14 @@ export class DriveRibbon {
     const span = this.length - this.origin
     const duration = Math.min(1.26, 0.45 + 0.064 * span)
     const u = T.MathUtils.clamp(elapsed / duration, 0, 1)
-    const { front, glow, fade: opacity } = this.mesh.material.uniforms
-    front.value = this.origin + span * (u * 0.48 + u * u * (2.04 - 1.52 * u))
+    const { front, driven, glow, fade: opacity } = this.mesh.material.uniforms
+    // Use the distance along this visit, even when two visits coincide.
+    const row = progress && progress.rows - this.trimmed - 1
+    driven.value =
+      progress && row !== undefined && row >= 0
+        ? Math.min(this.length, this.arcLength.getX((capRows + row) * columns) + progress.remainder)
+        : 0
+    front.value = Math.max(driven.value, this.origin + span * (u * 0.48 + u * u * (2.04 - 1.52 * u)))
     glow.value =
       T.MathUtils.smoothstep(front.value - this.origin, 0, 0.35) *
       (1 - T.MathUtils.smoothstep(elapsed, duration, duration + 0.2))
@@ -526,7 +537,7 @@ export class Trails {
   private current?: Plan
   private comparison = false
   private planTime = 0
-  private projected?: number
+  private projected?: { t: number; index: number; progress: Bookmark }
   private liveTime = 0
   private liveTilts = [0, 0]
   private liveVisible = false
@@ -572,6 +583,7 @@ export class Trails {
   }
   finish(plan: Plan) {
     if (this.current !== plan || this.comparison) this.plan(plan, false)
+    this.restoreMeasured()
     this.ease(Infinity)
     this.driven.continueFrom(this.ground)
     this.live = this.planned.filter((k) => k.t >= plan.total - lifetime).map((k) => ({ ...k }))
@@ -584,6 +596,7 @@ export class Trails {
     // Reuse the outgoing buffers and freeze a redirect at its last visible
     // distance. Seeking within the new plan can replay the dissolve.
     if (this.active) {
+      if (this.projected) this.active.rewind(this.projected.progress)
       if (this.active === this.ground) this.ground = this.previous
       else this.returning = this.previous
       this.previous = this.active
@@ -607,7 +620,7 @@ export class Trails {
     this.revision = undefined
     const stop = plan.phases.find((p) => p.name === 'Place')?.start ?? plan.total
     const feed = plan.feedStart
-    const n = Math.ceil(plan.total / 0.016)
+    const n = Math.ceil(plan.total / samplePeriod)
     // Include phase boundaries so neither the chute nor the final fall
     // loses its last few millimetres to a sample straddling a handoff.
     const times = Array.from({ length: n + 1 }, (_, i) => plan.total * (i / n))
@@ -685,52 +698,41 @@ export class Trails {
       this.revision.last = i
     }
   }
-  // The cargo trail shows elapsed physics. The ground ribbon combines
-  // the wheels' measured history with the latest steering intention.
-  private project(t: number, animate: boolean) {
+  // The measured knots and their bookmarks never contain a forecast. Restore
+  // only the newly driven interval, or the rest of a leg before it fades.
+  private restoreMeasured(end = this.path.length) {
+    if (!this.projected) return
+    const { index } = this.projected
+    this.projected = undefined
+    const { track, mark } = this.path[index]
+    if (this.path[end]?.track !== track) end = this.path.length
+    if (end <= index) return
+    track.rewind(mark)
+    for (let i = index; i < end && this.path[i].track === track; i++) {
+      const p = this.path[i]
+      track.point(p.x, p.z, p.speed, false)
+    }
+  }
+  private project(t: number, s: ReturnType<Plan['sample']>) {
+    if (this.projected?.t === t) return
+    const index = Math.max(0, this.path.findLastIndex((p) => p.knot.t <= t))
+    this.restoreMeasured(index)
+    const p = this.path[index]
+    const track = p.track
+    track.rewind(p.mark)
+    track.point(p.x, p.z, p.speed, false)
+    track.point(s.q[3], s.q[4], s.speed, false)
+    this.projected = { t, index, progress: track.bookmark() }
+    // Use the current command's own clock. Blending across commands draws
+    // lanes the driver abandoned and makes a seek depend on frame cadence.
     const plan = this.current!
-    const previous = this.projected
-    const reset = previous === undefined || t < previous || t - previous > 0.25 || !animate
-    if (
-      previous === t ||
-      (!reset && t - previous < 0.095 && !(previous < this.handoff && t >= this.handoff))
-    )
-      return
+    if (t >= plan.total) return
     const course = courseAt(plan, t)
     if (!course) return
-    this.ease(t)
-    const end = t < this.handoff ? Math.min(this.handoff, plan.total) : plan.total
-    const begin = reset ? 0 : previous
-    this.projected = t
-    this.revision = undefined
-    for (let i = 0; i < this.path.length; i++) {
-      const point = this.path[i],
-        time = point.knot.t
-      if (time < begin) continue
-      if (time > end) break
-      let target: DrivePoint
-      if (time <= t) {
-        const { q, speed } = plan.sample(time)
-        target = { x: q[3], z: q[4], speed }
-      } else {
-        // The stored knots are just a rendering grid. Only the driver's
-        // estimate supplies the shape and speed of the remaining route.
-        target = course.at((course.duration * (time - t)) / (end - t))
-      }
-      if (samePoint(point, target.x, target.z, target.speed)) {
-        point.change = undefined
-        continue
-      }
-      if (reset || time <= t) {
-        Object.assign(point, target)
-        point.change = undefined
-      } else {
-        const before = { x: point.x, z: point.z, speed: point.speed }
-        point.change = { from: t, before, after: target }
-      }
-      this.revision ??= { at: -Infinity, until: t, first: i, last: i }
-      this.revision.last = i
-      if (point.change) this.revision.until = t + correctionTime
+    const n = Math.ceil(course.duration / samplePeriod)
+    for (let i = 1; i <= n; i++) {
+      const { x, z, speed } = course.at(course.duration * (i / n))
+      track.point(x, z, speed, false)
     }
   }
   private ease(time: number) {
@@ -771,9 +773,9 @@ export class Trails {
     animate = false,
   ) {
     if (planned) this.planTime = t
-    if (ground && planned && !this.comparison && this.current?.observedAt) this.project(t, animate)
-    if (ground && planned) this.ease(animate ? t : Infinity)
     const s = ground && planned && this.current?.sample(t)
+    if (s && !this.comparison && this.current?.observedAt) this.project(t, s)
+    else if (ground && planned) this.ease(animate ? t : Infinity)
     const tilts = s ? terrainPose(s.q[3], s.q[4], s.yaw).tilts : this.liveTilts
     const route = returning ? this.returning : this.ground
     const other = returning ? this.ground : this.returning
@@ -782,7 +784,7 @@ export class Trails {
     const drawing = ground && planned && animate && !this.comparison
     this.active = drawing ? route : undefined
     this.activeTime = drawing ? elapsed : Infinity
-    route.show(ground && planned, tilts, this.activeTime)
+    route.show(ground && planned, tilts, this.activeTime, 1, this.projected?.progress)
     const fading = drawing && elapsed < dissolve
     const fade = 1 - T.MathUtils.smoothstep(elapsed, 0, dissolve)
     other.show(fading && second && other.hasPath, tilts, this.handoff, fade)
