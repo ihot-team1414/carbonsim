@@ -1,5 +1,6 @@
 import { stations, FIELD_MIN_Z, FIELD_MAX_Z, GRID, HIGH_X, FIELD_CENTER_X } from './fieldLayout'
-import type { Pose, Config } from './kinematics'
+import { BUMPER, type Pose, type Config } from './kinematics'
+import { draw } from './variation'
 
 type Point = [number, number]
 type Box = [number, number, number, number]
@@ -25,10 +26,13 @@ for (const s of stations)
     const z = s.z + side * (s.halfWidth - 0.003175)
     fixed.push([s.x - s.guardHalfLength, s.x + s.guardHalfLength, z - 0.003175, z + 0.003175])
   }
+function boxClear(x0: number, x1: number, z0: number, z1: number) {
+  if (x0 < HIGH_X || x1 > GRID || z0 < FIELD_MIN_Z || z1 > FIELD_MAX_Z) return false
+  return !fixed.some(([a, b, c, d]) => x1 > a && x0 < b && z1 > c && z0 < d)
+}
 export function fieldClear(x: number, z: number, r: number) {
   const e = r - 1e-6
-  if (x - e < HIGH_X || x + e > GRID || z - e < FIELD_MIN_Z || z + e > FIELD_MAX_Z) return false
-  return !fixed.some(([a, b, c, d]) => x + e > a && x - e < b && z + e > c && z - e < d)
+  return boxClear(x - e, x + e, z - e, z + e)
 }
 // Nearest valid centre for a swerve chassis beside a wall or rail.
 export function fitField(p:{x:number;z:number},r:number) {
@@ -66,15 +70,21 @@ function intersects(p: Point, q: Point, box: Box) {
 }
 // Only commit to a side of the station while both approaches are still open.
 // A robot already alongside a guard must finish that passage before it can turn.
-export function preferredLane(fromX: number, toX: number, passage: Config['passage']) {
+function canChooseLane(fromX: number, toX: number) {
   const { x, halfLength } = stations[0]
-  if(Math.min(fromX,toX)>=x-halfLength-.65 || Math.max(fromX,toX)<=x+halfLength+.65)return 0
-  return passage==='bump'?2:passage==='clear'?3:passage==='station'?4:0
+  return (
+    Math.min(fromX, toX) < x - halfLength - 0.65 &&
+    Math.max(fromX, toX) > x + halfLength + 0.65
+  )
+}
+export function preferredLane(fromX: number, toX: number, passage: Config['passage']) {
+  if (!canChooseLane(fromX, toX)) return 0
+  return passage === 'bump' ? 2 : passage === 'clear' ? 3 : passage === 'station' ? 4 : 0
 }
 
 // Visibility graph on the corners of the inflated obstacles. Endpoints
 // already aboard a station may drive off it. Walls are never optional.
-function corridor(a: Point, b: Point, blocks: Box[],choice=0): Point[] {
+function corridor(a: Point, b: Point, blocks: Box[], choice: number, guardRadius = 0.68) {
   const barriers=choice===1||choice===4?[...fixed]:[...fixed,...decks]
   if(choice===4){
     // The side guards leave a straight channel between the two ramps.
@@ -94,7 +104,7 @@ function corridor(a: Point, b: Point, blocks: Box[],choice=0): Point[] {
   for (const box of barriers) {
     const [x, y, z, w] = box
     const deck = decks.includes(box)
-    const r = deck ? 0.65 : w - z < 0.008 ? 0.68 : 0.61
+    const r = deck ? 0.65 : w - z < 0.008 ? guardRadius : 0.61
     const expanded: Box = [x - r, y + r, z - r, w + r]
     if (intersects(a, a, expanded) || intersects(b, b, expanded)) {
       if (deck) continue
@@ -111,7 +121,7 @@ function corridor(a: Point, b: Point, blocks: Box[],choice=0): Point[] {
     for (const i of [x, y])
       for (const j of [z, w]) {
         const p: Point = [i, j]
-        if (fieldClear(i, j, 0.45085) && visible(p, p)) pts.push(p)
+        if (fieldClear(i, j, BUMPER) && visible(p, p)) pts.push(p)
       }
   const dist = pts.map(() => Infinity),
     prev = pts.map(() => -1),
@@ -130,7 +140,7 @@ function corridor(a: Point, b: Point, blocks: Box[],choice=0): Point[] {
       }
     }
   }
-  if (prev[1] === -1) throw Error('The divider blocks this route.')
+  if (prev[1] === -1) return
   const result: Point[] = []
   for (let j = 1; j >= 0; j = prev[j]) result.unshift(pts[j])
   // Ease away from the divider before turning into a tight outside lane.
@@ -141,10 +151,28 @@ function corridor(a: Point, b: Point, blocks: Box[],choice=0): Point[] {
   return result
 }
 
+// A cubic lateral guide sets the departure and approach angles together.
+// Its bow chooses a side of the open carpet. Skew moves the apex earlier
+// or later. Limit the bow on short runs, where the same angle costs more
+// lateral acceleration. Neither end moves, and no interior point is fixed.
+function racingLine(controls: Point[], seed: number, scale: number) {
+  const n = controls.length - 1
+  const dx = controls[n][0] - controls[0][0],
+    dz = controls[n][1] - controls[0][1]
+  const bow = (2 * draw(seed, 82) - 1) * Math.min(0.087, 0.012 * Math.hypot(dx, dz))
+  const skew = (2 * draw(seed, 83) - 1) * 0.05
+  for (let i = 1; i < n; i++) {
+    const u = i / n
+    const offset = 4 * u * (1 - u) * (bow + skew * (2 * u - 1)) * scale
+    controls[i][0] -= offset * dz
+    controls[i][1] += offset * dx
+  }
+}
+
 // Fair the whole visibility route before timing it. Only the two contact
 // poses are interpolated. Other vertices specify which side of an obstacle
 // to pass on, never a waypoint velocity.
-function fairRoute(pts: Point[], blocks: Box[]) {
+function fairRoute(pts: Point[], blocks: Box[], seed: number, scale: number) {
   const controls: Point[] = [pts[0]]
   for (let i = 1; i < pts.length; i++) {
     const a = pts[i - 1],
@@ -155,7 +183,8 @@ function fairRoute(pts: Point[], blocks: Box[]) {
   }
   // Give each control a convex set on the chosen side of each block.
   // A diagonal separating plane lets it move outward around a corner.
-  const planes = controls.map(([x, z]) => {
+  const n = controls.length - 1
+  const planes = controls.map(([x, z], i) => {
     const bounds: Array<[number, number, number]> = []
     for (const [x0, x1, z0, z1] of blocks) {
       const px = Math.max(x0, Math.min(x, x1)),
@@ -174,12 +203,18 @@ function fairRoute(pts: Point[], blocks: Box[]) {
       }
       bounds.push([dx, dz, dx * px + dz * pz])
     }
-    return bounds
+    // Leave room to rotate on the run. Release this margin over the
+    // last six controls at either end for docking flush with the wall.
+    const turn = seed ? Math.min(1, i / 6, (n - i) / 6) : 0
+    return { bounds, radius: BUMPER * (1 + (Math.SQRT2 - 1) * turn) }
   })
+  // Choose separating planes from the visible route before varying the
+  // line, so even a wide entry stays on the requested side of each rail.
+  if (seed) racingLine(controls, seed, scale)
   // Projected Gauss-Seidel on sum ||P[i-1]-2P[i]+P[i+1]||².
-  // A small tension term discourages bunching near constrained controls.
-  const n = controls.length - 1
-  for (let k = 0; k < 100 && pts.length > 2; k++) {
+  // Less tension favors a wider radius over taking the shortest corner.
+  const tension = seed ? 0.012 + 0.086 * draw(seed, 81) : 0.08
+  for (let k = 0; k < 100 && (pts.length > 2 || seed); k++) {
     for (let j = 1; j < n; j++) {
       const i = k % 2 ? j : n - j
       const a = controls[i - 1],
@@ -189,14 +224,15 @@ function fairRoute(pts: Point[], blocks: Box[]) {
         right = i < n - 1 ? 1 : 0
       for (let d = 0; d < 2; d++)
         p[d] =
-          ((2.08 + 2 * left) * a[d] +
-            (2.08 + 2 * right) * b[d] -
+          ((2 + tension + 2 * left) * a[d] +
+            (2 + tension + 2 * right) * b[d] -
             (left ? controls[i - 2][d] : 0) -
             (right ? controls[i + 2][d] : 0)) /
-          (4.16 + left + right)
-      p[0] = Math.max(HIGH_X + 0.451, Math.min(GRID - 0.45085, p[0]))
-      p[1] = Math.max(FIELD_MIN_Z + 0.45085, Math.min(FIELD_MAX_Z - 0.45085, p[1]))
-      for (const [x, z, c] of planes[i]) {
+          (4 + 2 * tension + left + right)
+      const { radius: r, bounds } = planes[i]
+      p[0] = Math.max(HIGH_X + Math.max(0.451, r), Math.min(GRID - r, p[0]))
+      p[1] = Math.max(FIELD_MIN_Z + r, Math.min(FIELD_MAX_Z - r, p[1]))
+      for (const [x, z, c] of bounds) {
         const miss = c - p[0] * x - p[1] * z
         if (miss > 0) {
           p[0] += miss * x
@@ -235,18 +271,69 @@ function fairRoute(pts: Point[], blocks: Box[]) {
   return nodes
 }
 
+// A traffic search can time the same drive repeatedly with different
+// forecasts and arm moves. Reuse only the static field spline. The caller
+// still solves the heading, avoidance and motor loads on every attempt.
+const recent = new Map<string, ReturnType<typeof timedPath>>()
+export function lanePath(a: Pose, b: Pose, straight = false, choice = 0, seed = 0) {
+  const from: Point = [a[3], a[4]],
+    to: Point = [b[3], b[4]]
+  const key = seed ? [...from, ...to, straight, choice, seed].join('/') : ''
+  let line = key ? recent.get(key) : undefined
+  if (!line) {
+    line = selectLine(from, to, straight, choice, seed)
+    if (!line) return
+    if (key) {
+      if (recent.size >= 32) recent.delete(recent.keys().next().value!)
+      recent.set(key, line)
+    }
+  }
+  const { at, speed, minTime } = line
+  const interpolate = (s: number): Pose => [a[0], a[1], a[2], ...at(s)]
+  return { interpolate, speed, minTime }
+}
+
+function selectLine(from: Point, to: Point, straight: boolean, choice: number, seed: number) {
+  const blocks: Box[] = []
+  const pts = corridor(from, to, blocks, choice)
+  if (!pts) throw Error('The divider blocks this route.')
+  const distance = length(from, to)
+  if (pts.length === 2 && (straight || distance < 5)) return
+  const reference = timedPath(pts, blocks)
+  if (!seed || distance < 3) return reference
+
+  // Compare the actual curvature-limited times. The shortest polyline can
+  // lose a race when it needs a tight turn to reach the scoring column.
+  const candidates: (typeof reference)[] = []
+  function consider(guide: Point[], obstacles: Box[], scale = 1) {
+    const path = timedPath(guide, obstacles, seed, scale)
+    if (path.minTime <= reference.minTime * 1.045) candidates.push(path)
+  }
+  const lanes = !choice && canChooseLane(from[0], to[0]) ? [2, 3, 4] : [choice]
+  for (const lane of lanes) {
+    // When cutting diagonally onto a ramp, allow for the rotating corner
+    // of the bumper as the time spline rounds the end of a guard.
+    const obstacles: Box[] = []
+    const guide = corridor(from, to, obstacles, lane, lane === 4 || lane === 1 ? 0.78 : 0.68)
+    if (guide) consider(guide, obstacles)
+  }
+  // Tighten an expensive entry before falling back to the calibrated line.
+  if (!candidates.length) consider(pts, blocks, 0.45)
+  if (!candidates.length) return reference
+  const fastest = Math.min(...candidates.map((p) => p.minTime))
+  const close = candidates.filter((p) => p.minTime <= 1.11 * fastest)
+  return close[Math.floor(draw(seed, 85) * close.length)]
+}
+
 // The 2023 Einstein uninterrupted crossings peak at 4.33 m/s (median)
 // and 4.78 m/s (90th percentile). Leave module speed for steering.
 // Budget acceleration as a vector. v² k is the normal component, leaving
 // sqrt(a² - (v² k)²) to speed up or slow down. A turn carries full speed
 // whenever its radius permits it. A tight bend uses the available traction.
-export function lanePath(a: Pose, b: Pose, straight = false,choice=0) {
-  const blocks: Box[] = []
-  const pts = corridor([a[3], a[4]], [b[3], b[4]], blocks,choice)
-  if (pts.length === 2 && (straight || length(pts[0], pts[1]) < 5)) return
+function timedPath(pts: Point[], blocks: Box[], seed = 0, scale = 1) {
   const dt = 0.02,
     acc = 5.25
-  const nodes = fairRoute(pts, blocks)
+  const nodes = fairRoute(pts, blocks, seed, scale)
   for (const k of nodes) k.v = Math.min(4.62, Math.sqrt((0.94 * acc) / Math.max(1e-7, k.curvature)))
   nodes[0].v = nodes.at(-1)!.v = 0
   function advance(i: number, j: number) {
@@ -299,12 +386,12 @@ export function lanePath(a: Pose, b: Pose, straight = false,choice=0) {
   // Alternating coordinate minimization of sum |a|² with a tracking
   // penalty keeps the optimized positions within 2 mm of the timed path.
   // Fix both ends, including the zero-speed and zero-acceleration controls.
-  const seed = controls.map(([x, z]): Point => [x, z])
+  const tracking = controls.map(([x, z]): Point => [x, z])
   for (let iter = 0; iter < 24; iter++)
     for (let j = 5; j < controls.length - 5; j++) {
       const i = iter % 2 ? controls.length - 1 - j : j
       for (let d = 0; d < 2; d++) {
-        const target = seed[i][d]
+        const target = tracking[i][d]
         const x =
           (4 * (controls[i - 1][d] + controls[i + 1][d]) -
             controls[i - 2][d] -
@@ -330,13 +417,38 @@ export function lanePath(a: Pose, b: Pose, straight = false,choice=0) {
     }
     return [x / 6, z / 6]
   }
-  const interpolate = (s: number): Pose => [a[0], a[1], a[2], ...at(s)]
   const speed = (s: number) => Math.hypot(...at(s, true)) * count
   let minTime = count * dt
   for (let i = 0; i < count; i++) {
+    // Every point on a cubic span lies inside its four controls' convex
+    // hull. Check the enclosing box after the final smoothing pass, too.
+    // Motion checks the larger projected bumper at the selected yaw.
+    if (seed) {
+      const a = controls[i],
+        b = controls[i + 1],
+        c = controls[i + 2],
+        d = controls[i + 3]
+      const r = BUMPER - 1e-6
+      if (
+        !boxClear(
+          Math.min(a[0], b[0], c[0], d[0]) - r,
+          Math.max(a[0], b[0], c[0], d[0]) + r,
+          Math.min(a[1], b[1], c[1], d[1]) - r,
+          Math.max(a[1], b[1], c[1], d[1]) + r,
+        )
+      ) {
+        minTime = Infinity
+        break
+      }
+      // Acceleration is linear on each cubic span, so the maximum
+      // magnitude occurs at a knot. The final knot is fixed at rest.
+      const accel = Math.hypot(a[0] - 2 * b[0] + c[0], a[1] - 2 * b[1] + c[1])
+      minTime = Math.max(minTime, count * Math.sqrt(accel / 5.68))
+      continue
+    }
     const [x, z] = at(i / count, true),
       [u, v] = at((i + 1) / count, true)
     minTime = Math.max(minTime, count * Math.sqrt(Math.hypot(x - u, z - v) / 5.68))
   }
-  return { interpolate, speed, minTime }
+  return { at, speed, minTime }
 }

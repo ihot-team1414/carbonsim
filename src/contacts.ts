@@ -1,6 +1,7 @@
 import { clearance, otherHalf, type Robot, type Forecast } from './avoidance'
 import { collide, type Body } from './bumperContact'
-import { BUMPER, clamp, extent, fk, grip, type Config, type Pose } from './kinematics'
+import { DockTracker, startAtContact, type Point } from './contactTracking'
+import { BUMPER, clamp, extent, fk, grip, inside, type Config, type Pose } from './kinematics'
 import { fieldClear, fitField } from './navigation'
 import { swerve, weights } from './physics'
 import type { Plan } from './motion'
@@ -24,7 +25,7 @@ function body(r: Motion, mass = 54, half = otherHalf): Body {
 }
 function reference(at: Forecast, t: number) {
   const before = at(t - step)
-  return at(t).map((r, i) => ({ ...r, omega: turn(r.yaw - before[i].yaw) / step }))
+  return at(t).map((r, i) => ({ ...r, omega: before[i] ? turn(r.yaw - before[i].yaw) / step : 0 }))
 }
 function robot(p: Plan, t: number, mass: number) {
   const { q, yaw } = p.sample(t),
@@ -47,12 +48,15 @@ function robot(p: Plan, t: number, mass: number) {
 // Track error relative to the unmodified Zebra data. Exact tracking requires
 // no integration until contact. The perturbed robot uses limited traction to
 // recover its line instead of snapping back to a recorded pose on the next tick.
-function follow(previous: Body, goal: Body, dt: number) {
+function follow(previous: Body, goal: Body, dt: number, dock = false) {
   const dx = goal.x - previous.x,
     dz = goal.z - previous.z,
     da = turn(goal.yaw - previous.yaw)
-  const vx = goal.vx + clamp(4.8 * dx, -2, 2),
-    vz = goal.vz + clamp(4.8 * dz, -2, 2)
+  // On the final correction use the stopping distance, so the chassis
+  // brakes into the target instead of creeping along the last few cm.
+  const gainP = dock ? min(14, Math.sqrt(9 / max(0.001, hypot(dx,dz)))) : 4.8
+  const vx = goal.vx + clamp(gainP * dx, -2, 2),
+    vz = goal.vz + clamp(gainP * dz, -2, 2)
   const limit = min(1, 5.12 / max(0.001, hypot(vx, vz)))
   const ax = vx * limit - previous.vx,
     az = vz * limit - previous.vz
@@ -60,7 +64,8 @@ function follow(previous: Body, goal: Body, dt: number) {
   const out = body(previous, goal.mass, goal.half)
   out.vx += ax * gain
   out.vz += az * gain
-  out.omega += clamp(goal.omega + da * 5 - out.omega, -12 * dt, 12 * dt)
+  const turnRate = dock ? clamp(da * 12, -Math.sqrt(20*abs(da)), Math.sqrt(20*abs(da))) : da * 5
+  out.omega += clamp(goal.omega + turnRate - out.omega, -12 * dt, 12 * dt)
   out.x += out.vx * dt
   out.z += out.vz * dt
   out.yaw += out.omega * dt
@@ -70,7 +75,7 @@ function follow(previous: Body, goal: Body, dt: number) {
     hypot(goal.vx - out.vx, goal.vz - out.vz) < 0.05 &&
     abs(out.omega - goal.omega) < 0.05
   )
-    return goal
+    return { ...goal }
   return out
 }
 function walls(b: Body) {
@@ -88,13 +93,20 @@ function walls(b: Body) {
 class World {
   private previous: (Body | undefined)[] = []
   last?: Impact
-  advance(own: Body, peers: Motion[], time: number, dt: number, live = false) {
+  advance(own: Body, peers: Motion[], time: number, dt: number, live = false, waypoint?: Point) {
     const goals = [own, ...peers.map((p) => body(p))]
     const bodies = goals.map((g, i) => {
       const prior = this.previous[i]
-      return prior && !(live && i === 0) ? follow(prior, g, dt) : { ...g }
+      if (!prior || (live && i === 0)) return { ...g }
+      return follow(prior, i === 0 && waypoint ? { ...g, ...waypoint } : g, dt, i === 0 && !g.vx && !g.vz)
     })
-    for (let pass = 0; pass < 6; pass++) {
+    // A newly selected tape may already intersect the measured chassis.
+    // Initialize it at contact without moving the starting pose of 1414.
+    if (!live && !this.previous.length) for (let i = 1; i < bodies.length; i++) {
+      const peer = bodies[i]
+      if (clearance(own,peer) < 0) startAtContact(own,peer)
+    }
+    for (let pass = 0; pass < 36; pass++) {
       let touched = false
       for (let i = 0; i < bodies.length; i++) {
         const a = bodies[i]
@@ -113,6 +125,8 @@ class World {
       }
       if (!touched) break
       for (const b of bodies) walls(b)
+      // Only a stack wedged against a rail needs extra constraint passes.
+      if (pass >= 5 && !bodies.some((b,i)=> i && clearance(bodies[0],b) < -0.001)) break
     }
     this.previous = bodies.map((b, i) => {
       const g = goals[i]
@@ -176,6 +190,30 @@ function interpolate(a: Body, b: Body, u: number): Body {
   return result
 }
 
+// Only the arm and its roller feed need a clear window. The chassis can
+// continue following the approach even when the reach must be postponed.
+function dockingWindows(p: Plan) {
+  const docks = []
+  for (const [i, phase] of p.phases.entries()) {
+    const pickup = phase.name === 'Intake'
+    const score = phase.name === 'Place'
+    const returning = phase.name === 'Approach' && phase.end === p.total
+    if (!pickup && !score && !returning) continue
+    const previous = p.phases[i - 1]
+    const reach = previous && ['Approach', 'Deploy'].includes(previous.name) ? previous : phase
+    const next = p.phases[i+1]
+    const end = next && ['Grip', 'Release'].includes(next.name) ? next.end : phase.end
+    docks.push({
+      begin: pickup && !p.incoming ? min(reach.start, p.feedStart) : reach.start,
+      stop: reach.approach?.stop ?? reach.start,
+      end,
+      loaded: score,
+      reach,
+    })
+  }
+  return docks
+}
+
 // Run the same solver on the planned path. A small broad-phase margin
 // between 25 ms probes covers a pair's maximum closing distance to the
 // nearest sample. Clear legs retain their exact IK and timing, bit for bit.
@@ -190,54 +228,113 @@ export function contactReplay(p: Plan, at: Forecast, from = 0) {
     }
   }
   if (!Number.isFinite(start)) return
+  const docks = dockingWindows(p).filter((d) => d.end > start)
+  // A late hit can invalidate a reach that started before the first
+  // broad-phase probe. Only the unplayed part of the plan is editable.
+  if (docks.length) start = max(from, min(start, docks[0].begin - step))
   const world = new World(),
     frames: ReturnType<World['advance']>[] = []
   const times: number[] = []
   const mass = [massOf(p.c, false), massOf(p.c, true)]
+  const delayed = new Set<Plan['phases'][number]>()
   let contact = false,
     maxOffset = 0,
     unaligned = Infinity
   let tau = start,
     rate = 1
-  for (let i = 0; tau <= p.total + step && i < (p.total - start + 6) / step; i++) {
-    const t = start + i * step,
-      s = p.sample(tau)
+  function advance(command: Body, waypoint?: Point) {
+    const t = start + frames.length * step
     times.push(tau)
-    const command = robot(p, tau, mass[+s.held])
-    command.vx *= rate
-    command.vz *= rate
-    command.omega *= rate
-    const frame = world.advance(command, reference(at, t), t, step)
+    const peers = reference(at,t)
+    if (!frames.length && peers.some(b=>clearance(command,b)<0)) contact = true
+    const frame = world.advance(command, peers, t, step, false, waypoint)
     frames.push(frame)
     const b = frame.own
     const delta = hypot(b.x - command.x, b.z - command.z)
     const angle = abs(turn(b.yaw - command.yaw))
-    if (delta > 1e-8 || angle > 1e-8 || frame.last) contact = true
+    const disturbed = delta > 1e-8 || angle > 1e-8 ||
+      hypot(b.vx - command.vx, b.vz - command.vz) > 1e-6 || abs(b.omega - command.omega) > 1e-6
+    if (disturbed || frame.last) contact = true
     maxOffset = max(maxOffset, delta)
-    // A glancing blow can lose ground along the reference spline. Move
-    // its clock with progress so a delayed robot can still square up before
-    // extending the intake. The replay clock and the other robots keep going.
-    const travel = ['To pickup', 'Drive', 'Return', 'Strafe', 'Approach', 'Deploy'].includes(
-      s.phase.name,
-    )
-    const want =
-      travel && s.speed < 3.95 ? 1 - clamp((max(delta, 0.3 * angle) - 0.01) * 1.75, 0, 0.79) : 1
-    rate += clamp(want - rate, -2.6 * step, 1.8 * step)
-    tau += rate * step
-    if (['Intake', 'Grip', 'Place', 'Release'].includes(s.phase.name)) {
-      if (delta > 0.012 || angle > 0.012) unaligned = min(unaligned, t)
+    return { t, delta, angle, disturbed }
+  }
+  function travel(until: number) {
+    while (tau < until) {
+      const s = p.sample(tau)
+      const command = robot(p, tau, mass[+s.held])
+      command.vx *= rate
+      command.vz *= rate
+      command.omega *= rate
+      const { delta, angle } = advance(command)
+      // Slow the reference for lost ground without slowing any free body.
+      const moving = ['To pickup', 'Drive', 'Return', 'Strafe'].includes(s.phase.name)
+      const want = moving && s.speed < 3.95
+        ? 1 - clamp((max(delta, 0.3 * angle) - 0.01) * 1.75, 0, 0.79)
+        : 1
+      rate = moving ? rate + clamp(want - rate, -2.6 * step, 1.8 * step) : 1
+      tau += rate * step
     }
   }
+  for (const dock of docks) {
+    travel(dock.begin)
+    const hold = times.at(-1) ?? tau
+    const arrival = frames.length
+    const committed = from > dock.begin && !inside(p.sample(from).q, p.c.piece, dock.loaded)
+    const stop = robot(p, dock.stop, mass[+dock.loaded])
+    stop.vx = stop.vz = stop.omega = 0
+    const tracker = new DockTracker()
+    let pending = arrival,
+      driving = tau,
+      retry = false
+    // The reach may overlap the final braking ramp. If interrupted, keep
+    // that ramp, but reserve an uninterrupted aligned interval for the arm
+    // at the stop. Only the uncommitted arm samples are rescheduled. The
+    // chassis, peers, impacts and flight all keep their original wall time.
+    while (tau < dock.end) {
+      const command = driving < dock.stop ? robot(p, driving, stop.mass) : stop
+      const last = frames.at(-1)
+      const waypoint = retry && driving >= dock.stop && last
+        ? tracker.steer(start + frames.length * step, last.own, last.peers, command)
+        : undefined
+      const { t, disturbed } = advance(command, waypoint)
+      if (disturbed || (retry && driving < dock.stop)) {
+        // A change of recording cannot undo an already exposed arm.
+        if (committed) {
+          unaligned = t
+          break
+        }
+        times.fill(hold, pending)
+        pending = frames.length
+        tau = hold
+        retry = true
+        // Leave a finite prefix for the planner if the dock stays blocked.
+        if ((pending - arrival) * step > 20) {
+          unaligned = t
+          break
+        }
+      } else tau += step
+      driving = min(dock.stop, driving + step)
+    }
+    if (Number.isFinite(unaligned)) break
+    if (retry) delayed.add(dock.reach)
+    rate = 1
+  }
+  if (!Number.isFinite(unaligned)) travel(p.total + step)
   if (!contact) return
-  if (times.at(-1)! < p.total) unaligned = min(unaligned, start + (frames.length - 1) * step)
+  // Preserve exact event boundaries through the inverse interpolation.
+  // One ulp before a grab is an unheld piece, one ulp before drop is Place.
+  const events = new Map<number, number>()
   function clock(t: number) {
     if (t <= start) return t
+    const event = events.get(t)
+    if (event !== undefined) return event
     const f = clamp((t - start) / step, 0, times.length - 1),
       i = Math.floor(f)
     return times[i] + (times[min(i + 1, times.length - 1)] - times[i]) * (f - i)
   }
   function elapsed(t: number) {
     if (t <= start || !Number.isFinite(t)) return t
+    if (t > times.at(-1)!) return Infinity
     let a = 0,
       b = times.length - 1
     while (b - a > 1) {
@@ -245,7 +342,10 @@ export function contactReplay(p: Plan, at: Forecast, from = 0) {
       if (times[j] > t) b = j
       else a = j
     }
-    return start + step * (a + (t - times[a]) / (times[b] - times[a]))
+    const duration = times[b] - times[a]
+    const wall = start + step * (duration ? a + (t - times[a]) / duration : b)
+    events.set(wall,t)
+    return wall
   }
   function sample(t: number) {
     if (t < start) return
@@ -253,33 +353,51 @@ export function contactReplay(p: Plan, at: Forecast, from = 0) {
       i = Math.floor(f)
     const a = frames[i],
       b = frames[min(i + 1, frames.length - 1)]
+    const own = interpolate(a.own, b.own, f - i)
+    // A late impact defers the transfer itself. Only an uninterrupted
+    // reach can change mass, and only at its actual handoff instant.
+    own.mass = mass[+(!p.missed && t >= grab && t < drop)]
     return {
-      own: interpolate(a.own, b.own, f - i),
-      peers: a.peers.map((v, j) => interpolate(v, b.peers[j], f - i)),
+      own,
+      peers: a.peers.map((v, j) => interpolate(v, b.peers[j] ?? v, f - i)),
       last: a.last,
     }
   }
-  const release = elapsed(p.feedStart)
-  const phases = p.phases.map((ph) => ({
+  const total = min(elapsed(p.total), start + (frames.length - 1) * step)
+  const release = elapsed(p.feedStart),
+    grab = elapsed(p.grab),
+    drop = elapsed(p.drop),
+    free = elapsed(p.free)
+  const captureClock = (t: number, nominal: number) =>
+    p.incoming && t >= release && nominal < p.intakeStart
+      ? min(p.intakeStart, p.feedStart + (t - release))
+      : nominal
+  const phases = p.phases.filter(ph=>ph.start<=times.at(-1)!).map((ph) => ({
     ...ph,
     start: elapsed(ph.start),
-    end: elapsed(ph.end),
-    approach: ph.approach && { ...ph.approach, stop: elapsed(ph.approach.stop) },
+    end: min(total,elapsed(ph.end)),
+    approach: ph.approach && !delayed.has(ph)
+      ? { ...ph.approach, stop: elapsed(ph.approach.stop) }
+      : undefined,
     at: (t: number) => resolved(t).q,
     yaw: (t: number) => resolved(t).yaw,
     speed: (t: number) => resolved(t).speed,
   }))
   function resolved(t: number): ReturnType<Plan['sample']> {
-    const s = p.sample(clock(t)),
+    const nominal = clock(t),
+      s = p.sample(nominal),
       physical = sample(t)
     s.phase = phases[p.phases.indexOf(s.phase)]
     if (!physical) return s
     // Time lost by the chassis cannot slow an already airborne cube.
-    if (p.incoming && t >= release && clock(t) < p.intakeStart) {
-      const free = p.sample(min(p.intakeStart, p.feedStart + t - release))
+    const flightTime = captureClock(t, nominal)
+    if (flightTime !== nominal) {
+      const free = p.sample(flightTime)
       s.cargo = free.cargo
       s.roll = free.roll
       s.cargoYaw = free.cargoYaw
+      s.bank = free.bank
+      s.face = free.face
     }
     const b = physical.own
     const q: Pose = [s.q[0], s.q[1], s.q[2], b.x, b.z]
@@ -307,17 +425,18 @@ export function contactReplay(p: Plan, at: Forecast, from = 0) {
       drop: elapsed(capture.drop),
       impact: elapsed(capture.impact),
       settled: elapsed(capture.settled),
-      at: (t) => capture.at(clock(t)),
+      at: (t) => capture.at(captureClock(t, clock(t))),
     },
-    total: elapsed(p.total),
-    drop: elapsed(p.drop),
+    total,
+    flight: Number.isFinite(unaligned) && !Number.isFinite(free) ? { ...p.flight, scored: false } : p.flight,
+    drop,
     settled: elapsed(p.settled),
     deploy: elapsed(p.deploy),
     stowed: elapsed(p.stowed),
-    free: elapsed(p.free),
+    free,
     feedStart: release,
     intakeStart: elapsed(p.intakeStart),
-    grab: elapsed(p.grab),
+    grab,
     driveStart: elapsed(p.driveStart),
     forces: (t) => {
       const original = p.forces(clock(t)),

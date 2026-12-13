@@ -1,5 +1,6 @@
 import './style.css'
 import { contactReplay, LiveContact } from './contacts'
+import { checkRoute, rejoin } from './rejoin'
 import { draw, nextDelivery, offset } from './variation'
 import { MAX_FEED_ERROR } from './capture'
 import { recoverPiece, resumeSource } from './recovery'
@@ -9,7 +10,17 @@ import { Traffic, matchLabel } from './traffic'
 import { clearance } from './avoidance'
 import { zebraMatches } from './zebra'
 import { driveProfile, moveProfile, impactProfile, moveImpact } from './profile'
-import { departure, Match, nodeInfo, idOf, fromBase, endBase, redirect, sameSource } from './match'
+import {
+  departure,
+  Match,
+  nodeInfo,
+  idOf,
+  fromBase,
+  endBase,
+  launchTime,
+  redirect,
+  sameSource,
+} from './match'
 import { terrainPose } from './terrain'
 import { Driver, INCH, extent } from './drive'
 import { weights, gearing, swerve } from './physics'
@@ -223,6 +234,11 @@ $('#graph').onclick = (e) => {
 }
 const match = new Match()
 const ahead = new Lookahead()
+// An outgoing score and a new drive can coexist for part of a second.
+// Keep the current grid authoritative and only reserve the node for Auto.
+let outgoing: { plan: typeof cycle; at: number } | undefined
+const nextBoard = () =>
+  outgoing && !match.scores.has(idOf(outgoing.plan.c)) ? match.projected(outgoing.plan) : match
 // Keep each recording on its measured clock. Vary which match we drive
 // against between runs unless the instructor picked a specific replay.
 const race =
@@ -411,9 +427,28 @@ function sourceTitle(c: Config) {
         : 'Rear floor'
 }
 function placeHistory(clear = false) {
+  outgoing = undefined
   if (clear) match.reset()
   else match.record(cycle)
   scene?.scores([...match.scores.values()])
+}
+function updateLanding() {
+  if (!outgoing || tab !== 'sim') {
+    scene?.landing()
+    return
+  }
+  const { plan: prior, at } = outgoing
+  const time = at + t
+  const id = idOf(prior.c)
+  const seated = time >= prior.settled
+  if (match.scores.has(id) !== seated) {
+    // Seeking backwards through a rebound also unwinds the score and link.
+    if (seated) match.record(prior)
+    else match.scores.delete(id)
+    scene?.scores([...match.scores.values()])
+    controls()
+  }
+  scene?.landing(prior, time)
 }
 function aimAt(row: number, dir = 0) {
   if (!manual()) return
@@ -540,14 +575,19 @@ function resolveBumpers() {
         /* A corner or a guard can make the direct route infeasible. */
       }
     }
-    impacts = contactReplay(cycle, at, t > 0.1 ? t : 0)
-    if (impacts) cycle = impacts.plan
+    const checkedRoute = checkRoute(
+      cycle,
+      at,
+      t > 0.1 ? t : 0,
+      !live && loop && !pending ? nextBoard() : undefined,
+    )
+    impacts = checkedRoute.impacts
+    cycle = checkedRoute.plan
+    config = cycle.c
   }
   checked = cycle
 }
-// Let a displaced chassis finish folding at its actual position before
-// handing off. Plan the next drive in the worker during that recovery.
-const handoffTime = () => (impacts ? cycle.total : cycle.settled)
+const handoffTime = () => launchTime(cycle)
 function canPrefetch() {
   return (
     assist &&
@@ -643,8 +683,7 @@ let simStep = 0
 function seek(sec: number) {
   if (!simStep) scene?.resetFlex()
   pause()
-  const stop = tab === 'sim' && impacts?.plan === cycle ? impacts.unaligned - 0.01 : Infinity
-  t = clamp(sec, 0, Math.max(0, Math.min(stop, cycle.total)))
+  t = clamp(sec, 0, cycle.total)
   dirty = true
 }
 function change(partial: Partial<Config>, reset = false, exitSpeed = cycle.req.exitSpeed) {
@@ -760,9 +799,17 @@ function rememberRobot(rolling = false) {
 }
 function run(result: typeof cycle, elapsed = 0, play = true, automatic = false, prepared = false) {
   pending = null
+  if (outgoing && outgoing.plan !== cycle) {
+    if (outgoing.at + t >= outgoing.plan.settled) outgoing = undefined
+    else outgoing.at += t
+  }
   cycle = prepared
     ? result
-    : traffic.start(result, 0, automatic && !result.missed && !result.c.loose ? match : undefined)
+    : traffic.start(
+        result,
+        0,
+        automatic && !result.missed && !result.c.loose ? nextBoard() : undefined,
+      )
   config = cycle.c
   aim = { row: config.row, section: config.section, col: config.col }
   busy = live
@@ -775,14 +822,23 @@ function finish(overshoot: number) {
   takeOverWhenFolded = false
   if (busy) scene?.finishTracks(cycle)
   rememberRobot()
-  if (Number.isFinite(cycle.drop)) {
-    placeHistory()
-    driver.placed = cycle.sample(t).cargo
-    driver.placedRoll = cycle.sample(t).roll
+  if (Number.isFinite(cycle.settled)) {
+    if (t < cycle.settled && cycle.flight.scored) outgoing = { plan: cycle, at: t }
+    else placeHistory()
+    driver.placed = cycle.sample(cycle.settled).cargo
+    driver.placedRoll = cycle.sample(cycle.settled).roll
     config = nextDelivery(resumeSource(config))
     if (pending) pending = { ...pending, seed: config.seed }
   }
   try {
+    if (impacts?.plan === cycle && !impacts.aligned) {
+      const queued = pending
+      const auto = !live && loop && !queued
+      run(rejoin(cycle, auto ? nextBoard() : undefined), overshoot, true, auto)
+      pending = queued
+      controls()
+      return
+    }
     if (cycle.missed) {
       // A failed feed ends empty. Keep the settled body, including yaw and
       // roll, in the same field frame for the next approach.
@@ -811,8 +867,9 @@ function finish(overshoot: number) {
       return
     }
     if (pending || (!live && loop)) {
+      const board = nextBoard()
       if (canPrefetch() && t === handoffTime()) {
-        const ready = ahead.take(cycle, traffic, match)
+        const ready = ahead.take(cycle, traffic, board)
         if (ready) {
           scene?.resetTracks()
           run(ready, overshoot, true, true, true)
@@ -822,10 +879,10 @@ function finish(overshoot: number) {
       const base = endBase(cycle)
       const brake = departure(cycle, t)
       const upcoming = { ...(pending ?? config), feedError: queuedFeed }
-      const next = pending && match.next(upcoming)
+      const next = pending && board.next(upcoming)
       let result = next
         ? plan(next, { mode: live ? 'pickup' : 'cycle', ...base, brake })
-        : match.auto(upcoming, base, brake)
+        : board.auto(upcoming, base, brake)
       if (!result) {
         placeHistory(true)
         result = match.auto(upcoming, base)!
@@ -857,7 +914,7 @@ function requestChange(patch: Partial<Config>, pickup = false) {
     next.feedError = queuedFeed
   if (patch.source) next.resumeChute = undefined
   if (next.piece !== intent.piece) next.distance = minReach(next.piece)
-  const target = match.next(next) ?? next
+  const target = nextBoard().next(next) ?? next
   if (manual()) {
     onStop = undefined
     if (driver.held) {
@@ -1939,6 +1996,7 @@ document.onkeydown = (e) => {
   e.preventDefault()
 }
 function update() {
+  updateLanding()
   if (displayedLanding !== landed()) controls()
   const kin = tab === 'kin',
     sample = cycle.sample(t),
@@ -2156,32 +2214,26 @@ function frame(now: number) {
   }
   if (playing) {
     if (tab === 'sim' && canPrefetch() && traffic.enabled && t < cycle.settled)
-      ahead.prefetch(cycle, traffic, match, handoffTime())
+      ahead.prefetch(cycle, traffic, nextBoard(), handoffTime())
     const dt = last ? Math.min(0.1, (now - last) / 1000) : 0
     if (tab === 'sim' && !live && !reducedMotion.matches) scene?.advanceOrbit(dt)
     simStep = dt * speed
     const prev = t
     t += dt * speed
-    if (tab === 'sim' && !manual() && impacts && t >= impacts.unaligned) {
-      seek(Math.max(0, impacts.unaligned - 0.01))
-      showGuide(
-        'Intake out of alignment',
-        '<p>Bumper contact displaced the robot. Pick a different route or use Live drive to reposition.</p>',
-      )
-    }
-    // Start the next plan as the piece seats. A replay with looping off
+    // Back away once clear of the rollers. A replay with looping off
     // can still inspect the entire original stow on a stationary chassis.
+    const handoff = handoffTime()
     if (
       tab === 'sim' &&
       !live &&
-      !impacts &&
       (loop || pending) &&
-      t >= cycle.settled &&
-      prev < cycle.settled &&
+      handoff < cycle.total &&
+      t >= handoff &&
+      prev < handoff &&
       match.scores.size < 26
     ) {
-      const extra = t - cycle.settled
-      t = cycle.settled
+      const extra = t - handoff
+      t = handoff
       pause()
       finish(extra)
     } else if (

@@ -158,7 +158,11 @@ export function routeTraffic(
   cursor = 0,
   extra = 0,
   limit = Infinity,
+  maxWait?: number,
 ): NonNullable<Request['coordinate']> {
+  // The first pass compares passages on the move. A long standing start
+  // is useful only once we know the other passages are closed as well.
+  const prompt = maxWait !== undefined
   return (leg, config, clear, rest) => {
     const start = max(leg.start, cursor),
       span = leg.end - start
@@ -223,7 +227,7 @@ export function routeTraffic(
       return result
     }
     const baseline = min(gap(leg, -Infinity), dockGap(leg.end))
-    if (baseline > 0.11 && !(extra && leg.name === 'To pickup')) return leg
+    if (baseline > (prompt ? 0.06 : 0.11) && !(extra && leg.name === 'To pickup')) return leg
     let best = leg,
       bestGap = extra && leg.name === 'To pickup' ? -1 : baseline
     const fine: Robot[][] = []
@@ -269,7 +273,7 @@ export function routeTraffic(
       }
       best = { ...p, peak, detour: { curve, adjustment, peak } }
       bestGap = margin
-      return bestGap >= 0.042
+      return bestGap >= (prompt ? 0.03 : 0.042)
     }
     // Test spatial alternatives at the original arrival time first. A
     // blocked destination also needs a later, clear manipulation window.
@@ -284,7 +288,7 @@ export function routeTraffic(
       if (!rest || (cursor > 0 && cursor > rest.start - 0.84)) return false
       const q = rest.at(rest.start)
       const origin = { x: q[3], z: q[4], yaw: rest.yaw(rest.start) }
-      while (departure * dt <= 4.4 && rest.end + departure * dt - leg.end <= min(limit, until)) {
+      while (departure * dt <= (maxWait ?? 4.4) && rest.end + departure * dt - leg.end <= min(limit, until)) {
         const i = departure++
         const delay = i * dt
         if (trafficRisk(origin, frame(i)) < 0.05) {
@@ -307,7 +311,7 @@ export function routeTraffic(
     // pass. The same curvature, bumper and voltage constraints still apply.
     if (extra >= 4.4) windows.push(4.65, 4.95, 5.4, 5.95, 6.55, 7.25)
     for (const delay of windows) {
-      if (delay >= 0.59 && launch(delay + min(0.35, delay * 0.25))) return best
+      if (delay >= (prompt ? 0.88 : 0.59) && launch(delay + min(0.35, delay * 0.25))) return best
       if (delay > limit) break
       if (leg.name === 'To pickup' && delay < extra) continue
       const dock = dockGap(leg.end + delay)

@@ -39,7 +39,7 @@ export function solve(job: Job): Result | undefined {
   let brake
   if (job.retract !== undefined) {
     const previous = plan(job.config, { mode: 'score', ...job.base })
-    brake = departure(previous, previous.settled)
+    brake = departure(previous, Math.max(previous.free, previous.stowed - job.retract))
     if (!brake || Math.abs(brake.phase.end - job.retract) > 1e-8) return
     brake.phase.end = job.retract
   }

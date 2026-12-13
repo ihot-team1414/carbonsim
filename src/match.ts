@@ -80,10 +80,18 @@ export class Match {
     this.scores.clear()
   }
   record(p: Plan) {
-    if (!Number.isFinite(p.drop) || !p.flight.scored) return
+    if (!Number.isFinite(p.settled) || !p.flight.scored) return
     if (this.scores.has(idOf(p.c))) return
     const { cargo, roll } = p.sample(p.settled)
     this.scores.set(idOf(p.c), { ...p.c, landing: { cargo, roll } })
+  }
+  // Reserve the target for the planner without awarding a point before
+  // the free body has actually come to rest.
+  projected(p: Plan) {
+    const future = new Match()
+    future.scores = new Map(this.scores)
+    future.record(p)
+    return future
   }
   // Compare legal next cycles by marginal points per estimated second.
   // Route costs include detours and the chosen loading station. Only the
@@ -170,12 +178,29 @@ export function endBase(p: Plan): Base {
   const { q, yaw } = p.sample(p.total)
   return { x: q[3], z: q[4], yaw }
 }
-// The placed piece is now on the grid. Carry the unfinished empty
-// retraction into the next drive, preserving angles and joint speeds.
+// The piece no longer touches the intake. The driver can back out while it
+// bounces, provided the next path starts at the measured dock with no twist.
+export function launchTime(p: Plan) {
+  if (!Number.isFinite(p.free) || !p.flight.scored || p.req.roundTrip) return p.total
+  const t = Math.min(p.free + 0.02, p.settled, p.stowed)
+  const s = p.sample(t)
+  const end = endBase(p)
+  if (
+    s.speed > 1e-5 ||
+    Math.hypot(end.x - s.q[3], end.z - s.q[4]) > 1e-5 ||
+    Math.abs(s.yaw - end.yaw) > 1e-5 ||
+    Math.abs(p.sample(t + 0.001).yaw - s.yaw) > 1e-7
+  )
+    return p.total
+  return t
+}
+
+// Carry the unfinished empty retraction into the next drive, preserving
+// joint angles and speeds even if the old plan ends in a Settle phase.
 export function departure(p: Plan, t: number): Request['brake'] {
-  if (t < p.settled || t >= p.total) return
-  const stow = p.phases.at(-1)!
-  if (stow.name !== 'Stow' || t < stow.start) return
+  if (t < p.free || t >= p.stowed) return
+  const stow = p.phases.find((phase) => phase.name === 'Stow')
+  if (!stow || t < stow.start || t >= stow.end) return
   const phase: Phase = {
     ...stow,
     name: 'Retract',

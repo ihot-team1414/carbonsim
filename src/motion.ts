@@ -1,5 +1,6 @@
 import { CHUTE_OVERHANG, createCapture } from './capture'
 import { throwFor } from './cubeThrow'
+import { intercept } from './intercept'
 import { draw, offset } from './variation'
 import { cubePickup, releaseMotion } from './pieceMotion'
 import { joinDrive } from './handoff'
@@ -562,8 +563,8 @@ export const startingYaw = (c: Config) =>
         : Math.PI)
 export function startingBase(c: Config) {
   if (thrown(c)) {
-    const [x, , z] = sourcePoint(c)
-    return { x: x + 0.85, z, yaw: Math.PI }
+    const { x, z, yaw } = intercept(c.seed, { x: FLOOR_X, z: 0, yaw: Math.PI }, offset(c))
+    return { x, z, yaw }
   }
   if (c.source === 'floor') return { x: FLOOR_X, z: 0, yaw: startingYaw(c) }
   return c.source === 'low'
@@ -617,14 +618,12 @@ function pickup(c: Config, from: Pose = folded(FLOOR_X), yaw = startingYaw(c)) {
     floor = c.source === 'floor' || thrown(c)
   const [fieldX, y, fieldZ] = sourcePoint(c)
   const site = thrown(c)
-    ? from[3] < fieldX
-      ? { x: fieldX - 0.85, z: fieldZ, yaw: 0 }
-      : startingBase(c)
+    ? intercept(c.seed, { x: from[3], z: from[4], yaw }, offset(c))
     : floor
       ? floorApproach(c, from[3], from[4], yaw)
       : startingBase(c)
   const { x: bx, z } = site
-  const x = bx + hypot(fieldX - bx, fieldZ - z),
+  const x = bx + (thrown(c) ? 0.85 : hypot(fieldX - bx, fieldZ - z)),
     h = y + grip(p)
   const initial = folded(bx, z)
   if (tipFirst(c)) {
@@ -916,6 +915,27 @@ export type Request = {
   exitSpeed?: number
   yaw?: number
 }
+
+// A new traffic recording can introduce contact while the wrist is already
+// out. Withdraw from the measured joint angles before asking for a new lane.
+export function withdrawFrom(q: Pose, yaw: number, c: Config, loaded: boolean): Request['brake'] {
+  const final = folded(q[3], q[4])
+  if (distance(q, final) < 1e-5) return
+  const path = transfer(c, 'Retract', search(q, final, c, loaded), loaded)
+  const { duration, peak } = retime(c, loaded, path.interpolate, path.seconds, () => yaw)
+  const phase: Phase = {
+    name: 'Retract',
+    loaded,
+    peak,
+    start: 0,
+    end: duration,
+    at: (t) => path.interpolate(clamp(t / duration, 0, 1)),
+    yaw: () => yaw,
+    speed: () => 0,
+  }
+  return { phase, final, vx: 0, vz: 0, omega: 0 }
+}
+
 export function plan(c: Config, req: Request = { mode: 'cycle' }) {
   const p = c.piece,
     goal = target(c),
@@ -999,7 +1019,12 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }) {
     const delta = atan2(sin(heading - bearing), cos(heading - bearing))
     if (distance(from, to) < 1e-5 && abs(delta) < 1e-7) return true
     const lane = req.lanes?.[name] ?? preferredLane(from[3], to[3], c.passage)
-    const path = lanePath(from, to, avoidPiece, lane) ?? fitDrive(from, to, c, loaded, avoidPiece)
+    const line =
+      c.seed && (name === 'Drive' || name === 'To pickup' || name === 'Return')
+        ? (c.seed ^ (loaded ? 0x381ac747 : 0xc3d82359)) >>> 0 || 1
+        : 0
+    const path =
+      lanePath(from, to, avoidPiece, lane, line) ?? fitDrive(from, to, c, loaded, avoidPiece)
     const duration = max(0.32, (1.875 * abs(delta)) / 4.3, Math.sqrt((5.774 * abs(delta)) / 8))
     // Leave time to clear walls before rotating and to brake after squaring up.
     const window = abs(delta) > 1e-7 ? min(1, max(0.22, (1.04 * duration) / path.minTime)) : 1
@@ -1074,7 +1099,21 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }) {
         const u = i / checks,
           q = positions?.[i] ?? path.interpolate(u),
           a = bearing + delta * turn(u)
-        if (!fieldClear(q[3], q[4], extent(a)) || (avoidPiece && !floorClear(c, q[3], q[4], a))) {
+        // Reserve a few millimetres between the sampled rotating corners
+        // and the guards. Roll the margin off at the exact docking poses.
+        const margin =
+          line && abs(delta) > 1e-7
+            ? 0.004 *
+              min(
+                1,
+                hypot(q[3] - from[3], q[4] - from[4]) / 0.3,
+                hypot(q[3] - to[3], q[4] - to[4]) / 0.3,
+              )
+            : 0
+        if (
+          !fieldClear(q[3], q[4], extent(a) + margin) ||
+          (avoidPiece && !floorClear(c, q[3], q[4], a))
+        ) {
           valid = false
           break
         }
@@ -1215,7 +1254,11 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }) {
       ? clamp(FEED - (fk(above, p).y - sourcePoint(c)[1]), 0, FEED)
       : 0
   const incoming = thrown(c) && req.mode !== 'score' ? throwFor(c.seed) : undefined
-  const error = offset(c)
+  const error = incoming ? 0 : offset(c)
+  const faceOffset = incoming
+    ? Math.round((pickupYaw - incoming.at(incoming.duration).cargoYaw) / (Math.PI / 2)) *
+      (Math.PI / 2)
+    : 0
   let throwStart = 0
   let grab = 0,
     intakeStart = 0,
@@ -1229,7 +1272,10 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }) {
       // The player releases while we are driving. Replanning after release
       // must preserve the original flight clock, even when already at rest.
       const lead = incoming.duration + (c.seed ? 0.05 + 0.42 * draw(c.seed, 3) : 0.12)
-      throwStart = req.throwElapsed === undefined ? max(0, total - lead) : -req.throwElapsed
+      // Give the driver time to read the first bounce while crossing. The
+      // release cue changes with the running line, not the airborne clock.
+      const cue = c.seed ? max(lead, 2.85 + 1.15 * draw(c.seed, 6)) : lead
+      throwStart = req.throwElapsed === undefined ? max(0, total - cue) : -req.throwElapsed
       if (total < throwStart + lead) {
         const stop = last()
         schedule('Tracking', false, () => stop, throwStart + lead - total)
@@ -1333,9 +1379,7 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }) {
       cargo = flightIn ? [...flightIn.cargo] : feedPoint(c, (tipFirst(c) ? grab : intakeStart) - t)
       if (draw && phase.name === 'Intake')
         cargo[1] += clamp(draw.lift, 0, max(0, f.y - cargo[1] - h))
-      // The opposite pair of cube faces can enter the same roller pocket.
-      // Flip the spin axis with the frame, without yawing during insertion.
-      roll = flightIn ? (pickupYaw === 0 ? -flightIn.roll : flightIn.roll) : waitingRoll(c)
+      roll = flightIn ? flightIn.roll : waitingRoll(c)
       const remaining = tipFirst(c) ? slideLeft(grab - t) : f.y - cargo[1] - h
       insertion = phase.name === 'Intake' ? clamp(1 - remaining / feedLength(p), 0, 1) : 0
       if (tipped(c) && phase.name === 'Intake') {
@@ -1369,7 +1413,9 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }) {
       rollerAngle -= body.angle
     }
     let cargoYaw = t < grab ? pickupYaw : t < drop ? yaw : 0
-    if (flightIn) cargoYaw += flightIn.cargoYaw - Math.PI
+    // Rotate the local cube frame by whole faces for the entire flight.
+    // The renderer composes this *after* spin so the tilt axis is unchanged.
+    if (flightIn) cargoYaw = flightIn.cargoYaw + faceOffset
     if (t < grab && c.loose) {
       // Preserve the landing orientation during the entire approach.
       // The roller pocket squares the face during actual insertion.
@@ -1382,6 +1428,8 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }) {
       f,
       cargo,
       cargoYaw,
+      bank: flightIn?.bank ?? 0,
+      face: flightIn ? faceOffset : 0,
       phase,
       speed,
       yaw,
@@ -1394,7 +1442,7 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }) {
   }
   function sample(t: number) {
     const command = commanded(t)
-    if (!capture || (capture.caught && (t >= grab || !error))) return command
+    if (!capture || (capture.caught && (t >= grab || (!error && !incoming)))) return command
     return {
       ...command,
       ...capture.at(t),

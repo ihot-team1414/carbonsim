@@ -1,40 +1,37 @@
+import { Euler, Quaternion, Vector3 } from 'three'
 import { cubeContact } from './cubeContact'
-import { GRID, HIGH_X } from './fieldLayout'
+import { cubeTumble, reach, support } from './cubeTumble'
+import { FIELD_MAX_Z, GRID, HIGH_X, LOW_X } from './fieldLayout'
 import { clamp, cubeExtent, grip, RAD, smooth } from './kinematics'
 import { draw } from './variation'
 
 const half = grip('cube')
-const quarterTurn = Math.PI / 2
+const quarter = Math.PI / 2
 const farEdge = -6.8812
 const corner = { x: -10.234, z: 3.9856 }
 
-// Keep the grid and its 4 mm tray behind the release. In the solver's
-// vertical plane, travel down the bare carpet is along local -x.
-const carpet = { row: 2, goalX: GRID + 0.154, goalY: 0.004, rest: 0, x: 0 }
-const reference = cubeContact({
-  ...carpet,
-  y: 2.3,
-  vx: -6.09,
-  vy: 2,
-  roll: 0.45 - 2 * Math.PI,
-  omega: 6.5,
-})
+function tuple(q: Quaternion): [number, number, number, number] {
+  return [q.x, q.y, q.z, q.w]
+}
 
-type Flight = ReturnType<typeof cubeContact>
-
-// The carpet is isotropic. Rotate the entire solved path, including each
-// bounce and skid, so lateral velocity loses energy with forward velocity.
-function project(flight: Flight, x0: number, z0: number, aimZ: number) {
+// Preserve the original planar seed-zero experiment and its exact timing.
+function calibration() {
+  const flight = cubeContact({
+    row: 2,
+    goalX: GRID + 0.154,
+    goalY: 0.004,
+    rest: 0,
+    x: 0,
+    y: 2.3,
+    vx: -6.09,
+    vy: 2,
+    roll: 0.45 - 2 * Math.PI,
+    omega: 6.5,
+  })
   const { duration } = flight
   const end = flight.at(duration)
-  const side = (aimZ - z0) / -end.x
-  const forward = Math.sqrt(1 - side * side)
-  const heading = Math.asin(side)
-  const landing = { x: x0 - forward * end.x, z: z0 - side * end.x }
-  // Any face can be the pickup face. Relabel it for the whole trace so a
-  // multi-turn tumble never needs an angle wrap at pickup.
-  const face = Math.round(end.roll / quarterTurn) * quarterTurn
-
+  const landing: Readonly<{ x: number; z: number }> = Object.freeze({ x: HIGH_X - end.x, z: 4.48 })
+  const face = Math.round(end.roll / quarter) * quarter
   let impact = Infinity
   for (let ms = 1; ms <= duration * 1000; ms++) {
     const { y, roll } = flight.at(ms / 1000)
@@ -46,74 +43,142 @@ function project(flight: Flight, x0: number, z0: number, aimZ: number) {
 
   function at(seconds: number) {
     const p = flight.at(seconds)
-    // Square the yaw gradually after contact. Fade out only the solver's
-    // residual compression and tilt over its final 20 quiet steps.
-    const align = smooth(clamp((seconds - impact) / (duration - impact), 0, 1))
-    const quiet =
-      flight === reference
-        ? Number(seconds >= duration)
-        : smooth(clamp(1 + (seconds - duration) / 0.02, 0, 1))
-    const roll = p.roll - face - quiet * (end.roll - face)
-    const height = Math.max((p.y - half) * (1 - quiet), cubeExtent(roll / RAD) - half)
+    const roll = seconds >= duration ? 0 : p.roll - face
+    const height = seconds >= duration ? 0 : Math.max(p.y, cubeExtent(roll / RAD)) - half
     return {
-      cargo: [x0 - forward * p.x, height, z0 - side * p.x],
+      cargo: [HIGH_X - p.x, height, landing.z],
       roll,
-      cargoYaw: Math.PI + heading * (1 - align),
+      bank: 0,
+      cargoYaw: Math.PI,
+      quaternion: tuple(new Quaternion().setFromEuler(new Euler(0, -Math.PI, roll, 'YZX'))),
     }
   }
-  return Object.freeze({ landing: Object.freeze(landing), duration, impact, at })
+  return Object.freeze({ landing, duration, impact, at })
 }
-
-export const cubeThrow = project(reference, HIGH_X, 4.48, 4.48)
+export const cubeThrow = calibration()
 export const cubeLanding = cubeThrow.landing
 
-function insideLane(toss: typeof cubeThrow) {
-  // A bouncing cube can rock past its eventual resting point.
-  for (let ms = Math.round(toss.impact * 1000); ms <= toss.duration * 1000; ms++) {
-    const { cargo, cargoYaw, roll } = toss.at(ms / 1000)
-    const reach = cubeExtent(roll / RAD) + half * Math.abs(Math.sin(cargoYaw))
-    if (cargo[0] + reach >= farEdge || (cargo[0] > corner.x && cargo[2] < corner.z)) return false
+// Choose one of the 24 proper rotations of a cube for the entire replay.
+// Maximize |dot(q, [0,-1,0,0])| to label the upper face and the pickup face
+// closest to yaw π. This never changes the actual world-space heading.
+const symmetries: Quaternion[] = []
+for (const [x, z] of [
+  [0, 0],
+  [2, 0],
+  [1, 0],
+  [-1, 0],
+  [0, 1],
+  [0, -1],
+])
+  for (let i = 0; i < 4; i++)
+    symmetries.push(
+      new Quaternion().setFromEuler(new Euler(x * quarter, i * quarter, z * quarter, 'XZY')),
+    )
+
+function pickupFrame(q: Quaternion) {
+  const adjusted = new Quaternion()
+  let best = 0,
+    face = symmetries[0]
+  for (const candidate of symmetries) {
+    adjusted.multiplyQuaternions(q, candidate)
+    if (Math.abs(adjusted.y) > best) {
+      best = Math.abs(adjusted.y)
+      face = candidate
+    }
   }
-  return true
+  if (adjusted.multiplyQuaternions(q, face).y > 0)
+    face = new Quaternion(-face.x, -face.y, -face.z, -face.w)
+  return face
+}
+
+type Tumble = NonNullable<ReturnType<typeof cubeTumble>>
+function replay(flight: Tumble): typeof cubeThrow {
+  const { duration, impact, quietStart } = flight
+  const { p, q } = flight.frames.at(-1)!
+  const landing = Object.freeze({ x: p.x, z: p.z })
+  const face = pickupFrame(q)
+  const rest = q.clone().multiply(face)
+  rest.set(0, rest.y, 0, rest.w).normalize()
+  const restYaw = 2 * Math.atan2(-rest.y, rest.w)
+
+  function at(seconds: number) {
+    if (seconds >= duration)
+      return {
+        cargo: [landing.x, 0, landing.z],
+        roll: 0,
+        bank: 0,
+        cargoYaw: restYaw,
+        quaternion: tuple(rest),
+      }
+    const { center, orientation } = flight.at(seconds)
+    orientation.multiply(face)
+    // Remove only sub-millimetre compression and residual rocking during
+    // the final quiet steps. The face can settle at any compass heading.
+    if (seconds > quietStart) {
+      const u = smooth((seconds - quietStart) / (duration - quietStart))
+      orientation.slerp(rest, u)
+      center.y += (half - center.y) * u
+    }
+    const height = Math.max(center.y, support(orientation)) - half
+    const side = Math.min(center.z, FIELD_MAX_Z - support(orientation, true))
+    // THREE.Euler(bank, -cargoYaw, roll, 'YZX'). Use the continuous unit
+    // quaternion for interpolation through the Euler singularities.
+    const { x, y, z, w } = orientation
+    return {
+      cargo: [center.x, height, side],
+      bank: Math.atan2(2 * (x * w - y * z), 1 - 2 * (x * x + z * z)),
+      cargoYaw: Math.PI + Math.atan2(2 * (w * y - x * z), 2 * (y * y + z * z) - 1),
+      roll: Math.asin(clamp(2 * (x * y + w * z), -1, 1)),
+      quaternion: tuple(orientation),
+    }
+  }
+  return Object.freeze({ landing, duration, impact, at })
+}
+
+// Between impulses the horizontal path is a straight line. Check its end
+// and the crossing of the inside corner, even on a ricochet. Reject early
+// so planning never simulates all the remaining bounces of an errant toss.
+function insideLane(prev: Vector3, p: Vector3) {
+  if (p.x + reach >= farEdge || (p.x >= corner.x && p.z < corner.z)) return false
+  if ((p.x - corner.x) * (prev.x - corner.x) >= 0) return true
+  const u = (corner.x - prev.x) / (p.x - prev.x)
+  return prev.z + u * (p.z - prev.z) >= corner.z
 }
 
 function simulate(seed: number) {
   let channel = 100
   const range = (low: number, high: number) => low + (high - low) * draw(seed, channel++)
-  const aimZ = range(4.04, 4.78)
-  const x0 = HIGH_X + range(-0.16, 0.14)
-  // Sight along the line through the inside corner to the far edge.
-  // A release to the right of that line also clears it on a shorter toss.
-  const approach = (corner.x - x0) / (farEdge - half - corner.x)
-  const z0 = range(corner.z - approach * (aimZ - corner.z), 4.98)
-  const shortest = Math.hypot(-9.1 - x0, aimZ - z0)
-  const longest = Math.hypot(farEdge - half - x0, aimZ - z0)
-  for (let attempt = 0; attempt < 16; attempt++) {
-    const y = range(2.16, 2.56)
-    const vy = range(0.2, 4.3)
-    // Estimate first contact only to choose a useful speed range. The
-    // actual carry, rebound and runout all come from the impulse solver.
-    const airtime = (vy + Math.sqrt(vy * vy + 2 * 9.80665 * (y - half))) / 9.80665
-    const vx = -range(Math.max(2.7, 2.95 / airtime), Math.min(7.2, 5.95 / airtime))
-    const flight = cubeContact(
-      {
-        ...carpet,
-        y,
-        vx,
-        vy,
-        roll: range(-quarterTurn / 2, quarterTurn / 2),
-        omega: range(-7, 15),
-      },
-      4,
+  for (let attempt = 0; attempt < 20; attempt++) {
+    // Free motion starts just clear of the single chute. Leave room for
+    // every corner inside the 0.58 × 0.46 m opening above the 0.69 m lip.
+    const p = new Vector3(LOW_X + range(-0.09, 0.09), range(0.88, 0.96), range(5.02, 5.08))
+    const q = new Quaternion().setFromEuler(
+      new Euler(range(-0.75, 0.75), range(-Math.PI, Math.PI), range(-0.75, 0.75), 'YZX'),
     )
-    const end = flight.at(flight.duration)
-    if (end.vx || end.vy || end.omega || Math.abs(end.y - half) > 0.0001) continue
-    if (-end.x < shortest || -end.x > longest) continue
-    const toss = project(flight, x0, z0, aimZ)
-    if (insideLane(toss)) return toss
+    const spin = new Vector3(range(-8, 8), range(-11, 11), range(-15, 9))
+    const vy = range(-0.6, 1.6)
+    // Aim the first bounce only. Friction, corner strikes and the rail
+    // determine the remaining travel, lateral drift and final orientation.
+    const airtime = (vy + Math.sqrt(vy ** 2 + 2 * 9.80665 * (p.y - 0.155))) / 9.80665
+    const aim = range(0, 1) < 0.36 ? range(4.82, 5.06) : range(4.1, 5.04)
+    // Even a throw almost parallel to the rail must exit into the field.
+    const v = new Vector3(range(1.1, 3.2) / airtime, vy, -Math.abs(aim - p.z) / airtime)
+    const flight = cubeTumble({ p, q, v, spin, restitution: range(0.29, 0.46) }, insideLane)
+    if (!flight) continue
+    const end = flight.frames.at(-1)!.p
+    if (end.x >= -9.65 && end.z >= 4.04 && end.z <= 5.08) return replay(flight)
   }
-  // Bound cold planning work even for an unlucky sequence of releases.
-  return project(reference, Math.min(x0, HIGH_X), z0, aimZ)
+  // Bound cold planning even on an unlucky sequence of releases. This
+  // conservative in-lane delivery still spins and bounces in three axes.
+  return replay(
+    cubeTumble({
+      p: new Vector3(LOW_X + range(-0.09, 0.09), 0.92, range(5.02, 5.08)),
+      q: new Quaternion().setFromEuler(new Euler(0.1, 0.4, 0.2, 'YZX')),
+      v: new Vector3(3.7, 0.65, -0.9),
+      spin: new Vector3(5, -4, -2),
+      restitution: 0.39,
+    })!,
+  )
 }
 
 const cache = new Map<number, typeof cubeThrow>()

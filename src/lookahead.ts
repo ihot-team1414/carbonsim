@@ -66,9 +66,7 @@ export class Lookahead {
       match.scores.size >= 26
     )
       return
-    const projected = new Match()
-    projected.scores = new Map(match.scores)
-    projected.record(cycle)
+    const projected = match.projected(cycle)
     const job: Job = {
       id: ++this.serial,
       config: resumeSource(cycle.c),

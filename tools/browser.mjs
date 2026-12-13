@@ -469,7 +469,10 @@ try {
     await page.goto(lesson + '?assist=0&seed=0')
     await page.locator('#loading').waitFor({ state: 'hidden' })
     await press('Backslash')
-    await scrub(430)
+    // The impact is at 2.72 s. Its percentage of the lap changes with
+    // the time needed to recover from the contact and align at the grid.
+    const seconds = Number((await read('#clock span')).match(/[\d.]+/)[0])
+    await scrub(Math.round(2900 / seconds))
     await page.waitForFunction(
       () => /3655 · .+ impact/.test(document.querySelector('#trafficState').textContent),
       null,

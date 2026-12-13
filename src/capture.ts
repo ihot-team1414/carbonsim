@@ -13,6 +13,7 @@ import {
   RAD,
   ROLLER_HALF_SPACING,
   ROLLER_RADIUS,
+  smooth,
   thrown,
   type Config,
   type Pose,
@@ -33,11 +34,11 @@ const g = 9.80665
 const tread = 3 * 0.063 + 0.029,
   plate = 0.255 - 0.003
 
-function shift(s: Body, transverse: number, forward = 0, vertical = 0): Body {
+function shift(s: Body, transverse: number, forward = 0, vertical = 0, axis = s.cargoYaw): Body {
   const [x, y, z] = s.cargo,
     { roll, cargoYaw, insertion } = s
-  const u = cos(cargoYaw),
-    v = sin(cargoYaw)
+  const u = cos(axis),
+    v = sin(axis)
   return {
     cargo: [x + forward * u - transverse * v, y + vertical, z + forward * v + transverse * u],
     roll,
@@ -93,7 +94,9 @@ export function createCapture(c: Config, sample: Sample, grab: number, offset: n
   // centering impulse by rubber traction, reserving force to lift the load.
   const n = Math.max(1, Math.ceil((stop - start) * 500)),
     dt = (stop - start) / n
-  const path = [abs(offset)]
+  const tossed = thrown(c)
+  const initialSlip = offset + (tossed ? across : 0)
+  const path = [abs(initialSlip)]
   let error = path[0],
     speed = 0,
     load = 0
@@ -134,7 +137,15 @@ export function createCapture(c: Config, sample: Sample, grab: number, offset: n
       const u = dt ? clamp((t - start) / dt, 0, n) : 0,
         i = min(n - 1, Math.floor(u))
       const remaining = path[i] + (u - i) * (path[i + 1] - path[i])
-      return shift(sample(clamp(t, 0, grab)), Math.sign(offset) * remaining)
+      const state = sample(clamp(t, 0, grab))
+      if (!tossed) return shift(state, Math.sign(offset) * remaining)
+      if (t >= grab) return shift(state, 0)
+      const body = shift(state, Math.sign(initialSlip) * remaining - across, 0, 0, yaw)
+      // A free cube retains its spin and final heading. Only the roller
+      // squeeze can center the last few degrees of skew during insertion.
+      const seated = smooth(clamp((body.insertion - 0.23) / 0.77, 0, 1))
+      body.cargoYaw += Math.atan2(sin(yaw - cargoYaw), cos(yaw - cargoYaw)) * seated
+      return body
     }
     return { caught: true, drop: Infinity, impact: Infinity, settled: grab, at }
   }
@@ -143,7 +154,10 @@ export function createCapture(c: Config, sample: Sample, grab: number, offset: n
   // supported until its center passes the edge of the shelf or chute.
   const tipFirst = c.source === 'low' && cone
   const leave = tipFirst ? crossing(sample, stop, 1 - CHUTE_OVERHANG / FEED) : start
-  const source = (t: number) => ({ ...shift(sample(clamp(t, 0, leave)), offset), insertion: 0 })
+  const source = (t: number) => ({
+    ...shift(sample(clamp(t, 0, leave)), offset, 0, 0, yaw),
+    insertion: 0,
+  })
   const initial = source(leave)
   if (c.source === 'floor' || thrown(c))
     return { caught: false, drop: grab, impact: grab, settled: grab, at: source }

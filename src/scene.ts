@@ -217,6 +217,13 @@ export async function createScene(host: HTMLElement) {
   const waiting = { cone: gamePiece(scene, 'cone'), cube: gamePiece(scene, 'cube') }
   waiting.cone.userData.compress(0)
   waiting.cube.userData.grip(0, 0)
+  // The previous score still moves after the next pickup leg has begun.
+  // Share the resting meshes, never the live intake's deformable geometry.
+  const falling = { cone: waiting.cone.clone(), cube: waiting.cube.clone() }
+  for (const piece of Object.values(falling)) {
+    scene.add(piece)
+    piece.visible = false
+  }
   const stock = { cone: gamePiece(high, 'cone'), cube: gamePiece(high, 'cube') }
   stock.cone.position.set(-0.133, 0.948, CONE_Z - HIGH_Z)
   stock.cube.position.set(-0.133, 0.948, CUBE_Z - HIGH_Z)
@@ -795,8 +802,9 @@ export async function createScene(host: HTMLElement) {
     cone.rotation.set(0, -data.cargoYaw, data.roll, 'YXZ')
     if (p === 'cone') cone.userData.compress(data.insertion)
     else {
-      cargo.cube.rotation.y = -data.cargoYaw
-      cargo.cube.userData.grip(data.insertion, data.roll)
+      const face = 'face' in data ? data.face : 0
+      cargo.cube.rotation.set(0, face - data.cargoYaw, 0)
+      cargo.cube.userData.grip(data.insertion, data.roll, 'bank' in data ? data.bank : 0, face)
     }
     if (data.held && !q) {
       const local = new V()
@@ -893,6 +901,16 @@ export async function createScene(host: HTMLElement) {
       } else if (recent) joints(pose, -base.rotation.y)
     },
     roster: traffic.roster,
+    landing: (plan?: Plan, t = 0) => {
+      falling.cone.visible = falling.cube.visible = false
+      if (!plan || t >= plan.settled || focus || compare || dynamicsOn) return
+      const s = plan.sample(t)
+      const piece = falling[plan.c.piece]
+      piece.visible = true
+      piece.position.fromArray(s.cargo)
+      const pivot = plan.c.piece === 'cube' ? piece.children[0] : piece
+      pivot.rotation.z = s.roll
+    },
     dropped: (list: Placement[]) => {
       loosePieces.clear()
       for (const { piece, loose } of list) {

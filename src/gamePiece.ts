@@ -289,8 +289,8 @@ export function gamePiece(parent: Parent, p: Piece) {
     const pivot = group(g, 0, half)
     const { geometry, deform } = cubeSkin()
     mesh(pivot, geometry, vinyl())
-    g.userData.grip = (insertion: number, roll: number) => {
-      pivot.rotation.z = roll
+    g.userData.grip = (insertion: number, roll: number, bank = 0, face = 0) => {
+      pivot.rotation.set(bank, -face, roll, 'ZXY')
       deform(insertion)
     }
   }
