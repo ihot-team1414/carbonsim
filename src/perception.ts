@@ -166,6 +166,31 @@ export function forecast(tracks: readonly Track[], time = 0): Forecast {
   }
 }
 
+// Presentation only. Move old observations to the same instant before
+// blending velocities. A robot driving straight stays in sync with its cone.
+// Never carry a missing identity through an occlusion or a recording change.
+export function blendEstimate(
+  before: Estimate,
+  after: Estimate,
+  now: number,
+  weight: number,
+): Estimate {
+  const tracks = after.tracks.map((b) => {
+    const a = before.tracks.find((r) => r.index === b.index) ?? b
+    const mix = (x: number, y: number) => x + (y - x) * weight
+    const dt = now - (a === b ? after.time : before.time)
+    return {
+      ...b,
+      x: mix(a.x + a.vx * dt, b.x + b.vx * (now - after.time)),
+      z: mix(a.z + a.vz * dt, b.z + b.vz * (now - after.time)),
+      vx: mix(a.vx, b.vx),
+      vz: mix(a.vz, b.vz),
+      uncertainty: mix(a.uncertainty, b.uncertainty),
+    }
+  })
+  return { time: now, tracks, predict: forecast(tracks, now) }
+}
+
 export class Perception {
   private frames = new Map<number, ReturnType<typeof exposure>>()
   private readonly elapsed: number

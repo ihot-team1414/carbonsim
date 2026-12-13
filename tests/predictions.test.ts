@@ -88,18 +88,63 @@ test('one terrain-following mesh draws visible predictions and forgets lost trac
   expect(ink.getZ(0)).toBeGreaterThan(ink.getX(0))
   const marks = geometry.attributes.mark
   const at = geometry.attributes.position
-  // The first cross-section is at the end of the forecast, normal to the velocity.
+  // The cone is centered on the measured direction of travel. Its rounded
+  // cap continues past the forecast center, with no separate footprint.
   const [tip] = forecast([moving])(horizon)
-  expect(at.getX(0)).toBeCloseTo(tip.x, 5)
-  expect(at.getZ(0)).toBeCloseTo(tip.z - tip.uncertainty!, 5)
-  expect(marks.getZ(0)).toBeCloseTo(tip.uncertainty!, 5)
+  const count = 1 + Math.max(...geometry.index!.array.slice(0, all))
+  const center = Array.from({ length: count }, (_, i) => i).find(
+    (i) => marks.getY(i) === 0 && marks.getX(i) === 0,
+  )!
+  expect(at.getX(center)).toBeCloseTo(tip.x, 5)
+  expect(at.getZ(center)).toBeCloseTo(tip.z, 5)
+  expect(at.getX(count - 1)).toBeGreaterThan(tip.x)
   show([still])
-  expect(geometry.drawRange.count).toBeLessThan(all / 2)
+  expect(geometry.drawRange.count).toBe(0)
+  expect(mesh.visible).toBeFalse()
+  show([moving])
+  expect(geometry.drawRange.count).toBe(all)
+  expect(mesh.visible).toBeTrue()
+  show([{ ...still, vx: -1 }])
   expect(ink.getX(0)).toBeGreaterThan(ink.getZ(0))
   show([])
   expect(mesh.visible).toBeFalse()
-  show([moving])
-  expect(mesh.visible).toBeTrue()
   layer.show(undefined, [])
   expect(mesh.visible).toBeFalse()
+})
+
+test('display smoothing bridges camera ticks, respects seeks and never sees a future turn', () => {
+  const a = observedDrive(p, peer)!.plan
+  const b = observedDrive(p, (t) => peer(t < 0.4 ? t : 0.8 - t))!.plan
+  const tip = (plan: typeof a, t: number, smooth = true) => {
+    const v = plan.estimateAt!(t, smooth)!
+    return v.predict(v.time + horizon)[0]
+  }
+  const gap = (t: number, smooth: boolean) => {
+    const before = tip(a, t - 1e-7, smooth)
+    const after = tip(a, t + 1e-7, smooth)
+    return Math.hypot(before.x - after.x, before.z - after.z)
+  }
+  const expected = tip(b, 0.499)
+  expect(expected).toEqual(tip(a, 0.499))
+  expect(tip(b, 0.9)).not.toEqual(tip(a, 0.9))
+  expect(tip(b, 0.499)).toEqual(expected)
+  let raw = 0
+  for (let i = 1; i < 10; i++) {
+    raw += gap(i / 10, false)
+    expect(gap(i / 10, true)).toBeLessThan(0.0001)
+  }
+  expect(raw).toBeGreaterThan(0.4)
+  function peak(smooth: boolean) {
+    let max = 0
+    for (let i = 1; i < 60; i++) {
+      const prev = tip(a, (i - 1) / 60, smooth)
+      const curr = tip(a, i / 60, smooth)
+      max = Math.max(max, Math.hypot(prev.x - curr.x, prev.z - curr.z))
+    }
+    return max
+  }
+  expect(peak(true)).toBeLessThan(0.25 * peak(false))
+  expect(tip(a, 0.5, false)).toEqual(tip(a, 0.599, false))
+  const switched = switchField(a, 0.455, peer, true, false)
+  expect(switched.plan.estimateAt!(0.5, true)!.tracks).toEqual([])
 })

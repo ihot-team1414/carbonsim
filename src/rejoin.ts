@@ -139,9 +139,9 @@ export function playback(stages: Stage[]): Run {
       const s = active(t)
       return s.plan.historyAt?.(local(s, t))
     },
-    estimateAt(t) {
+    estimateAt(t, smooth) {
       const s = active(t)
-      return s.plan.estimateAt?.(local(s, t))
+      return s.plan.estimateAt?.(local(s, t), smooth)
     },
   }
   const source = stages.findLast((s) => s.response)?.response

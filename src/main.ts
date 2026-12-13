@@ -1947,7 +1947,7 @@ $('#guide').onclick = () =>
  <p>Match traffic starts on. Press <b>5</b> to toggle it. Open Camera to follow a team, park the camera or roam across the field. Press <b>6</b> to cycle through those options or <b>H</b> to return to 1414. Choose a 2023 championship match and a team to replace in the driver station. Selecting a red team mirrors the field so 1414 keeps its familiar controls. The other robots have estimated headings and representative mechanisms. Their tracks run forward and backward in a loop. Passing assist estimates positions and velocities from delayed, noisy camera frames. It checks possible paths and speeds every tenth of a second. With the route set to Auto, a blocked lane can send 1414 through a different passage. Press <b>0</b> to show or hide each tracked robot’s estimated path and bumper position 1.6 seconds ahead. Turns, blind spots and unexpected stops can fool it. The five replay robots follow their recorded routes. Bumper contact can push both robots off course and make them spin. Auto steers back toward the dock and checks alignment before gripping or scoring. Press <b>9</b> to turn off passing assist. In Live this gives you direct control. Auto finishes the current maneuver from its measured position and still responds to physical impacts. The nearest bumper gap appears below the grid.</p>
  <h3>1. Pick a target</h3><p>The high and middle rows have cone poles on both sides and a cube shelf in the center. Either piece fits a hybrid bay. When traffic blocks a scoring route in Auto, 1414 can change its destination while carrying the piece. It weighs the drive, clearance, link bonus and the next trip out. A node you select stays fixed.</p>
  <p>The rounded ribbon traces the chassis. The fading 3D trail follows the game piece. Both use color to show speed, from cyan at rest toward red at ${speedLabel}. Press N for the drivetrain path and T for the game piece path.</p>
- <p>In Auto cycle, open Camera and select Top. Press <b>0</b> to toggle traffic predictions. Each dashed line shows where 1414 expects a robot to move. The shaded band shows uncertainty. The outline shows its predicted bumper position and heading in 1.6 seconds. A stationary robot has just an outline. Blind spots can hide a robot entirely. Pause and scrub to compare a prediction with what happened next.</p>
+ <p>In Auto cycle, open Camera and select Top. Press <b>0</b> to toggle traffic predictions. Each cone widens toward where 1414 expects a moving robot to be in 1.6 seconds. The glow fades as the robot slows or leaves view. Blind spots can hide a robot entirely. Pause and scrub to compare a prediction with what happened next.</p>
  <p>There are 27 scoring locations across the three sections. G toggles automatic selection of the closest compatible lane. Press 3 for high, 2 for mid or 1 for hybrid. P preloads a piece. I follows the intake, Y frames all nine columns and H restores the camera. Press ? for all shortcuts.</p>
  <h3>2. Try the equations</h3><p>In Kinematics, start with forward kinematics. Add up the joint angles to find tool pitch. Then switch to inverse kinematics and ask for a grip point. What would happen to stability if we took the other elbow solution?</p>
  <p>Lengths from the STEP assembly are ${num(L1)} m and ${num(L2)} m. The shoulder sits ${H.toFixed(3)} m above the carpet. X runs toward the grid, Y is up and Z crosses the lanes. Positive angles turn counterclockwise in side view.</p>
@@ -2239,7 +2239,11 @@ function update() {
   const physical = idle ? bumpers : impacts?.sample(t)
   const others = recorded && (physical?.peers ?? recorded)
   const showPredictions = others && input('predictionsOn').checked
-  const estimate = showPredictions ? (idle ? bumpers.estimate : cycle.estimateAt?.(t)) : undefined
+  const estimate = showPredictions
+    ? idle
+      ? bumpers.estimate
+      : cycle.estimateAt?.(t, true)
+    : undefined
   if (others) {
     $('#predictionState').textContent = showPredictions
       ? (estimate?.tracks.length ?? 0) + ' tracked · ' + horizon + ' s'

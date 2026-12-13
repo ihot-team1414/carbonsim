@@ -16,6 +16,7 @@ import {
 import { fieldClear, fitField } from './navigation'
 import { driveDemand, dynamics, swerve, weights, type Twist } from './physics'
 import {
+  blendEstimate,
   decisionPeriod,
   forecast,
   framePeriod,
@@ -625,7 +626,17 @@ export function restoreContact(original: Plan, data: ContactData) {
     for (let i = max(0, index - 155); i <= index; i++) sensor.record(start + i * step, frames[i])
     return sensor
   }
-  let displayed: Estimate | undefined
+  const recent = new Map<number, Estimate>()
+  function decision(i: number) {
+    let packet = recent.get(i)
+    if (!packet) {
+      // Steering runs immediately before this tick's physics and exposure.
+      packet = cameraThrough(i - 1).snapshot(start + i * step)
+      if (recent.size === 3) recent.delete(recent.keys().next().value!)
+      recent.set(i, packet)
+    }
+    return packet
+  }
   const plan: Plan = {
     ...p,
     observedAt(t) {
@@ -648,14 +659,21 @@ export function restoreContact(original: Plan, data: ContactData) {
         since: intent ? t - intent.time : undefined,
       }
     },
-    estimateAt(t) {
+    estimateAt(t, smooth) {
       if (t < start) return
       const stride = Math.round(decisionPeriod / step)
       const i = stride * Math.floor(min(frames.length - 1, (t - start) / step + 1e-8) / stride)
-      const time = start + i * step
-      // Steering runs immediately before this tick's physics and exposure.
-      if (displayed?.time !== time) displayed = cameraThrough(i - 1).snapshot(time)
-      return displayed
+      if (!smooth) return decision(i)
+      // Causal quadratic B-spline. Each end agrees in position and slope
+      // with the next interval. Seeking uses exactly the same three packets.
+      const a = decision(max(0, i - 2 * stride))
+      const b = decision(max(0, i - stride))
+      const c = decision(i)
+      const u = clamp((t - c.time) / decisionPeriod, 0, 1)
+      const oldest = 0.5 * (1 - u) ** 2
+      const latest = 0.5 * u ** 2
+      const history = blendEstimate(a, b, t, 1 - oldest / (1 - latest))
+      return blendEstimate(history, c, t, latest)
     },
     historyAt(t) {
       const current = sample(t)
@@ -986,7 +1004,7 @@ export function observedDrive(
   const changes = pilot?.changes
   if (
     !initial?.own &&
-    !frames[0].peers.length &&
+    !frames.some((frame) => frame.peers.length) &&
     !changed &&
     !world.last &&
     !changes?.length &&

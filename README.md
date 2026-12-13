@@ -36,7 +36,7 @@ Press **Backslash**, then open **Feed alignment**. **Replay seed** starts the sa
 
 To share a moment from the opening lap, add `&t=2.25&speed=0.25` to a seeded link. Time is in simulated seconds. Use any speed in the playback menu. **Replay seed** keeps the timestamp and **Shuffle run** starts at the beginning.
 
-**Traffic predictions** shows what 1414 can see. Each dashed line follows a tracked robot to its estimated position 1.6 seconds ahead. The arrow points along its movement and the outlined bumper shows its estimated heading, which can differ on a swerve drive. Wider shading means more uncertainty. The track fades and disappears if the camera loses sight of the robot. Rewinding restores the estimate available at that decision. Use `&predictions=0` to hide the overlay without changing the drive.
+**Traffic predictions** shows what 1414 can see. A translucent cone widens toward each moving robot’s estimated position 1.6 seconds ahead. Its rounded end fades as the robot stops or leaves view. The display smooths recent estimates while steering uses the latest measurement. Scrubbing reconstructs the same view using only observations already available at that time. Use `&predictions=0` to hide the overlay without changing the drive.
 
 ## How the robot sees traffic
 

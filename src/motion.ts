@@ -1639,7 +1639,7 @@ export function plan(
   }
 }
 export type Plan = ReturnType<typeof plan> & {
-  estimateAt?: (t: number) => import('./perception').Estimate | undefined
+  estimateAt?: (t: number, smooth?: boolean) => import('./perception').Estimate | undefined
   historyAt?: (t: number) => import('./contacts').Continuation | undefined
   observedAt?: (t: number) => {
     plan: Plan

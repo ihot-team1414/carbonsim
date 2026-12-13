@@ -810,7 +810,7 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
           )
         : 0,
     )
-    predictions.show(visible ? estimate : undefined, deckTilts)
+    predictions.show(visible ? estimate : undefined, deckTilts, !!live)
     const activeSection = live && active >= 0 ? Math.floor((active % 9) / 3) - 1 : aim.c.section
     sections.forEach(
       (bay, i) => (bay.visible = !focus && (view !== 'Side' || i - 1 === activeSection)),
