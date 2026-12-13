@@ -15,8 +15,13 @@ import {
 import { stations, terrainHeight, terrainPose, maxTilt } from '../src/terrain'
 import { Match, nodeInfo, redirect } from '../src/match'
 import { Driver } from '../src/drive'
-import { observedDrive } from '../src/contacts'
+import { contactReplay, observedDrive, restoreContact, type ContactData } from '../src/contacts'
+import { interval, type Intent } from '../src/passing'
+import { decisionPeriod } from '../src/perception'
 import { playback } from '../src/rejoin'
+import { Traffic } from '../src/traffic'
+import { packContact, unpackContact } from '../src/trafficWorker'
+import { zebraMatches } from '../src/zebra'
 
 test('speed colors run from cyan through mint, yellow and orange to red', () => {
   const scale = [0x66e5ff, 0x72ffb9, 0xe8ff76, 0xffbc72, 0xff5558]
@@ -701,4 +706,241 @@ test('an earlier stop in the unseen future cannot move either trail at the curso
     const tip = objectCenter(command.sample(t), command.c.piece)
     expect(head(a.tail).distanceTo(tip)).toBeLessThan(1e-6)
   }
+})
+
+function wheelRow(mesh: Mesh, s: ReturnType<Plan['sample']>) {
+  const { driven } = (mesh.material as ShaderMaterial).uniforms
+  const g = mesh.geometry
+  const pos = g.getAttribute('position')
+  const arc = g.getAttribute('arcLength')
+  let i = 22
+  while (i < (g.drawRange.count / 24 - 4) * 5 + 2 && arc.getX(i) < driven.value - 1e-6) i += 5
+  expect(arc.getX(i)).toBeCloseTo(driven.value, 5)
+  expect(pos.getX(i)).toBeCloseTo(s.q[3], 5)
+  expect(pos.getZ(i)).toBeCloseTo(s.q[4], 5)
+  return i
+}
+
+test('a local steering trial advances continuously through a knot and cannot move the driven strip', () => {
+  const command = plan(defaults, { mode: 'score', x: -8.4, z: 2.13, yaw: 0 })
+  const time = 0.8
+  const draw = (side: number) => {
+    const intent: Intent = {
+      time,
+      progress: time,
+      goal: 1,
+      knots: Array.from({ length: 24 }, (_, i) => {
+        const dt = Math.max(0, i * interval - decisionPeriod)
+        return {
+          t: time + i * interval,
+          rate: 1,
+          x: 0,
+          vx: 0,
+          z: side * 2 * dt ** 2,
+          vz: side * 4 * dt,
+        }
+      }),
+    }
+    const { trails, out } = setup()
+    trails.plan(
+      {
+        ...command,
+        observedAt: (t) => ({ plan: command, elapsed: t, drive: t, intent, since: t - time }),
+      },
+      false,
+    )
+    return (t: number) => {
+      trails.show(true, false, true, true, false, t, false)
+      const row = wheelRow(out, command.sample(t))
+      const g = out.geometry
+      const { forecast, driven } = (out.material as ShaderMaterial).uniforms
+      const last = (g.drawRange.count / 24 - 4) * 5 + 2
+      expect(forecast.value).toBeGreaterThan(0)
+      expect(forecast.value + driven.value).toBeCloseTo(g.getAttribute('arcLength').getX(last), 5)
+      return {
+        z: landing(out).z,
+        past: strip(out).positions.slice(0, (row + 3) * 3),
+      }
+    }
+  }
+  const t = time + interval
+  const a = draw(1),
+    b = draw(-1)
+  const before = a(t - 1e-7),
+    after = a(t + 1e-7)
+  expect(before.z).toBeCloseTo(after.z, 5)
+  const right = a(t),
+    left = b(t)
+  expect(right.past).toEqual(left.past)
+  const until = t + 4 * decisionPeriod
+  const z = command.sample(until).q[4]
+  const bend = 2 * (until - time - decisionPeriod) ** 2
+  expect(right.z).toBeCloseTo(z + bend, 5)
+  expect(left.z).toBeCloseTo(z - bend, 5)
+})
+
+test('a shove cannot draw a connector back to the requested lane or erase measured motion', () => {
+  const raw = new Match().auto(defaults, startingBase(defaults))!
+  const traffic = new Traffic(true, zebraMatches[6])
+  const p = contactReplay(raw, traffic.world())!.plan
+  let t = 0,
+    gap = 0
+  for (let i = 0; i / 60 < p.drop; i++) {
+    const now = i / 60
+    const view = p.observedAt!(now)
+    const a = p.sample(now).q,
+      b = view.plan.sample(view.drive ?? view.elapsed).q
+    const d = Math.hypot(a[3] - b[3], a[4] - b[4])
+    if (d > gap) {
+      gap = d
+      t = now
+    }
+  }
+  expect(gap).toBeGreaterThan(1)
+  const { trails, out } = setup()
+  trails.plan(p, false)
+  const draw = (time: number) => trails.show(true, false, true, false, false, time, true)
+  draw(t)
+  const row = wheelRow(out, p.sample(t))
+  expect(row).toBeGreaterThan(22)
+  expect(row).toBe((out.geometry.drawRange.count / 24 - 4) * 5 + 2)
+  const actual = strip(out)
+  draw(p.total)
+  draw(t)
+  expect(strip(out)).toEqual(actual)
+})
+
+test('the preview ends before the bumper would cross the wall, even at a crawl', () => {
+  const x = GRID - BUMPER - 0.04
+  const command = plan(defaults, { mode: 'score', x, z: 0, yaw: 0 })
+  const intent: Intent = {
+    time: 0,
+    progress: 0,
+    goal: 0,
+    knots: Array.from({ length: 10 }, (_, i) => ({
+      t: 0,
+      rate: 0,
+      x: 0.75 * interval * i,
+      z: 0,
+      vx: 0.75,
+      vz: 0,
+    })),
+  }
+  const { trails, out } = setup()
+  trails.plan({ ...command, observedAt: () => ({ plan: command, elapsed: 0, intent }) }, false)
+  trails.show(true, false, true, true, false, 0, false)
+  const g = out.geometry
+  const end = (g.drawRange.count / 24 - 4) * 5 + 2
+  expect(g.getAttribute('position').getX(end)).toBeCloseTo(x + 0.75 * interval, 5)
+  expect(g.getAttribute('position').getX(end) + BUMPER).toBeLessThan(GRID)
+})
+
+test('reversing within one ribbon row advances the measured distance on both visits', () => {
+  const command = plan(defaults, { mode: 'score', x: -8.4, z: 2.13, yaw: 0 })
+  const p: Plan = {
+    ...command,
+    sample(t) {
+      const s = command.sample(t)
+      const q: Pose = [...s.q]
+      q[3] = -7.5 + 0.3 * Math.min(t, 0.12 - t)
+      q[4] = 2.13
+      return { ...s, q, speed: 0.3 }
+    },
+    observedAt: (t) => ({ plan: command, elapsed: t, drive: t }),
+  }
+  const { trails, out } = setup()
+  trails.plan(p, false)
+  for (const t of [0.036, 0.06, 0.084, 0.12, 0.036]) {
+    trails.show(true, false, true, false, false, t, false)
+    wheelRow(out, p.sample(t))
+    expect((out.material as ShaderMaterial).uniforms.driven.value).toBeCloseTo(0.3 * t, 6)
+  }
+})
+
+test('a clear steering packet ending midway over the assigned ramp keeps the issued dock', () => {
+  const p = plan(
+    { ...defaults, section: 1, col: 2 },
+    {
+      mode: 'score',
+      x: -4,
+      z: 0,
+      yaw: 0,
+      lanes: { Drive: 4 },
+    },
+  )
+  const time = 0.8
+  const intent: Intent = {
+    time,
+    progress: time,
+    goal: 1,
+    knots: Array.from({ length: 7 }, (_, i) => ({
+      t: time + i * interval,
+      rate: 1,
+      x: 0,
+      z: 0,
+      vx: 0,
+      vz: 0,
+    })),
+  }
+  const { trails, out } = setup()
+  trails.plan(
+    {
+      ...p,
+      observedAt: (t) => ({
+        plan: p,
+        elapsed: t,
+        drive: t,
+        intent: t < time ? undefined : intent,
+        since: t - time,
+      }),
+    },
+    false,
+  )
+  for (const t of [time - 0.01, time, time + 0.03]) {
+    trails.show(true, false, true, true, false, t, false)
+    expect(landing(out).z).toBeCloseTo(p.dock[4], 5)
+  }
+})
+
+test('an issued change of passage shows the real deck crossing immediately, including worker seeks', () => {
+  const p = plan(
+    { ...defaults, seed: 1414, row: 0, section: 1, col: 2 },
+    { mode: 'score', x: -8.4, z: 2.13, yaw: 0 },
+  )
+  const station = stations[0]
+  let data!: ContactData
+  const result = observedDrive(
+    p,
+    () => [{ x: station.x, z: 2, yaw: 0, vx: 0, vz: 0 }],
+    0,
+    true,
+    (recording) => (data = recording),
+  )!
+  const t = data.intents!.find((i) => i.passage !== undefined)!.time
+  const worker = restoreContact(p, unpackContact(structuredClone(packContact(data))))
+  function scene(plan: Plan) {
+    const { trails, out } = setup()
+    trails.plan(plan, false)
+    return (now: number, animate: boolean) => {
+      trails.show(true, false, true, true, false, now, animate)
+      return out
+    }
+  }
+  const local = scene(result.plan),
+    replay = scene(worker.plan)
+  const before = strip(local(t - 1e-5, true))
+  const out = local(t, true)
+  const pos = out.geometry.getAttribute('position')
+  const row = wheelRow(out, result.plan.sample(t))
+  let crossing = 0
+  for (let i = row; i <= (out.geometry.drawRange.count / 24 - 4) * 5 + 2; i += 5) {
+    if (Math.abs(pos.getX(i) - station.x) > 0.04) continue
+    expect(Math.abs(pos.getZ(i) - station.z)).toBeLessThan(station.halfWidth - BUMPER)
+    crossing++
+  }
+  expect(crossing).toBeGreaterThan(0)
+  expect(landing(out).z).toBeCloseTo(p.dock[4], 5)
+  replay(worker.plan.total, true)
+  expect(strip(replay(t, false))).toEqual(strip(out))
+  expect(strip(replay(t - 1e-5, false))).toEqual(before)
 })

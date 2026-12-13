@@ -1,7 +1,10 @@
 import { courseAt } from './course'
+import { clearSegment, fieldClear } from './navigation'
+import { interval } from './passing'
+import { decisionPeriod } from './perception'
 import { stations, terrainHeight, terrainPose } from './terrain'
 import * as T from 'three'
-import { type Piece, type Plan, type Pose, CONE_HEIGHT, DRIVE_SPEED, fk } from './motion'
+import { type Piece, type Plan, type Pose, CONE_HEIGHT, DRIVE_SPEED, extent, fk } from './motion'
 type Frame = {
   q: Pose
   cargo: number[]
@@ -21,6 +24,9 @@ export function speedColor(speed: number, result = new T.Color()) {
 const spacing = 0.032
 const samplePeriod = 0.012
 const halfWidth = 0.16
+// Four steering decisions ahead, a single change in acceleration can
+// already put the chassis a bumper radius off the predicted line.
+const previewTime = 4 * decisionPeriod
 const dissolve = 0.28
 const correctionTime = 0.32
 const capacity = 4000
@@ -29,8 +35,9 @@ const capRows = 4
 const vertices = (capacity + 2 * capRows) * columns
 const kernel = Array.from({ length: 11 }, (_, i) => Math.exp(-0.5 * (i / 4) ** 2))
 type DrivePoint = { x: number; z: number; speed: number }
-type Sample = DrivePoint & { manual: boolean }
+type Sample = DrivePoint & { manual: boolean; span?: number }
 type Bookmark = { rows: number; remainder: number; tip?: Sample }
+type Projection = { t: number; index: number; progress: Bookmark; short: boolean }
 
 function samePoint(p: DrivePoint, x: number, z: number, speed: number) {
   return p.x === x && p.z === z && p.speed === speed
@@ -61,6 +68,7 @@ function ribbonMaterial() {
     uniforms: {
       front: { value: 0 },
       driven: { value: 0 },
+      forecast: { value: 0 },
       glow: { value: 0 },
       fade: { value: 1 },
       radius: { value: halfWidth },
@@ -78,7 +86,7 @@ function ribbonMaterial() {
       }
     `,
     fragmentShader: `
-      uniform float front, driven, glow, fade, radius;
+      uniform float front, driven, forecast, glow, fade, radius;
       varying float along;
       varying vec3 fill;
       varying vec2 offset;
@@ -91,6 +99,9 @@ function ribbonMaterial() {
         // A retraced lane can pass under the wheels more than once. Keep
         // the full history, but give the latest pass the strongest ink.
         float alpha = mix(0.62, 0.27, smoothstep(0.45, 3.6, driven - along));
+        // A local steering trial is reliable at the wheels, less so with
+        // every decision still to come. Never fade a measured segment.
+        if (forecast > 0.0) alpha *= 1.0 - smoothstep(0.0, forecast, along - driven);
         gl_FragColor = vec4(ink, alpha * fade * (1.0 - smoothstep(1.0 - aa, 1.0, d)));
         #include <colorspace_fragment>
       }
@@ -106,6 +117,7 @@ export class DriveRibbon {
   private historyRows = 0
   private origin = 0
   private length = 0
+  private observed = false
   private dirtyFrom?: number
   private readonly arcLength = new T.BufferAttribute(new Float32Array(vertices), 1).setUsage(
     T.DynamicDrawUsage,
@@ -162,24 +174,36 @@ export class DriveRibbon {
       let distance = spacing - this.remainder
       while (length > 0 && distance <= length + 1e-10) {
         const u = Math.min(1, distance / length)
-        this.samples.push({
+        this.append({
           x: prev.x + u * dx,
           z: prev.z + u * dz,
           speed: prev.speed + u * (speed - prev.speed),
           manual,
         })
-        if (this.samples.length === capacity) {
-          this.samples.splice(0, capacity / 4)
-          this.trimmed += capacity / 4
-          this.dirtyFrom = 0
-          this.historyRows = Math.max(0, this.historyRows - capacity / 4)
-        }
         distance += spacing
       }
       this.remainder = Math.max(0, length + spacing - distance)
     } else this.samples.push({ x, z, speed, manual })
     this.tip = { x, z, speed, manual }
     this.dirtyFrom ??= 0
+  }
+  private append(p: Sample) {
+    this.samples.push(p)
+    if (this.samples.length < capacity) return
+    this.samples.splice(0, capacity / 4)
+    this.trimmed += capacity / 4
+    this.dirtyFrom = 0
+    this.historyRows = Math.max(0, this.historyRows - capacity / 4)
+  }
+  // End the measured strip at the exact wheel position, even when a
+  // reversal falls between two 32 mm rows. Rewinding to the last recorded
+  // knot restores the original sampling phase on the next frame.
+  anchor() {
+    if (this.tip && this.remainder > 1e-8) {
+      this.append({ ...this.tip, span: this.remainder })
+      this.remainder = 0
+    }
+    return this.bookmark()
   }
   // Keep the fractional step at the splice, even when a long Live history
   // has rolled out of the buffer since this point was recorded.
@@ -220,32 +244,40 @@ export class DriveRibbon {
   get hasPath() {
     return this.samples.length > 1 || this.remainder >= 0.001
   }
-  show(visible: boolean, tilts = [0, 0], elapsed = Infinity, fade = 1, progress?: Bookmark) {
+  show(visible: boolean, tilts = [0, 0], elapsed = Infinity, fade = 1, projection?: Projection) {
     this.mesh.visible = visible
     if (!visible) return
-    this.updateGeometry(tilts)
+    const progress = projection?.progress
+    const row = progress && progress.rows - this.trimmed - 1
+    this.updateGeometry(tilts, row)
     // Reveal only the new distance. Simulation seconds make a seek identical
     // to playing through the same frame, including the highlight's decay.
     const span = this.length - this.origin
     const duration = Math.min(1.26, 0.45 + 0.064 * span)
     const u = T.MathUtils.clamp(elapsed / duration, 0, 1)
-    const { front, driven, glow, fade: opacity } = this.mesh.material.uniforms
+    const { front, driven, forecast, glow, fade: opacity } = this.mesh.material.uniforms
     // Use the distance along this visit, even when two visits coincide.
-    const row = progress && progress.rows - this.trimmed - 1
     driven.value =
-      progress && row !== undefined && row >= 0
-        ? Math.min(this.length, this.arcLength.getX((capRows + row) * columns) + progress.remainder)
+      row !== undefined && row >= 0
+        ? Math.min(this.length, this.arcLength.getX((capRows + row) * columns))
         : 0
-    front.value = Math.max(driven.value, this.origin + span * (u * 0.48 + u * u * (2.04 - 1.52 * u)))
+    const ahead = this.length - driven.value
+    forecast.value = projection?.short && ahead > 1e-5 ? ahead : 0
+    front.value = Math.max(
+      driven.value,
+      this.origin + span * (u * 0.48 + u * u * (2.04 - 1.52 * u)),
+    )
     glow.value =
       T.MathUtils.smoothstep(front.value - this.origin, 0, 0.35) *
       (1 - T.MathUtils.smoothstep(elapsed, duration, duration + 0.2))
     opacity.value = fade * (this.includesHistory ? 1 : T.MathUtils.smoothstep(elapsed, 0, 0.07))
   }
-  private updateGeometry(tilts: number[]) {
+  private updateGeometry(tilts: number[], cursor?: number) {
     const tilted = tilts.some((v, i) => v !== this.tilts[i])
     this.tilts = tilts
-    const first = this.dirtyFrom
+    const observed = cursor !== undefined
+    const first = this.observed === observed ? this.dirtyFrom : 0
+    this.observed = observed
     const start = first ? (first + capRows) * columns : 0
     if (first === 0) this.onDeck.length = 0
     else if (first !== undefined)
@@ -272,7 +304,10 @@ export class DriveRibbon {
     }
     // Replace the fractional last span with one full-length span to avoid
     // tiny triangles as the current position crosses a sample boundary.
-    const last = n > 1 && this.remainder < spacing / 2 ? n - 1 : n
+    // A slow forecast shorter than half a row must not replace the wheel
+    // position with its tip.
+    const keepCursor = cursor === n - 1 && this.remainder > 1e-8
+    const last = n > 1 && !keepCursor && this.remainder < spacing / 2 ? n - 1 : n
     this.mesh.geometry.setDrawRange(0, (last + 2 * capRows) * (columns - 1) * 6)
     const pos = this.center
     // A symmetric Gaussian filter rounds hand-driven corners. Only smooth
@@ -285,7 +320,7 @@ export class DriveRibbon {
         z = p.z,
         sum = 1,
         strength = p.manual ? 1 : 0
-      const radius = Math.min(kernel.length - 1, i, last - i)
+      const radius = Math.min(kernel.length - 1, i, Math.max(0, (cursor ?? last) - i))
       for (let j = 1; j <= radius; j++) {
         const a = points[i - j],
           b = i + j === last ? this.tip : points[i + j],
@@ -303,11 +338,16 @@ export class DriveRibbon {
       nz = 1
     for (let i = 0; i <= last; i++) {
       if (i > 0) {
-        this.length += Math.hypot(pos[2 * i] - pos[2 * i - 2], pos[2 * i + 1] - pos[2 * i - 1])
+        // A reversal inside a sample can shorten the chord even as the
+        // wheels keep travelling. Use the measured distance to the cursor.
+        this.length +=
+          cursor !== undefined && i <= cursor && i > this.historyRows
+            ? (points[i].span ?? spacing)
+            : Math.hypot(pos[2 * i] - pos[2 * i - 2], pos[2 * i + 1] - pos[2 * i - 1])
         if (i <= this.historyRows) this.origin = this.length
       }
       const a = 2 * Math.max(0, i - 1),
-        b = 2 * Math.min(last, i + 1)
+        b = 2 * (i > 0 && i === cursor ? i : Math.min(last, i + 1))
       const dx = pos[b] - pos[a],
         dz = pos[b + 1] - pos[a + 1],
         len = Math.hypot(dx, dz)
@@ -385,6 +425,73 @@ type Waypoint = DrivePoint & {
   mark: Bookmark
   knot: Knot
   change?: { from: number; before: DrivePoint; after: DrivePoint }
+}
+
+// The contact solver can take a local escape waypoint that isn't present
+// in the steering packet. Don't connect a displaced robot to the old line.
+// A committed passage, in contrast, has its own checked spline to the dock.
+function steeringPreview(
+  track: DriveRibbon,
+  view: ReturnType<NonNullable<Plan['observedAt']>>,
+  s: ReturnType<Plan['sample']>,
+) {
+  const { plan, intent, since = 0, drive = view.elapsed } = view
+  const knots = intent?.knots
+  const stop =
+    plan.req.mode === 'cycle' && plan.req.x !== undefined && drive < plan.grab
+      ? Math.min(plan.grab, plan.total)
+      : plan.req.roundTrip && drive < plan.stowed
+        ? plan.stowed
+        : plan.total
+  // A scoring redirect or a selected station passage replaces the route.
+  // Local steering trials can change sides again on the very next tick.
+  const redirect =
+    plan.req.mode === 'score' &&
+    (plan.req.lanes?.Drive !== undefined || plan.req.brake?.phase.name === 'Redirect')
+  const short = intent?.passage === undefined && !redirect
+  const step = knots ? interval : samplePeriod
+  const offset = knots ? since / step : 0
+  const end = short ? offset + previewTime / step : Infinity
+  const last = knots ? knots.length - 1 : 0
+  const tail = knots?.[last]
+  // A knot is fixed in the issuing decision's clock. Sliding the whole
+  // sequence by a fractional tick makes it snap back every 50 ms.
+  function at(i: number) {
+    const k = knots?.[i]
+    const t = Math.min(stop, k?.t ?? (tail?.t ?? drive) + (i - last) * samplePeriod)
+    const phase = plan.phases.find((p) => p.end > t) ?? plan.phases.at(-1)!
+    const q = phase.at(t)
+    return { x: q[3] + (k?.x ?? 0), z: q[4] + (k?.z ?? 0), r: extent(phase.yaw(t)), t }
+  }
+  const first = Math.floor(offset)
+  let prev = at(first)
+  let x = s.q[3],
+    z = s.q[4],
+    r = extent(s.yaw)
+  for (let i = first + 1; i - 1 < end && prev.t < stop; i++) {
+    // A clear-lane packet can end before the assigned crossing. Continue
+    // on the same issued spline only if the offset actually rejoined it.
+    if (tail && i > last && (short || Math.hypot(tail.x, tail.z) > 1e-7)) return true
+    const next = at(i)
+    if (i === first + 1) {
+      const u = offset - first
+      const dx = T.MathUtils.lerp(prev.x, next.x, u) - x
+      const dz = T.MathUtils.lerp(prev.z, next.z, u) - z
+      if (Math.hypot(dx, dz) > spacing) return false
+    }
+    const u = Math.min(1, end - (i - 1))
+    const px = T.MathUtils.lerp(prev.x, next.x, u)
+    const pz = T.MathUtils.lerp(prev.z, next.z, u)
+    const radius = T.MathUtils.lerp(prev.r, next.r, u)
+    if (!fieldClear(px, pz, radius) || !clearSegment(x, z, r, px, pz, radius)) return true
+    const dt = i <= last ? step : next.t - prev.t
+    track.point(px, pz, Math.hypot(next.x - prev.x, next.z - prev.z) / dt, false)
+    prev = next
+    x = px
+    z = pz
+    r = radius
+  }
+  return short
 }
 
 function pieceKnot(plan: Plan, t: number, s: Frame): Knot {
@@ -534,7 +641,7 @@ export class Trails {
   private current?: Plan
   private comparison = false
   private planTime = 0
-  private projected?: { t: number; index: number; progress: Bookmark }
+  private projected?: Projection
   private liveTime = 0
   private liveTilts = [0, 0]
   private liveVisible = false
@@ -714,18 +821,26 @@ export class Trails {
   }
   private project(t: number, s: ReturnType<Plan['sample']>) {
     if (this.projected?.t === t) return
-    const index = Math.max(0, this.path.findLastIndex((p) => p.knot.t <= t))
+    const index = Math.max(
+      0,
+      this.path.findLastIndex((p) => p.knot.t <= t),
+    )
     this.restoreMeasured(index)
     const p = this.path[index]
     const track = p.track
     track.rewind(p.mark)
     track.point(p.x, p.z, p.speed, false)
     track.point(s.q[3], s.q[4], s.speed, false)
-    this.projected = { t, index, progress: track.bookmark() }
+    this.projected = { t, index, progress: track.anchor(), short: false }
     // Use the current command's own clock. Blending across commands draws
     // lanes the driver abandoned and makes a seek depend on frame cadence.
     const plan = this.current!
     if (t >= plan.total) return
+    const view = plan.observedAt!(t)
+    if (view.intent || view.drive !== undefined) {
+      this.projected.short = steeringPreview(track, view, s)
+      return
+    }
     const course = courseAt(plan, t)
     if (!course) return
     const n = Math.ceil(course.duration / samplePeriod)
@@ -783,7 +898,7 @@ export class Trails {
     const drawing = ground && planned && animate && !this.comparison
     this.active = drawing ? route : undefined
     this.activeTime = drawing ? elapsed : Infinity
-    route.show(ground && planned, tilts, this.activeTime, 1, this.projected?.progress)
+    route.show(ground && planned, tilts, this.activeTime, 1, this.projected)
     const fading = drawing && elapsed < dissolve
     const fade = 1 - T.MathUtils.smoothstep(elapsed, 0, dissolve)
     other.show(fading && second && other.hasPath, tilts, this.handoff, fade)
