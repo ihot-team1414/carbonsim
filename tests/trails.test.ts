@@ -1,8 +1,18 @@
 import { expect, test } from 'bun:test'
 import { Scene, Color, Mesh, Vector3, type ShaderMaterial, type BufferAttribute } from 'three'
 import { DriveRibbon, speedColor, Trails, objectCenter } from '../src/trails'
-import { plan, defaults, GRID, BUMPER, DRIVE_SPEED, DRIVE_ACCEL, startingBase } from '../src/motion'
-import { stations, terrainHeight, maxTilt } from '../src/terrain'
+import {
+  plan,
+  defaults,
+  GRID,
+  BUMPER,
+  DRIVE_SPEED,
+  DRIVE_ACCEL,
+  startingBase,
+  type Plan,
+  type Pose,
+} from '../src/motion'
+import { stations, terrainHeight, terrainPose, maxTilt } from '../src/terrain'
 import { Match, redirect } from '../src/match'
 import { Driver } from '../src/drive'
 
@@ -307,6 +317,171 @@ function head(mesh: Mesh) {
     center.add(new Vector3().fromBufferAttribute(g.getAttribute('position'), start + i))
   return center.divideScalar(8)
 }
+
+// Move the landing and slow the future samples on the same lap clock.
+function corrected(p: Plan, from: number, offset: number): Plan {
+  return {
+    ...p,
+    sample(t) {
+      const s = p.sample(t)
+      if (t <= from) return s
+      const v = Math.min(1, (t - from) / 0.52)
+      const u = v * v * (3 - 2 * v)
+      const q: Pose = [...s.q],
+        cargo = [...s.cargo]
+      q[4] += offset * u
+      cargo[2] += offset * u
+      return { ...s, q, cargo, speed: s.speed * (1 - 0.4 * u) }
+    },
+  }
+}
+
+function strip(mesh: Mesh) {
+  const g = mesh.geometry
+  const n = (g.drawRange.count / 24 + 1) * 5
+  const values = (name: string) => {
+    const a = g.getAttribute(name)
+    return a.array.slice(0, n * a.itemSize)
+  }
+  return { positions: values('position'), colors: values('color'), arc: values('arcLength') }
+}
+
+function landing(mesh: Mesh) {
+  const g = mesh.geometry
+  const i = (g.drawRange.count / 24 - 4) * 5 + 2
+  return {
+    z: g.getAttribute('position').getZ(i),
+    color: new Color().fromBufferAttribute(g.getAttribute('color'), i).getHex(),
+  }
+}
+
+test('a correction moves one strip in place while the wheels and piece follow the new motion', () => {
+  const score = plan({ ...defaults, passage: 'station' }, { mode: 'score', x: -6, z: 0, yaw: 0 })
+  // End this test segment in motion so the cap has a measurable velocity.
+  const p = { ...score, total: score.deploy }
+  const from = 1.4
+  const next = corrected(p, from, 0.5)
+  const { trails, out, back, history, spare, tail } = setup()
+  const show = (t: number) => trails.show(true, true, true, true, false, t, true)
+  trails.plan(p, false)
+  show(from)
+  const before = strip(out),
+    start = landing(out),
+    initial = reveal(out)
+  const arc = out.geometry.getAttribute('arcLength') as BufferAttribute
+  const original = arc.version
+  arc.clearUpdateRanges() // Simulate uploading the original strip.
+  const calls: number[] = []
+  trails.revise(
+    {
+      ...next,
+      sample(t) {
+        calls.push(t)
+        return next.sample(t)
+      },
+    },
+    from,
+  )
+  expect(Math.min(...calls)).toBeGreaterThanOrEqual(from)
+  calls.length = 0
+  show(from)
+  expect(strip(out)).toEqual(before)
+  expect(reveal(out)).toEqual(initial)
+  expect(head(tail).distanceTo(objectCenter(next.sample(from), p.c.piece))).toBeLessThan(1e-5)
+  expect(arc.version).toBe(original)
+  const mid = from + 0.16
+  show(mid)
+  expect(out.visible).toBe(true)
+  expect(back.visible || history.visible || spare.visible).toBe(false)
+  expect(landing(out).z).toBeCloseTo(start.z + 0.25, 5)
+  expect(landing(out).color).toBe(speedColor(p.sample(p.total).speed * 0.8).getHex())
+  const partial = strip(out)
+  expect(arc.updateRanges[0].start).toBeGreaterThan(100 * 5)
+  expect(reveal(out).front).toBeCloseTo(partial.arc.at(-21)!, 5)
+  expect(reveal(out).glow).toBe(0)
+  expect(reveal(out).fade).toBe(1)
+  expect(partial.positions.slice(0, 100 * 5 * 3)).toEqual(before.positions.slice(0, 100 * 5 * 3))
+  const s = next.sample(mid)
+  expect(head(tail).distanceTo(objectCenter(s, p.c.piece))).toBeLessThan(0.002)
+  const tilts = terrainPose(s.q[3], s.q[4], s.yaw).tilts
+  expect(Math.abs(tilts[0])).toBeGreaterThan(0.05)
+  const pos = out.geometry.getAttribute('position')
+  for (let i = 0; i < partial.arc.length; i++)
+    expect(pos.getY(i)).toBeCloseTo(terrainHeight(pos.getX(i), pos.getZ(i), tilts) + 0.013, 5)
+  const inFlight = arc.version
+  show(mid)
+  expect(arc.version).toBe(inFlight)
+  expect(calls).toEqual([from, mid, mid])
+  show(from + 0.35)
+  const target = setup()
+  target.trails.plan(next, false)
+  target.trails.show(true, false, true, true, false, from + 0.35, true)
+  expect(strip(out)).toEqual(strip(target.out))
+  const settled = arc.version
+  show(from + 0.5)
+  expect(arc.version).toBe(settled)
+  show(mid)
+  expect(strip(out)).toEqual(partial)
+})
+
+test('overlapping revisions start at the visible curve and keep both legs on the lap clock', () => {
+  const p = plan(defaults, { mode: 'cycle', x: 0, z: 0, yaw: 0 })
+  const { trails, back, out, spare } = setup()
+  const show = (t: number, animate = true) =>
+    trails.show(true, false, true, true, t < p.grab, t, animate)
+  const a = corrected(p, 1.5, 0.8)
+  const b = corrected(a, 1.62, -1.1)
+  trails.plan(p, false)
+  show(1.5)
+  const start = landing(back).z
+  trails.revise(a, 1.5)
+  show(1.62)
+  const frozen = strip(back)
+  expect(landing(back).z).toBeGreaterThan(start)
+  expect(landing(back).z).toBeLessThan(start + 0.8)
+  show(1.56)
+  trails.revise({ ...a }, 1.56)
+  show(1.62)
+  expect(strip(back)).toEqual(frozen)
+  trails.revise(b, 1.62)
+  show(1.62)
+  expect(strip(back)).toEqual(frozen)
+  expect(spare.visible || out.visible).toBe(false)
+  show(1.62, false)
+  expect(landing(back).z).toBeCloseTo(start - 0.3, 5)
+  show(1.62)
+  expect(strip(back)).toEqual(frozen)
+  show(p.grab)
+  expect(landing(back).z).toBeCloseTo(start - 0.3, 5)
+  expect(reveal(out).front).toBe(0)
+  expect(out.geometry.getAttribute('position').getZ(22)).toBeCloseTo(b.sample(p.grab).q[4], 5)
+  show(p.grab + 1.6)
+  expect(back.visible || spare.visible).toBe(false)
+  expect(landing(out).z).toBeCloseTo(b.sample(b.total).q[4], 5)
+})
+
+test('an unseen revision hands the corrected endpoint and the original history back to Live', () => {
+  const p = plan(defaults, { mode: 'pickup', x: 0, z: 0, yaw: 0 })
+  const next = corrected(p, 1.5, 0.35)
+  const { trails, history, tail, out } = setup()
+  const driver = new Driver()
+  for (const x of [-0.96, 0]) {
+    driver.pose = { x, z: 0, yaw: 0 }
+    trails.record(driver.sample(defaults), p.c.piece, x + 1)
+  }
+  trails.plan(p, false)
+  trails.revise(next, 1.5)
+  trails.show(false, true, true, true, false, next.total, true)
+  const end = head(tail)
+  trails.finish(next)
+  const pose = next.sample(next.total)
+  trails.record(pose, p.c.piece, 50)
+  trails.show(true, true, false, true, false, 0)
+  expect(out.visible).toBe(false)
+  expect(history.geometry.getAttribute('position').getX(22)).toBeCloseTo(-0.96, 5)
+  expect(landing(history).z).toBeCloseTo(pose.q[4], 5)
+  expect(head(tail).distanceTo(end)).toBeLessThan(0.001)
+})
 
 test('scrubbing clips the moving tube to the piece, with 3D velocity colors and a fading tail', () => {
   const p = plan(defaults)

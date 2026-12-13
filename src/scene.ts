@@ -6,6 +6,7 @@ import type { Robot } from './avoidance'
 import { createReflections } from './reflections'
 import type { Placement } from './match'
 import { Trails } from './trails'
+import type { RollingPlan } from './rolling'
 import type { Driver } from './drive'
 import { gamePiece } from './gamePiece'
 import {
@@ -294,6 +295,8 @@ export async function createScene(host: HTMLElement) {
   const current = new V(),
     center = new V()
   let recent: Plan | undefined
+  let recentRoute: RollingPlan | undefined
+  let recentTime = 0
   const labels = Array.from(host.querySelectorAll<HTMLElement>('.joint'))
   const gizmo = host.querySelector<SVGSVGElement>('#xyz')!
   let showLabels = false
@@ -620,6 +623,7 @@ export async function createScene(host: HTMLElement) {
     animate = false,
     others?: Robot[],
     dt = 0,
+    route?: RollingPlan,
   ) {
     othersNow = others
     traffic.group.visible = !!others
@@ -720,6 +724,14 @@ export async function createScene(host: HTMLElement) {
         : (t >= plan.driveStart && data.q[3] > STATION_X + 2) || t >= plan.stowed)
     stock.cone.visible = p !== 'cone' || refill
     stock.cube.visible = p !== 'cube' || refill
+    if (plan !== recent && recent && route && recentRoute === route && !compare) {
+      const adjustment = route.current.change
+      if (adjustment && adjustment.from >= recentTime) trails.revise(plan, adjustment.from)
+      else trails.plan(plan, false)
+      recent = plan
+    }
+    recentRoute = route
+    recentTime = t
     if (plan !== recent) {
       recent = plan
       trails.plan(plan, compare)

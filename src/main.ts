@@ -6,6 +6,7 @@ import { MAX_FEED_ERROR } from './capture'
 import { recoverPiece, resumeSource } from './recovery'
 import { FrameRate } from './camera'
 import { Lookahead } from './lookahead'
+import { RollingPlan } from './rolling'
 import { Traffic, matchLabel } from './traffic'
 import { clearance } from './avoidance'
 import { zebraMatches } from './zebra'
@@ -542,6 +543,10 @@ function controls() {
 // Compute contacts once per plan. Scrubbing the result is independent of
 // frame rate, and the Zebra measurements remain the bodies' reference path.
 let checked: typeof cycle | undefined
+let steering: RollingPlan | undefined
+// Local changes always rejoin the checked route before docking. The
+// worker's job still belongs to that lap, even while its drive line moves.
+const workerPlan = () => (steering?.current.plan === cycle ? steering.base : cycle)
 function resolveBumpers() {
   if (tab !== 'sim' || manual() || checked === cycle) return
   impacts = undefined
@@ -601,20 +606,37 @@ function canPrefetch() {
   )
 }
 function setup() {
+  const changed = checked !== cycle
   resolveBumpers()
+  if (changed && tab === 'sim') {
+    const { replay } = traffic,
+      epoch = traffic.timeAt(0)
+    // A resolved collision already integrates both chassis from the hit
+    // through recovery. Don't layer a second controller onto those frames.
+    steering =
+      manual() || impacts || !cycle.c.seed
+        ? undefined
+        : new RollingPlan(
+            cycle,
+            traffic.enabled && assist ? (s) => replay.at(epoch + s) : undefined,
+            t > 0.1 ? t : 0,
+          )
+  }
   controls()
-  const markers = cycle.phases.filter((s) =>
-    [
-      'To pickup',
-      'Approach',
-      'Intake',
-      'Drive',
-      'Deploy',
-      'Release',
-      'Stow',
-      'Return',
-      'Redirect',
-    ].includes(s.name),
+  const markers = cycle.phases.filter(
+    (s) =>
+      Number.isFinite(s.start) &&
+      [
+        'To pickup',
+        'Approach',
+        'Intake',
+        'Drive',
+        'Deploy',
+        'Release',
+        'Stow',
+        'Return',
+        'Redirect',
+      ].includes(s.name),
   )
   if (!markers.length) return
   const times = markers.map((s) => s.start)
@@ -869,7 +891,7 @@ function finish(overshoot: number) {
     if (pending || (!live && loop)) {
       const board = nextBoard()
       if (canPrefetch() && t === handoffTime()) {
-        const ready = ahead.take(cycle, traffic, board)
+        const ready = ahead.take(workerPlan(), traffic, board)
         if (ready) {
           scene?.resetTracks()
           run(ready, overshoot, true, true, true)
@@ -1996,6 +2018,9 @@ document.onkeydown = (e) => {
   e.preventDefault()
 }
 function update() {
+  const followRoute =
+    tab === 'sim' && !manual() && steering?.current.plan === cycle ? steering : undefined
+  if (followRoute) checked = cycle = followRoute.at(t).plan
   updateLanding()
   if (displayedLanding !== landed()) controls()
   const kin = tab === 'kin',
@@ -2083,6 +2108,7 @@ function update() {
     tab === 'sim' && !idle && !reducedMotion.matches,
     others,
     simStep,
+    followRoute,
   )
   if (idle) {
     const pos = driver.pose
@@ -2151,8 +2177,14 @@ function update() {
           : pickup
             ? Math.hypot(q[3] - cycle.pick[3], q[4] - cycle.pick[4]).toFixed(2) + ' m to pickup'
             : (gap * INCH).toFixed(2) + ' m to grid'
-    $('#status').textContent =
-      status + '  ·  ' + location + '  ·  ' + sample.speed.toFixed(2) + ' m/s'
+    const adjustment = followRoute?.current.change
+    const route =
+      adjustment && t - adjustment.from < 0.66
+        ? adjustment.reason === 'pass'
+          ? 'Adjusting pass'
+          : 'Tracking throw'
+        : location
+    $('#status').textContent = status + '  ·  ' + route + '  ·  ' + sample.speed.toFixed(2) + ' m/s'
   }
   if (tab === 'power') powerReadout()
   metrics.forEach((m, i) => (m.textContent = degrees(actual?.[i] ?? q[i])))
@@ -2214,7 +2246,7 @@ function frame(now: number) {
   }
   if (playing) {
     if (tab === 'sim' && canPrefetch() && traffic.enabled && t < cycle.settled)
-      ahead.prefetch(cycle, traffic, nextBoard(), handoffTime())
+      ahead.prefetch(workerPlan(), traffic, nextBoard(), handoffTime())
     const dt = last ? Math.min(0.1, (now - last) / 1000) : 0
     if (tab === 'sim' && !live && !reducedMotion.matches) scene?.advanceOrbit(dt)
     simStep = dt * speed

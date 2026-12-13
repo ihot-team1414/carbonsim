@@ -20,12 +20,31 @@ export function speedColor(speed: number, result = new T.Color()) {
 const spacing = 0.032
 const halfWidth = 0.16
 const dissolve = 0.28
+const correctionTime = 0.32
 const capacity = 4000
 const columns = 5
 const capRows = 4
 const vertices = (capacity + 2 * capRows) * columns
 const kernel = Array.from({ length: 11 }, (_, i) => Math.exp(-0.5 * (i / 4) ** 2))
-type Sample = { x: number; z: number; speed: number; manual: boolean }
+type DrivePoint = { x: number; z: number; speed: number }
+type Sample = DrivePoint & { manual: boolean }
+type Bookmark = { rows: number; remainder: number; tip?: Sample }
+
+function samePoint(p: DrivePoint, x: number, z: number, speed: number) {
+  return p.x === x && p.z === z && p.speed === speed
+}
+
+function upload(attribute: T.BufferAttribute, start: number, end: number) {
+  // A seek can update the same buffer twice before the next render.
+  const pending = attribute.updateRanges[0]
+  if (pending) {
+    start = Math.min(start, pending.start / attribute.itemSize)
+    end = Math.max(end, (pending.start + pending.count) / attribute.itemSize)
+  }
+  attribute.clearUpdateRanges()
+  attribute.addUpdateRange(start * attribute.itemSize, (end - start) * attribute.itemSize)
+  attribute.needsUpdate = true
+}
 
 // The cap rows extend out from each endpoint. Their second UV coordinate
 // runs from zero to one radius, so the shader rounds only the exposed ends.
@@ -77,10 +96,11 @@ export class DriveRibbon {
   private samples: Sample[] = []
   private tip?: Sample
   private remainder = 0
+  private trimmed = 0
   private historyRows = 0
   private origin = 0
   private length = 0
-  private dirty = false
+  private dirtyFrom?: number
   private readonly arcLength = new T.BufferAttribute(new Float32Array(vertices), 1).setUsage(
     T.DynamicDrawUsage,
   )
@@ -118,10 +138,11 @@ export class DriveRibbon {
   }
   reset() {
     this.samples.length = this.onDeck.length = this.remainder = 0
+    this.trimmed = 0
     this.historyRows = this.origin = this.length = 0
     this.tip = undefined
     this.mesh.geometry.setDrawRange(0, 0)
-    this.dirty = false
+    this.dirtyFrom = undefined
   }
   // Sample by distance, not time. Idling adds no geometry, and changing the
   // frame rate or playback speed doesn't move samples along the path.
@@ -143,6 +164,8 @@ export class DriveRibbon {
         })
         if (this.samples.length === capacity) {
           this.samples.splice(0, capacity / 4)
+          this.trimmed += capacity / 4
+          this.dirtyFrom = 0
           this.historyRows = Math.max(0, this.historyRows - capacity / 4)
         }
         distance += spacing
@@ -150,7 +173,24 @@ export class DriveRibbon {
       this.remainder = Math.max(0, length + spacing - distance)
     } else this.samples.push({ x, z, speed, manual })
     this.tip = { x, z, speed, manual }
-    this.dirty = true
+    this.dirtyFrom ??= 0
+  }
+  // Keep the fractional step at the splice, even when a long Live history
+  // has rolled out of the buffer since this point was recorded.
+  bookmark(mark: Bookmark = { rows: 0, remainder: 0 }) {
+    mark.rows = this.trimmed + this.samples.length
+    mark.remainder = this.remainder
+    mark.tip = this.tip
+    return mark
+  }
+  rewind(mark: Bookmark) {
+    this.samples.length = Math.max(0, mark.rows - this.trimmed)
+    this.remainder = mark.remainder
+    this.tip = mark.tip
+    // A changed neighbor can affect a tangent and the manual smoothing
+    // kernel. Earlier rows can stay in the GPU buffer.
+    const first = Math.max(0, this.samples.length - kernel.length - 1)
+    this.dirtyFrom = Math.min(this.dirtyFrom ?? first, first)
   }
   // Samples are immutable, so a preview can extend the driver's history
   // without modifying it during a seek or a canceled move.
@@ -162,10 +202,11 @@ export class DriveRibbon {
       return
     }
     this.samples = history.samples.slice()
+    this.trimmed = 0
     this.tip = history.tip
     this.remainder = history.remainder
     this.historyRows = Math.max(0, this.samples.length - 1 + Math.round(this.remainder / spacing))
-    this.dirty = true
+    this.dirtyFrom = 0
   }
   get includesHistory() {
     return this.historyRows > 0
@@ -192,20 +233,24 @@ export class DriveRibbon {
   private updateGeometry(tilts: number[]) {
     const tilted = tilts.some((v, i) => v !== this.tilts[i])
     this.tilts = tilts
-    if (!this.dirty) {
-      // A rocking deck moves under an otherwise static planned ribbon.
-      if (tilted && this.onDeck.length) {
-        for (const i of this.onDeck) {
-          const x = this.positions.getX(i),
-            z = this.positions.getZ(i)
-          this.positions.setY(i, terrainHeight(x, z, tilts) + 0.013)
-        }
-        this.positions.needsUpdate = true
+    const first = this.dirtyFrom
+    const start = first ? (first + capRows) * columns : 0
+    if (first === 0) this.onDeck.length = 0
+    else if (first !== undefined)
+      while (this.onDeck.length && this.onDeck.at(-1)! >= start) this.onDeck.pop()
+    // A rocking deck can move under the unchanged part of the strip.
+    let positionStart = start
+    if (tilted && this.onDeck.length) {
+      positionStart = this.onDeck[0]
+      for (const i of this.onDeck) {
+        const x = this.positions.getX(i),
+          z = this.positions.getZ(i)
+        this.positions.setY(i, terrainHeight(x, z, tilts) + 0.013)
       }
-      return
+      if (first === undefined) upload(this.positions, positionStart, this.onDeck.at(-1)! + 1)
     }
-    this.dirty = false
-    this.onDeck.length = 0
+    if (first === undefined) return
+    this.dirtyFrom = undefined
     this.length = this.origin = 0
     const points = this.samples
     const n = points.length
@@ -222,7 +267,7 @@ export class DriveRibbon {
     // the displayed coordinates, leaving speeds and both endpoints fixed.
     // Fade the filter out across the handoff to an already smooth planned
     // curve so that its centerline stays on the analytical trajectory.
-    for (let i = 0; i <= last; i++) {
+    for (let i = first; i <= last; i++) {
       const p = i === last ? this.tip : points[i]
       let x = p.x,
         z = p.z,
@@ -241,7 +286,7 @@ export class DriveRibbon {
       pos[i * 2] = p.x + strength * (x / sum - p.x)
       pos[i * 2 + 1] = p.z + strength * (z / sum - p.z)
     }
-    let vertex = 0
+    let vertex = start
     let nx = 0,
       nz = 1
     for (let i = 0; i <= last; i++) {
@@ -260,6 +305,7 @@ export class DriveRibbon {
         nx = (-sign * dz) / len
         nz = (sign * dx) / len
       }
+      if (i < first) continue
       speedColor((i === last ? this.tip : points[i]).speed, this.color)
       for (let j = i === 0 ? -capRows : 0; j <= (i === last ? capRows : 0); j++) {
         const along = j / capRows
@@ -267,8 +313,9 @@ export class DriveRibbon {
         const z = pos[2 * i + 1] + (along * halfWidth * dz) / (len || 1)
         for (let k = 0; k < columns; k++) {
           const across = (2 * k) / (columns - 1) - 1
-          const px = x + across * halfWidth * nx,
-            pz = z + across * halfWidth * nz
+          // Use the same float positions as later deck-only updates.
+          const px = Math.fround(x + across * halfWidth * nx),
+            pz = Math.fround(z + across * halfWidth * nz)
           this.positions.setXYZ(vertex, px, terrainHeight(px, pz, tilts) + 0.013, pz)
           if (stations.some((s) => Math.abs(s.x - px) < 1.1 && Math.abs(s.z - pz) < s.halfWidth))
             this.onDeck.push(vertex)
@@ -279,11 +326,8 @@ export class DriveRibbon {
         }
       }
     }
-    for (const attr of [this.positions, this.colors, this.uv, this.arcLength]) {
-      attr.clearUpdateRanges()
-      attr.addUpdateRange(0, vertex * attr.itemSize)
-      attr.needsUpdate = true
-    }
+    upload(this.positions, positionStart, vertex)
+    for (const attr of [this.colors, this.uv, this.arcLength]) upload(attr, start, vertex)
   }
 }
 
@@ -324,6 +368,21 @@ function handCenter(f: Frame, p: Piece) {
 
 const lifetime = 1.55
 type Knot = { t: number; point: T.Vector3; cargo: boolean }
+type Waypoint = DrivePoint & {
+  track: DriveRibbon
+  mark: Bookmark
+  knot: Knot
+  change?: { from: number; before: DrivePoint; after: DrivePoint }
+}
+
+function pieceKnot(plan: Plan, t: number, s: Frame): Knot {
+  // Never bridge the gap from the empty rollers to a waiting piece,
+  // or from the settled piece back to the retracting arm.
+  const cargo = s.held || (t >= plan.feedStart && t <= plan.settled)
+  const point = cargo ? objectCenter(s, plan.c.piece) : handCenter(s, plan.c.piece)
+  return { t, point, cargo }
+}
+
 const sides = 8
 const circle = Array.from({ length: sides }, (_, i) => [
   Math.cos((i * 2 * Math.PI) / sides),
@@ -427,11 +486,9 @@ class Trail {
     }
     this.mesh.geometry.setDrawRange(0, count)
     if (!count) return
-    for (const attr of [this.positions, this.colors, this.indices]) {
-      attr.clearUpdateRanges()
-      attr.addUpdateRange(0, attr === this.indices ? count : rings * sides * attr.itemSize)
-      attr.needsUpdate = true
-    }
+    upload(this.positions, 0, rings * sides)
+    upload(this.colors, 0, rings * sides)
+    upload(this.indices, 0, count)
   }
 
   private ring(i: number, p: T.Vector3, age: number, comparison: boolean) {
@@ -462,6 +519,8 @@ export class Trails {
   private piece: Trail
   private driven: DriveRibbon
   private planned: Knot[] = []
+  private path: Waypoint[] = []
+  private revision?: { at: number; until: number; first: number; last: number }
   private live: Knot[] = []
   private current?: Plan
   private comparison = false
@@ -511,6 +570,7 @@ export class Trails {
   }
   finish(plan: Plan) {
     if (this.current !== plan || this.comparison) this.plan(plan, false)
+    this.ease(Infinity)
     this.driven.continueFrom(this.ground)
     this.live = this.planned.filter((k) => k.t >= plan.total - lifetime).map((k) => ({ ...k }))
     this.liveTime = plan.total
@@ -540,6 +600,8 @@ export class Trails {
     this.planTime = 0
     this.comparison = comparison
     this.planned = []
+    this.path = []
+    this.revision = undefined
     const stop = plan.phases.find((p) => p.name === 'Place')?.start ?? plan.total
     const feed = plan.feedStart
     const n = Math.ceil(plan.total / 0.016)
@@ -554,17 +616,22 @@ export class Trails {
         (plan.req.roundTrip && t >= plan.stowed) || (split && t < plan.grab)
           ? this.returning
           : this.ground
-      track.point(s.q[3], s.q[4], s.speed, false)
       if (comparison) {
         if (t >= plan.deploy && t <= stop)
           this.planned.push({ t, point: new V(s.f.mx, s.f.my + 0.067, s.f.z), cargo: false })
       } else {
-        // Never bridge the gap from the empty rollers to a waiting piece,
-        // or from the settled piece back to the retracting arm.
-        const cargo = s.held || (t >= feed && t <= plan.settled)
-        const point = cargo ? objectCenter(s, plan.c.piece) : handCenter(s, plan.c.piece)
-        this.planned.push({ t, point, cargo })
+        const knot = pieceKnot(plan, t, s)
+        this.planned.push(knot)
+        this.path.push({
+          track,
+          mark: track.bookmark(),
+          knot,
+          x: s.q[3],
+          z: s.q[4],
+          speed: s.speed,
+        })
       }
+      track.point(s.q[3], s.q[4], s.speed, false)
     }
     if (comparison) this.piece.show(this.planned, 0, true)
     else if (plan.req.x !== undefined && previous.length) {
@@ -578,6 +645,71 @@ export class Trails {
         this.planned = prefix.concat(this.planned)
     }
   }
+  revise(plan: Plan, from: number) {
+    if (this.current === plan) return
+    if (!this.current || this.comparison) return this.plan(plan, this.comparison)
+    // Another correction can arrive mid-blend. Start it at the curve on
+    // screen at this instant, even if a frame was skipped.
+    this.ease(from)
+    this.current = plan
+    this.planTime = from
+    this.revision = undefined
+    // A correction need not land on a cached knot. Anchor the moving end
+    // here so the first corrected segment never cuts through the old tail.
+    const seam = this.planned.findIndex((k) => k.t >= from)
+    if (seam >= 0 && this.planned[seam].t > from)
+      this.planned.splice(seam, 0, pieceKnot(plan, from, plan.sample(from)))
+    for (let i = 0; i < this.path.length; i++) {
+      const p = this.path[i]
+      const t = p.knot.t
+      if (t < from) continue
+      const s = plan.sample(t)
+      // The tail follows the real pose immediately on the same time grid.
+      Object.assign(p.knot, pieceKnot(plan, t, s))
+      const x = s.q[3],
+        z = s.q[4],
+        speed = s.speed
+      if (samePoint(p, x, z, speed)) {
+        p.change = undefined
+        continue
+      }
+      // A replan can leave part of a previous correction unchanged. Let
+      // those points finish on their original clock.
+      if (!p.change || !samePoint(p.change.after, x, z, speed))
+        p.change = { from, before: { x: p.x, z: p.z, speed: p.speed }, after: { x, z, speed } }
+      this.revision ??= { at: from, until: from, first: i, last: i }
+      this.revision.until = Math.max(this.revision.until, p.change.from + correctionTime)
+      this.revision.last = i
+    }
+  }
+  private ease(time: number) {
+    const r = this.revision
+    if (!r) return
+    const at = Math.min(time, r.until)
+    if (r.at === at) return
+    r.at = at
+    // Interpolate at equal simulation times, then space the strip by distance.
+    // A changed length or landing point needs neither a second mesh nor a fade.
+    let track: DriveRibbon | undefined
+    for (let i = r.first; i < this.path.length; i++) {
+      const p = this.path[i]
+      if (track !== p.track) {
+        if (i > r.last) break
+        track = p.track
+        track.rewind(p.mark)
+      }
+      track.bookmark(p.mark)
+      if (p.change) {
+        const { from, before, after } = p.change
+        // Finish each correction by the time the wheels reach it.
+        const u = T.MathUtils.smoothstep(at, from, Math.min(from + correctionTime, p.knot.t))
+        p.x = T.MathUtils.lerp(before.x, after.x, u)
+        p.z = T.MathUtils.lerp(before.z, after.z, u)
+        p.speed = T.MathUtils.lerp(before.speed, after.speed, u)
+      }
+      track.point(p.x, p.z, p.speed, false)
+    }
+  }
   show(
     ground: boolean,
     piece: boolean,
@@ -588,6 +720,7 @@ export class Trails {
     animate = false,
   ) {
     if (planned) this.planTime = t
+    if (ground && planned) this.ease(animate ? t : Infinity)
     const s = ground && planned && this.current?.sample(t)
     const tilts = s ? terrainPose(s.q[3], s.q[4], s.yaw).tilts : this.liveTilts
     const route = returning ? this.returning : this.ground
