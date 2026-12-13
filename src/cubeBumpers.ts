@@ -1,5 +1,6 @@
 import { Quaternion, Vector3 } from 'three'
 import type { Forecast } from './avoidance'
+import { BUMPER } from './kinematics'
 import { core, radius, reach, support } from './cubeTumble'
 
 const { abs, min, max, sqrt, cos, sin } = Math
@@ -28,10 +29,16 @@ function box(x: number, y: number, z: number, w: number, h: number, d: number, r
 // The four individually wrapped pads in trafficModel. Short end pads fit
 // between the long ones. The bumper band spans 63–190 mm above carpet.
 const cube = box(0, 0, 0, 2 * core, 2 * core, 2 * core, 0)
-const pads = [-1, 1].flatMap((s) => [
-  box(0, 0.1265, s * 0.368, 0.82, 0.127, 0.084, 0.015),
-  box(s * 0.368, 0.1265, 0, 0.084, 0.127, 0.652, 0.015),
-])
+function wrappedPads(half: number) {
+  const span = 2 * half
+  const center = half - 0.042
+  return [-1, 1].flatMap((s) => [
+    box(0, 0.1265, s * center, span, 0.127, 0.084, 0.015),
+    box(s * center, 0.1265, 0, 0.084, 0.127, span - 0.168, 0.015),
+  ])
+}
+const pads = wrappedPads(0.41),
+  ownPads = wrappedPads(BUMPER)
 
 // Open, folded mechanisms. Use the same roster slots and joint centres
 // as the renderer. Narrow rails, cross-shafts and roller pairs leave the
@@ -195,9 +202,14 @@ export function cubeBumpers(peers: Forecast) {
     for (let index = 0; index < robots.length; index++) {
       const robot = robots[index]
       if (!Number.isFinite(robot.x + robot.z + robot.yaw + robot.vx + robot.vz)) return -Infinity
+      // A deflected cube can be swept into our own bumper while we
+      // are braking. The active chassis has a wider frame and no folded
+      // replay mechanism. Roller contacts belong to the capture solver.
+      const own = 'half' in robot && robot.half === BUMPER
+      const half = own ? BUMPER : 0.41
       const dx = p.x - robot.x,
         dz = p.z - robot.z
-      const far = max(abs(dx), abs(dz)) - (Math.SQRT2 * 0.41 + reach)
+      const far = max(abs(dx), abs(dz)) - (Math.SQRT2 * half + reach)
       if (far > 0.02) {
         gap = min(gap, far)
         continue
@@ -205,7 +217,7 @@ export function cubeBumpers(peers: Forecast) {
       const c = cos(robot.yaw),
         s = sin(robot.yaw)
       center.set(c * dx + s * dz, p.y, c * dz - s * dx)
-      const side = max(abs(center.x), abs(center.z)) - (0.41 + reach)
+      const side = max(abs(center.x), abs(center.z)) - (half + reach)
       if (side > 0) {
         gap = min(gap, side)
         continue
@@ -253,7 +265,7 @@ export function cubeBumpers(peers: Forecast) {
         : reach
       const ey = tight ? support(rotation) : reach
       const ez = tight ? support(rotation, true) : reach
-      for (const pad of pads) {
+      for (const pad of own ? ownPads : pads) {
         const d =
           max(
             abs(center.x - pad.center.x) - pad.half.x - ex,
@@ -276,6 +288,7 @@ export function cubeBumpers(peers: Forecast) {
           contact(distance, 0.015)
         }
       }
+      if (own) continue
       for (const rod of mechanisms[index % 5]) {
         const d =
           max(

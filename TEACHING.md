@@ -10,7 +10,7 @@ Open [a cube throw](https://carbon.ihot1414.com/?start=toss&traffic=0&seed=1414)
 
 What happens if the robot aims at the first bounce? Use **Feed alignment → Shuffle run** to get another throw. Compare the launch height, direction, spin and number of bounces. **Replay seed** repeats the starting conditions. In the offline file you can append the same query parameters to the file URL.
 
-Try the [traffic example](https://carbon.ihot1414.com/?start=toss&seed=58). Look for team 870 at about 0.93 s. Which way does the cube move after contact? Rewind to the first bounce. Watch the speed ribbon change ahead of the robot. Auto checks the predicted pickup before launch. While driving, it samples the cube twice to estimate its velocity and tries a steering correction when there is room.
+Try the [traffic example](https://carbon.ihot1414.com/?start=toss&seed=23). Look for team 125 at about 1.30 s. Which way does the cube move after contact? Rewind to the first bounce. Watch the speed ribbon change ahead of the robot. Auto checks the predicted pickup before launch. While driving, it samples the cube twice to estimate its velocity and tries a steering correction when there is room.
 
 For the [calibration throw](https://carbon.ihot1414.com/?start=toss&traffic=0&seed=0), seed zero uses a fixed overhead launch. The cube center starts 2.30 m up, moving forward at 6.09 m/s and upward at 2.00 m/s. Before impact, estimate height using metres and seconds.
 
@@ -113,6 +113,8 @@ The planner tests several wrist pitches. If the direct transfer fails, weighted 
 Open the camera menu and choose **Top**. Press **4** to compare the clear lane, the cable bump and the charge station. The wide ribbon shows chassis speed and the fading 3D trace follows the tool or piece. Use **N** and **T** to hide each. Why might a longer route finish sooner? Calculate lateral acceleration, speed² / radius, at 4 m/s on turns of radius 1 m and 4 m. A turn can consume the available traction even while speed remains constant.
 
 Compare [an assisted pass](https://carbon.ihot1414.com/?seed=0) with [the direct line](https://carbon.ihot1414.com/?seed=0&assist=0). Around 2.7 seconds into the direct run, look for contact with 3655. Read the impulse in the driver station. Which chassis gains sideways velocity? Which one starts rotating? A force applied away from the center of mass also changes angular momentum. **9** toggles passing assist. **5** removes the five replay robots.
+
+Pause as the other machine approaches. At 4 m/s, how far can it travel during the simulated camera’s 80 ms delay? Use its last few positions to sketch where it might be in half a second. Resume and compare your prediction with the crossing. Auto repeats that estimate ten times a second. A hidden robot, a sudden stop or a turn can change the answer.
 
 [Replay the direct pass at ¼×](https://carbon.ihot1414.com/?seed=0&assist=0&t=2.25&speed=0.25). Write down the shoulder angle just before impact, about 0.05 s later and again 0.2 s later. The base changes speed first. How does the upper arm move relative to it? Try a sideways reversal in [Live drive](https://carbon.ihot1414.com/?mode=live&traffic=0&seed=1414), first empty and then with **P** to preload. Compare the swing after braking with the swing at steady speed.
 

@@ -93,8 +93,11 @@ type Release = Omit<State, 'time'> & { restitution: number }
 
 type Moving = {
   start: number
+  continuing?: boolean
   probe: ReturnType<typeof cubeBumpers>
   hits: { time: number; index: number }[]
+  // The simulator still needs the measured portion of a failed throw.
+  lost?: (frames: State[], impact: number) => void
 }
 
 export function cubeTumble(
@@ -113,7 +116,15 @@ export function cubeTumble(
   function save() {
     frames.push({ time, p: p.clone(), q: q.clone(), v: v.clone(), spin: spin.clone() })
   }
-  if (!moving) save()
+  function lost() {
+    if (moving?.lost) {
+      if (frames.at(-1)?.time !== time) save()
+      moving.lost(frames, impact)
+    }
+    return undefined
+  }
+  // A replay edit may resume in free motion between impulses.
+  if (!moving || moving.continuing) save()
   const contacts: Contact[] = []
   const vertex = new Vector3()
   function contact(n: Vector3, depth: number, surface?: Surface) {
@@ -172,7 +183,7 @@ export function cubeTumble(
     time += step
     p.addScaledVector(v, step)
     p.y -= (gravity * step ** 2) / 2
-    if (inBounds && !inBounds(frames[frames.length - 1]?.p ?? input.p, p)) return
+    if (inBounds && !inBounds(frames[frames.length - 1]?.p ?? input.p, p)) return lost()
     v.y -= gravity * step
     rotate(q, spin, step)
     contacts.length = 0
@@ -181,7 +192,7 @@ export function cubeTumble(
       contact(floor, radius - p.y - vertex.y)
       if (p.z + vertex.z + radius >= FIELD_MAX_Z) {
         // Reject a throw over the 20-inch rail instead of bouncing off air.
-        if (p.y + vertex.y > 0.508) return
+        if (p.y + vertex.y > 0.508) return lost()
         contact(rail, p.z + vertex.z + radius - FIELD_MAX_Z)
       }
     }
@@ -195,7 +206,7 @@ export function cubeTumble(
         p.y < support(q) - 0.012 ||
         (!frames.length && !contacts.some((c) => c.surface))
       )
-        return
+        return lost()
       horizon = min(0.025, gap / 24)
     }
     if (!contacts.length) {
@@ -208,7 +219,7 @@ export function cubeTumble(
     if (moving) {
       // Reject incompatible constraints instead of feeding their excess
       // energy into another rebound. Include rotation in the speed bound.
-      if (v.lengthSq() + inertia * spin.lengthSq() > 16 ** 2) return
+      if (v.lengthSq() + inertia * spin.lengthSq() > 16 ** 2) return lost()
       for (const c of contacts) {
         if (!c.surface || !c.load) continue
         const { index } = c.surface
@@ -227,7 +238,7 @@ export function cubeTumble(
     save()
     if (quiet >= quietFrames) break
   }
-  if (quiet < quietFrames) return
+  if (quiet < quietFrames) return lost()
   const duration = time,
     quietStart = frames[frames.length - quiet].time
   function before(t: number) {

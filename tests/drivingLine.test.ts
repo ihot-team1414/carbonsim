@@ -103,8 +103,8 @@ function checkDrive(line: Line, a: Pose, b: Pose) {
 test('zero keeps the calibrated drive and independent solves reproduce a seeded leg', () => {
   const end = dock(0, 2)
   const reference = lanePath(chute, end)!
-  expect(reference.minTime).toBeCloseTo(4.28, 8)
-  expect(reference.interpolate(0.44)[4]).toBeCloseTo(3.05728968744, 8)
+  expect(reference.minTime).toBeCloseTo(4.2, 8)
+  expect(reference.interpolate(0.44)[4]).toBeCloseTo(3.05992770407, 8)
   const sample = (line: Line) =>
     Array.from({ length: 81 }, (_, i) => [
       line.minTime,
@@ -239,7 +239,7 @@ test('a passing bend cannot clip a divider corner between traffic samples', () =
     departure(previous, launchTime(previous)),
   )!
   const picked = tr.start(raw, 0, board)
-  const resolved = checkRoute(picked, tr.predict, 0, board)
+  const resolved = checkRoute(picked, tr.world())
   expect(resolved.impacts?.aligned).not.toBe(false)
   for (const p of [picked, resolved.plan]) {
     for (let i = 0; i < Math.ceil(p.total * 1000); i++) {

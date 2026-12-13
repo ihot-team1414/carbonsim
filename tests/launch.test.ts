@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
-import { replayDetours, type Detour } from '../src/avoidance'
-import { contactReplay } from '../src/contacts'
+import { trafficRisk } from '../src/avoidance'
+import { checkRoute, restoreRun, retryThrow, type Recording } from '../src/rejoin'
 import { departure, endBase, idOf, launchTime, Match, nodeInfo } from '../src/match'
 import {
   BUMPER,
@@ -14,30 +14,41 @@ import {
   type Plan,
 } from '../src/motion'
 import { fieldClear } from '../src/navigation'
-import { pathGap, Traffic } from '../src/traffic'
+import { Traffic } from '../src/traffic'
 import { nextDelivery } from '../src/variation'
 import { zebraMatches } from '../src/zebra'
 
 function checkReplay(cycle: Plan, traffic: Traffic, epoch: number) {
-  const routes: Record<string, Detour> = {}
-  for (const ph of cycle.phases) if (ph.detour) routes[ph.name] = ph.detour
-  const restored = plan(
-    cycle.c,
-    {
-      ...cycle.req,
-      coordinate: replayDetours(traffic.predict, structuredClone(routes)),
-    },
-    structuredClone(cycle.prepared),
+  let data!: Recording[]
+  const run = checkRoute(
+    cycle,
+    traffic.world(),
+    0,
+    true,
+    (record) => (data = structuredClone(record)),
   )
-  expect(restored.total).toBe(cycle.total)
-  expect(pathGap(restored, traffic.replay.at, epoch)).toEqual(
-    pathGap(cycle, traffic.replay.at, epoch),
-  )
-  for (let t = 0; t < cycle.total; t += 0.031) {
-    const a = cycle.sample(t),
-      b = restored.sample(t)
-    expect([b.q, b.speed, b.yaw]).toEqual([a.q, a.speed, a.yaw])
+  const p = run.plan
+  const restored = restoreRun(plan(cycle.c, cycle.req, structuredClone(cycle.prepared)), data)
+  expect(traffic.timeAt(0)).toBe(epoch)
+  expect(p.c).toEqual(cycle.c)
+  expect(p.flight.scored).toBe(!p.lostThrow)
+  expect(run.impacts?.aligned).not.toBe(false)
+  expect(restored.plan.total).toBe(p.total)
+  expect(restored.plan.grab).toBe(p.grab)
+  expect(restored.plan.settled).toBe(p.settled)
+  expect(restored.impacts?.last).toEqual(run.impacts?.last)
+  let gap = Infinity
+  for (let t = 0; t < p.total; t += 0.031) {
+    const a = p.sample(t),
+      b = restored.plan.sample(t)
+    expect([b.q, b.speed, b.yaw, b.cargo, b.held]).toEqual([a.q, a.speed, a.yaw, a.cargo, a.held])
+    expect(restored.impacts?.sample(t)).toEqual(run.impacts?.sample(t))
+    const peers = run.impacts?.sample(t)?.peers ?? []
+    gap = Math.min(gap, trafficRisk({ x: a.q[3], z: a.q[4], yaw: a.yaw }, peers))
+    if (!fieldClear(a.q[3], a.q[4], extent(a.yaw) - 1e-6)) throw Error('Outside the guard at ' + t)
   }
+  expect(gap).toBeGreaterThan(-0.01)
+  return p
 }
 
 // Recorded second deliveries. The original choices waited 2–3 seconds at
@@ -74,13 +85,9 @@ for (const [match, epoch, seed, gap, retract] of [
     expect(cycle.c.seed).toBe(raw.c.seed)
     expect(cycle.flight.scored).toBeTrue()
     expect(cycle.settled).toBeLessThan(12.5)
-    const contact = contactReplay(cycle, traffic.predict)
-    expect(contact?.aligned).not.toBe(false)
-    expect(contact?.maxOffset ?? 0).toBeLessThan(0.4)
-
-    // Measure sustained motion at both ends, including any real hold
-    // hidden inside a drive phase. Enforce the actual chassis acceleration.
-    const p = contact?.plan ?? cycle
+    const p = checkReplay(cycle, traffic, epoch)
+    // Measure sustained motion at both ends. Use the nominal spline for
+    // the acceleration bound, since an external hit also changes velocity.
     const distance = (t: number, dt: number) => {
       const a = p.sample(t).q,
         b = p.sample(t + dt).q
@@ -104,8 +111,6 @@ for (const [match, epoch, seed, gap, retract] of [
     }
     expect(acceleration).toBeLessThanOrEqual(DRIVE_ACCEL)
     expect(speed).toBeGreaterThan(3.5)
-
-    checkReplay(cycle, traffic, epoch)
   }, 15000)
 }
 
@@ -135,12 +140,12 @@ test('SF10 keeps moving and approaches the last node after it clears', () => {
   const cycle = traffic.start(raw, 0, board)
   expect(traffic.timeAt(0)).toBe(epoch)
   expect(cycle.sample(0.5).speed).toBeGreaterThan(0.2)
-  expect(pathGap(cycle, traffic.replay.at, epoch).min).toBeGreaterThan(0.015)
-  expect(cycle.settled).toBeLessThan(28)
-  expect(nextDelivery(cycle.c).source).toBe('low')
-  board.record(cycle)
+  const actual = checkReplay(cycle, traffic, epoch)
+  expect(actual.settled).toBeGreaterThan(22)
+  expect(actual.settled).toBeLessThan(34)
+  expect(nextDelivery(actual.c).source).toBe('low')
+  board.record(actual)
   expect(board.points).toBe(135)
-  checkReplay(cycle, traffic, epoch)
 }, 15000)
 
 // In the first three cases, waiting again inside the drive held the chassis
@@ -218,20 +223,38 @@ for (const { match, epoch, seed, gap, piece, prior } of [
     const raw = board.auto(nextDelivery(previous.c), endBase(previous), brake)!
     const cycle = traffic.start(raw, 0, board)
     expect(traffic.timeAt(0)).toBe(epoch)
-    expect(pathGap(cycle, traffic.replay.at, epoch).min).toBeGreaterThan(0.015)
-    expect(contactReplay(cycle, traffic.predict)?.maxOffset ?? 0).toBeLessThan(0.4)
-    expect(cycle.flight.scored).toBeTrue()
-    expect(cycle.settled).toBeLessThan(20)
-    checkReplay(cycle, traffic, epoch)
-    expect(board.gain(cycle.c).total).toBeGreaterThan(0)
-    const a = cycle.sample(0).q,
-      b = cycle.sample(1.5).q
+    const p = checkReplay(cycle, traffic, epoch)
+    expect(board.gain(p.c).total).toBeGreaterThan(0)
+    expect(p.sample(0).q).toEqual(previous.sample(launchTime(previous)).q)
+    let moving = 0
+    while (moving < p.total && p.sample(moving).speed < 0.2) moving += 0.01
+    expect(moving).toBeLessThan(Math.max(1.25, (brake?.phase.end ?? 0) + 0.35))
+    if (p.lostThrow) {
+      // The SF8 crossing pins a cube against the rail. Advance the real
+      // clock only after the failed recovery, and retry the same node.
+      const score = board.points,
+        gain = board.gain(p.c).total
+      board.record(p)
+      expect(board.points).toBe(score)
+      expect(p.free).toBe(Infinity)
+      expect(p.sample(p.total).held).toBeFalse()
+      const initial = p.historyAt?.(p.total)
+      traffic.sample(p.total)
+      const retry = traffic.start(retryThrow(p), 0, board, true, initial?.camera)
+      expect(idOf(retry.c)).toBe(idOf(p.c))
+      expect(retry.c.seed).toBe(p.c.seed)
+      if (p.req.deflection?.lost) expect(retry.req.throwSeed).not.toBe(p.req.throwSeed)
+      expect(retry.sample(0).q).toEqual(p.sample(p.total).q)
+      expect(traffic.timeAt(0)).toBe(epoch + p.total)
+      const recovered = checkRoute(retry, traffic.world(), 0, true, undefined, initial).plan
+      expect(recovered.flight.scored).toBeTrue()
+      expect(recovered.sample(recovered.grab).held).toBeTrue()
+      expect(recovered.settled + p.total).toBeLessThan(30)
+      board.record(recovered)
+      expect(board.points).toBe(score + gain)
+    } else expect(p.settled).toBeLessThan(30)
+    const a = p.sample(0).q,
+      b = p.sample(1.5).q
     expect(Math.hypot(b[3] - a[3], b[4] - a[4])).toBeGreaterThan(0.12)
-    const curve = cycle.phases.find((s) => s.name === 'To pickup')?.detour?.curve
-    const wait =
-      curve?.kind === 'launch' ? curve.delay : curve?.kind === 'spline' ? (curve.wait ?? 0) : 0
-    const hold = cycle.req.brake?.phase
-    if (hold?.name === 'Yield') expect(wait).toBe(0)
-    expect((hold?.end ?? 0) + wait).toBeLessThanOrEqual(Math.max(1.08, brake?.phase.end ?? 0))
   }, 15000)
 }

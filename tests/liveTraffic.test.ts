@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 import { clearance, steer } from '../src/avoidance'
+import { LiveContact } from '../src/contacts'
 import { Driver } from '../src/drive'
 import { defaults, DRIVE_SPEED } from '../src/motion'
 import { stop } from '../src/physics'
@@ -119,11 +120,14 @@ test('Live drive yields to the recorded lineup without changing its clock or pos
     traffic = new Traffic(true)
   d.reset(defaults)
   const keys = new Set(['KeyD'])
+  const world = new LiveContact()
   let gap = Infinity
   for (let i = 0; i < 200; i++) {
     const time = traffic.now
     const expected = traffic.replay.at(time + 1 / 60)
-    d.step(defaults, keys, 1 / 60, traffic.predict)
+    d.step(defaults, keys, 1 / 60, world.prediction(time), (elapsed, dt) =>
+      world.advance(d, defaults, traffic.replay.at, time + elapsed, dt),
+    )
     expect(traffic.now).toBe(time)
     const peers = traffic.advance(1 / 60)!
     expect(peers).toEqual(expected)

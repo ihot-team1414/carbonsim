@@ -15,6 +15,7 @@ import {
   fk,
   folded,
   inside,
+  laneZ,
   plan,
   startingBase,
   type Plan,
@@ -127,6 +128,33 @@ test('even short cube reaches and Live assists begin well before the stop', () =
   checkReach(live, 'Deploy')
 })
 
+test('a low hybrid reach opens early and rejoins the original wrist motion before stopping', () => {
+  const c = { ...defaults, row: 2, section: 1, passage: 'bump' as const, seed: 1 }
+  const z = laneZ(1, 2)
+  const p = plan(c, {
+    mode: 'cycle',
+    x: GRID - BUMPER,
+    z,
+    yaw: 0,
+    predict: () => [{ x: -5, z: 4.7, yaw: 0 }],
+  })
+  checkReach(p, 'Deploy')
+  const reach = p.sample(p.deploy).phase
+  const { stop, duration } = reach.approach!
+  const parked = plan(c, { mode: 'score', x: p.dock[3], z, yaw: 0 })
+  for (let t = stop - 0.08; t < reach.end; t += 0.005) {
+    const q = parked.sample(t - reach.end + duration).q
+    for (let i = 0; i < 3; i++) expect(reach.at(t)[i]).toBeCloseTo(q[i], 8)
+  }
+})
+
+test('a cube taken directly from the chute starts opening on the drive', () => {
+  const c = { ...defaults, piece: 'cube' as const, col: 1, distance: 0.8, seed: 1414 }
+  const p = plan(c, { mode: 'pickup', x: GRID - BUMPER, z: laneZ(1, 2), yaw: 0 })
+  checkReach(p, 'Approach')
+  expect(p.sample(p.intakeStart).speed).toBe(0)
+})
+
 test('an oblique approach leaves room for the front roller ends beside the glass', () => {
   for (const seed of [373620760, 298054209, 683, 886, 921, 26]) {
     const c = { ...defaults, piece: 'cube' as const, toss: true, col: 1, seed }
@@ -166,7 +194,7 @@ test('a crossing robot delays the arm without slowing the drive', () => {
   }
 })
 
-test('switching recordings can open a future reach but cannot rewind an active one', () => {
+test('switching recordings preserves the played arm and cannot anticipate a later opening', () => {
   const config = { ...defaults, section: 1 }
   const early = plan(config)
   const stop = early.sample(early.deploy).phase.approach!.stop
@@ -184,7 +212,9 @@ test('switching recordings can open a future reach but cannot rewind an active o
   recording.replay.at = () => []
   const available = recording.start(late, cursor)
   expect(available.deploy).toBeGreaterThanOrEqual(cursor)
-  expect(available.deploy).toBeLessThan(late.deploy)
+  // Both commands keep the reach that was already issued. An empty
+  // recording supplies no information about what happens beyond now.
+  expect(available.deploy).toBe(late.deploy)
   expect(committed.deploy).toBe(early.deploy)
   for (let t = 0; t <= cursor; t += 0.01) {
     expect(available.sample(t).q).toEqual(late.sample(t).q)

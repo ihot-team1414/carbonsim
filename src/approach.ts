@@ -53,6 +53,7 @@ export function sweptClear(
   speed: number,
   ground: Ground,
   peers?: Base[],
+  onPeerBlock?: () => void,
 ) {
   const f = fk(q, c.piece)
   const cargo = loaded ? (c.piece === 'cone' ? 0.122 : cubeExtent(f.pitch)) : 0
@@ -122,7 +123,10 @@ export function sweptClear(
         width * abs(sin(a - yaw)) +
         otherHalf * (abs(cos(a - b.yaw)) + abs(sin(a - b.yaw))) +
         0.02
-    if (![yaw, yaw + Math.PI / 2, b.yaw, b.yaw + Math.PI / 2].some(separated)) return false
+    if (![yaw, yaw + Math.PI / 2, b.yaw, b.yaw + Math.PI / 2].some(separated)) {
+      onPeerBlock?.()
+      return false
+    }
   }
   return true
 }
@@ -142,6 +146,7 @@ export function approachPhase(
     duration = reach.end - reach.start
   const heading = drive.yaw(stop)
   const grid = reach.name === 'Deploy'
+  const chute = !grid && c.source === 'low' && c.piece === 'cube' && !thrown(c)
   const dt = 0.005
   const window = min(1.78, stop - drive.start - dt, stop - cursor)
   const distances = [0]
@@ -171,15 +176,40 @@ export function approachPhase(
   }
   const peers: Base[][] = []
   const road: Ground[] = []
+  const available = distances.length - 1
+  const ramp = 0.18
+  let yielding = false
+  const onPeerBlock = () => {
+    yielding = true
+  }
   // Reject conflicting windows cheaply, then verify every 5 ms. The
   // chassis, terrain and peer clocks are common to every possible start.
-  for (let steps = distances.length - 1; steps >= 6; steps -= max(2, Math.ceil(steps * 0.075))) {
-    const overlap = steps * dt,
-      start = stop - overlap
+  function check(steps: number, regular = steps, pivot = 0) {
+    const start = stop - steps * dt,
+      overlap = regular * dt,
+      original = stop - overlap,
+      extra = original - start
     // Leave a brief interval for the wrist to settle as the wheels stop.
     const span = max(duration, overlap - (grid ? 0.08 : 0.15))
+    // Stretch just the opening stroke. Integrating a smoothstep in rate
+    // around the intersection of the two clocks rejoins the checked wrist
+    // motion at the original position, velocity and acceleration.
+    const rate = pivot ? pivot / (pivot + extra) : 1
+    const armAt = (t: number) => {
+      let elapsed = t - original
+      if (pivot && elapsed < pivot + ramp / 2) {
+        const u = max(0, (elapsed - pivot) / ramp + 0.5)
+        elapsed = rate * (t - start) + (1 - rate) * ramp * u ** 3 * (1 - u / 2)
+      }
+      return reach.at(reach.start + (elapsed * duration) / span)
+    }
+    if (pivot) {
+      const a = fk(armAt(start), c.piece)
+      const b = fk(armAt(original), c.piece)
+      if (hypot(b.mx - a.mx, b.my - a.my) < 0.05) return
+    }
     const at = (t: number): Pose => {
-      const arm = reach.at(reach.start + ((t - start) * duration) / span)
+      const arm = armAt(t)
       const base = drive.at(min(t, stop))
       return [arm[0], arm[1], arm[2], base[3], base[4]]
     }
@@ -195,27 +225,33 @@ export function approachPhase(
         drive.speed(t),
         (road[i] ??= terrainPose(q[3], q[4], yaw)),
         predict && (peers[i] ??= predict(t)),
+        onPeerBlock,
       )
     for (let i = 0; i <= steps; i += 8) {
       const t = stop - i * dt
-      if (!valid(i, at(t), t, drive.yaw(t))) {
-        peak = Infinity
-        break
-      }
+      if (!valid(i, at(t), t, drive.yaw(t))) return
     }
-    if (peak > 1) continue
     let before = at(start - dt),
       q = at(start)
     for (let i = steps; i >= 0; i--) {
       const t = stop - i * dt,
         yaw = drive.yaw(t)
-      if (i % 8 && !valid(i, q, t, yaw)) {
-        peak = Infinity
-        break
-      }
+      if (i % 8 && !valid(i, q, t, yaw)) return
       const left = drive.yaw(t - dt),
         right = drive.yaw(min(stop, t + dt))
       const after = at(stop - (i - 1) * dt)
+      // A diagonal move can enter and leave the corner of a neighbouring
+      // node between two drive samples. Resolve the lateral sweep at 1 ms
+      // wherever the mechanism can already reach the grid.
+      if (i && grid && q[3] > GRID - 1.8 && abs(after[4] - q[4]) > 0.0001) {
+        for (let sub = 1; sub < 5; sub++) if (!clear(at(t + (dt * sub) / 5))) return
+      }
+      // The chassis can clear a divider or finish turning between ticks.
+      // Leave room for one arm step at the current position and heading.
+      if (i && pivot) {
+        const ahead: Pose = [after[0], after[1], after[2], q[3], q[4]]
+        if (!valid(i, ahead, t, yaw)) return
+      }
       const load = dynamics(
         c,
         reach.loaded,
@@ -236,12 +272,37 @@ export function approachPhase(
       return {
         ...reach,
         start,
-        end: max(stop, start + duration),
+        end: max(stop, original + duration),
         at,
-        yaw: (t) => drive.yaw(min(t, stop)),
-        speed: (t) => (t >= stop ? 0 : drive.speed(t)),
+        yaw: (t: number) => drive.yaw(min(t, stop)),
+        speed: (t: number) => (t >= stop ? 0 : drive.speed(t)),
         peak: max(peak, reach.peak),
-        approach: { distance: distances[steps], stop, duration, span },
+        approach: {
+          distance: distances[steps],
+          stop,
+          duration,
+          span: span + extra,
+          retryRate: span / duration,
+        },
       }
+  }
+  for (let steps = available; steps >= 6; steps -= max(2, Math.ceil(steps * 0.075))) {
+    const normal = check(steps)
+    if (!normal) continue
+    // Preserve ordinary reaches and waits for crossing robots. If the arm
+    // is confined to the final metre, try progressively less early travel.
+    if (distances[steps] >= 1 || (available - steps) * dt <= ramp) return normal
+    const latest = min(normal.approach.span, steps * dt) - ramp
+    for (let pivot = latest; !yielding && pivot >= ramp / 2; pivot *= 0.75) {
+      const earlier = check(available, steps, pivot)
+      if (earlier) return earlier
+      // At the narrow chute the wrist may need one more tick of
+      // alignment. Spend it only if the original settling time covers it.
+      if (chute && !yielding && (steps - 1) * dt >= duration) {
+        const aligned = check(available, steps - 1, pivot)
+        if (aligned) return aligned
+      }
+    }
+    return normal
   }
 }

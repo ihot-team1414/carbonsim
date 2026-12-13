@@ -1,191 +1,461 @@
-import { replayDetours, routeTraffic, type Detour, type Forecast } from './avoidance'
-import type { contactReplay, ContactData } from './contacts'
-import { deflectedThrow, freeThrowClear, throwFor, type DeflectedThrow } from './cubeThrow'
-import { reach } from './cubeTumble'
-import { BUMPER, grip, plan, type Plan } from './motion'
-import { alternateAim } from './variation'
+import { Euler, Quaternion, Vector3 } from 'three'
+import type { Forecast } from './avoidance'
+import { cubeBumpers } from './cubeBumpers'
+import { cubeTumble } from './cubeTumble'
+import { deflectedThrow, restoreDeflection, type DeflectedThrow } from './cubeThrow'
+import { clamp, fk, grip, type Phase, type Plan, type Request } from './motion'
+import { measuredBrake } from './braking'
+import { dynamics } from './physics'
+import { framePeriod, latency } from './perception'
 
-type Trial = { base: Plan; impacts: ReturnType<typeof contactReplay>; data?: ContactData }
-const physical = (trial: Trial) => trial.impacts?.plan ?? trial.base
+const { abs, max, min } = Math
+function coast(t: number, duration: number) {
+  const u = clamp(t / duration, 0, 1)
+  return duration * u * (1 - u / 2)
+}
 
-// Test the actual peer clock, including motion caused by a chassis collision.
-// The cube's clock starts at release and keeps running through any dock hold.
-function trace(trial: Trial, at: Forecast) {
-  const p = physical(trial)
-  return deflectedThrow(
-    p.req.throwSeed ?? p.c.seed!,
-    (age) => {
-      const t = p.feedStart + age
-      return trial.impacts?.sample(t)?.peers ?? at(t)
+// In the worker, transfer these arrays alongside the original drive and
+// contact data. A newer impact may be visible to physics but not the driver.
+type PocketRelease = {
+  start: number
+  continuing?: boolean
+  impact: number
+  state: number[]
+  previous: DeflectedThrow['hits']
+}
+export type ThrowRecord = {
+  pocket?: PocketRelease
+  knownHits: number
+  seen: number
+  time: number
+  observed: Float64Array<ArrayBuffer>
+  physical?: Float64Array<ArrayBuffer>
+}
+export type ThrowHistory = {
+  at: Forecast
+  pending: boolean
+  knownHits: number
+  pocket?: PocketRelease
+}
+
+// A landing estimate can be against a rail, beyond a divider, or under
+// another robot. Brake from the encoders and keep watching the same cube.
+// A new blow can open an approach while the chassis is stopping.
+export function trackCube(p: Plan, request: Request): Plan {
+  const incoming = request.deflection!
+  const feedStart = -request.throwElapsed!
+  const brake = request.brake!.phase
+  const total = max(brake.end + 0.4, feedStart + incoming.duration + 0.15)
+  const track: Phase = {
+    ...brake,
+    name: 'Tracking',
+    start: brake.end,
+    end: total,
+    speed: () => 0,
+    yaw: () => brake.yaw(brake.end),
+    at: () => request.brake!.final,
+  }
+  function sample(t: number) {
+    const phase = t < brake.end ? brake : track
+    const q = phase.at(max(0, t))
+    const { cargo, cargoYaw, bank, roll } = incoming.at(t - feedStart)
+    return {
+      phase,
+      q,
+      f: fk(q, 'cube'),
+      cargo,
+      cargoYaw,
+      bank,
+      roll,
+      face: 0,
+      yaw: phase.yaw(t),
+      held: false,
+      insertion: 0,
+      drawForce: 0,
+      rollerAngle: 0,
+      speed: phase.speed(t),
+    }
+  }
+  const roller = p.forces(0).roller
+  return {
+    ...p,
+    req: request,
+    incoming,
+    feedStart,
+    initial: brake.at(0),
+    total,
+    phases: [brake, track],
+    printFrame: incoming.printFrame(0),
+    capture: undefined,
+    flight: { ...p.flight, scored: false },
+    grab: Infinity,
+    driveStart: Infinity,
+    intakeStart: Infinity,
+    deploy: Infinity,
+    drop: Infinity,
+    stowed: Infinity,
+    free: Infinity,
+    settled: Infinity,
+    missed: false,
+    lostThrow: true,
+    sample,
+    forces(t) {
+      const h = 0.01,
+        a = sample(max(h, t) - h),
+        b = sample(max(h, t)),
+        c = sample(max(h, t) + h)
+      return {
+        ...dynamics(
+          p.c,
+          false,
+          a.q,
+          b.q,
+          c.q,
+          h,
+          b.yaw,
+          (c.yaw - a.yaw) / (2 * h),
+          (a.yaw + c.yaw - 2 * b.yaw) / h ** 2,
+        ),
+        roller,
+      }
     },
-    p.grab - p.feedStart,
+  }
+}
+
+function redirect(p: Plan, time: number, flight: DeflectedThrow): Request {
+  const { q, yaw } = p.sample(time)
+  return {
+    mode: p.req.mode,
+    x: q[3],
+    z: q[4],
+    yaw,
+    brake: measuredBrake(p, time, false),
+    throwElapsed: time - p.feedStart,
+    throwSeed: p.req.throwSeed,
+    exitSpeed: p.req.exitSpeed,
+    deflection: flight,
+  }
+}
+
+// A prefix is for playback only. Even a strike inside the old intake
+// window must not award a grip, a lift, a released score or a new delivery.
+function interrupt(p: Plan, total: number, incoming: DeflectedThrow): Plan {
+  // Keep the original local face through the interruption. The solver
+  // may label a different side as "up" after the rebound.
+  const print = new Quaternion(...incoming.printFrame(0)).multiply(
+    new Quaternion(...p.printFrame!).invert(),
   )
-}
-
-// A crossing robot can kick the cube under our own bumper before it
-// settles. The stationary endpoint check by itself cannot catch that.
-function clearOfDriver(p: Plan) {
-  for (let t = p.feedStart; t < p.intakeStart; t += 0.005) {
-    const { q, yaw, cargo } = p.sample(t)
-    if (cargo[1] + grip('cube') > 0.19 + reach) continue
-    const dx = cargo[0] - q[3],
-      dz = cargo[2] - q[4]
-    if (Math.abs(dx) > 0.85 || Math.abs(dz) > 0.85) continue
-    const c = Math.cos(yaw),
-      s = Math.sin(yaw)
-    const u = Math.max(0, Math.abs(dx * c + dz * s) - BUMPER)
-    const v = Math.max(0, Math.abs(dz * c - dx * s) - BUMPER)
-    if (Math.hypot(u, v) < reach + 0.01) return false
-  }
-  return true
-}
-
-function sameFlight(a?: DeflectedThrow | null, b?: DeflectedThrow) {
-  if (a === b) return true
-  if (!a || !b || a.data.length !== b.data.length) return false
-  return a.data.every((v, i) => v === b.data[i])
-}
-
-// A throw is one delivery, even when it hits two machines or goes to
-// sleep and is knocked loose again. Choose the feed before releasing it.
-// Subsequent redirects carry the solved flight and elapsed time intact.
-export function routeThrow(
-  initial: Trial,
-  at: Forecast,
-  check: (p: Plan) => Trial,
-  auto: boolean,
-): Trial {
-  const p = initial.base
-  const seed = p.c.seed
-  if (
-    !p.incoming ||
-    !seed ||
-    p.req.roundTrip ||
-    p.req.throwElapsed !== undefined ||
-    initial.impacts?.aligned === false ||
-    p.missed
-  )
-    return initial
-  const original = physical(initial)
-  const strike = trace(initial, at)
-  const clear = strike === undefined && clearOfDriver(original)
-  const slow = auto && (original.total - p.total > 2 || (initial.impacts?.maxOffset ?? 0) > 0.85)
-  if (clear && !slow) return initial
-
-  const routes: Record<string, Detour> = {}
-  for (const phase of p.phases) if (phase.detour) routes[phase.name] = phase.detour
-
-  function attempt(
-    cue: number | undefined,
-    deflection?: DeflectedThrow,
-    throwSeed = p.req.throwSeed,
-  ) {
-    const flexible = cue === undefined
-    // The timing or the turn into a new pickup can expose the cube to a
-    // second hit. Solve again against the peers on the revised approach,
-    // but abandon a window that keeps changing under us.
-    for (let pass = 0; pass < 3; pass++) {
-      const sameDock =
-        !deflection && throwSeed === p.req.throwSeed && cue !== undefined && cue <= p.feedStart
-      let candidate: Plan
-      try {
-        candidate = plan(p.c, {
-          ...p.req,
-          throwSeed,
-          deflection,
-          throwElapsed: cue === undefined ? undefined : -cue,
-          lanes: clear ? undefined : p.req.lanes,
-          coordinate: !p.req.coordinate
-            ? undefined
-            : sameDock
-              ? replayDetours(at, routes)
-              : routeTraffic(at, 0, 0, flexible ? Infinity : 2.15, 1.08),
-        })
-      } catch {
-        // For example, a second strike can leave no reachable intake face.
-        return
+  const phases =
+    total === p.total
+      ? p.phases
+      : p.phases
+          .filter((s) => s.start < total)
+          .map((s) => ({
+            ...s,
+            end: min(s.end, total),
+            loaded: false,
+            at: (t: number) => s.at(min(total, t)),
+            yaw: (t: number) => s.yaw(min(total, t)),
+            speed: (t: number) => s.speed(min(total, t)),
+          }))
+  return {
+    ...p,
+    total,
+    phases,
+    incoming,
+    req: { ...p.req, deflection: incoming },
+    grab: Infinity,
+    driveStart: Infinity,
+    drop: Infinity,
+    free: Infinity,
+    settled: Infinity,
+    deploy: Infinity,
+    stowed: Infinity,
+    capture: undefined,
+    missed: false,
+    flight: { ...p.flight, scored: false },
+    intakeStart: p.intakeStart < total ? p.intakeStart : Infinity,
+    sample(t) {
+      t = clamp(t, 0, total)
+      const s = p.sample(t)
+      const phase = phases.find((ph) => t < ph.end) ?? phases.at(-1)!
+      const age = t - p.feedStart
+      if (age < max(incoming.data[2 + 2 * incoming.hits.length], incoming.hits[0].time))
+        return { ...s, phase }
+      const { cargo, quaternion } = incoming.at(age)
+      const q = new Quaternion(...quaternion).multiply(print)
+      const { x: bank, y, z: roll } = new Euler().setFromQuaternion(q, 'YZX')
+      const cargoYaw = -y
+      return {
+        ...s,
+        phase,
+        held: false,
+        cargo,
+        cargoYaw,
+        bank,
+        roll,
+        face: 0,
+        insertion: 0,
+        drawForce: 0,
       }
-      if (candidate.missed || (candidate.req.mode !== 'pickup' && !candidate.flight.scored)) return
-      const result = check(candidate)
-      const solution = physical(result)
-      if (result.impacts?.aligned === false) return
-      const observed = trace(result, at)
-      if (observed === null) return
-      if (sameFlight(observed, deflection)) {
-        if (
-          solution.total > original.total + (clear ? -0.5 : flexible ? 10 : 4) ||
-          (result.impacts?.maxOffset ?? 0) > 0.65 ||
-          !clearOfDriver(solution)
-        )
-          return
-        return result
-      }
-      cue = candidate.feedStart
-      deflection = observed
-    }
+    },
+    forces: (t) => p.forces(clamp(t, 0, total)),
   }
-  if (strike) {
-    const pursuit = attempt(p.feedStart, strike)
-    if (pursuit) return pursuit
-  }
-  // The route search may already have picked one of the alternatives.
-  // Keep that aim through a deflection and give its slot to the original.
-  const alternate = (i: number) => {
-    const aim = alternateAim(seed, i)
-    return aim === p.req.throwSeed ? seed : aim
-  }
-  if (clear) {
-    // The last open dock may close just before the return. See whether
-    // an earlier intercept can beat the crossing. Try the shortest trips
-    // first and retain the original physical response if none saves time.
-    const aims = Array.from({ length: 10 }, (_, i) => alternate(i))
-    const landings = aims.map((aim) => ({ aim, x: throwFor(aim).landing.x }))
-    for (const { aim } of landings.sort((a, b) => b.x - a.x).slice(0, 4)) {
-      const earlier = attempt(undefined, undefined, aim)
-      if (earlier) return earlier
-    }
-    return initial
-  }
-  // Scout the release window before doing more route solves. A change
-  // in feed time can avoid the crossing without delaying the drivetrain.
-  // Then try other human-player aims, keeping the same delivery seed.
-  const shifts = [0, 0.22, -0.24, 0.5, -0.54, 0.82, -0.86, 1.18, -1.22, 1.6, -1.66, 2.1, -2.2, 2.55]
-  for (let i = -1; i < 8; i++) {
-    const aim = i < 0 ? p.req.throwSeed : alternate(i)
-    const flight = i < 0 ? p.incoming : throwFor(aim)
-    let trials = 0
-    for (const shift of shifts) {
-      if (i < 0 && !shift) continue
-      const cue = p.feedStart + shift
-      if (cue < 0 || cue + flight.duration > p.grab + 1.6) continue
-      const until = Math.max(p.grab - cue, flight.duration + 0.65)
-      if (!freeThrowClear(aim ?? seed, (t) => at(cue + t), until)) continue
-      const other = attempt(cue, undefined, aim)
-      if (other) return other
-      if (++trials >= 2) break
-    }
-  }
-  // If all quick releases are blocked, let the driving line determine
-  // the cue. A longer approach can keep both bumpers clear on the return.
-  if (auto && p.req.coordinate) {
-    for (let i = 0; i < 4; i++) {
-      const later = attempt(undefined, undefined, alternate(i))
-      if (later) return later
-    }
-  }
-  // The mouth may remain obstructed for the whole delivery. Collect
-  // the same piece from the shelf before returning to the requested
-  // chute on the next trip. A blocked dock still has to run its normal
-  // recovery, never play a throw known to go through another machine.
-  return check(
-    plan(
-      { ...p.c, source: 'high', resumeChute: true },
-      {
-        ...p.req,
-        throwSeed: undefined,
-        lanes: undefined,
-        coordinate: p.req.coordinate && routeTraffic(at, 0, 0, Infinity, 1.08),
+}
+
+// Pass the restored lap's immutable physical peer clock to continue
+// checking for later hits. Playback and rebuilding the request need no clock.
+export function restoreThrow(
+  p: Plan,
+  record: ThrowRecord,
+  played?: Forecast,
+  prior?: ThrowHistory,
+) {
+  const observed = restoreDeflection(record.observed)
+  const physical = record.physical ? restoreDeflection(record.physical) : observed
+  return {
+    record,
+    newHits: observed.hits.slice(record.knownHits),
+    history: played && {
+      pocket: record.pocket,
+      knownHits: observed.hits.length,
+      pending: !!record.physical,
+      at(age: number) {
+        const t = age + p.feedStart
+        return t < 0 ? (prior?.at(age) ?? []) : t <= record.time ? played(t) : []
       },
-    ),
+    },
+    interrupted: interrupt(p, record.time, physical),
+    request: redirect(p, record.time, observed),
+    // Apply to the new drive before checking its world. The planned aim
+    // cannot react to an impact still in transit through the camera.
+    resume(next: Plan) {
+      const angle = p.sample(record.time).rollerAngle
+      const speed = (angle - p.sample(record.time - 0.001).rollerAngle) * 1000
+      // Keep planning against the last observation during sensor latency.
+      // Only the displayed cube can move before the next exposure arrives.
+      const visible = physical === observed ? next : interrupt(next, next.total, physical)
+      return {
+        ...next,
+        sample(t: number) {
+          const s = visible.sample(t)
+          // The world computes twist with a centred difference. Supply
+          // actual pre-handoff motion instead of a clamped first frame.
+          if (t < 0) {
+            const { q, f, yaw, speed, rollerAngle } = p.sample(max(0, record.time + t))
+            return { ...s, q, f, yaw, speed, rollerAngle }
+          }
+          return !angle && !speed
+            ? s
+            : { ...s, rollerAngle: s.rollerAngle + angle + speed * coast(t, 0.08) }
+        },
+      }
+    },
+  }
+}
+
+function poseAt(p: Plan, time: number, print: Quaternion) {
+  const {
+    cargo: [x, h, z],
+    face,
+    bank,
+    cargoYaw,
+    roll,
+  } = p.sample(time)
+  const q = new Quaternion()
+    .setFromEuler(new Euler(0, face - cargoYaw, 0))
+    .multiply(new Quaternion().setFromEuler(new Euler(bank, -face, roll, 'ZXY')))
+    .multiply(print)
+  return { center: new Vector3(x, h + grip('cube'), z), q }
+}
+
+function releaseAt(
+  p: Plan,
+  time: number,
+  print: Quaternion,
+  previous: DeflectedThrow['hits'],
+): PocketRelease {
+  const { center, q } = poseAt(p, time, print)
+  const before = poseAt(p, time - 0.0001, print)
+  const v = center.clone().sub(before.center).multiplyScalar(1e4)
+  const spin = q.clone().multiply(before.q.invert())
+  const scale = spin.w < 0 ? -2e4 : 2e4
+  return {
+    start: time - p.feedStart,
+    impact: p.incoming!.impact,
+    previous,
+    state: [
+      ...center.toArray(),
+      ...q.toArray(),
+      ...v.toArray(),
+      spin.x * scale,
+      spin.y * scale,
+      spin.z * scale,
+    ],
+  }
+}
+
+// A field switch or manual redirect can fall between a strike and the
+// next image. Carry only the executed physical state and the strikes that
+// have already happened. The pending image stays out of the driver's plan.
+export function pendingThrow(p: Plan, time: number): Omit<ThrowHistory, 'at'> | undefined {
+  if (!p.incoming || time < p.feedStart || time >= p.grab || !p.req.deflection) return
+  const view = p.observedAt?.(time)
+  const knownHits = view?.plan.req.deflection?.hits.length ?? 0
+  const hits = p.req.deflection.hits.filter((h) => h.time <= time - p.feedStart)
+  if (hits.length <= knownHits) return
+  const print = new Quaternion(...(view?.printed ?? p.printFrame!))
+  const pocket = releaseAt(p, time, print, hits)
+  pocket.continuing = true
+  return { pocket, knownHits, pending: true }
+}
+
+// Search only unplayed time. Use the actual pose here because the
+// rollers can already have moved the cube several cm before a late hit.
+function firstContact(
+  p: Plan,
+  peers: Forecast,
+  until: number,
+  pocket?: PocketRelease,
+  resume = false,
+) {
+  const from = max(0, -p.feedStart)
+  const probe = cubeBumpers(peers)
+  const print = new Quaternion(...p.printFrame!)
+  const pose = (t: number) => poseAt(p, p.feedStart + t, print)
+  function gap(t: number) {
+    const { center, q } = pose(t)
+    return probe(t, center, q)
+  }
+  let last = from
+  for (let t = from; t < until;) {
+    const d = gap(t)
+    if (d <= 0) {
+      while (t - last > 1e-7) {
+        const mid = (t + last) / 2
+        if (gap(mid) <= 0) t = mid
+        else last = mid
+      }
+      // Free throws can replay the exact original seed and impulse history.
+      if (!resume && t + p.feedStart < p.intakeStart && (!pocket || t <= p.incoming!.duration))
+        return { age: t, pocket }
+      const release = releaseAt(p, p.feedStart + t, print, p.req.deflection?.hits ?? [])
+      // Retain the precise intersection time even after a long drive.
+      release.start = t
+      return { age: t, pocket: release }
+    }
+    if (t >= until - 1e-7) break
+    last = t
+    t = min(until - 1e-7, t + clamp(d / 24, 0.0005, 0.03))
+  }
+}
+
+// The original plan still owns the executed prefix. Only the states after
+// contact need serialization. Estimate normal rebound for a carpet wake-up.
+function fromPocket(
+  { start, state, impact, previous, continuing }: PocketRelease,
+  peers: Forecast,
+) {
+  const hits = previous.slice()
+  const prefix: number[] = []
+  const flight = cubeTumble(
+    {
+      p: new Vector3().fromArray(state),
+      q: new Quaternion().fromArray(state, 3),
+      v: new Vector3().fromArray(state, 7),
+      spin: new Vector3().fromArray(state, 10),
+      restitution: 0.35,
+    },
+    undefined,
+    {
+      start,
+      hits,
+      continuing,
+      probe: cubeBumpers(peers),
+      lost(frames) {
+        for (const { time, p, q } of frames) prefix.push(time, p.x, p.y, p.z, q.x, q.y, q.z, q.w)
+      },
+    },
   )
+  if (!flight) {
+    if (hits.length === previous.length) hits.push({ time: start, index: -1 })
+    return restoreDeflection(
+      new Float64Array([impact, hits.length, ...hits.flatMap((h) => [h.time, h.index]), ...prefix]),
+    )
+  }
+  if (!continuing && hits.length === previous.length) return
+  const data = [impact, hits.length, ...hits.flatMap((h) => [h.time, h.index])]
+  for (const { time, p, q } of flight.frames)
+    data.push(time === flight.duration ? -time : time, p.x, p.y, p.z, q.x, q.y, q.z, q.w)
+  return restoreDeflection(new Float64Array(data))
+}
+
+// Physics sees actual world frames in lap seconds. A decision sees only
+// the delayed exposure. After its cutoff the tumble solver projects free
+// motion, with no other vehicles, even if the cube takes seconds to rest.
+export function reactToThrow(p: Plan, peers: Forecast, history?: ThrowHistory) {
+  const seed = p.req.throwSeed ?? p.c.seed
+  if (!p.incoming || !seed) return
+  if (p.req.deflection?.lost && -p.feedStart >= p.incoming.duration && !history?.pending) return
+  const release = p.feedStart
+  const end = min(30, min(p.grab, p.total) - release)
+  if (end <= 0 || !Number.isFinite(end)) return
+  const past = new Map<number, ReturnType<Forecast>>()
+  const world: Forecast = (age) => {
+    if (age + release < 0) return history?.at(age) ?? []
+    let frame = past.get(age)
+    if (!frame) {
+      frame = peers(release + age)
+      past.set(age, frame)
+    }
+    return frame
+  }
+  const contact = history?.pending
+    ? { age: -release, pocket: history.pocket }
+    : firstContact(p, world, end, history?.pocket, !!p.req.deflection && !history)
+  if (!contact) return
+  const { age, pocket } = contact
+  // Leave 20 ms for displacement, then expose on the driver's camera tick.
+  const seen = Math.ceil((release + age + 0.02) / framePeriod) * framePeriod
+  const time = seen + latency
+  const trace = (until: number) => {
+    const bounded: Forecast = (age) => (age + release <= until ? world(age) : [])
+    return pocket
+      ? fromPocket(pocket, bounded)
+      : deflectedThrow(seed, bounded, min(30, until - release), true)
+  }
+  const observed = trace(seen)
+  const physical = trace(time)
+  // An exact tangent can touch the conservative skin without an impulse.
+  if (!observed || !physical) return
+  // The free-flight solver may take different-sized ballistic steps if a
+  // peer is nearby. Roundoff alone is not a second observed impact.
+  const x = physical.at(time - release),
+    y = observed.at(time - release)
+  const orientation = (f: DeflectedThrow) =>
+    new Quaternion(...f.at(time - release).quaternion).multiply(new Quaternion(...f.printFrame(0)))
+  const changed =
+    physical.lost !== observed.lost ||
+    physical.hits.length !== observed.hits.length ||
+    x.cargo.some((v, i) => abs(v - y.cargo[i]) > 1e-7) ||
+    abs(orientation(physical).dot(orientation(observed))) < 1 - 1e-12
+  const record: ThrowRecord = {
+    pocket,
+    knownHits: history?.knownHits ?? p.req.deflection?.hits.length ?? 0,
+    seen,
+    time,
+    observed: observed.data.slice(),
+    physical: changed ? physical.data.slice() : undefined,
+  }
+  // Reuse the immutable physics samples. The caller's replay clock may
+  // already have advanced by the time the next observation is processed.
+  return {
+    ...restoreThrow(p, record),
+    history: {
+      pocket,
+      knownHits: observed.hits.length,
+      pending: changed,
+      at: (age: number) => (age + release < 0 ? (history?.at(age) ?? []) : (past.get(age) ?? [])),
+    },
+  }
 }

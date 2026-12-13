@@ -14,6 +14,7 @@ import {
   fk,
   folded,
   GRID,
+  laneZ,
   BUMPER,
   STEP,
   RAD,
@@ -111,10 +112,11 @@ test('both loading stations, all twelve piece/node choices, alignment errors and
                 expect(inside(after.q, piece, false)).toBe(true)
                 expect(path.flight.scored).toBeTrue()
                 expect(after.cargo[1]).toBeCloseTo(path.goal.rest, 3)
-                expect(path.sample(path.drop).f.x).toBeCloseTo(path.flight.at(0).x,8)
-                const lead=path.goal.x-path.sample(path.drop).f.x
-                if(piece==='cone' && row===0 && gap>2*INCH) expect(Math.abs(lead)).toBeLessThan(.046)
-                else expect(lead).toBeCloseTo(0,8)
+                expect(path.sample(path.drop).f.x).toBeCloseTo(path.flight.at(0).x, 8)
+                const lead = path.goal.x - path.sample(path.drop).f.x
+                if (piece === 'cone' && row === 0 && gap > 2 * INCH)
+                  expect(Math.abs(lead)).toBeLessThan(0.046)
+                else expect(lead).toBeCloseTo(0, 8)
                 expect(path.sample(path.drop).f.z).toBeCloseTo(path.goal.z, 8)
                 expect(path.phases.find((s) => s.name === 'Strafe')).toBeDefined()
                 for (let t = 0; t < path.total; t += 0.012) {
@@ -166,8 +168,31 @@ test('the SDS MK5 R2 driver accelerates toward 16.9 ft/s under motor limits', ()
     expect(-driver.twist.vx).toBeLessThanOrEqual(DRIVE_SPEED + 1e-7)
     for (const w of driver.wheels) expect(w.usage).toBeLessThanOrEqual(1 + 1e-7)
   }
-  expect(peakAccel).toBeGreaterThan(5)
+  expect(peakAccel).toBeGreaterThan(6)
   expect(-driver.twist.vx).toBeGreaterThan(0.9 * DRIVE_SPEED)
+})
+
+test('loaded Auto launches reach the target acceleration on short and long straight drives', () => {
+  const c = { ...defaults, section: 1 }
+  // The short move uses the direct profile. The longer one uses a timed spline.
+  for (const [metres, minimum] of [
+    [3.2, 6],
+    [8.5, 5.65],
+  ]) {
+    const p = plan(c, { mode: 'score', x: GRID - BUMPER - metres, z: laneZ(c.section, c.col) })
+    const dt = 0.005
+    let peak = 0
+    for (let i = 1; i <= 120; i++) {
+      const t = i * dt
+      const before = p.sample(t - dt).q[3],
+        x = p.sample(t).q[3],
+        after = p.sample(t + dt).q[3]
+      peak = Math.max(peak, (after - 2 * x + before) / dt ** 2)
+      expect(p.forces(t).usage).toBeLessThanOrEqual(1)
+    }
+    expect(peak).toBeGreaterThan(minimum)
+    expect(peak).toBeLessThanOrEqual(DRIVE_ACCEL)
+  }
 })
 
 test('both reaches start at speed and the final brake stops the chassis before contact', () => {

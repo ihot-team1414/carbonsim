@@ -251,14 +251,14 @@ test('carpet excitation depends on position and the run, and stops at rest', () 
 test('an actual bumper strike excites flex, recovers, and releases at the exact pose', () => {
   const tr = new Traffic(true)
   const direct = new Match().auto(defaults, startingBase(defaults))!
-  const hit = contactReplay(direct, tr.predict)!
+  const hit = contactReplay(direct, tr.world())!
   const flex = new Compliance()
   const at = (t: number) => {
     const frame = hit.plan.sample(t),
       q = flex.at(hit.plan, t, frame)
     return [q[0] - frame.q[0], flex.sway / RAD]
   }
-  const t = hit.last!.time
+  const t = hit.first!.time
   expect(Math.abs(at(t - 0.02)[1])).toBeLessThan(0.15)
   const kick = at(t + 0.05)
   expect(Math.abs(kick[0])).toBeGreaterThan(1)
@@ -300,8 +300,8 @@ test('solved responses are identical across scrubs and steering revisions, inclu
 test('a Live takeover inherits the swing at the cursor, even after a rewind', () => {
   const tr = new Traffic(true)
   const direct = new Match().auto(defaults, startingBase(defaults))!
-  const hit = contactReplay(direct, tr.predict)!
-  const t = hit.last!.time + 0.046
+  const hit = contactReplay(direct, tr.world())!
+  const t = hit.first!.time + 0.046
   const frame = hit.plan.sample(t)
   const takeover = (rewind: boolean) => {
     const f = new Compliance(1414)
@@ -379,7 +379,7 @@ test('an early departure carries joint motion and the last release through the s
 test('redirecting in motion preserves the arm at the cursor and the new drive still excites it', () => {
   const c = { ...defaults, piece: 'cube' as const, col: 1, toss: true, seed: 1414 }
   const base = plan(c, { mode: 'cycle', x: GRID - BUMPER, z: 2.2352, yaw: 0 })
-  const t = base.feedStart + 0.91
+  const t = base.feedStart + 0.95
   const current = new RollingPlan(base).at(t).plan
   const changed = redirect(current, t, { ...c, row: 1 }, 'cycle')!
   const f = new Compliance(c.seed)

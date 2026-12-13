@@ -44,7 +44,7 @@ function checkDock(p: Plan, original: Plan) {
   }
 }
 
-test('a robot cuts across the final brake, 1414 clears it before deploying', () => {
+test('a cut during deployment sends 1414 around the parked bumper and the station guard', () => {
   const raw = preload()
   const crossing: Forecast = (t) => {
     const d = t - raw.deploy - 0.3
@@ -66,15 +66,27 @@ test('a robot cuts across the final brake, 1414 clears it before deploying', () 
   expect(r.aligned).toBeTrue()
   expect(r.maxOffset).toBeGreaterThan(0.2)
   expect(r.last!.impulse).toBeGreaterThan(4)
-  expect(p.deploy).toBeGreaterThan(raw.drop)
-  expect(p.sample(p.deploy).phase.approach).toBeUndefined()
+  // A strike after the reach began cannot erase it. The drive can
+  // instead pause the arm and recover around the occupied passage.
+  expect(r.first!.time).toBeGreaterThan(raw.deploy)
+  expect(p.deploy).toBeCloseTo(raw.deploy, 10)
+  expect(p.drop).toBeGreaterThan(raw.drop)
+  expect(p.sample(p.deploy).phase.approach).toBeDefined()
+  let crossed = false
   let min = 1,
     step = 0
   let before = p.sample(0)
-  for (let t = 0.005; t < p.deploy; t += 0.005) {
+  for (let t = 0.005; t < p.drop; t += 0.005) {
     const s = p.sample(t),
       world = r.sample(t)
-    expect(inside(s.q, p.c.piece, s.held)).toBeTrue()
+    if (t < p.deploy) expect(inside(s.q, p.c.piece, s.held)).toBeTrue()
+    if (t < r.first!.time - 0.006) {
+      const before = raw.sample(t)
+      // Playback linearly interpolates the 180 Hz chassis samples.
+      s.q.forEach((v, i) => expect(v).toBeCloseTo(before.q[i], i < 3 ? 9 : 4))
+    }
+    if (t > r.first!.time && s.q[3] > -1.6 && s.q[3] < -0.3 && s.q[4] < 0.8) crossed = true
+    expect(fieldClear(s.q[3], s.q[4], extent(s.yaw) - 1e-6)).toBeTrue()
     step = Math.max(step, Math.hypot(s.q[3] - before.q[3], s.q[4] - before.q[4]))
     if (world) {
       min = Math.min(min, clearance(world.own, world.peers[0]))
@@ -82,16 +94,17 @@ test('a robot cuts across the final brake, 1414 clears it before deploying', () 
     }
     before = s
   }
+  expect(crossed).toBeTrue()
   expect(step).toBeLessThan(0.03)
   expect(min).toBeGreaterThan(-0.002)
   checkDock(p, raw)
 })
 
-// Bumper contact begins after the nominal reach. The robot drives into the
+// Bumper contact begins during the nominal reach. The robot drives into the
 // occupied lane, presses for a while, then reverses out along the same line.
 function shove(p: Plan, duration: number): Forecast {
   return (t) => {
-    const d = t - p.free + 0.02
+    const d = t - p.drop + 0.08
     const u = clamp(1 + d, 0, 1) - clamp(d - duration, 0, 1)
     return [
       {
@@ -113,34 +126,67 @@ test('a sustained shove delays the entire handoff, including when replay starts 
   expect(r.aligned).toBeTrue()
   expect(r.sample(from - 0.1)).toBeUndefined()
   expect(p.sample(from - 0.1).q).toEqual(raw.sample(from - 0.1).q)
-  expect(p.deploy).toBeGreaterThan(raw.free + 3)
+  expect(p.deploy).toBeCloseTo(raw.deploy, 9)
+  expect(p.drop).toBeGreaterThan(raw.free + 3)
   expect(p.sample(raw.free + 1).held).toBeTrue()
   expect(r.sample(raw.free + 1)!.own.mass).toBeGreaterThan(r.sample(p.free)!.own.mass)
   expect(p.sample(p.free).cargo).toEqual(raw.sample(raw.free).cargo)
   checkDock(p, raw)
 })
 
-test('a parked preload waits before deploying and can leave as soon as the rollers clear', () => {
+test('a parked retry keeps the checked speed of the final wrist reach', () => {
+  const c = { ...defaults, row: 2, section: 1, passage: 'bump' as const, seed: 1 }
+  const raw = plan(c, { ...base, z: laneZ(1, 2) })
+  const { span, duration } = raw.sample(raw.deploy).phase.approach!
+  expect(span).toBeGreaterThan(duration + 0.5)
+  const retry = contactReplay(raw, shove(raw, 0.2), raw.deploy - 0.05)!
+  expect(retry.aligned).toBeTrue()
+  expect(retry.plan.deploy).toBeCloseTo(raw.deploy, 9)
+  expect(retry.plan.drop).toBeGreaterThan(raw.drop)
+  const reach = retry.plan.sample(retry.plan.deploy).phase
+  expect(reach.approach?.span).toBeCloseTo(span, 8)
+  for (let t = reach.start; t < reach.end; t += 0.013) {
+    const nominal = retry.clock(t)
+    expect(retry.plan.sample(t).q.slice(0, 3)).toEqual(raw.sample(nominal).q.slice(0, 3))
+    expect(retry.clock(t + 0.01) - nominal).toBeLessThanOrEqual(0.010001)
+  }
+})
+
+test('a late hit cannot undo an already committed release', () => {
+  const raw = parked()
+  const push = shove(raw, 1)
+  const replay = contactReplay(raw, (t) => push(t - 0.37))!
+  expect(replay.first!.time).toBeGreaterThan(raw.drop)
+  expect(replay.first!.time).toBeLessThan(raw.free)
+  expect(replay.plan.drop).toBeCloseTo(raw.drop, 10)
+  expect(replay.plan.free).toBeCloseTo(raw.free, 10)
+  expect(replay.plan.sample(raw.free).held).toBeFalse()
+  expect(replay.plan.sample(replay.plan.free).cargo).toEqual(raw.sample(raw.free).cargo)
+})
+
+test('a parked preload holds during a shove and can leave as soon as the rollers clear', () => {
   const raw = parked()
   expect(raw.deploy).toBe(0)
   const p = contactReplay(raw, shove(raw, 2))!.plan
   expect(p.grab).toBe(0)
   expect(p.sample(0).held).toBeTrue()
-  expect(p.sample(1).phase.name).toBe('Yield')
-  expect(p.deploy).toBeGreaterThan(raw.free + 2)
+  expect(p.sample(1).held).toBeTrue()
+  expect(p.deploy).toBe(0)
+  expect(p.drop).toBeGreaterThan(raw.free + 2)
   expect(p.sample(p.deploy).phase.name).toBe('Deploy')
-  expect(p.drop - p.deploy).toBeCloseTo(raw.drop, 9)
   checkDock(p, raw)
   const launch = launchTime(p)
   expect(launch - p.free).toBeCloseTo(launchTime(raw) - raw.free, 9)
   expect(departure(p, launch)!.phase.at(0)).toEqual(p.sample(launch).q)
 
   const blocked = contactReplay(raw, shove(raw, Infinity))!.plan
-  expect(blocked.deploy).toBe(Infinity)
-  expect(blocked.phases.map((ph) => ph.name)).toEqual(['Yield'])
-  expect(blocked.phases[0].end).toBe(blocked.total)
+  expect(blocked.deploy).toBe(0)
+  expect(blocked.drop).toBe(Infinity)
+  expect(blocked.free).toBe(Infinity)
+  expect(blocked.flight.scored).toBeFalse()
+  expect(blocked.phases.at(-1)!.end).toBe(blocked.total)
   expect(blocked.sample(blocked.total).held).toBeTrue()
-  expect(blocked.sample(blocked.total).phase).toBe(blocked.phases[0])
+  expect(blocked.sample(blocked.total).phase).toBe(blocked.phases.at(-1)!)
 })
 
 test('a fast graze hits the approaching bumper face before the corners pass', () => {
@@ -168,7 +214,8 @@ test('a fast graze hits the approaching bumper face before the corners pass', ()
   expect(hit.time).toBeGreaterThan(0.501)
   expect(hit.time).toBeLessThan(0.506)
   expect(clearance(frame.own, frame.peers[0])).toBeCloseTo(0, 5)
-  expect(replay.plan.deploy).toBeGreaterThan(hit.time)
+  expect(replay.plan.deploy).toBe(raw.deploy)
+  expect(replay.plan.drop).toBeGreaterThan(raw.drop)
   checkDock(replay.plan, raw)
 })
 
@@ -183,7 +230,7 @@ test('an occupied dock returns a finite recovery prefix without scoring', () => 
   expect(r.plan.phases.at(-1)!.end).toBe(r.plan.total)
   const last = r.plan.sample(r.plan.total)
   expect(last.held).toBeTrue()
-  expect(inside(last.q, raw.c.piece, true)).toBeTrue()
+  expect(last.q.slice(0, 3)).toEqual(raw.sample(r.clock(r.plan.total)).q.slice(0, 3))
   const match = new Match()
   match.record(r.plan)
   expect(match.points).toBe(0)
@@ -192,7 +239,12 @@ test('an occupied dock returns a finite recovery prefix without scoring', () => 
 test('an airborne cube keeps its position, spin, yaw and bank while the chassis loses time', () => {
   const raw = plan({ ...defaults, piece: 'cube', col: 1, toss: true, seed: 1414 }, base)
   const { q } = raw.sample(raw.feedStart + 0.3)
-  const r = contactReplay(raw, () => [{ x: q[3], z: q[4], vx: 0, vz: 0, yaw: 0 }])!
+  const r = contactReplay(raw, (t) => {
+    const u = t - raw.feedStart - 1.7
+    return [
+      { x: q[3], z: q[4] - 2 * clamp(u, 0, 1.5), vx: 0, vz: u > 0 && u < 1.5 ? -2 : 0, yaw: 0 },
+    ]
+  })!
   const p = r.plan
   expect(r.aligned).toBeTrue()
   expect(p.intakeStart - p.feedStart).toBeGreaterThan(raw.intakeStart - raw.feedStart + 0.1)
@@ -222,16 +274,19 @@ test('a structured clone of SF10 contact data reproduces the exact replay on a f
     true,
     zebraMatches.find((m) => m.match === '2023cmptx_sf10m1')!,
   )
-  traffic.now = 28.4
+  traffic.now = 28.4 + 2 * 0.033
+  traffic.startPrepared()
   const makePlan = () => plan({ ...defaults, piece: 'cube', col: 1, toss: true, seed: 1414 }, base)
   let saved!: ContactData
-  const local = contactReplay(makePlan(), traffic.predict, 1.4, (data) => {
+  const local = contactReplay(makePlan(), traffic.world(), 1.4, (data) => {
     saved = structuredClone(data)
   })!
   expect(saved.from).toBe(1.4)
+  expect(saved.frames.some((f) => f.split)).toBeTrue()
   expect(saved.times).toHaveLength(saved.frames.length)
   expect(saved.times.every((t, i) => !i || t >= saved.times[i - 1])).toBeTrue()
-  expect(saved.delayed.length).toBeGreaterThan(0)
+  expect(saved.frames.some((frame) => frame.motor)).toBeTrue()
+  expect(saved.times.some((t, i) => i > 0 && t === saved.times[i - 1])).toBeTrue()
   const restored = restoreContact(makePlan(), saved)
   type Replay = ReturnType<typeof restoreContact>
   function timing({ plan: p, last, maxOffset, aligned, unaligned }: Replay) {
@@ -278,34 +333,37 @@ test('Einstein SF6 contact on the way to the chute defers the feed until lined u
     zebraMatches.find((m) => m.match === '2023cmptx_sf6m1')!,
   )
   traffic.now = 4.578
+  traffic.startPrepared()
   const raw = plan(defaults, base)
-  const r = contactReplay(raw, traffic.predict)!
+  const r = contactReplay(raw, traffic.world())!
   const p = r.plan
   expect(r.aligned).toBeTrue()
   expect(p.feedStart).toBeGreaterThan(raw.feedStart + 0.1)
   expect(p.grab - p.feedStart).toBeCloseTo(raw.grab - raw.feedStart, 8)
   expect(p.sample(p.grab).held).toBeTrue()
+  for (let age = 0; age < raw.grab - raw.feedStart; age += 0.013) {
+    const actual = p.sample(p.feedStart + age)
+    const expected = raw.sample(raw.feedStart + age)
+    expected.cargo.forEach((c, i) => expect(actual.cargo[i]).toBeCloseTo(c, 8))
+  }
   for (let i = 0; i < 5; i++) expect(p.sample(p.grab).q[i]).toBeCloseTo(raw.pick[i], 7)
   checkDock(p, raw)
 })
 
-test('Einstein SF12 contact can push 1414 past the divider and it drives back around', () => {
+test('Einstein SF12 contact displaces 1414 by over a metre and recovery respects the divider', () => {
   const traffic = new Traffic(
     true,
     zebraMatches.find((m) => m.match === '2023cmptx_sf12m1')!,
   )
   const raw = new Match().auto(defaults, startingBase(defaults))!
-  const r = contactReplay(raw, traffic.predict)!
+  const r = contactReplay(raw, traffic.world())!
   expect(r.aligned).toBeTrue()
-  let wrongSide = false,
-    around = false
-  for (let t = 0; t < r.plan.deploy; t += 0.02) {
+  expect(r.maxOffset).toBeGreaterThan(1)
+  expect(r.first!.impulse).toBeGreaterThan(1)
+  for (let t = 0; t < r.plan.drop; t += 0.01) {
     const { q, yaw } = r.plan.sample(t)
-    expect(fieldClear(q[3], q[4], extent(yaw))).toBeTrue()
-    if (q[3] > 0 && q[4] > 3.2) wrongSide = true
-    if (wrongSide && q[3] < -0.85) around = true
+    expect(fieldClear(q[3], q[4], extent(yaw) - 1e-6)).toBeTrue()
   }
-  expect(around).toBeTrue()
   checkDock(r.plan, raw)
 })
 
@@ -322,7 +380,8 @@ test('SF9 assisted replanning keeps the played prefix and recovers a late grid h
   const response = contactReplay(routed, at, cursor)!
   expect(response.aligned).toBeTrue()
   expect(response.maxOffset).toBeGreaterThan(0.04)
-  expect(response.plan.deploy).toBeGreaterThan(routed.deploy)
+  expect(response.plan.deploy).toBe(routed.deploy)
+  expect(response.plan.drop).toBeGreaterThan(routed.drop)
   expect(response.sample(cursor - 0.01)).toBeUndefined()
   expect(response.plan.sample(cursor - 0.01).q).toEqual(routed.sample(cursor - 0.01).q)
   checkDock(response.plan, routed)
@@ -337,8 +396,12 @@ test('switching to an overlapping recording starts the new peer at contact witho
   const cursor = 3.5,
     { q, yaw } = p.sample(cursor)
   const prior = { x: q[3], z: q[4], yaw }
-  expect(traffic.predict(cursor).some((b) => clearance(prior, b) < -0.1)).toBeTrue()
-  const replay = contactReplay(p, traffic.predict, cursor)!
+  expect(
+    traffic
+      .world()(cursor)
+      .some((b) => clearance(prior, b) < -0.1),
+  ).toBeTrue()
+  const replay = contactReplay(p, traffic.world(), cursor)!
   const frame = replay.sample(cursor)!
   expect(frame.own.x).toBeCloseTo(prior.x, 9)
   expect(frame.own.z).toBeCloseTo(prior.z, 9)

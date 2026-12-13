@@ -1,5 +1,5 @@
 import { stations, FIELD_MIN_Z, FIELD_MAX_Z, GRID, HIGH_X, FIELD_CENTER_X } from './fieldLayout'
-import { BUMPER, type Pose, type Config } from './kinematics'
+import { BUMPER, DRIVE_ACCEL, PATH_ACCEL, type Pose, type Config } from './kinematics'
 import { draw } from './variation'
 
 type Point = [number, number]
@@ -33,6 +33,29 @@ function boxClear(x0: number, x1: number, z0: number, z1: number) {
 export function fieldClear(x: number, z: number, r: number) {
   const e = r - 1e-6
   return boxClear(x - e, x + e, z - e, z + e)
+}
+// Intersect the four moving sides of the bumper envelope with each
+// divider. The centre and projection both change through a swerve turn.
+export function clearSegment(x: number, z: number, r: number, u: number, v: number, s: number) {
+  for (const [a, b, c, d] of fixed) {
+    if (
+      (x + r <= a && u + s <= a) ||
+      (x - r >= b && u - s >= b) ||
+      (z + r <= c && v + s <= c) ||
+      (z - r >= d && v - s >= d)
+    )
+      continue
+    let lo = 0,
+      hi = 1
+    for (let i = 0; i < 4; i++) {
+      const p = i === 0 ? x + r - a : i === 1 ? b - x + r : i === 2 ? z + r - c : d - z + r
+      const q = i === 0 ? u + s - a : i === 1 ? b - u + s : i === 2 ? v + s - c : d - v + s
+      if (p <= 0) lo = Math.max(lo, p / (p - q))
+      else if (q <= 0) hi = Math.min(hi, p / (p - q))
+    }
+    if (lo < hi) return false
+  }
+  return true
 }
 // Nearest valid centre for a swerve chassis beside a wall or rail.
 export function fitField(p: { x: number; z: number }, r: number) {
@@ -120,6 +143,17 @@ function corridor(a: Point, b: Point, blocks: Box[], choice: number, guardRadius
       blocks.push([x - 0.78, y + 0.78, Math.max(z - r, lower), Math.min(w + r, upper)])
     } else blocks.push(expanded)
   }
+  const result = shortest(a, b, blocks, BUMPER)
+  if (!result) return
+  // Ease away from the divider before turning into a tight outside lane.
+  for (const p of result.slice(1, -1)) {
+    if (p[1] > 2.21 && p[1] < 2.3) p[1] = 2.16
+    if (p[1] > 3.2 && p[1] < 3.32) p[1] = 3.4
+  }
+  return result
+}
+
+function shortest(a: Point, b: Point, blocks: Box[], radius: number) {
   const visible = (u: Point, v: Point) => blocks.every((o) => !intersects(u, v, o))
   if (visible(a, b)) return [a, b]
   const pts: Point[] = [a, b]
@@ -127,7 +161,7 @@ function corridor(a: Point, b: Point, blocks: Box[], choice: number, guardRadius
     for (const i of [x, y])
       for (const j of [z, w]) {
         const p: Point = [i, j]
-        if (fieldClear(i, j, BUMPER) && visible(p, p)) pts.push(p)
+        if (fieldClear(i, j, radius) && visible(p, p)) pts.push(p)
       }
   const dist = pts.map(() => Infinity),
     prev = pts.map(() => -1),
@@ -149,12 +183,52 @@ function corridor(a: Point, b: Point, blocks: Box[], choice: number, guardRadius
   if (prev[1] === -1) return
   const result: Point[] = []
   for (let j = 1; j >= 0; j = prev[j]) result.unshift(pts[j])
-  // Ease away from the divider before turning into a tight outside lane.
-  for (const p of result.slice(1, -1)) {
-    if (p[1] > 2.21 && p[1] < 2.3) p[1] = 2.16
-    if (p[1] > 3.2 && p[1] < 3.32) p[1] = 3.4
-  }
   return result
+}
+
+// A shove may pin us between a stationary robot and a divider. Use the
+// field visibility graph again, this time including the observed blockers.
+// Leave room to round each corner, narrowing the envelope at a close start.
+export function recoveryPath(
+  a: Point,
+  b: Point,
+  r: number,
+  obstacles: { x: number; z: number; radius: number }[],
+) {
+  const blocks: Box[] = []
+  for (const [x, y, z, w] of fixed) {
+    const d = r + 0.13
+    const box: Box = [x - d, y + d, z - d, w + d]
+    const limit = r - 1e-6
+    if (intersects(a, a, box) || intersects(b, b, box))
+      blocks.push([x - limit, y + limit, z - limit, w + limit])
+    else blocks.push(box)
+  }
+  let blocked = false
+  for (const { x, z, radius } of obstacles) {
+    const d = radius + r + 0.14
+    const box: Box = [x - d, x + d, z - d, z + d]
+    if (intersects(a, a, box)) {
+      // The estimated face can be a few cm inside the physical bumper.
+      // Permit tangential and separating movement from the measured pose.
+      if (Math.abs(a[0] - x) > Math.abs(a[1] - z)) box[a[0] < x ? 0 : 1] = a[0]
+      else box[a[1] < z ? 2 : 3] = a[1]
+    }
+    if (intersects(a, b, box)) blocked = true
+    blocks.push(box)
+  }
+  if (!blocked) return
+  const path = shortest(a, b, blocks, r)
+  if (!path || path.length < 3) return
+  let i = 1
+  while (
+    i + 1 < path.length &&
+    length(a, path[i]) < 0.16 &&
+    clearSegment(...a, r, ...path[i + 1], r)
+  )
+    i++
+  const [x, z] = path[i]
+  return { x, z }
 }
 
 // A cubic lateral guide sets the departure and approach angles together.
@@ -391,7 +465,8 @@ function selectLine(from: Point, to: Point, straight: boolean, choice: number, s
 // whenever its radius permits it. A tight bend uses the available traction.
 function timedPath(pts: Point[], blocks: Box[], seed = 0, scale = 1, passes = 100) {
   const dt = 0.02,
-    acc = 5.25
+    acc = PATH_ACCEL,
+    splineLimit = DRIVE_ACCEL - 0.02
   const nodes = fairRoute(pts, blocks, seed, scale, passes)
   for (const k of nodes) k.v = Math.min(4.62, Math.sqrt((0.94 * acc) / Math.max(1e-7, k.curvature)))
   nodes[0].v = nodes.at(-1)!.v = 0
@@ -499,12 +574,12 @@ function timedPath(pts: Point[], blocks: Box[], seed = 0, scale = 1, passes = 10
       // Acceleration is linear on each cubic span, so the maximum
       // magnitude occurs at a knot. The final knot is fixed at rest.
       const accel = Math.hypot(a[0] - 2 * b[0] + c[0], a[1] - 2 * b[1] + c[1])
-      minTime = Math.max(minTime, count * Math.sqrt(accel / 5.68))
+      minTime = Math.max(minTime, count * Math.sqrt(accel / splineLimit))
       continue
     }
     const [x, z] = at(i / count, true),
       [u, v] = at((i + 1) / count, true)
-    minTime = Math.max(minTime, count * Math.sqrt(Math.hypot(x - u, z - v) / 5.68))
+    minTime = Math.max(minTime, count * Math.sqrt(Math.hypot(x - u, z - v) / splineLimit))
   }
   return { at, speed, minTime, crossing, controls }
 }

@@ -15,6 +15,7 @@ import {
 import { stations, terrainHeight, terrainPose, maxTilt } from '../src/terrain'
 import { Match, redirect } from '../src/match'
 import { Driver } from '../src/drive'
+import { observedDrive } from '../src/contacts'
 
 test('speed colors run from cyan through mint, yellow and orange to red', () => {
   const scale = [0x66e5ff, 0x72ffb9, 0xe8ff76, 0xffbc72, 0xff5558]
@@ -358,7 +359,10 @@ function landing(mesh: Mesh) {
 test('a correction moves one strip in place while the wheels and piece follow the new motion', () => {
   const score = plan({ ...defaults, passage: 'station' }, { mode: 'score', x: -6, z: 0, yaw: 0 })
   // End this test segment in motion so the cap has a measurable velocity.
-  const p = { ...score, total: score.deploy }
+  const p = {
+    ...score,
+    total: score.phases.find((s) => s.name === 'Deploy')!.approach!.stop - 0.55,
+  }
   const from = 1.4
   const next = corrected(p, from, 0.5)
   const { trails, out, back, history, spare, tail } = setup()
@@ -599,4 +603,31 @@ test('pickup hands its moving tail to Live, and reset clears both layers', () =>
   trails.reset()
   expect(tail.geometry.drawRange.count).toBe(0)
   expect(history.geometry.drawRange.count).toBe(0)
+})
+
+test('rewinding an observed pass clears the later steering and restores the original ribbon', () => {
+  const raw = plan(
+    { ...defaults, seed: 1414, row: 0, section: 1, col: 2 },
+    { mode: 'score', x: -8.4, z: 2.13, yaw: 0 },
+  )
+  const { q } = raw.sample(1.53)
+  const { plan: p } = observedDrive(raw, () => [{ x: q[3], z: q[4], vx: 0, vz: 0, yaw: 0 }])!
+  const a = setup(),
+    b = setup()
+  a.trails.plan(p, false)
+  b.trails.plan(p, false)
+  const show = (item: typeof a, t: number, animate = true) =>
+    item.trails.show(true, true, true, false, false, t, animate)
+  show(a, 0.2)
+  for (let i = 0; i < 130; i++) show(a, 0.2 + i / 60)
+  const turn = strip(a.out)
+  show(a, 0.44, false)
+  show(b, 0.44, false)
+  const early = strip(b.out)
+  expect(early.positions.length).toBeGreaterThan(100)
+  expect(turn).not.toEqual(early)
+  expect(strip(a.out)).toEqual(early)
+  show(a, p.total, false)
+  show(a, 0.44, false)
+  expect(strip(a.out)).toEqual(early)
 })

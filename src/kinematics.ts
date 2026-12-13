@@ -42,6 +42,10 @@ export const H = 0.14605,
   HAND = 0.3861,
   BUMPER = 0.45085,
   STEP = 0.5588
+// Translation in m/s². Reserve room for smoothing and steering
+// before checking the finished spline against the chassis limit.
+export const DRIVE_ACCEL = 6.15
+export const PATH_ACCEL = DRIVE_ACCEL - 0.45
 export function extent(yaw: number) {
   return BUMPER * (Math.abs(Math.cos(yaw)) + Math.abs(Math.sin(yaw)))
 }

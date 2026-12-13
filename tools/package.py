@@ -18,7 +18,7 @@ def archive(name, files, base):
 
 if __name__ == '__main__':
     archive('static site', Path('dist').rglob('*'), 'dist')
-    source = [Path(p) for p in ('index.html', 'package.json', 'bun.lock', 'tsconfig.json',
+    source = [Path(p) for p in ('index.html', 'package.json', 'bun.lock', 'bunfig.toml', 'tsconfig.json',
                                'vite.config.ts', 'README.md', 'TEACHING.md',
                                '.gitignore', '.vercelignore')]
     for folder in ['public', 'src', 'tests', 'tools']:

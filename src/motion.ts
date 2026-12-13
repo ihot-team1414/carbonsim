@@ -2,6 +2,7 @@ import { CHUTE_OVERHANG, createCapture } from './capture'
 import { CHUTE_PITCH, coneFeed, frontContact, slideTime } from './coneFeed'
 export { CHUTE_PITCH, CHUTE_SLIDE } from './coneFeed'
 import { throwFor, type DeflectedThrow } from './cubeThrow'
+import { core as cubeCore, radius as cubeRadius } from './cubeTumble'
 import { intercept } from './intercept'
 import { draw, offset } from './variation'
 import { cubePickup, releaseMotion } from './pieceMotion'
@@ -17,6 +18,7 @@ import {
   H,
   HAND,
   BUMPER,
+  DRIVE_ACCEL,
   STEP,
   RAD,
   clamp,
@@ -63,7 +65,6 @@ export const CONE_Z = HIGH_Z + 0.098,
 export const FIELD_HALF_WIDTH = (FIELD_MAX_Z - FIELD_MIN_Z) / 2
 // SDS MK5 R2 with a NEO. The table gives a free speed, before load.
 export const DRIVE_SPEED = 16.9 * 0.3048
-export const DRIVE_ACCEL = 5.7
 // Keep both loose pieces in open carpet. The reach setting moves the
 // chassis around a stationary target, never the target under the intake.
 export const FLOOR_X = FIELD_CENTER_X
@@ -168,10 +169,12 @@ export function blocked(
   if (!fieldClear(base, q[4], BUMPER)) return 'Field boundary'
   // Robot-plane coordinates point toward the active station. Project the
   // in-plane reach onto the normal of the actual end wall or side rail.
-  const low = c.source === 'low' && abs(base - LOW_X) < 0.42 && q[4] > CHUTE_Z - 0.6
+  // A deflected cube can be beside the chute with the wrist facing back
+  // into the field. Only a chute feed projects its reach into that opening.
+  const low = c.source === 'low' && !thrown(c) && abs(base - LOW_X) < 0.42 && q[4] > CHUTE_Z - 0.6
   // A dropped piece in front of the double station sits below its shelf.
   // The recovery approach is solved in the floor plane, facing the wall.
-  if (c.loose && c.source === 'floor' && base < STATION_X + 0.9 && q[4] > 2.84) {
+  if (((c.loose && c.source === 'floor') || thrown(c)) && base < STATION_X + 0.9 && q[4] > 2.84) {
     if (inside(q, p, loaded)) return ''
     if (base - (max(wx, mx) - base) - 0.068 < HIGH_X - 0.28) return 'Station wall'
     if (base - (max(wx, mx) - base) < HIGH_X + 0.12 && max(wy, my) > 0.86) return 'Shelf edge'
@@ -482,9 +485,7 @@ function fitDrive(a: Pose, b: Pose, c: Config, loaded: boolean, straight = false
 }
 
 export type Phase = {
-  approach?: { distance: number; stop: number; duration: number; span: number }
-  detour?: import('./avoidance').Detour
-  avoidance?: { bend: number; delay: number; fromRest?: boolean }
+  approach?: { distance: number; stop: number; duration: number; span: number; retryRate: number }
   name: string
   start: number
   end: number
@@ -580,11 +581,29 @@ export function floorClear(c: Config, x: number, z: number, yaw: number, incomin
   const [px, , pz] = sourcePoint(c, incoming)
   const u = (px - x) * cos(yaw) + (pz - z) * sin(yaw)
   const v = (pz - z) * cos(yaw) - (px - x) * sin(yaw)
-  // Distance from a circumscribed piece disk to the oriented bumper.
-  return (
-    hypot(max(0, abs(u) - BUMPER), max(0, abs(v) - BUMPER)) >=
-    (c.piece === 'cone' ? 0.148 : 0.172) - 1e-7
-  )
+  // Normally we can reserve a disk for any possible orientation. A knocked
+  // cube can come to rest closer than that. Test the actual rounded square
+  // so we can still drive away without cutting a corner through it.
+  const gap = (x: number, z: number, r: number) => hypot(max(0, abs(x) - r), max(0, abs(z) - r))
+  const d = gap(u, v, BUMPER)
+  if (d >= (c.piece === 'cone' ? 0.148 : 0.172) - 1e-7) return true
+  if (!incoming || !('hits' in incoming) || d < cubeCore + cubeRadius - 1e-7) return false
+  const a = incoming.at(incoming.duration).cargoYaw - yaw
+  const s = sin(a),
+    co = cos(a)
+  for (const i of [-1, 1])
+    for (const j of [-1, 1]) {
+      const x = u + cubeCore * (i * co - j * s),
+        z = v + cubeCore * (j * co + i * s)
+      const dx = BUMPER * i - u,
+        dz = BUMPER * j - v
+      if (
+        gap(x, z, BUMPER) < cubeRadius - 1e-7 ||
+        gap(dx * co + dz * s, dz * co - dx * s, cubeCore) < cubeRadius - 1e-7
+      )
+        return false
+    }
+  return true
 }
 const tipped = (c: Config) =>
   c.piece === 'cone' && c.source === 'floor' && !!c.loose && Math.abs(c.loose.roll) > 0.6
@@ -875,12 +894,6 @@ export type Request = {
   printFrame?: PrintFrame
   predict?: (t: number) => import('./physics').Base[]
   lanes?: Record<string, number>
-  coordinate?: (
-    phase: Phase,
-    c: Config,
-    clear: (q: Pose, yaw: number) => boolean,
-    rest?: Phase,
-  ) => Phase
   brake?: ReturnType<typeof brakeTail>
   mode: 'cycle' | 'pickup' | 'score'
   x?: number
@@ -929,7 +942,11 @@ export type PreparedMotion = {
   timings: Timing[]
 }
 type InProgress = { cursor: number; phases: Phase[] }
-export function plan(c: Config, req: Request = { mode: 'cycle' }, prior?: PreparedMotion | InProgress) {
+export function plan(
+  c: Config,
+  req: Request = { mode: 'cycle' },
+  prior?: PreparedMotion | InProgress,
+) {
   const key = JSON.stringify([
     c,
     req.mode,
@@ -1168,7 +1185,6 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }, prior?: Prepar
       delta,
       turnAt(turn.span, turn.offset),
     )
-    const rest = phases.at(-1)!
     const prior = phases.at(-2)
     if (prior) {
       const joined = joinDrive(
@@ -1186,13 +1202,6 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }, prior?: Prepar
         phases.splice(-2, 2, joined.first, joined.second)
         total -= joined.overlap
       }
-    }
-    if (req.coordinate) {
-      const leg = phases.at(-1)!
-      const safer = req.coordinate(leg, c, driveClear, rest)
-      if (prior && safer.avoidance?.fromRest) phases[phases.length - 2] = prior
-      phases[phases.length - 1] = safer
-      total = safer.end
     }
     return true
   }
@@ -1276,6 +1285,18 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }, prior?: Prepar
       const from = last(),
         [px, , pz] = sourcePoint(c, incoming)
       const range = hypot(px - from[3], pz - from[4])
+      if (req.deflection && range > 0 && range < 0.85) {
+        // Back out along the measured radius before changing yaw. Moving
+        // straight to the chosen grip radius can sweep across the cube.
+        const away = 0.91 / range
+        const retreat = folded(px + (from[3] - px) * away, pz + (from[4] - pz) * away)
+        if (travel('Turn space', retreat, false, bearing, true)) {
+          face(pickupYaw, false)
+          if (!travel(name, approach.initial, false, pickupYaw, true))
+            throw Error('No clear route to the piece.')
+          return
+        }
+      }
       const delta = atan2(sin(pickupYaw - bearing), cos(pickupYaw - bearing))
       let r = range
       for (let i = 0; i <= 160; i++) {
@@ -1585,4 +1606,14 @@ export function plan(c: Config, req: Request = { mode: 'cycle' }, prior?: Prepar
     req,
   }
 }
-export type Plan = ReturnType<typeof plan>
+export type Plan = ReturnType<typeof plan> & {
+  historyAt?: (t: number) => import('./contacts').Continuation | undefined
+  observedAt?: (t: number) => {
+    plan: Plan
+    elapsed: number
+    printed?: PrintFrame
+    intent?: import('./passing').Intent
+    since?: number
+  }
+  lostThrow?: boolean
+}

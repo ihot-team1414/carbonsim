@@ -1,6 +1,15 @@
 import { fieldClear } from './navigation'
 import { FIELD_MAX_Z } from './fieldLayout'
-import { CUBE_REACH, HAND, ROLLER_RADIUS, ROLLER_HALF_WIDTH, extent, RAD } from './kinematics'
+import {
+  CUBE_REACH,
+  CUBE_GAP,
+  grip,
+  HAND,
+  ROLLER_RADIUS,
+  ROLLER_HALF_WIDTH,
+  extent,
+  RAD,
+} from './kinematics'
 import { throwFor } from './cubeThrow'
 import type { Base } from './physics'
 
@@ -35,15 +44,28 @@ export function intercept(
       // A square bumper can fit while the outside roller hits the rail.
       // Bring the plate 8 mm inboard using the width of the opening. The
       // capture model still has to pull the cube to center under traction.
-      const over = z + lip * v + ROLLER_HALF_WIDTH * abs(u) - error * u - (FIELD_MAX_Z - 0.008)
+      let over = z + lip * v + ROLLER_HALF_WIDTH * abs(u) - error * u - (FIELD_MAX_Z - 0.008)
       let slip = error
+      let setback = 0
       if (over > 0 && abs(error) <= 0.032) {
-        if (abs(u) < 1e-6) continue
-        slip += over / u
+        // A second robot can pin a face right against the rail. With
+        // little lateral room, let the pocket draw it the last few mm.
+        // Reserve the part of its compression already used by the skew.
+        if ('hits' in flight && v > 0 && (abs(u) < 1e-6 || abs(slip + over / u) > 0.144)) {
+          // The 8 mm planning margin can narrow to 1.5 mm when pinned.
+          over = Math.max(0, over - 0.0065)
+          const available = grip('cube') * (1 - abs(sin(yaw - heading))) - CUBE_GAP / 2 - 0.00025
+          setback = Math.min(over / v, Math.max(0, available))
+        }
+        const rest = over - setback * v
+        if (rest > 1e-8) {
+          if (abs(u) < 1e-6) continue
+          slip += rest / u
+        }
         if (abs(slip) > 0.144) continue
       }
-      const bx = x - distance * u + slip * v
-      const bz = z - distance * v - slip * u
+      const bx = x - (distance + setback) * u + slip * v
+      const bz = z - (distance + setback) * v - slip * u
       if (!fieldClear(bx, bz, extent(yaw) + 0.016)) continue
       const arrival = hypot(from.x - bx, from.z - bz)
       const turnCost = abs(turn(yaw - from.yaw))
@@ -52,7 +74,8 @@ export function intercept(
         0.14 * turnCost +
         0.36 * abs(turn(yaw - preferred)) +
         abs(correction) * 0.019 +
-        3 * abs(slip - error)
+        3 * abs(slip - error) +
+        4 * setback
       if (effort < cost) {
         cost = effort
         best = { x: bx, z: bz, yaw, face: side }

@@ -1,13 +1,10 @@
-import { restoreContact } from './contacts'
-import { restoreDeflection } from './cubeThrow'
 import * as Inline from './trafficWorker.ts?worker&inline'
 import { unpackContact, type Job, type Reply, type Result } from './trafficWorker'
 import { resumeSource } from './recovery'
-import type { checkRoute } from './rejoin'
-import { replayDetours } from './avoidance'
+import { restoreRun, type checkRoute } from './rejoin'
 import { departure, endBase, idOf, launchTime, Match } from './match'
 import { plan, type Plan } from './motion'
-import { pathGap, yieldBrake, type Traffic } from './traffic'
+import type { Traffic } from './traffic'
 
 type Ready = { plan: Plan; checked?: ReturnType<typeof checkRoute> }
 type Pending = { handoff: number; cycle: Plan; traffic: Traffic; job: Job; ready?: Ready }
@@ -21,35 +18,27 @@ function sameBoard(job: Job, match: Match, cycle?: Plan) {
   return true
 }
 
-function restore({ cycle, traffic, job, handoff }: Pending, result: Result): Ready | undefined {
-  if (!Number.isFinite(result.gap) || job.scores.has(idOf(result.config))) return
-  let brake = departure(cycle, handoff)
-  if (result.yieldEnd !== undefined) {
-    const { q, yaw } = cycle.sample(handoff)
-    brake = yieldBrake(brake, q, yaw, result.yieldEnd)
-  }
-  const predict = (t: number) => traffic.replay.at(job.epoch + t)
+function restore({ cycle, job, handoff }: Pending, result: Result): Ready | undefined {
+  if (job.scores.has(idOf(result.config))) return
   const p = plan(
     result.config,
-    {
-      mode: 'cycle',
-      ...job.base,
-      brake,
-      throwSeed: result.throwSeed,
-      throwElapsed: result.throwElapsed,
-      deflection: result.deflection && restoreDeflection(result.deflection),
-      lanes: result.lanes,
-      predict,
-      coordinate: replayDetours(predict, result.routes),
-    },
+    { mode: 'cycle', ...job.base, brake: departure(cycle, handoff), lanes: result.lanes },
     result.prepared,
   )
-  if (p.total !== result.total || p.settled !== result.settled) return
-  const gap = pathGap(p, traffic.replay.at, job.epoch).min
-  if (Math.abs(gap - result.gap) >= 1e-8) return
-  if (p.prepared.key !== result.prepared.key) return { plan: p }
-  const impacts = result.contact ? restoreContact(p, unpackContact(result.contact)) : undefined
-  return { plan: p, checked: { plan: impacts?.plan ?? p, impacts } }
+  if (
+    p.total !== result.total ||
+    p.settled !== result.settled ||
+    p.prepared.key !== result.prepared.key
+  )
+    return
+  const checked = restoreRun(
+    p,
+    result.recording.map(({ contact, ...rest }) => ({
+      ...rest,
+      contact: contact && unpackContact(contact),
+    })),
+  )
+  return { plan: p, checked }
 }
 
 export class Lookahead {
@@ -114,7 +103,8 @@ export class Lookahead {
     const job: Job = {
       id: ++this.serial,
       config: resumeSource(cycle.c),
-      base: endBase(cycle),
+      base: endBase(cycle, handoff),
+      initial: cycle.historyAt?.(handoff),
       retract: brake?.phase.end,
       retractFinal: brake?.final,
       scores: projected.scores,

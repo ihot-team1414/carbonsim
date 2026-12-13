@@ -1,5 +1,4 @@
 import { expect, test } from 'bun:test'
-import { replayDetours, type Detour } from '../src/avoidance'
 import { BUMPER, GRID, defaults, laneZ, plan, type Plan, type Request } from '../src/motion'
 import { Traffic } from '../src/traffic'
 import { departure, endBase, launchTime, Match } from '../src/match'
@@ -64,9 +63,7 @@ test('a worker can restore a selected pass from the retraction of the previous c
   board.record(p)
   tr.sample(t)
   const next = tr.start(board.auto(nextDelivery(p.c), endBase(p), departure(p, t))!, 0, board)
-  const routes: Record<string, Detour> = {}
-  for (const phase of next.phases) if (phase.detour) routes[phase.name] = phase.detour
-  sameMotion(next, { ...next.req, coordinate: replayDetours(tr.predict, structuredClone(routes)) })
+  sameMotion(next, { ...next.req, lanes: structuredClone(next.req.lanes) })
 }, 12000)
 
 test('a change in geometry, mass, start or passage discards the worker solution', () => {

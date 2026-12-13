@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import { RollingPlan, projectedCube } from '../src/rolling'
-import { trafficRisk } from '../src/avoidance'
+import { clearance } from '../src/avoidance'
+import { observedDrive } from '../src/contacts'
 import { departure, endBase, launchTime, Match, nodeInfo, redirect } from '../src/match'
 import {
   BUMPER,
@@ -12,7 +13,7 @@ import {
   laneZ,
   minReach,
   plan,
-  startingBase,
+  grip,
   type Plan,
 } from '../src/motion'
 import { fieldClear } from '../src/navigation'
@@ -114,39 +115,43 @@ test('redirecting while chasing a bouncing cube inherits position, velocity and 
 })
 
 test('a rolling pass responds to traffic and keeps the held piece in the gripper', () => {
-  const recording = zebraMatches.find((m) => m.match === '2023cmptx_sf12m1')!
-  const tr = new Traffic(true, recording),
-    board = new Match()
-  const c = { ...defaults, toss: true, seed: 1414 }
-  const original = tr.start(board.auto(c, startingBase(c))!, 0, board)
-  const route = new RollingPlan(original, tr.predict)
-  const final = route.at(original.total)
-  expect(final.change?.reason).toBe('pass')
-  const empty = new RollingPlan(original, () => []).at(original.total)
-  expect(empty.plan).toBe(original)
-  const gap = (p: Plan) => {
-    let d = 1
-    for (let t = 0; t < p.total; t += 0.005) {
+  const original = plan(
+    { ...defaults, seed: 1414, row: 0, section: 1, col: 2 },
+    { mode: 'score', x: -8.4, z: 2.13, yaw: 0 },
+  )
+  const { q } = original.sample(1.53)
+  const bot = { x: q[3], z: q[4], vx: 0, vz: 0, yaw: 0 }
+  const run = observedDrive(original, () => [bot])!
+  expect(run.last).toBeUndefined()
+  expect(covered(original)).toBeLessThan(-0.5)
+  expect(covered(run.plan)).toBeGreaterThan(0.015)
+  function covered(p: Plan) {
+    let d = Infinity
+    for (let t = 0; t < p.drop; t += 0.005) {
       const { q, yaw } = p.sample(t)
-      d = Math.min(d, trafficRisk({ x: q[3], z: q[4], yaw }, tr.predict(t)))
+      d = Math.min(d, clearance({ x: q[3], z: q[4], yaw }, bot))
     }
     return d
   }
-  expect(gap(final.plan)).toBeGreaterThan(gap(original) + 0.08)
-  const apex = (final.change!.from + final.change!.until) / 2
-  const a = original.sample(apex),
-    b = final.plan.sample(apex)
-  expect(b.held).toBeTrue()
-  expect(difference(original, final.plan, apex)).toBeGreaterThan(0.15)
-  expect(b.cargo[0] - b.q[3]).toBeCloseTo(a.cargo[0] - a.q[3], 8)
-  expect(b.cargo[2] - b.q[4]).toBeCloseTo(a.cargo[2] - a.q[4], 8)
-  expect(final.plan.forces(apex).wheels).not.toEqual(original.forces(apex).wheels)
-  const stepped = new RollingPlan(original, tr.predict)
-  for (let t = 0; t < original.total; t += 1 / 47) {
-    const replayed = stepped.at(t)
-    expect(replayed.plan.sample(t).q).toEqual(final.plan.sample(t).q)
+  let moved = false
+  for (let t = 0; t < run.plan.drop; t += 1 / 47) {
+    const b = run.plan.sample(t)
+    const elapsed = run.clock(t)
+    const a = original.sample(elapsed)
+    expect(b.held).toBeTrue()
+    expect(b.cargo[0]).toBeCloseTo(b.q[3] + Math.cos(b.yaw) * (b.f.x - b.q[3]), 8)
+    expect(b.cargo[1]).toBeCloseTo(b.f.y - grip(original.c.piece), 8)
+    expect(b.cargo[2]).toBeCloseTo(b.q[4] + Math.sin(b.yaw) * (b.f.x - b.q[3]), 8)
+    if (!moved && Math.hypot(b.q[3] - a.q[3], b.q[4] - a.q[4]) > 0.25) {
+      moved = true
+      expect(run.plan.forces(t).wheels).not.toEqual(original.forces(elapsed).wheels)
+      run.plan.sample(run.plan.total)
+      expect(run.plan.sample(t).q).toEqual(b.q)
+    }
+    expect(run.plan.forces(t).usage).toBeLessThanOrEqual(1.00001)
   }
-  physical(final.plan)
+  expect(moved).toBeTrue()
+  expect(run.plan.sample(run.plan.drop).q).toEqual(original.sample(original.drop).q)
 })
 
 test('calibration and a replay joined in motion retain the unmodified past', () => {
@@ -154,7 +159,7 @@ test('calibration and a replay joined in motion retain the unmodified past', () 
   expect(new RollingPlan(fixed).at(fixed.total).plan).toBe(fixed)
   const p = plan(cube, start)
   const cursor = p.feedStart + p.incoming!.impact + 0.15
-  const joined = new RollingPlan(p, undefined, cursor).at(p.total).plan
+  const joined = new RollingPlan(p, cursor).at(p.total).plan
   for (let t = 0; t <= cursor; t += 0.012) expect(joined.sample(t).q).toEqual(p.sample(t).q)
 })
 
@@ -181,7 +186,7 @@ test('a late SF9 interception leaves the deck guard clear between steering sampl
   traffic.now = 293.29551006733374
   const raw = board.auto(nextDelivery(prev.c), endBase(prev), departure(prev, launchTime(prev)))!
   const base = traffic.start(raw, 0, board)
-  const { plan: corrected, change } = new RollingPlan(base, traffic.predict).at(1.695)
+  const { plan: corrected, change } = new RollingPlan(base).at(1.695)
   expect(change?.reason).toBe('throw')
   expect(difference(base, corrected, 1.695)).toBeGreaterThan(0.03)
   for (let i = 16000; i <= 18000; i++) {

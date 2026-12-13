@@ -18,12 +18,10 @@ import { trafficRisk } from '../src/avoidance'
 import { fieldClear } from '../src/navigation'
 import { draw, nextDelivery } from '../src/variation'
 import { zebraMatches } from '../src/zebra'
-import { checkRoute } from '../src/rejoin'
+import { checkRoute, retryThrow, rejoin } from '../src/rejoin'
 import { resumeSource } from '../src/recovery'
-import { RollingPlan } from '../src/rolling'
 import { openingTime } from '../src/opening'
 import { Compliance } from '../src/compliance'
-import { deflectedThrow } from '../src/cubeThrow'
 
 const seed = Number(process.argv[2] ?? 0) >>> 0
 const cycles = Number(process.argv[3] ?? 27)
@@ -47,6 +45,7 @@ let seconds = 0,
   peak = 0,
   hits = 0,
   adjustments = 0,
+  retries = 0,
   prior = 0,
   flex = 0,
   sway = 0,
@@ -56,36 +55,61 @@ const step = 0.005
 let previous: { plan: Plan; base: Plan; time: number } | undefined
 for (let n = 1; n <= cycles; n++) {
   const before = performance.now()
-  const candidate = traffic.start(raw, 0, match)
+  const initial = previous?.plan.historyAt?.(previous.time)
+  const candidate = traffic.start(raw, 0, match, true, initial?.camera)
   const epoch = traffic.timeAt(0)
-  const predict = (t: number) => traffic.replay.at(epoch + t)
-  const { plan: base, impacts } = checkRoute(candidate, predict, 0, match)
-  const route = seed && !impacts ? new RollingPlan(base, predict) : undefined
+  const world = traffic.world()
+  const { plan: base, impacts, stages } = checkRoute(candidate, world, 0, true, undefined, initial)
   if (impacts?.last) hits++
   const planning = performance.now() - before
-  if (impacts && !impacts.aligned) throw Error('Blocked on lap ' + n + ' at ' + impacts.unaligned)
+  if (base.lostThrow || impacts?.aligned === false) {
+    if (++retries > cycles) throw Error('No progress after repeated attempts')
+    if (base.flight.scored || Number.isFinite(base.free))
+      throw Error('Scored on a blocked approach')
+    const priorPoints = match.points
+    match.record(base)
+    if (match.points !== priorPoints) throw Error('False points')
+    const end = base.sample(base.total)
+    traffic.sample(base.total)
+    seconds += base.total
+    const attempt = base.lostThrow ? retryThrow(base) : rejoin(base, match)
+    if (attempt.sample(0).q.some((v, i) => Math.abs(v - end.q[i]) > 0.00001))
+      throw Error('Discontinuous retry')
+    console.error(
+      'Retry',
+      n,
+      base.c.seed,
+      base.lostThrow ? (base.req.deflection?.lost ? 'lost' : 'no grip') : 'blocked',
+      base.total,
+    )
+    previous = { plan: base, time: base.total, base }
+    raw = attempt
+    n--
+    continue
+  }
   if (!Number.isFinite(base.settled) || base.missed || !base.flight.scored)
     throw Error('Could not score node ' + idOf(base.c))
   const handoff = n === 27 ? base.total : launchTime(base)
   if (previous) arm.handoff(previous.plan, previous.time, base, previous.base)
   let gap = Infinity,
     moved = Infinity,
-    turns = 0
+    turns = stages.length - 1
+  for (const stage of stages) {
+    for (const intent of stage.response?.intents ?? []) {
+      if (intent.time > stage.plan.total) break
+      if (intent.goal < 1 || intent.knots.some((k) => Math.hypot(k.x, k.z) > 0.03)) turns++
+    }
+  }
   const tucked = fk(folded(), base.c.piece)
   const lead: Partial<Record<'Approach' | 'Deploy', number>> = {}
-  let p = base
+  const p = base
   for (let i = 0; i * step < handoff; i++) {
     const t = i * step
-    const current = route?.at(t).plan ?? base
-    if (p !== current) {
-      p = current
-      turns++
-    }
     const s = p.sample(t)
     const { q, yaw, speed, phase, held } = s
     if (speed >= 0.2 && moved === Infinity) moved = t
     if (!fieldClear(q[3], q[4], extent(yaw) - 1e-6)) throw Error('Field contact at ' + n + ' ' + t)
-    const d = trafficRisk({ x: q[3], z: q[4], yaw }, impacts?.sample(t)?.peers ?? predict(t))
+    const d = trafficRisk({ x: q[3], z: q[4], yaw }, impacts?.sample(t)?.peers ?? world(t))
     gap = Math.min(gap, d)
     // Measure the distance left when the rollers have actually moved
     // 5 cm relative to the frame, independent of phase boundaries.
@@ -122,26 +146,25 @@ for (let n = 1; n <= cycles; n++) {
   traffic.sample(handoff)
   // On early departure the outgoing score is reserved until landing.
   match = match.projected(p)
-  // Recheck using the clock and peer poses delivered to the viewer. This
-  // catches a feed that was clear at first but got hit during a dock delay.
+  // Every interrupted attempt must preserve the world-space cube and
+  // encoder readings. Only the final grip may own a score.
   let verified: boolean | undefined
   if (p.incoming && p.c.seed) {
-    const replay = deflectedThrow(
-      p.req.throwSeed ?? p.c.seed,
-      (age) => {
-        const t = p.feedStart + age
-        return impacts?.sample(t)?.peers ?? predict(t)
-      },
-      p.grab - p.feedStart,
-    )
-    const flight = p.req.deflection
-    verified =
-      replay === flight ||
-      (!!replay &&
-        !!flight &&
-        replay.data.length === flight.data.length &&
-        replay.data.every((n, i) => n === flight.data[i]))
-    if (!verified) throw Error('Inconsistent cube flight on lap ' + n)
+    for (let i = 1; i < stages.length; i++) {
+      const before = stages[i - 1].plan,
+        after = stages[i].plan
+      const a = before.sample(before.total),
+        b = after.sample(0)
+      if (
+        before.flight.scored ||
+        a.held ||
+        b.held ||
+        [...a.q, ...a.cargo].some((v, i) => Math.abs(v - [...b.q, ...b.cargo][i]) > 0.002)
+      )
+        throw Error('Inconsistent cube handoff on lap ' + n)
+    }
+    verified = p.sample(p.grab).held && !p.sample(p.grab - 1e-5).held
+    if (!verified) throw Error('Missing physical grip on lap ' + n)
   }
   console.log(
     JSON.stringify({
@@ -175,7 +198,7 @@ for (let n = 1; n <= cycles; n++) {
   prior = handoff - p.free
   previous = { plan: p, time: handoff, base }
   if (n < cycles)
-    raw = match.auto(nextDelivery(resumeSource(p.c)), endBase(p), departure(p, handoff))!
+    raw = match.auto(nextDelivery(resumeSource(p.c)), endBase(p, handoff), departure(p, handoff))!
 }
 launches.sort((a, b) => a - b)
 console.log(
@@ -190,6 +213,7 @@ console.log(
     peak,
     hits,
     adjustments,
+    retries,
     flex,
     sway,
     twist,

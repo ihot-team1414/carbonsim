@@ -1,7 +1,7 @@
-import { clearance, trafficRisk, type Forecast, type Robot } from './avoidance'
+import { trafficRisk, type Forecast, type Robot } from './avoidance'
 import { FINAL_ALIGNMENT, reachUsage, sweptClear } from './approach'
 import { FIELD_MAX_Z } from './fieldLayout'
-import { clamp, extent, fk, grip, thrown, type Pose } from './kinematics'
+import { extent, fk, grip, thrown, type Pose } from './kinematics'
 import {
   blocked,
   DRIVE_ACCEL,
@@ -15,11 +15,11 @@ import { fieldClear } from './navigation'
 import { dynamics } from './physics'
 import { terrainPose } from './terrain'
 
-const { abs, hypot, max, min, sqrt } = Math
+const { hypot, max, min, sqrt } = Math
 type Point = { x: number; z: number }
 type Reason = 'pass' | 'throw'
 type Window = { from: number; until: number }
-type Change = Window & Point & { reason: Reason; leg: number }
+export type Change = Window & Point & { reason: Reason; leg: number }
 export type Revision = { plan: Plan; change?: Change }
 
 // Extrapolate a *seen* delivery from two positions. In free flight use
@@ -61,7 +61,7 @@ function steer(leg: Phase, change: Change): Phase {
 
 // Deployment does not end steering. A correction may continue through
 // the reach, but must rejoin the original line before final alignment.
-function steeringWindow(p: Plan, i: number): Phase {
+export function steeringWindow(p: Plan, i: number): Phase {
   const leg = p.phases[i]
   const reach = p.phases[i + 1]
   if (!reach?.approach || reach.approach.stop - leg.end <= FINAL_ALIGNMENT) return leg
@@ -74,7 +74,7 @@ function steeringWindow(p: Plan, i: number): Phase {
   }
 }
 
-function revise(base: Plan, changes: Change[]): Plan {
+export function revise(base: Plan, changes: Change[]): Plan {
   const phases = base.phases.slice()
   for (const d of changes) {
     phases[d.leg] = steer(phases[d.leg], d)
@@ -111,47 +111,9 @@ function revise(base: Plan, changes: Change[]): Plan {
     )
     return { ...load, roller: old.roller, usage: max(old.roller.usage, load.usage) }
   }
-  // A replacement replay may ask for the already driven prefix again.
-  // Apply the same spatial corrections on top of the original lane.
-  const coordinate: NonNullable<Plan['req']['coordinate']> = (leg, c, clear, rest) => {
-    let solved = base.req.coordinate?.(leg, c, clear, rest) ?? leg
-    for (const d of changes) if (base.phases[d.leg].name === leg.name) solved = steer(solved, d)
-    return solved
-  }
-  return { ...base, req: { ...base.req, coordinate }, phases, sample, forces }
+  return { ...base, phases, sample, forces }
 }
-
-type Target = Point & { reason: Reason; closest?: number }
-function passing(leg: Phase, from: number, predict: Forecast): Target | undefined {
-  let when = 0,
-    gap = 0.58,
-    other: Robot | undefined
-  for (let t = from + 0.46; t < min(leg.end - 0.27, from + 1.94); t += 0.055) {
-    const q = leg.at(t),
-      own = { x: q[3], z: q[4], yaw: leg.yaw(t) }
-    for (const peer of predict(t)) {
-      if (abs(own.x - peer.x) > 2 || abs(own.z - peer.z) > 2) continue
-      const d = clearance(own, peer)
-      if (d < gap) {
-        gap = d
-        when = t
-        other = peer
-      }
-    }
-  }
-  if (!other) return
-  const q = leg.at(when),
-    a = leg.at(when - 0.04),
-    b = leg.at(when + 0.04)
-  const x = a[4] - b[4],
-    z = b[3] - a[3],
-    length = hypot(x, z)
-  if (length < 0.07) return
-  const side = Math.sign((q[3] - other.x) * x + (q[4] - other.z) * z)
-  const gain = (side * min(0.6, 0.7 - gap)) / length
-  return { reason: 'pass', closest: when, x: x * gain, z: z * gain }
-}
-
+type Target = Point & { reason: Reason }
 function tracking(p: Plan, leg: Phase, from: number, original: Phase): Target | undefined {
   const flight = p.incoming
   if (!flight || leg.name !== 'To pickup') return
@@ -181,21 +143,13 @@ function correction(
 ): Change | undefined {
   const leg = steeringWindow(p, index)
   const reach = p.phases[index + 1]
-  const until = min(
-    leg.end,
-    target.closest ? from + clamp(2 * (target.closest - from), 1.65, 3.1) : leg.end,
-  )
+  const until = leg.end
   const span = until - from
   const floor = !leg.loaded && (p.c.source === 'floor' || thrown(p.c))
   const a = leg.at(from + span / 2 - 0.04),
     b = leg.at(from + span / 2 + 0.04)
   const vx = b[3] - a[3],
     vz = b[4] - a[4]
-  const near = target.closest ?? from + span / 2
-  const right = leg.at(near)
-  const baseline = predict
-    ? trafficRisk({ x: right[3], z: right[4], yaw: leg.yaw(near) }, predict(near))
-    : 1
   const cross = (target.x * vz - target.z * vx) / max(1e-6, vx * vx + vz * vz)
   const alternatives = [target, { x: vz * cross, z: -vx * cross }]
   const coarse: Robot[][] = [],
@@ -236,8 +190,7 @@ function correction(
         const gap = trafficRisk({ x, z, yaw }, peers)
         if (
           gap < 0.035 ||
-          (gap < 0.13 && gap < trafficRisk({ x: raw[3], z: raw[4], yaw }, peers) - 0.001) ||
-          (target.closest && gap < min(0.66, baseline + 0.025) && abs(t - near) < 0.26)
+          (gap < 0.13 && gap < trafficRisk({ x: raw[3], z: raw[4], yaw }, peers) - 0.001)
         )
           return false
       }
@@ -284,13 +237,12 @@ function correction(
 // Decisions use a simulation clock, independent of rendering cadence. Retain
 // only accepted trajectories so rewinding does not sample a future decision.
 export class RollingPlan {
-  private readonly prompts: { from: number; leg: number; observe: boolean }[] = []
+  private readonly prompts: { from: number; leg: number }[] = []
   private readonly revisions: Revision[] = []
   private next = 0
   current: Revision
   constructor(
     readonly base: Plan,
-    private readonly predict?: Forecast,
     cursor = 0,
   ) {
     this.current = { plan: base }
@@ -300,9 +252,6 @@ export class RollingPlan {
       if (!['To pickup', 'Drive', 'Return'].includes(phase.name)) continue
       const leg = steeringWindow(base, index)
       const begin = max(leg.start, cursor)
-      if (predict)
-        for (let from = begin + 0.23; from < leg.end - 1.05; from += 0.42)
-          this.prompts.push({ from, leg: index, observe: false })
       if (leg.name === 'To pickup' && base.incoming) {
         const hit = base.incoming.impact
         const cues = [0.085, hit + 0.07, hit + 0.42, hit + 0.79]
@@ -313,34 +262,32 @@ export class RollingPlan {
         }
         for (const age of cues) {
           const from = base.feedStart + age
-          if (from >= begin + 0.06 && from < leg.end - 0.87)
-            this.prompts.push({ from, leg: index, observe: true })
+          if (from >= begin + 0.06 && from < leg.end - 0.87) this.prompts.push({ from, leg: index })
         }
       }
     }
     this.prompts.sort((a, b) => a.from - b.from)
   }
-  at(t: number): Revision {
+  apply(change: Change) {
+    const changes = this.revisions
+      .slice(1)
+      .map((r) => r.change!)
+      .concat(change)
+    this.current = { plan: revise(this.base, changes), change }
+    this.revisions.push(this.current)
+  }
+  at(t: number, estimate?: Forecast): Revision {
     while (this.next < this.prompts.length && this.prompts[this.next].from <= t) {
-      const { leg, from, observe } = this.prompts[this.next++]
+      const { leg, from: cue } = this.prompts[this.next++]
+      const from = estimate ? t : cue
       const latest = this.revisions.at(-1)!
       const p = latest.plan,
         drive = steeringWindow(p, leg)
-      if (drive.speed(from) < 0.35) continue
-      const target = observe
-        ? tracking(p, drive, from, steeringWindow(this.base, leg))
-        : passing(drive, from, this.predict!)
+      if (drive.end - from < 0.87 || drive.speed(from) < 0.35) continue
+      const target = tracking(p, drive, from, steeringWindow(this.base, leg))
       if (!target) continue
-      if (target.closest && latest.change?.reason === 'pass' && latest.change.until > from + 0.68)
-        continue
-      const change = correction(p, leg, from, target, this.predict)
-      if (change) {
-        const changes = this.revisions
-          .slice(1)
-          .map((r) => r.change!)
-          .concat(change)
-        this.revisions.push({ plan: revise(this.base, changes), change })
-      }
+      const change = correction(p, leg, from, target, estimate)
+      if (change) this.apply(change)
     }
     this.current = this.revisions.findLast((r) => !r.change || r.change.from <= t)!
     return this.current

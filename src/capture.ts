@@ -145,6 +145,10 @@ export function createCapture(c: Config, sample: Sample, grab: number, offset: n
       // squeeze can center the last few degrees of skew during insertion.
       const seated = smooth(clamp((body.insertion - 0.23) / 0.77, 0, 1))
       body.cargoYaw += Math.atan2(sin(yaw - cargoYaw), cos(yaw - cargoYaw)) * seated
+      if (seated && abs(forward) > 1e-7) {
+        body.cargo[0] -= forward * cos(yaw) * seated
+        body.cargo[2] -= forward * sin(yaw) * seated
+      }
       return body
     }
     return { caught: true, drop: Infinity, impact: Infinity, settled: grab, at }

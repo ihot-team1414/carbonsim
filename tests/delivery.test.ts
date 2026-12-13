@@ -1,4 +1,4 @@
-import { contactReplay } from '../src/contacts'
+import { checkRoute } from '../src/rejoin'
 import { expect, test } from 'bun:test'
 import { throwFor } from '../src/cubeThrow'
 import { nextDelivery, offset } from '../src/variation'
@@ -86,7 +86,7 @@ test('the next worker solve and the synchronous path use the same delivery', () 
   expect(job.settled).toBe(direct.settled)
   expect(job.config.seed).not.toBe(p.c.seed)
 })
-test('a blocked chute window can switch to a tossed cube before departure', () => {
+test('later traffic cannot change the departure assignment at the SF5 chute', () => {
   const tr = new Traffic(
     true,
     zebraMatches.find((m) => m.match === '2023cmptx_sf5m1')!,
@@ -113,10 +113,14 @@ test('a blocked chute window can switch to a tossed cube before departure', () =
     m,
   )
   expect(m.scores.has(idOf(p.c))).toBe(false)
-  expect(pathGap(p, tr.replay.at, tr.now).min).toBeGreaterThan(0.015)
+  expect(p.c).toEqual(req)
+  const run = checkRoute(p, tr.world())
+  expect(run.impacts?.aligned).toBeTrue()
+  expect(run.plan.flight.scored).toBeTrue()
+  expect(run.plan.sample(run.plan.grab).held).toBeTrue()
 }, 15000)
 
-test('when only cone nodes remain, Auto can recover a blocked chute run at the other station', () => {
+test('with only cone nodes left Auto reacts to traffic on the requested route', () => {
   const tr = new Traffic(
     true,
     zebraMatches.find((m) => m.match === '2023cmptx_sf5m1')!,
@@ -136,7 +140,10 @@ test('when only cone nodes remain, Auto can recover a blocked chute run at the o
   const p = tr.start(plan(req, { mode: 'cycle', ...base }), 0, m)
   expect(m.scores.has(idOf(p.c))).toBe(false)
   expect(p.c.piece).toBe('cone')
-  expect(p.c.source).toBe('high')
+  expect(p.c.source).toBe(req.source)
   expect(nextDelivery(p.c).source).toBe('low')
-  expect(contactReplay(p, tr.predict)?.aligned).not.toBe(false)
+  const { plan: delivered, impacts } = checkRoute(p, tr.world())
+  expect(impacts?.aligned).toBeTrue()
+  expect(delivered.flight.scored).toBeTrue()
+  expect(delivered.sample(delivered.drop).q).toEqual(p.sample(p.drop).q)
 }, 20000)

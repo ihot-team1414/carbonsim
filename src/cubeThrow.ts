@@ -249,6 +249,9 @@ export function throwFor(seed = 0) {
 export type DeflectedThrow = typeof cubeThrow & {
   hits: { time: number; index: number }[]
   data: Float64Array
+  // No stable landing was reachable. The last key is the loss of contact
+  // with the playable field, not an invitation to drive to that point.
+  lost?: boolean
 }
 
 // Flatten the last few quiet steps in the original printed frame. A
@@ -385,7 +388,8 @@ export function restoreDeflection(data: Float64Array): DeflectedThrow {
     const quietStart = data[i - (quietFrames - 1) * 8]
     stops.push({ quietStart, end: -data[i], rest })
   }
-  p.z = Math.min(p.z, FIELD_MAX_Z - support(stops.at(-1)!.rest, true))
+  const lost = data[data.length - 8] >= 0
+  if (!lost) p.z = Math.min(p.z, FIELD_MAX_Z - support(stops.at(-1)!.rest, true))
   function at(seconds: number) {
     const t = Math.max(0, seconds)
     let lo = 0,
@@ -414,7 +418,11 @@ export function restoreDeflection(data: Float64Array): DeflectedThrow {
     }
     return { center, orientation }
   }
-  const toss = replay({ impact, duration, quietStart: duration, at }, { p, q })
+  const toss = replay(
+    { impact, duration: lost ? Infinity : duration, quietStart: duration, at },
+    { p, q },
+  )
+  if (lost) return Object.freeze({ ...toss, duration, hits, data, lost: true })
   return Object.freeze({ ...toss, hits, data })
 }
 
@@ -424,6 +432,7 @@ export function deflectedThrow(
   seed: number,
   peers: Forecast,
   until: number,
+  recordLoss = false,
 ): DeflectedThrow | null | undefined {
   if (!seed || until <= 0) return
   if (!Number.isFinite(until) || until > maxExposure) return null
@@ -433,26 +442,34 @@ export function deflectedThrow(
     impact = Infinity
   const hits: DeflectedThrow['hits'] = []
   const values: number[] = []
+  function finish() {
+    const data = new Float64Array(2 + 2 * hits.length + values.length)
+    data[0] = impact
+    data[1] = hits.length
+    for (let i = 0; i < hits.length; i++) {
+      data[2 + 2 * i] = hits[i].time
+      data[3 + 2 * i] = hits[i].index
+    }
+    data.set(values, 2 + 2 * hits.length)
+    return restoreDeflection(data)
+  }
   while (true) {
     const t = firstHit(flight, probe, start, until)
     if (t === undefined) {
       if (!hits.length) return
       appendFlight(values, flight, Infinity)
       impact = Math.min(impact, flight.impact)
-      const data = new Float64Array(2 + 2 * hits.length + values.length)
-      data[0] = impact
-      data[1] = hits.length
-      for (let i = 0; i < hits.length; i++) {
-        data[2 + 2 * i] = hits[i].time
-        data[3 + 2 * i] = hits[i].index
-      }
-      data.set(values, 2 + 2 * hits.length)
-      return restoreDeflection(data)
+      return finish()
     }
-    if (t <= start || hits.length >= 32) return null
     appendFlight(values, flight, t)
     if (flight.impact <= t) impact = Math.min(impact, flight.impact)
     const { center: p, orientation: q } = world(flight, t)
+    if (t <= start || hits.length >= 32) {
+      if (!recordLoss) return null
+      if (!hits.length) hits.push({ time: t, index: -1 })
+      values.push(t, p.x, p.y, p.z, q.x, q.y, q.z, q.w)
+      return finish()
+    }
     const frame = flight.before(t)
     const v = new Vector3(),
       spin = new Vector3()
@@ -475,8 +492,22 @@ export function deflectedThrow(
       start: t,
       hits,
       probe,
+      lost: recordLoss
+        ? (frames, impactTime) => {
+            // A positive final timestamp terminates the physical trace without
+            // flattening a still-airborne cube onto the carpet.
+            impact = Math.min(impact, impactTime)
+            for (const { time, p, q } of frames)
+              values.push(time, p.x, p.y, p.z, q.x, q.y, q.z, q.w)
+          }
+        : undefined,
     })
-    if (!next || !hits.length) return null
+    if (!next || !hits.length) {
+      if (!recordLoss) return null
+      if (!hits.length) hits.push({ time: t, index: -1 })
+      if (next) values.push(t, p.x, p.y, p.z, q.x, q.y, q.z, q.w)
+      return finish()
+    }
     flight = next
     start = next.duration
   }

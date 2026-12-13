@@ -1,13 +1,11 @@
 import { expect, test } from 'bun:test'
-import { routeTraffic } from '../src/avoidance'
 import { Euler, Quaternion } from 'three'
-import { deflectedThrow, freeThrowClear, throwFor } from '../src/cubeThrow'
+import { throwFor } from '../src/cubeThrow'
 import { Lookahead } from '../src/lookahead'
 import { Match, departure, endBase, idOf, launchTime, nodeInfo, redirect } from '../src/match'
 import { BUMPER, GRID, defaults, extent, laneZ, minReach, plan, type Plan } from '../src/motion'
 import { fieldClear } from '../src/navigation'
 import { checkRoute } from '../src/rejoin'
-import { RollingPlan } from '../src/rolling'
 import { Traffic } from '../src/traffic'
 import type { Reply } from '../src/trafficWorker'
 import { draw, nextDelivery } from '../src/variation'
@@ -45,9 +43,9 @@ function priorDock(
   const next = board.projected(prev)
   function run() {
     traffic.now = epoch
-    const raw = next.auto(nextDelivery(prev.c), endBase(prev), departure(prev, handoff))!
+    const raw = next.auto(nextDelivery(prev.c), endBase(prev, handoff), departure(prev, handoff))!
     const nominal = traffic.start(raw, 0, next)
-    return { nominal, ...checkRoute(nominal, traffic.predict, 0, next) }
+    return { nominal, ...checkRoute(nominal, traffic.world()) }
   }
   return { prev, board, handoff, next, traffic, run }
 }
@@ -57,7 +55,7 @@ function print(p: Plan, t: number) {
   return new Quaternion()
     .setFromEuler(new Euler(0, s.face - s.cargoYaw, 0))
     .multiply(new Quaternion().setFromEuler(new Euler(s.bank, -s.face, s.roll, 'ZXY')))
-    .multiply(new Quaternion(...p.printFrame!))
+    .multiply(new Quaternion(...(p.observedAt?.(t).printed ?? p.printFrame!)))
 }
 
 test('SF8 wakes a resting cube, the worker transfers the rebound and a new goal keeps the same cube', async () => {
@@ -76,11 +74,11 @@ test('SF8 wakes a resting cube, the worker transfers the rebound and a new goal 
     })
     ahead.prefetch(prev, traffic, board, handoff)
     const result = (await reply).result!
-    expect(result.deflection).toBeInstanceOf(Float64Array)
+    expect(result.recording[0].reaction?.observed).toBeInstanceOf(Float64Array)
     traffic.sample(handoff)
     const raw = ahead.take(prev, traffic, next)!
     const p = ahead.checked(raw, traffic)!.plan
-    const { nominal, plan: reference } = run()
+    const { nominal, plan: reference, stages } = run()
     const flight = p.req.deflection!
     expect(p.c.seed).toBe(203310021)
     expect(flight.data).toEqual(reference.req.deflection!.data)
@@ -102,15 +100,21 @@ test('SF8 wakes a resting cube, the worker transfers the rebound and a new goal 
     const a = nominal.incoming!.landing,
       b = flight.landing
     expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeGreaterThan(0.45)
-    const driver = new RollingPlan(p, traffic.predict)
-    const t = at + 0.075
-    const observed = driver.at(t).plan
-    const changed = redirect(observed, t, { ...p.c, row: 2 }, 'cycle')!
-    expect(changed.incoming).toBe(flight)
-    expect(changed.sample(0).cargo).toEqual(observed.sample(t).cargo)
+    // The physical cube is already moving while the driver's old aim
+    // remains unchanged. Only the delayed image can prompt a new aim.
+    const response = stages[1].start
+    expect(response - at).toBeGreaterThan(0.1)
+    expect(response - at).toBeLessThan(0.151)
+    expect(p.observedAt!(at + 0.075).plan.req.deflection).toBeUndefined()
+    expect(p.observedAt!(response - 0.001).plan.req.deflection).toBeUndefined()
+    expect(p.sample(at + 0.075).cargo).not.toEqual(nominal.sample(at + 0.075).cargo)
+    const t = response + 0.01
+    const changed = redirect(p, t, { ...p.c, row: 2 }, 'cycle')!
+    expect(changed.incoming).toBe(p.observedAt!(t).plan.req.deflection)
+    expect(changed.sample(0).cargo).toEqual(p.sample(t).cargo)
     expect(Math.abs(print(changed, 0).dot(print(p, t)))).toBeCloseTo(1, 8)
-    expect(changed.feedStart).toBeCloseTo(-hit.time - 0.075, 10)
-    const completed = driver.at(p.total).plan
+    expect(changed.feedStart).toBeCloseTo(p.feedStart - t, 10)
+    const completed = p
     for (let i = 0; i < completed.grab * 500; i++) {
       const { q, yaw } = completed.sample(i / 500)
       if (!fieldClear(q[3], q[4], extent(yaw))) throw Error('Guard contact at ' + i / 500)
@@ -121,60 +125,40 @@ test('SF8 wakes a resting cube, the worker transfers the rebound and a new goal 
     expect(next.scores.has(idOf(p.c))).toBeFalse()
     next.record(completed)
     expect(next.scores.get(idOf(p.c))!.landing!.printFrame).toEqual(p.printFrame)
-    expect(driver.at(at - 0.03).plan.sample(at - 0.03).cargo).toEqual(p.sample(at - 0.03).cargo)
+    expect(p.observedAt!(at - 0.03).plan.req.deflection).toBeUndefined()
   } finally {
     worker.terminate()
   }
 }, 15000)
 
-test('a crowded SF8 portal gets a viable feed before launch, with no change to the next seed', () => {
-  const { traffic, run } = priorDock(
+test('a crowded SF8 pickup leaves the planned assignment and next seed intact', () => {
+  const { run } = priorDock(
     '2023cmptx_sf8m1',
     3806301230,
     [8, 6, 7, 4, 16, 1, 25, 0, 2, 13, 5, 3, 15, 17, 10, 14],
     205.56946300592912,
   )
   const { nominal, plan: p, impacts } = run()
-  expect(
-    freeThrowClear(
-      nominal.c.seed!,
-      (t) => traffic.predict(t + nominal.feedStart),
-      nominal.grab - nominal.feedStart,
-    ),
-  ).toBeFalse()
   expect(p.c.seed).toBe(2014508515)
-  expect(p.incoming).toBeDefined()
+  expect(p.c).toEqual(nominal.c)
+  expect(p.req.throwSeed).toBe(nominal.req.throwSeed)
+  expect(p.observedAt!(0).plan.req.deflection).toBeUndefined()
   expect(p.sample(0).q).toEqual(nominal.sample(0).q)
-  const flight = deflectedThrow(
-    p.req.throwSeed ?? p.c.seed!,
-    (age) => {
-      const t = p.feedStart + age
-      return impacts?.sample(t)?.peers ?? traffic.predict(t)
-    },
-    p.grab - p.feedStart,
-  )
-  expect(flight).not.toBeNull()
-  expect(flight?.data).toEqual(p.req.deflection?.data)
-  expect(p.total).toBeLessThan(nominal.total + 2)
+  expect(impacts?.aligned).toBeTrue()
   expect(p.sample(p.grab).held).toBeTrue()
   expect(p.flight.scored).toBeTrue()
   expect(nextDelivery(p.c).seed).toBe(nextDelivery(nominal.c).seed)
-  const t = p.feedStart + 0.25
-  const changed = redirect(p, t, { ...p.c, col: 1 }, 'cycle')!
-  expect(changed.req.throwSeed).toBe(p.req.throwSeed)
-  expect(changed.sample(0).cargo).toEqual(p.sample(t).cargo)
 }, 15000)
 
-// The ordinary routes to the final hybrid bays took 30.57 and 23.69 s.
-// A shorter throw gets back before the next crossing closes the grid.
-for (const { recording, seed, piece, epoch, open, limit } of [
+// These endgames used to choose a shorter throw by inspecting the entire
+// recording. A real driver must keep the original aim through launch.
+for (const { recording, seed, piece, epoch, open } of [
   {
     recording: '2023cmptx_sf5m1',
     seed: 1335665992,
     piece: 'cone' as const,
     epoch: 317.6325132785957,
     open: [18, 20],
-    limit: 13,
   },
   {
     recording: '2023cmptx_sf10m1',
@@ -182,10 +166,9 @@ for (const { recording, seed, piece, epoch, open, limit } of [
     piece: 'cube' as const,
     epoch: 289.9998301091931,
     open: [20, 21, 22],
-    limit: 17,
   },
 ]) {
-  test(`${recording} chooses a viable cube aim before leaving the last few bays`, () => {
+  test(`${recording} keeps the original cube aim and adjusts to the crossing on approach`, () => {
     const prior = Array.from({ length: 27 }, (_, i) => i).filter(
       (i) => i !== 19 && !open.includes(i),
     )
@@ -193,22 +176,27 @@ for (const { recording, seed, piece, epoch, open, limit } of [
     const { nominal, plan: p, impacts } = run()
     expect(open).toContain(idOf(p.c))
     expect(p.c.seed).toBe(nextDelivery(prev.c).seed)
-    expect(p.req.throwSeed).toBeDefined()
-    expect(p.req.throwSeed).not.toBe(p.c.seed)
-    expect(p.req.throwSeed).toBe(nominal.req.throwSeed)
-    expect(p.incoming!.landing).toEqual(throwFor(p.req.throwSeed).landing)
+    expect(idOf(p.c)).toBe(idOf(nominal.c))
+    expect(p.req.throwSeed).toBeUndefined()
+    expect(nominal.req.throwSeed).toBeUndefined()
+    const belief = p.observedAt!(0).plan
+    expect(belief.incoming!.landing).toEqual(throwFor(p.c.seed).landing)
+    expect(belief.req.deflection).toBeUndefined()
+    expect(p.observedAt!(p.feedStart).plan.req.deflection).toBeUndefined()
     expect(p.sample(0).q).toEqual(prev.sample(handoff).q)
-    expect(p.sample(0.8).speed).toBeGreaterThan(0.2)
+    expect(p.sample(1.5).speed).toBeGreaterThan(0.2)
     expect(impacts?.aligned).not.toBe(false)
-    expect(impacts?.maxOffset ?? 0).toBeLessThan(0.6)
+    expect(
+      impacts!.intents!.some((i) => i.goal < 1 || i.knots.some((k) => Math.hypot(k.x, k.z) > 0.05)),
+    ).toBeTrue()
     expect(p.sample(p.grab).held).toBeTrue()
-    expect(p.total).toBeLessThan(limit)
+    expect(p.total).toBeLessThan(25)
     next.record(p)
     expect(next.scores.size).toBe(28 - open.length)
   }, 15000)
 }
 
-test('an earlier SF10 catch beats a blocked last dock without waiting for a long bumper recovery', () => {
+test('SF10 must wait for the only open post instead of selecting a feed with future knowledge', () => {
   const traffic = new Traffic(
     true,
     zebraMatches.find((m) => m.match === '2023cmptx_sf10m1')!,
@@ -228,18 +216,18 @@ test('an earlier SF10 catch beats a blocked last dock without waiting for a long
     },
   )
   const raw = board.auto(nextDelivery(prev.c), endBase(prev), departure(prev, launchTime(prev)))!
-  // This explicit through lane used to finish in 28.43 s after a 4.17 m displacement.
-  const through = plan(raw.c, {
-    ...raw.req,
-    lanes: { Drive: 2 },
-    predict: traffic.predict,
-    coordinate: routeTraffic(traffic.predict, 0, 0, Infinity, 1.08),
-  })
-  const { plan: p, impacts } = checkRoute(through, traffic.predict, 0, board)
+  traffic.startPrepared()
+  const through = plan(raw.c, { ...raw.req, lanes: { Drive: 2 } })
+  const { plan: p, impacts } = checkRoute(through, traffic.world())
+  expect(p.req.throwSeed).toBeUndefined()
+  expect(p.observedAt!(0).plan.incoming!.landing).toEqual(throwFor(p.c.seed).landing)
   expect(p.c.seed).toBe(3288300944)
   expect(idOf(p.c)).toBe(19)
-  expect(p.total).toBeLessThan(12)
-  expect(impacts?.maxOffset ?? 0).toBeLessThan(0.2)
+  expect(p.drop).toBeGreaterThan(through.drop)
+  expect(p.sample(through.drop).held).toBeTrue()
+  expect(p.sample(p.drop).held).toBeFalse()
+  expect(impacts?.aligned).toBeTrue()
+  expect(p.total).toBeLessThan(35)
   expect(p.sample(0.5).speed).toBeGreaterThan(0.2)
   expect(p.sample(p.grab).held).toBeTrue()
   expect(p.flight.scored).toBeTrue()

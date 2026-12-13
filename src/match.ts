@@ -1,4 +1,5 @@
 import { draw } from './variation'
+import { measuredBrake } from './braking'
 import { lanePath, preferredLane } from './navigation'
 import {
   DRIVE_SPEED,
@@ -180,8 +181,8 @@ export function fromBase(c: Config, base: Base, held = false, printFrame?: Plan[
     printFrame: held ? printFrame : undefined,
   })
 }
-export function endBase(p: Plan): Base {
-  const { q, yaw } = p.sample(p.total)
+export function endBase(p: Plan, at = p.total): Base {
+  const { q, yaw } = p.sample(at)
   return { x: q[3], z: q[4], yaw }
 }
 // The piece no longer touches the intake. The driver can back out while it
@@ -190,12 +191,12 @@ export function launchTime(p: Plan) {
   if (!Number.isFinite(p.free) || !p.flight.scored || p.req.roundTrip) return p.total
   const t = Math.min(p.free + 0.02, p.settled, p.stowed)
   const s = p.sample(t)
-  const end = endBase(p)
+  const before = p.sample(t - 0.001)
   if (
     s.speed > 1e-5 ||
-    Math.hypot(end.x - s.q[3], end.z - s.q[4]) > 1e-5 ||
-    Math.abs(s.yaw - end.yaw) > 1e-5 ||
-    Math.abs(p.sample(t + 0.001).yaw - s.yaw) > 1e-7
+    Math.hypot(p.dock[3] - s.q[3], p.dock[4] - s.q[4]) > 1e-5 ||
+    Math.abs(Math.atan2(Math.sin(s.yaw), Math.cos(s.yaw))) > 1e-5 ||
+    Math.abs(before.yaw - s.yaw) > 1e-7
   )
     return p.total
   return t
@@ -205,24 +206,32 @@ export function launchTime(p: Plan) {
 // joint angles and speeds even if the old plan ends in a Settle phase.
 export function departure(p: Plan, t: number): Request['brake'] {
   if (t < p.free || t >= p.stowed) return
-  const stow = p.phases.find((phase) => phase.name === 'Stow')
-  if (!stow || t < stow.start || t >= stow.end) return
+  const observed = p.observedAt?.(t)
+  const stow = (observed?.plan ?? p).phases.find((phase) => phase.name === 'Stow')
+  const from = observed?.elapsed ?? t
+  if (!stow || from < stow.start || from >= stow.end) return
+  const { q, yaw } = p.sample(t)
+  const at = (s: number): Pose => {
+    const joints = stow.at(from + s)
+    return [joints[0], joints[1], joints[2], q[3], q[4]]
+  }
   const phase: Phase = {
     ...stow,
     name: 'Retract',
     start: 0,
-    end: stow.end - t,
-    at: (s) => stow.at(t + s),
-    yaw: (s) => stow.yaw(t + s),
+    end: stow.end - from,
+    at,
+    yaw: () => yaw,
     speed: () => 0,
   }
-  return { phase, final: stow.at(stow.end), vx: 0, vz: 0, omega: 0 }
+  return { phase, final: at(phase.end), vx: 0, vz: 0, omega: 0 }
 }
 // Continue along the already checked route while shedding speed. The
 // progress function starts with derivative one and ends with derivative
 // zero. Reversing the reach on a stopped chassis clears an empty intake.
 function stopBeforeRedirect(p: Plan, t: number): Request['brake'] {
   const now = p.sample(t)
+  if (p.observedAt) return measuredBrake(p, t, now.held)
   const phase = now.phase
   const dt = 0.002
   const vx = (phase.at(t + dt)[3] - phase.at(t - dt)[3]) / (2 * dt)
@@ -321,12 +330,13 @@ export function redirect(p: Plan, t: number, c: Config, mode: Request['mode']): 
   const released = !!p.incoming && t >= p.feedStart && t < p.grab
   if (released && !sameSource(p.c, c)) return null
   const brake = stopBeforeRedirect(p, t)
+  const observed = p.observedAt?.(t).plan ?? p
   return plan(c, {
     mode: state.held ? 'score' : mode,
     printFrame: state.held ? p.printFrame : undefined,
     throwElapsed: released ? t - p.feedStart : undefined,
     throwSeed: released ? p.req.throwSeed : undefined,
-    deflection: released ? p.req.deflection : undefined,
+    deflection: released ? observed.req.deflection : undefined,
     x: state.q[3],
     z: state.q[4],
     yaw: state.yaw,

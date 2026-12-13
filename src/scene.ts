@@ -659,15 +659,12 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
     const forces = live ? undefined : plan.forces(t)
     const data = live ?? plan.sample(t)
     const age = t - plan.feedStart
+    const viewPlan = live ? undefined : plan.observedAt?.(t)
+    const incoming = (viewPlan?.plan ?? plan).incoming
     tossBlend =
-      !live && plan.incoming
+      !live && incoming
         ? T.MathUtils.smoothstep(age, -0.95, 0.08) *
-          (1 -
-            T.MathUtils.smoothstep(
-              age,
-              plan.incoming.duration - 0.88,
-              plan.incoming.duration + 0.28,
-            ))
+          (1 - T.MathUtils.smoothstep(age, incoming.duration - 0.88, incoming.duration + 0.28))
         : 0
     if (tossBlend) tossFocus.set(data.cargo[0], data.cargo[1] + 0.121, data.cargo[2])
     // A slight pullback opens the frame for field travel. Average both
@@ -814,13 +811,14 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
     })
     cargo.cone.visible = !focus && !live?.placed && p === 'cone'
     const awaitingThrow = thrown(plan.c) && (live ? !live.held : !!plan.incoming && age < 0)
-    cargo.cube.visible = !focus && !live?.placed && p === 'cube' && !awaitingThrow
+    const lost = !live && plan.req.deflection?.lost && age >= plan.req.deflection.duration
+    cargo.cube.visible = !focus && !live?.placed && p === 'cube' && !awaitingThrow && !lost
     cargo[p].position.set(data.cargo[0], data.cargo[1], data.cargo[2])
     const cone = cargo.cone
     cone.rotation.set(0, -data.cargoYaw, data.roll, 'YXZ')
     if (p === 'cone') cone.userData.compress(data.insertion)
     else {
-      const frame = live ? live.printFrame : plan.printFrame
+      const frame = live ? live.printFrame : (viewPlan?.printed ?? plan.printFrame)
       if (frame !== cargoPrint) setCubePrintFrame(cargo.cube, (cargoPrint = frame))
       const face = 'face' in data ? data.face : 0
       cargo.cube.rotation.set(0, face - data.cargoYaw, 0)
@@ -841,7 +839,7 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
         piece.rotateZ(Math.PI / 2)
       }
     }
-    shade.visible = !focus && !live?.placed && !awaitingThrow
+    shade.visible = !focus && !live?.placed && !awaitingThrow && !lost
     shade.position.x = cargo[p].position.x
     shade.position.z = cargo[p].position.z
     shade.material.opacity = 0.3 * clamp(1 - cargo[p].position.y * 2, 0, 1)

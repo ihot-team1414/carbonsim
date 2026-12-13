@@ -3,7 +3,7 @@ import { contactReplay, type ContactData } from '../src/contacts'
 import { Lookahead } from '../src/lookahead'
 import { Match, departure, endBase, launchTime, nodeInfo } from '../src/match'
 import { BUMPER, GRID, defaults, laneZ, plan, startingBase } from '../src/motion'
-import { checkRoute } from '../src/rejoin'
+import { checkRoute, rejoin, restoreRun, type Recording } from '../src/rejoin'
 import { Traffic } from '../src/traffic'
 import { packContact, solve, unpackContact, type Job, type Reply } from '../src/trafficWorker'
 import { nextDelivery } from '../src/variation'
@@ -49,7 +49,14 @@ test('worker returns an exact Auto continuation and advances the replay only at 
     const expected = reference.start(raw, 0, match)
     expect(next.c).toEqual(expected.c)
     expect(next.total).toBe(expected.total)
-    expect(ahead.checked(next, traffic)).toEqual({ plan: next, impacts: undefined })
+    const live = ahead.checked(next, traffic)!
+    const direct = checkRoute(expected, reference.world())
+    expect(live.plan.settled).toBe(direct.plan.settled)
+    expect(live.impacts?.last).toEqual(direct.impacts?.last)
+    for (let t = 0; t <= live.plan.total; t += 0.043) {
+      expect(live.plan.sample(t).q).toEqual(direct.plan.sample(t).q)
+      expect(live.impacts?.sample(t)).toEqual(direct.impacts?.sample(t))
+    }
     expect(next.sample(0).q).toEqual(cycle.sample(cycle.settled).q)
     for (let t = 0; t <= next.total; t += 0.031) {
       const a = next.sample(t),
@@ -119,14 +126,17 @@ test('a warm worker preserves the armed launch, impacts and seeded toss through 
 
       const reference = new Traffic(true, recording)
       reference.now = epoch
-      const raw = board.auto(nextDelivery(cycle.c), endBase(cycle), brake)!
-      const routed = reference.start(raw, 0, board)
-      const expected = checkRoute(routed, reference.predict, 0, board)
+      const raw = board.auto(nextDelivery(cycle.c), endBase(cycle, handoff), brake)!
+      const initial = cycle.historyAt?.(handoff)
+      if (lap === 2) expect(initial?.camera.frames.length).toBeGreaterThan(10)
+      const routed = reference.start(raw, 0, board, true, initial?.camera)
+      const expected = checkRoute(routed, reference.world(), 0, true, undefined, initial)
       expect(next.c).toEqual(routed.c)
       expect(next.printFrame).toEqual(routed.printFrame)
       expect(checked.impacts?.last).toEqual(expected.impacts?.last)
       if (checked.impacts) {
-        expect(result!.contact!.samples).toBeInstanceOf(Float64Array)
+        expect(result!.recording[0].contact!.samples).toBeInstanceOf(Float64Array)
+        expect(result!.recording[0].contact!.steering).toBeInstanceOf(Float64Array)
         if (checked.impacts.last) hit = true
       }
       if (next.incoming) toss = true
@@ -169,7 +179,7 @@ test('a warm worker preserves the armed launch, impacts and seeded toss through 
   }
 }, 20000)
 
-test('a blocked dock publishes only the winning raw route and its own contact clock', () => {
+test('a permanently blocked dock preserves the attempted reach and only changes target after stopping', () => {
   const board = new Match()
   for (let i = 1; i < 27; i++) if (i !== 8) board.scores.set(i, { ...defaults, ...nodeInfo(i) })
   const first = plan(
@@ -178,15 +188,25 @@ test('a blocked dock publishes only the winning raw route and its own contact cl
   )
   // Pin the first dock closed regardless of how the traffic router evolves.
   const at = () => [{ x: first.dock[3], z: first.dock[4], yaw: 0, vx: 0, vz: 0 }]
-  expect(contactReplay(first, at)?.aligned).toBeFalse()
-  const sent: { base: typeof first; data?: ContactData }[] = []
-  const checked = checkRoute(first, at, 0, board, (base, data) => sent.push({ base, data }))
+  let sent!: Recording[]
+  const checked = checkRoute(first, at, 0, true, (items) => (sent = structuredClone(items)))
   expect(sent).toHaveLength(1)
-  expect(sent[0].base).toBe(checked.plan)
-  expect(sent[0].data).toBeUndefined()
-  expect(checked.impacts).toBeUndefined()
-  expect(checked.plan.c).toMatchObject(nodeInfo(0))
-  expect(checked.plan.sample(0).q).toEqual(first.sample(0).q)
+  expect(sent[0].contact).toBeDefined()
+  const played = restoreRun(first, sent)
+  expect(checked.impacts?.aligned).toBeFalse()
+  expect(played.impacts?.unaligned).toBe(checked.impacts!.unaligned)
+  expect(played.plan.c).toEqual(first.c)
+  expect(played.plan.free).toBe(Infinity)
+  expect(played.plan.flight.scored).toBeFalse()
+  expect(played.plan.sample(0).q).toEqual(first.sample(0).q)
+  const end = played.plan.sample(played.plan.total)
+  expect(end.held).toBeTrue()
+  expect(end.q).toEqual(checked.plan.sample(checked.plan.total).q)
+  board.record(played.plan)
+  const retry = rejoin(played.plan, board)
+  expect(retry.c).toMatchObject(nodeInfo(0))
+  expect(retry.sample(0).q).toEqual(end.q)
+  expect(retry.sample(0).held).toBeTrue()
   expect(board.scores.size).toBe(25)
 }, 15000)
 
@@ -235,27 +255,29 @@ test('only one extra search can run and a redirect immediately replaces it', () 
   ahead.clear()
 }, 15000)
 
-test('the transferred contact buffer preserves split steps, delayed reaches and every body', () => {
+test('the transferred contact buffer preserves split steps, held commands and every body', () => {
   const traffic = new Traffic(
     true,
     zebraMatches.find((m) => m.match === '2023cmptx_sf10m1')!,
   )
-  traffic.now = 28.4
+  traffic.now = 28.4 + 2 * 0.033
+  traffic.startPrepared()
   const cycle = plan(
     { ...defaults, piece: 'cube', col: 1, toss: true, seed: 1414 },
     { mode: 'cycle', x: GRID - BUMPER, z: 0, yaw: 0 },
   )
   let saved!: ContactData
-  contactReplay(cycle, traffic.predict, 1.4, (data) => (saved = data))
+  contactReplay(cycle, traffic.world(), 1.4, (data) => (saved = data))
   expect(saved.frames.some((frame) => frame.split)).toBeTrue()
-  expect(saved.delayed.length).toBeGreaterThan(0)
+  expect(saved.frames.some((frame) => frame.motor)).toBeTrue()
+  expect(saved.times.some((t, i) => i > 0 && t === saved.times[i - 1])).toBeTrue()
   const packed = packContact(saved)
   const copy = structuredClone(packed, { transfer: [packed.samples.buffer] })
   expect(packed.samples.byteLength).toBe(0)
   expect(unpackContact(copy)).toEqual(saved)
 })
 
-test('ignore stale identities, late replies, changed placements, gaps or clocks', () => {
+test('ignore stale identities, late replies, changed placements, durations or clocks', () => {
   const { match, traffic, cycle } = start()
   const jobs: Job[] = []
   const worker = {
@@ -282,7 +304,7 @@ test('ignore stale identities, late replies, changed placements, gaps or clocks'
   expect(ahead.take(cycle, traffic, match)).toBeUndefined()
   reply({ id: current.id, result })
   expect(ahead.take(cycle, traffic, match)).toBeUndefined()
-  reply({ id: enqueue().id, result: { ...result, gap: result.gap + 0.1 } })
+  reply({ id: enqueue().id, result: { ...result, total: result.total + 0.1 } })
   expect(ahead.take(cycle, traffic, match)).toBeUndefined()
   reply({ id: enqueue().id, result })
   expect(ahead.take({ ...cycle }, traffic, match)).toBeUndefined()

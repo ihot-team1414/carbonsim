@@ -1,11 +1,10 @@
 import { nextDelivery } from './variation'
-import { type Detour } from './avoidance'
-import type { ContactData } from './contacts'
+import type { ContactData, Continuation } from './contacts'
 import { Match, departure, type Placement } from './match'
 import { plan, type Config, type Plan, type Pose } from './motion'
 import { type Base } from './physics'
-import { checkRoute } from './rejoin'
-import { Traffic, pathGap } from './traffic'
+import { checkRoute, type Recording } from './rejoin'
+import { Traffic } from './traffic'
 import { zebraMatches } from './zebra'
 
 export type Job = {
@@ -18,34 +17,29 @@ export type Job = {
   recording: string
   replace: number
   epoch: number
+  initial?: Continuation
 }
 export type Result = {
   config: Config
   prepared: Plan['prepared']
-  throwSeed?: number
-  throwElapsed?: number
-  deflection?: Float64Array<ArrayBuffer>
   lanes?: Record<string, number>
-  routes: Record<string, Detour>
-  yieldEnd?: number
   total: number
   settled: number
-  gap: number
-  // null is a checked, clear route.
-  contact: PackedContact | null
+  recording: Recording<PackedContact>[]
 }
 export type Reply = { id: number; result?: Result }
 
 type Frame = ContactData['frames'][number]
-type PackedContact = Omit<ContactData, 'times' | 'frames'> & {
+type PackedContact = Omit<ContactData, 'times' | 'frames' | 'intents'> & {
+  steering?: Float64Array<ArrayBuffer>
   peers: number
   samples: Float64Array<ArrayBuffer>
-  events: { index: number; last: Frame['last']; split: Frame['split'] }[]
+  events: { index: number; motor?: Frame['motor']; last: Frame['last']; split: Frame['split'] }[]
 }
 
 // Transfer the 180 Hz clock and all six rigid bodies in one buffer. Only
 // new impulses and split corner contacts need structured-cloned objects.
-export function packContact({ frames, times, ...data }: ContactData): PackedContact {
+export function packContact({ frames, times, intents, ...data }: ContactData): PackedContact {
   const peers = frames[0].peers.length
   const samples = new Float64Array(frames.length * (1 + 8 * (1 + peers)))
   const events: PackedContact['events'] = []
@@ -61,16 +55,42 @@ export function packContact({ frames, times, ...data }: ContactData): PackedCont
     samples[offset++] = b.half
   }
   for (let i = 0; i < frames.length; i++) {
-    const { own, peers, last, split } = frames[i]
+    const { own, peers, last, split, motor } = frames[i]
     samples[offset++] = times[i]
     write(own)
     for (const peer of peers) write(peer)
-    if (split || last !== frames[i - 1]?.last) events.push({ index: i, last, split })
+    if (motor || split || last !== frames[i - 1]?.last)
+      events.push({ index: i, last, split, motor })
   }
-  return { ...data, peers, samples, events }
+  if (!intents) return { ...data, peers, samples, events }
+  // A traffic decision also carries its then-visible trajectory for
+  // scrubbing. Avoid structured cloning thousands of little knot objects.
+  const steering = new Float64Array(intents.reduce((n, i) => n + 4 + 6 * i.knots.length, 0))
+  offset = 0
+  for (const { time, progress, goal, knots } of intents) {
+    steering[offset++] = time
+    steering[offset++] = progress
+    steering[offset++] = goal
+    steering[offset++] = knots.length
+    for (const k of knots) {
+      steering[offset++] = k.x
+      steering[offset++] = k.z
+      steering[offset++] = k.vx
+      steering[offset++] = k.vz
+      steering[offset++] = k.t
+      steering[offset++] = k.rate
+    }
+  }
+  return { ...data, peers, samples, events, steering }
 }
 
-export function unpackContact({ peers, samples, events, ...data }: PackedContact): ContactData {
+export function unpackContact({
+  peers,
+  samples,
+  events,
+  steering,
+  ...data
+}: PackedContact): ContactData {
   let offset = 0,
     event = 0,
     last: Frame['last']
@@ -95,9 +115,30 @@ export function unpackContact({ peers, samples, events, ...data }: PackedContact
     const frame: Frame = { own: read(), peers: [], last }
     for (let j = 0; j < peers; j++) frame.peers.push(read())
     if (mark?.split) frame.split = mark.split
+    if (mark?.motor) frame.motor = mark.motor
     frames.push(frame)
   }
-  return { ...data, frames, times }
+  if (!steering) return { ...data, frames, times }
+  const intents: ContactData['intents'] = []
+  offset = 0
+  while (offset < steering.length) {
+    const time = steering[offset++],
+      progress = steering[offset++],
+      goal = steering[offset++]
+    const count = steering[offset++]
+    const knots = []
+    for (let i = 0; i < count; i++)
+      knots.push({
+        x: steering[offset++],
+        z: steering[offset++],
+        vx: steering[offset++],
+        vz: steering[offset++],
+        t: steering[offset++],
+        rate: steering[offset++],
+      })
+    intents.push({ time, progress, goal, knots })
+  }
+  return { ...data, frames, times, intents }
 }
 
 export function solve(job: Job): Result | undefined {
@@ -125,30 +166,26 @@ export function solve(job: Job): Result | undefined {
   }
   const raw = match.auto(nextDelivery(job.config), job.base, brake)
   if (!raw) return
-  const routed = traffic.start(raw, 0, match)
-  // A blocked dock can require a second lane or node. Do that search
-  // against this same projected grid before publishing a departure.
-  let p = routed
-  let contact: Result['contact'] = null
-  checkRoute(routed, traffic.predict, 0, match, (base, data) => {
-    p = base
-    if (data) contact = packContact(data)
-  })
-  const routes: Record<string, Detour> = {}
-  for (const phase of p.phases) if (phase.detour) routes[phase.name] = phase.detour
+  const p = traffic.start(raw, 0, match, true, job.initial?.camera)
+  const attempts: Result['recording'] = []
+  checkRoute(
+    p,
+    traffic.world(),
+    0,
+    true,
+    (data) => {
+      for (const { contact, ...rest } of data)
+        attempts.push({ ...rest, contact: contact && packContact(contact) })
+    },
+    job.initial,
+  )
   return {
     config: p.c,
     prepared: p.prepared,
-    throwSeed: p.req.throwSeed,
-    throwElapsed: p.req.throwElapsed,
-    deflection: p.req.deflection?.data.slice(),
     lanes: p.req.lanes,
-    routes,
-    yieldEnd: p.req.brake?.phase.name === 'Yield' ? p.req.brake.phase.end : undefined,
     total: p.total,
     settled: p.settled,
-    gap: pathGap(p, traffic.replay.at, job.epoch).min,
-    contact,
+    recording: attempts,
   }
 }
 
@@ -164,8 +201,12 @@ if (
       /* Auto will fall back to synchronous planning. */
     }
     const transfer: ArrayBuffer[] = []
-    if (result?.contact) transfer.push(result.contact.samples.buffer)
-    if (result?.deflection) transfer.push(result.deflection.buffer)
+    for (const { contact, reaction } of result?.recording ?? []) {
+      if (contact) transfer.push(contact.samples.buffer)
+      if (contact?.steering) transfer.push(contact.steering.buffer)
+      if (reaction) transfer.push(reaction.observed.buffer)
+      if (reaction?.physical) transfer.push(reaction.physical.buffer)
+    }
     self.postMessage({ id: data.id, result } satisfies Reply, { transfer })
   }
 }

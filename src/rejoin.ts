@@ -1,66 +1,296 @@
-import { type Forecast, routeTraffic } from './avoidance'
-import { contactReplay, type ContactData } from './contacts'
-import { idOf, type Match } from './match'
-import { brakeTail, plan, withdrawFrom, type Plan, type Request } from './motion'
-import { routeThrow } from './throwTraffic'
+import type { Forecast } from './avoidance'
+import { observedDrive, restoreContact, type ContactData, type Continuation } from './contacts'
+import { endBase, idOf, type Match } from './match'
+import { framePeriod, latency } from './perception'
+import { alternateAim } from './variation'
+import { measuredBrake } from './braking'
+import { brakeTail, plan, withdrawFrom, type Plan, type Phase, type Request } from './motion'
+import {
+  reactToThrow,
+  restoreThrow,
+  trackCube,
+  type ThrowRecord,
+  type ThrowHistory,
+} from './throwTraffic'
 
-type Response = ReturnType<typeof contactReplay>
-type Run = { plan: Plan; impacts: Response }
+type Response = ReturnType<typeof observedDrive>
+export type Stage = { start: number; command: Plan; plan: Plan; response: Response }
+export type Run = { plan: Plan; impacts: Response; stages: Stage[] }
+export type Recording<T = ContactData> = {
+  contact?: T
+  reaction?: ThrowRecord
+  next?: Plan['prepared']
+  tracking?: boolean
+}
 
-// Repeated hits can close a station for longer than the tracker can
-// forecast. Before launch we can still take another lane or open node.
-// Once a feed has started its piece, physical trajectory and epoch are fixed.
+function resumePickup(p: Plan, change: ReturnType<typeof restoreThrow>, item: Recording) {
+  if (change.request.deflection?.lost) item.tracking = true
+  if (item.tracking) return change.resume(trackCube(p, change.request))
+  try {
+    const next = plan(p.c, change.request, item.next)
+    item.next = next.prepared
+    return change.resume(next)
+  } catch (error) {
+    if (
+      item.next ||
+      !(error instanceof Error) ||
+      !/(clear|obstruct|room to turn|clearance|approach)/i.test(error.message)
+    )
+      throw error
+    item.tracking = true
+    return change.resume(trackCube(p, change.request))
+  }
+}
+
+// Join the measured attempts on a single scrub clock. A shove can change
+// the visible cube immediately. Its new target can only become a command
+// once a later exposure has made that displacement observable.
+export function playback(stages: Stage[]): Run {
+  const end = stages.at(-1)!
+  if (stages.length === 1) return { plan: end.plan, impacts: end.response, stages }
+  const first = stages[0].plan
+  const { plan: p, start } = end
+  const phases: Phase[] = []
+  for (const stage of stages) {
+    const shift = stage.start
+    for (const ph of stage.plan.phases)
+      phases.push({
+        ...ph,
+        start: shift + ph.start,
+        end: shift + ph.end,
+        approach: ph.approach && { ...ph.approach, stop: shift + ph.approach.stop },
+        at: (t) => ph.at(t - shift),
+        yaw: (t) => ph.yaw(t - shift),
+        speed: (t) => ph.speed(t - shift),
+      })
+  }
+  const active = (t: number) => stages.findLast((s) => s.start <= t) ?? stages[0]
+  // Subtracting a long approach from an exact grip timestamp can round
+  // one ulp below it. Preserve the right-hand state of every handoff.
+  const events = new Map(
+    [
+      p.grab,
+      p.drop,
+      p.intakeStart,
+      p.deploy,
+      p.free,
+      p.settled,
+      p.stowed,
+      p.total,
+      ...p.phases.map((ph) => ph.start),
+    ].map((t) => [t + start, t]),
+  )
+  const local = (s: Stage, t: number) => (s === end ? (events.get(t) ?? t - s.start) : t - s.start)
+  const capture = p.capture
+  const combined: Plan = {
+    ...p,
+    initial: first.initial,
+    phases,
+    req: { ...first.req, deflection: p.req.deflection },
+    total: start + p.total,
+    feedStart: first.feedStart < start ? first.feedStart : start + p.feedStart,
+    grab: start + p.grab,
+    intakeStart: start + p.intakeStart,
+    driveStart: start + p.driveStart,
+    deploy: start + p.deploy,
+    drop: start + p.drop,
+    free: start + p.free,
+    settled: start + p.settled,
+    stowed: start + p.stowed,
+    capture: capture && {
+      ...capture,
+      drop: capture.drop + start,
+      impact: capture.impact + start,
+      settled: capture.settled + start,
+      at: (t) => capture.at(t - start),
+    },
+    sample(t) {
+      const s = active(t)
+      const current = s.plan.sample(local(s, t))
+      const phase = phases.find((ph) => t < ph.end) ?? phases.at(-1)!
+      return { ...current, phase }
+    },
+    forces(t) {
+      const s = active(t)
+      return s.plan.forces(local(s, t))
+    },
+    observedAt(t) {
+      const s = active(t)
+      return (
+        s.plan.observedAt?.(local(s, t)) ?? {
+          plan: s.command,
+          elapsed: local(s, t),
+          printed: s.plan.printFrame,
+        }
+      )
+    },
+    historyAt(t) {
+      const s = active(t)
+      return s.plan.historyAt?.(local(s, t))
+    },
+  }
+  const source = stages.findLast((s) => s.response)?.response
+  const firstHit = stages.find((s) => s.response?.first && s.response.first.time <= s.plan.total)
+  const hit = stages.findLast((s) => s.response?.last && s.response.last.time <= s.plan.total)
+  const impacts = source && {
+    ...source,
+    plan: combined,
+    clock(t: number) {
+      const stage = active(t)
+      const u = local(stage, t)
+      return stage.start + (stage.response?.clock(u) ?? u)
+    },
+    aligned: end.response?.aligned ?? true,
+    unaligned: start + (end.response?.unaligned ?? Infinity),
+    maxOffset: Math.max(...stages.map((s) => s.response?.maxOffset ?? 0)),
+    first: firstHit && {
+      ...firstHit.response!.first!,
+      time: firstHit.start + firstHit.response!.first!.time,
+    },
+    last: hit && { ...hit.response!.last!, time: hit.start + hit.response!.last!.time },
+    sample(t: number) {
+      const s = active(t)
+      const b = s.response?.sample(local(s, t))
+      if (!b || !b.last || !s.start) return b
+      return { ...b, last: { ...b.last, time: b.last.time + s.start } }
+    },
+  }
+  return { plan: combined, impacts, stages }
+}
+
+// Run a single attempt in time order. A later bump is never a reason to
+// swap the original assignment, delay a past release or change a driven turn.
 export function checkRoute(
   p: Plan,
-  at: Forecast,
+  worldAt: Forecast,
   cursor = 0,
-  board?: Match,
-  sink?: (base: Plan, data?: ContactData) => void,
+  assist = true,
+  sink?: (recording: Recording[]) => void,
+  initial?: Continuation,
 ): Run {
-  // Keep the raw route and its physical clock together. Only the chosen
-  // route may be sent back to the driver, never a rejected trial's frames.
-  function check(base: Plan) {
-    let data: ContactData | undefined
-    const impacts = contactReplay(base, at, cursor, (value) => (data = value))
-    return { base, impacts, data }
-  }
-  function select(trial: ReturnType<typeof check>) {
-    const { base, impacts, data } = cursor > 0 ? trial : routeThrow(trial, at, check, !!board)
-    sink?.(base, data)
-    return { plan: impacts?.plan ?? base, impacts }
-  }
-  const first = check(p)
-  if (!first.impacts || first.impacts.aligned || cursor > 0) return select(first)
-  const start = p.sample(0)
-  const canSwap = board && !p.c.loose && p.req.mode === 'cycle' && p.req.throwElapsed === undefined
-  const options = canSwap
-    ? board
-        .choices(p.c, { x: start.q[3], z: start.q[4], yaw: start.yaw })
-        .filter(({ config }) => idOf(config) !== idOf(p.c))
-        .slice(0, 4)
-        .map(({ config }) => config)
-    : []
-  for (const c of [p.c, ...options]) {
-    for (const lane of [3, 4, 2]) {
-      let trial: ReturnType<typeof check>
-      try {
-        const other = plan(c, {
-          ...p.req,
-          lanes: { Drive: lane, 'To pickup': lane },
-          predict: at,
-          coordinate: routeTraffic(at, 0, 0, 1.23),
-        })
-        trial = check(other)
-      } catch {
-        // A preferred passage may be unreachable from this pose.
-        continue
+  const recording: Recording[] = []
+  const stages: Stage[] = []
+  let history: ThrowHistory | undefined =
+    p.incoming && p.feedStart <= 0 && initial?.cube ? { ...initial.cube, at: () => [] } : undefined
+  let command = p,
+    elapsed = 0
+  for (;;) {
+    const start = elapsed
+    const world: Forecast = (t) => worldAt(start + t)
+    const item: Recording = {}
+    // A second collision during camera latency already guarantees a new
+    // exposure. Integrate just this interval, keeping the intended path
+    // intact for the controller and route ribbon.
+    const until = history?.pending ? framePeriod + latency : Infinity
+    const response = observedDrive(
+      command,
+      world,
+      cursor,
+      assist,
+      (d) => {
+        item.contact = d
+      },
+      initial,
+      until,
+    )
+    const run = response?.plan ?? command
+    const peers: Forecast = (t) => {
+      const frame = response?.sample(t)
+      return frame ? [...frame.peers, frame.own] : world(t)
+    }
+    const change = reactToThrow(run, peers, history)
+    recording.push(item)
+    stages.push({ start, command, plan: change?.interrupted ?? run, response })
+    if (!change) break
+    if (item.contact) {
+      // Only the executed prefix belongs to the recording. Keep the next
+      // physics tick for interpolation at the exact camera handoff.
+      const data = item.contact,
+        cut = change.record.time
+      const count = Math.min(data.frames.length, Math.ceil((cut - data.start) * 180) + 1)
+      data.frames.length = data.times.length = count
+      data.changes = data.changes?.filter((c) => c.time <= cut)
+      data.intents = data.intents?.filter((i) => i.time <= cut)
+      data.last = data.frames.at(-1)?.last
+      data.unaligned = Infinity
+      data.maxOffset = 0
+      for (let i = 0; i < count; i++) {
+        const s = run.observedAt!(data.start + i / 180)
+        const planned = s.plan.sample(s.elapsed)
+        const b = data.frames[i].own
+        const offset = s.intent?.knots[Math.floor((s.since ?? 0) / 0.05 + 1e-8)]
+        data.maxOffset = Math.max(
+          data.maxOffset,
+          Math.hypot(b.x - planned.q[3] - (offset?.x ?? 0), b.z - planned.q[4] - (offset?.z ?? 0)),
+        )
       }
-      if (!trial.impacts || trial.impacts.aligned) return select(trial)
+      if (response) {
+        response.last = data.last
+        response.maxOffset = data.maxOffset
+      }
+    }
+    item.reaction = change.record
+    elapsed += change.record.time
+    history = change.history
+    initial = run.historyAt?.(change.record.time)
+    command = resumePickup(run, change, item)
+    cursor = 0
+  }
+  sink?.(recording)
+  return playback(stages)
+}
+
+// Replay the exact commands chosen by the worker. No traffic recording
+// or sensor input is available to this reconstruction.
+export function restoreRun(p: Plan, recording: Recording[]): Run {
+  const stages: Stage[] = []
+  let command = p,
+    start = 0
+  for (const item of recording) {
+    const response = item.contact && restoreContact(command, item.contact)
+    const run = response?.plan ?? command
+    const change = item.reaction && restoreThrow(run, item.reaction)
+    stages.push({ start, command, plan: change?.interrupted ?? run, response })
+    if (!change) break
+    start += change.record.time
+    command = resumePickup(run, change, item)
+  }
+  return playback(stages)
+}
+
+// An unreachable or out-of-field throw cannot grant a grip. Keep the
+// assignment and the seed of the next delivery intact. Only after the
+// failed attempt ends can the player feed a different cube.
+export function retryThrow(p: Plan) {
+  if (!p.lostThrow || p.sample(p.total).held) throw Error('The current throw is still in play.')
+  const request: Request = {
+    mode: p.req.mode,
+    ...endBase(p),
+    brake: measuredBrake(p, p.total, false),
+    exitSpeed: p.req.exitSpeed,
+  }
+  // A shove during braking can leave a previously blocked face accessible.
+  if (p.req.deflection && !p.req.deflection.lost) {
+    try {
+      return plan(p.c, {
+        ...request,
+        throwElapsed: p.total - p.feedStart,
+        throwSeed: p.req.throwSeed,
+        deflection: p.req.deflection,
+      })
+    } catch {
+      /* No legal approach from the measured pose. */
     }
   }
-  // Play the physical attempt through the last measured state. The next
-  // search inherits that pose. Never substitute a nominal grip or score.
-  return select(first)
+  const seed = p.req.throwSeed ?? p.c.seed!
+  for (let i = 0; i < 6; i++) {
+    try {
+      return plan(p.c, { ...request, throwSeed: alternateAim(seed, i) })
+    } catch {
+      /* Keep the current assignment and try another reachable feed. */
+    }
+  }
+  return plan({ ...p.c, source: 'high', resumeChute: true }, request)
 }
 
 export function rejoin(p: Plan, board?: Match) {

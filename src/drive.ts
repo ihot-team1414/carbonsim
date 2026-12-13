@@ -25,7 +25,7 @@ import {
   type PrintFrame,
   thrown,
 } from './motion'
-import { swerve, chassis, stop, origin, weights, type Twist } from './physics'
+import { swerve, driveDemand, chassis, stop, origin, weights, type Twist } from './physics'
 const { abs, sin, cos, min, max, hypot } = Math
 export const INCH = 0.0254
 export { extent }
@@ -73,7 +73,8 @@ export class Driver {
     const resting = !this.twist.vx && !this.twist.vz && !this.twist.omega
     if (!contact && resting && !traffic && !x && !z && !goal.omega) return false
     const mass = weights(c, this.held).reduce((a, b) => a + b)
-    const accel = min(DRIVE_ACCEL, 300 / mass)
+    // About 31 A per module at full thrust. Heavier setups stay force-limited.
+    const accel = min(DRIVE_ACCEL, 324 / mass)
     const target = traffic ? steer(this.pose, this.twist, goal, traffic, accel) : goal
     const commanded = target.vx || target.vz || target.omega
     if (resting && !commanded && !contact) return false
@@ -90,36 +91,7 @@ export class Driver {
   private integrate(c: Config, goal: Twist, dt: number, mass: number, accel: number) {
     const { x, z, yaw } = this.pose,
       old = this.twist
-    const dx = goal.vx - old.vx,
-      dz = goal.vz - old.vz
-    const s = min(1, (accel * dt) / max(1e-8, hypot(dx, dz)))
-    // Solve for a feasible acceleration. Scaling the entire velocity when
-    // voltage saturates would also undo speed the robot already built up.
-    const dw = clamp(goal.omega - old.omega, -8 * dt, 8 * dt)
-    const demand = (fraction: number) => {
-      const dvx = dx * s * fraction,
-        dvz = dz * s * fraction,
-        domega = dw * fraction
-      return swerve(
-        { vx: old.vx + dvx, vz: old.vz + dvz, omega: old.omega + domega },
-        yaw,
-        dvx / dt,
-        dvz / dt,
-        mass,
-        domega / dt,
-      )
-    }
-    let motors = demand(1)
-    if (motors.some((w) => w.usage > 1)) {
-      let lo = 0,
-        hi = 1
-      for (let i = 0; i < 10; i++) {
-        const mid = (lo + hi) / 2
-        if (demand(mid).some((w) => w.usage > 1)) hi = mid
-        else lo = mid
-      }
-      motors = demand(lo)
-    }
+    const { motors } = driveDemand(old, goal, yaw, dt, mass, accel)
     const actual = chassis(motors, yaw)
     let heading = yaw + actual.omega * dt
     const back = HIGH_X

@@ -479,7 +479,7 @@ try {
       new URL(await page.locator('#shuffleRun').getAttribute('href')).searchParams.has('t'),
       false,
     )
-    // The impact is at 2.72 s. Its percentage of the lap changes with
+    // The first impact is at 2.70 s. Its percentage of the lap changes with
     // the time needed to recover from the contact and align at the grid.
     const seconds = Number((await read('#clock span')).match(/[\d.]+/)[0])
     const armAt = async (ms) => {
@@ -492,13 +492,13 @@ try {
         .evaluateAll((nodes) => nodes.map((node) => parseFloat(node.textContent)))
     }
     const beforeHit = await armAt(2680)
-    const kick = await armAt(2770)
+    const kick = await armAt(2740)
     // The transport rounds the lap to tenths. Sample near the middle
     // of the first return swing, away from the elbow's zero crossing.
-    const rebound = await armAt(2905)
+    const rebound = await armAt(2870)
     assert.ok(kick[0] - beforeHit[0] > 1 && kick[1] - beforeHit[1] < -0.8)
     assert.ok(rebound[0] < beforeHit[0] - 0.5 && rebound[1] > beforeHit[1] + 0.3)
-    assert.deepEqual(await armAt(2770), kick)
+    assert.deepEqual(await armAt(2740), kick)
     await scrub(Math.round(2900 / seconds))
     await page.waitForFunction(
       () => /3655 · .+ impact/.test(document.querySelector('#trafficState').textContent),
@@ -513,18 +513,19 @@ try {
     await page.waitForFunction(() =>
       /m gap/.test(document.querySelector('#trafficState').textContent),
     )
-    // Team 870 touches a bouncing cube, triggering a second estimate
+    // Team 125 touches a bouncing cube, triggering a second estimate
     // from two post-contact samples. Seeking back must remove that event.
-    await page.goto(lesson + '?start=toss&seed=58')
+    await page.goto(lesson + '?start=toss&seed=23')
     await page.locator('#loading').waitFor({ state: 'hidden' })
     await press('Backslash')
-    await scrub(99)
+    const tossSeconds = Number((await read('#clock span')).match(/[\d.]+/)[0])
+    await scrub(Math.round(1650 / tossSeconds))
     await status('Cube deflected.*Tracking throw')
     const deflected = await read('#status')
     await snap('deflected')
-    await scrub(58)
+    await scrub(Math.round(650 / tossSeconds))
     await status('Cube in flight')
-    await scrub(99)
+    await scrub(Math.round(1650 / tossSeconds))
     await page.waitForFunction(
       (text) => document.querySelector('#status').textContent === text,
       deflected,

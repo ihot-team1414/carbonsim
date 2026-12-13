@@ -1,7 +1,7 @@
 import { clearance } from './avoidance'
 import type { Body } from './bumperContact'
 import { BUMPER, extent, folded } from './kinematics'
-import { fieldClear, fitField, lanePath } from './navigation'
+import { fieldClear, fitField, lanePath, recoveryPath } from './navigation'
 
 const { abs, cos, hypot, sin } = Math
 export type Point = Pick<Body, 'x' | 'z'>
@@ -98,8 +98,22 @@ function sidestep(own: Body, peers: Body[], goal: Point, previous?: Point) {
 export class DockTracker {
   private target?: Point
   private next = 0
-  steer(t: number, own: Body, peers: Body[], goal: Body) {
+  steer(t: number, own: Body, peers: Body[], goal: Body, stalled = false) {
     if (t < this.next) return this.target
+    if (stalled && hypot(goal.x - own.x, goal.z - own.z) > 0.9) {
+      const stationary = peers
+        .filter((b) => hypot(b.vx, b.vz) < 0.8)
+        .map((b) => ({
+          x: b.x,
+          z: b.z,
+          radius: (b.half * extent(b.yaw)) / BUMPER,
+        }))
+      const via = recoveryPath([own.x, own.z], [goal.x, goal.z], extent(own.yaw), stationary)
+      if (via) {
+        this.next = t + 0.2
+        return (this.target = via)
+      }
+    }
     const rail = aroundRail(own, goal)
     this.target = sidestep(own, peers, rail ?? goal, this.target) ?? rail
     this.next = t + (this.target ? 0.35 : 0.22)

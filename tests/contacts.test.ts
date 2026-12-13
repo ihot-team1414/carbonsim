@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { clearance } from '../src/avoidance'
-import { LiveContact, contactReplay } from '../src/contacts'
+import { LiveContact, observedDrive, contactReplay } from '../src/contacts'
 import { Driver } from '../src/drive'
 import { Match } from '../src/match'
 import { defaults, fk, grip, startingBase } from '../src/motion'
@@ -10,14 +10,18 @@ test('a clear route needs no correction or replay time change', () => {
   const traffic = new Traffic(true),
     match = new Match()
   const p = traffic.start(match.auto(defaults, startingBase(defaults))!, 0, match)
-  expect(contactReplay(p, traffic.predict)).toBeUndefined()
+  const empty = observedDrive(p, () => [])
+  expect(empty).toBeUndefined()
+  const steered = observedDrive(p, traffic.world())!
+  expect(steered.last).toBeUndefined()
+  expect(steered.plan.flight.scored).toBeTrue()
 })
 test('a direct run transfers momentum to 3655, tracks the grip and recovers at the grid', () => {
   const traffic = new Traffic(true),
     match = new Match()
   const p = match.auto(defaults, startingBase(defaults))!
-  const replay = contactReplay(p, traffic.predict)!
-  const hit = replay.last!
+  const replay = contactReplay(p, traffic.world())!
+  const hit = replay.first!
   expect(traffic.replay.teams[hit.index].team).toBe(3655)
   expect(hit.impulse).toBeGreaterThan(50)
   expect(replay.maxOffset).toBeGreaterThan(0.15)
@@ -28,7 +32,7 @@ test('a direct run transfers momentum to 3655, tracks the grip and recovers at t
   for (let t = hit.time; t <= replay.plan.total; t += 0.005) {
     const frame = replay.sample(t)!
     const other = frame.peers[hit.index]
-    const target = traffic.predict(t)[hit.index]
+    const target = traffic.world()(t)[hit.index]
     peerError = Math.max(peerError, Math.hypot(other.x - target.x, other.z - target.z))
     for (const b of frame.peers) closest = Math.min(closest, clearance(frame.own, b))
     const s = replay.plan.sample(t)

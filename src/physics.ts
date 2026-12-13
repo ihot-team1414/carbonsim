@@ -1,7 +1,7 @@
 // SI units, with degrees at the arm UI boundary. Motor data from WPILib
 // DCMotor.getNEO / getNeo550. Gear trains and mass distribution are estimates.
 import type { Config, Pose } from './kinematics'
-import { RAD, H, L1, L2, fk, ROLLER_RADIUS } from './kinematics'
+import { RAD, H, L1, L2, fk, ROLLER_RADIUS, clamp } from './kinematics'
 const { sin, cos, hypot, abs, max, min, atan2, PI } = Math
 export const neo = { rpm: 5676, stall: 2.6, amps: 105, idle: 1.8 }
 export const mini = { rpm: 11000, stall: 0.97, amps: 100, idle: 1.4 }
@@ -59,6 +59,85 @@ export function swerve(t: Twist, yaw: number, ax = 0, az = 0, mass = 52, alpha =
     return { angle, speed, ...motor(driveMotor, driveRatio, 1, speed / wheelRadius, torque, 0.88) }
   })
   return wheels
+}
+// Both the pilot and the Live joystick command the same physical modules.
+// Limit changes of twist so voltage saturation does not erase momentum.
+export function driveDemand(
+  old: Twist,
+  goal: Twist,
+  yaw: number,
+  dt: number,
+  mass: number,
+  accel: number,
+) {
+  const dx = goal.vx - old.vx,
+    dz = goal.vz - old.vz
+  const s = min(1, (accel * dt) / max(1e-8, hypot(dx, dz)))
+  // Solve for a feasible acceleration. Scaling the entire velocity when
+  // voltage saturates would also undo speed the robot already built up.
+  const dw = clamp(goal.omega - old.omega, -8 * dt, 8 * dt)
+  const demand = (fraction: number) => {
+    const dvx = dx * s * fraction,
+      dvz = dz * s * fraction,
+      domega = dw * fraction
+    return swerve(
+      { vx: old.vx + dvx, vz: old.vz + dvz, omega: old.omega + domega },
+      yaw,
+      dvx / dt,
+      dvz / dt,
+      mass,
+      domega / dt,
+    )
+  }
+  let motors = demand(1),
+    fraction = 1
+  if (motors.some((w) => w.usage > 1)) {
+    let lo = 0,
+      hi = 1
+    for (let i = 0; i < 10; i++) {
+      const mid = (lo + hi) / 2
+      if (demand(mid).some((w) => w.usage > 1)) hi = mid
+      else lo = mid
+    }
+    motors = demand(lo)
+    fraction = lo
+    // External momentum can spin a module above free speed. In that
+    // case even zero acceleration is over the normal operating limit.
+    // Brake toward rest until a voltage-limited command is feasible.
+    if (!lo && motors.some((w) => w.usage > 1)) {
+      const gain = min(
+        1,
+        (accel * dt) / max(1e-8, hypot(old.vx, old.vz)),
+        (8 * dt) / max(1e-8, abs(old.omega)),
+      )
+      const twist = {
+        vx: old.vx * (1 - gain),
+        vz: old.vz * (1 - gain),
+        omega: old.omega * (1 - gain),
+      }
+      return {
+        twist,
+        motors: swerve(
+          twist,
+          yaw,
+          (-gain * old.vx) / dt,
+          (-gain * old.vz) / dt,
+          mass,
+          (-gain * old.omega) / dt,
+        ),
+      }
+    }
+  }
+
+  const limited = fraction < 1 || s < 1 || dw !== goal.omega - old.omega
+  const twist = limited
+    ? {
+        vx: old.vx + dx * s * fraction,
+        vz: old.vz + dz * s * fraction,
+        omega: old.omega + dw * fraction,
+      }
+    : goal
+  return { motors, twist }
 }
 export function chassis(wheels: ReturnType<typeof swerve>, yaw: number): Twist {
   let vx = 0,

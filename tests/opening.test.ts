@@ -31,9 +31,7 @@ test('Live starts vary within each recording and leave either chassis clear, inc
           expect(time).toBeGreaterThanOrEqual(0)
           expect(time + 2.5).toBeLessThanOrEqual(m.period / 2 - 1.8)
           seconds.add(Math.floor(time))
-          for (let i = 0; i <= 100; i++) {
-            closest = Math.min(closest, trafficRisk(base, at(time + i * 0.025)))
-          }
+          closest = Math.min(closest, trafficRisk(base, at(time)))
         }
         expect(closest).toBeGreaterThan(0.1)
         expect(seconds.size).toBeGreaterThanOrEqual(4)
@@ -71,26 +69,19 @@ for (const toss of [false, true]) {
       expect(time).toBe(openingTime(seed, at, m.period, base, traffic.now, raw))
       expect(sampled.size).toBeLessThan((m.period + raw.total + 2) * 10)
       if (time + raw.total <= m.period / 2 - 1.8) forward++
-      let nearest = 1
-      for (let i = 0; i <= 75; i++) {
-        const t = i * 0.02
-        const { q, yaw } = raw.sample(t)
-        const peers = at(time + t)
-        nearest = Math.min(
-          nearest,
-          trafficRisk(base, peers),
-          trafficRisk({ x: q[3], z: q[4], yaw }, peers),
-        )
-      }
-      expect(nearest).toBeGreaterThan(0.1)
-
+      // Only the spawn needs separation. A subsequent crossing is a
+      // driving problem and must not cause a different replay to be drawn.
+      expect(trafficRisk(base, at(time))).toBeGreaterThan(0.1)
+      expect([...sampled].at(-1)).toBe(time)
       traffic.now = time
       const route = traffic.start(raw, 0, toss ? undefined : board)
-      const checked = checkRoute(route, traffic.predict, 0, board)
+      const checked = checkRoute(route, traffic.world())
       expect(checked.impacts?.aligned).not.toBe(false)
       expect(Number.isFinite(checked.plan.settled)).toBeTrue()
       expect(checked.plan.flight.scored).toBeTrue()
-      const { q } = checked.plan.sample(toss ? 0.8 : 1.8)
+      const { q } = checked.plan.sample(
+        checked.plan.driveStart + (checked.plan.deploy - checked.plan.driveStart) / 2,
+      )
       expect(Math.hypot(q[3] - base.x, q[4] - base.z)).toBeGreaterThan(0.25)
       for (const t of [0, 0.47, checked.plan.total, 0.2]) {
         expect(traffic.sample(t)).toEqual(at(time + t))

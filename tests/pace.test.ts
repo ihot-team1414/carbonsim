@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test'
-import { clearance, replayDetours, routeTraffic, trafficRisk, type Detour } from '../src/avoidance'
-import { departure, endBase, idOf, Match, nodeInfo, redirect } from '../src/match'
+import { clearance, trafficRisk } from '../src/avoidance'
+import { checkRoute } from '../src/rejoin'
+import { observedDrive, type Continuation } from '../src/contacts'
+import { departure, endBase, idOf, launchTime, Match, nodeInfo, redirect } from '../src/match'
 import { BUMPER, defaults, extent, GRID, laneZ, minReach, plan, startingBase } from '../src/motion'
 import { fieldClear } from '../src/navigation'
 import { Traffic, pathGap } from '../src/traffic'
@@ -23,23 +25,20 @@ test('changing the recording retains the drive up to the cursor', () => {
 })
 
 for (const mode of ['pickup', 'cycle'] as const) {
-  test(`${mode} without a score can take a faster lane while keeping the requested piece and node`, () => {
+  test(`${mode} without a score steers around traffic while keeping the requested piece and node`, () => {
     const traffic = new Traffic(true)
     traffic.now = 35.6
     const c = { ...defaults, feedError: mode === 'cycle' ? 0.35 : 0 }
     const raw = plan(c, { mode, x: GRID - BUMPER, z: laneZ(1, 2), yaw: 0 })
-    const singleLane = plan(c, {
-      ...raw.req,
-      predict: traffic.predict,
-      coordinate: routeTraffic(traffic.predict),
-    })
     const match = new Match()
-    const p = traffic.start(raw, 0, match)
+    const route = traffic.start(raw, 0, match)
+    const { plan: p, impacts } = checkRoute(route, traffic.world())
     expect(p.c).toEqual(raw.c)
     expect(p.missed).toBe(mode === 'cycle')
     expect(p.settled).toBe(Infinity)
-    expect(p.total).toBeLessThan(singleLane.total)
-    expect(pathGap(p, traffic.replay.at, traffic.now).min).toBeGreaterThanOrEqual(0.015)
+    expect(p.sample(p.total).held).toBe(mode === 'pickup')
+    expect(impacts?.intents?.length).toBeGreaterThan(0)
+    expect(impacts?.aligned).toBeTrue()
     match.record(p)
     expect(match.scores.size).toBe(0)
   })
@@ -86,80 +85,71 @@ test('Auto preserves the cube and requested node when redirected at the instant 
     match.scores.set(id, { ...defaults, ...nodeInfo(id), piece: id === 1 ? 'cube' : 'cone' })
   const traffic = new Traffic(true)
   traffic.now = 35.6
-  const p = traffic.start(committed, 0, match)
+  const route = traffic.start(committed, 0, match)
+  const { plan: p, impacts } = checkRoute(route, traffic.world())
   expect(p.c).toEqual(committed.c)
   expect(p.sample(0.25).cargo).toEqual(committed.sample(0.25).cargo)
-  expect(pathGap(p, traffic.replay.at, traffic.now).min).toBeGreaterThanOrEqual(0.015)
+  expect(impacts?.aligned).toBeTrue()
+  expect(p.sample(p.grab).held).toBeTrue()
+  expect(p.flight.scored).toBeTrue()
 })
 
-test('Auto clears fixed traffic at pace and finishes every open node', () => {
-  const match = new Match()
+test('Auto finishes every open node using successive camera histories and no early score', () => {
+  let match = new Match()
   const traffic = new Traffic(true)
   const epoch = traffic.now
-  let raw = match.auto(defaults, startingBase(defaults))!
-  let redirected = false
-  let worst = 1
-  let peak = 0
-  let minimum = Infinity
-  let sum = 0
-  let samples = 0
+  let raw = match.auto({ ...defaults, toss: true }, startingBase(defaults))!
+  let worst = 1,
+    sum = 0,
+    samples = 0
+  let initial: Continuation | undefined
   for (let lap = 0; lap < 27; lap++) {
-    const p = traffic.start(raw, 0, match)
-    expect(p.c.source).toBe(defaults.source)
+    const route = traffic.start(raw, 0, match, true, initial?.camera)
+    const { plan: p, impacts } = checkRoute(route, traffic.world(), 0, true, undefined, initial)
+    const handoff = lap === 26 ? p.total : launchTime(p)
+    expect(p.c).toEqual(raw.c)
     expect(match.scores.has(idOf(p.c))).toBeFalse()
-    expect(pathGap(p, traffic.replay.at, traffic.now).min).toBeGreaterThanOrEqual(0.015)
-    if (idOf(p.c) !== idOf(raw.c) || p.c.piece !== raw.c.piece) redirected = true
+    expect(impacts?.aligned).toBeTrue()
+    expect(p.flight.scored).toBeTrue()
+    expect(p.sample(p.grab).held).toBeTrue()
+    expect(p.sample(p.drop).q).toEqual(raw.sample(raw.drop).q)
     if (!lap) {
       const index = traffic.replay.teams.findIndex((team) => team.team === 3655)
       let closest = 1
       for (let t = 0; t < raw.settled; t += 0.01) {
         const { q, yaw } = raw.sample(t)
-        closest = Math.min(closest, clearance({ x: q[3], z: q[4], yaw }, traffic.predict(t)[index]))
+        closest = Math.min(closest, clearance({ x: q[3], z: q[4], yaw }, traffic.world()(t)[index]))
       }
       expect(closest).toBeLessThan(0)
-      expect(Math.abs(p.phases.find((s) => s.name === 'Drive')!.avoidance!.bend)).toBeGreaterThan(
-        0.4,
-      )
+      const direct = observedDrive(raw, traffic.world(), 0, false)!
+      expect(direct.first?.index).toBe(index)
+      expect(direct.first!.impulse).toBeGreaterThan(50)
+      expect(impacts!.last).toBeUndefined()
+      expect(p.total).toBeLessThan(direct.plan.total)
+      expect(
+        impacts?.intents?.some((i) => i.knots.some((k) => Math.hypot(k.x, k.z) > 0.2)),
+      ).toBeTrue()
     }
-    // The worker sends only curve parameters, including any wait before
-    // launching a spline. Its reconstruction must preserve the actual clock.
-    if (p.phases.some(({ detour }) => detour?.curve?.kind === 'spline' && detour.curve.wait)) {
-      const routes: Record<string, Detour> = {}
-      for (const phase of p.phases) if (phase.detour) routes[phase.name] = phase.detour
-      const restored = plan(p.c, {
-        ...p.req,
-        coordinate: replayDetours(traffic.predict, structuredClone(routes)),
-      })
-      expect(restored.total).toBe(p.total)
-      for (let t = 0; t < p.total; t += 0.031) {
-        const a = p.sample(t)
-        const b = restored.sample(t)
-        expect([b.q, b.yaw, b.speed]).toEqual([a.q, a.yaw, a.speed])
-      }
-    }
-    for (let t = 0; t < p.settled; t += 0.005) {
+    for (let t = 0; t < handoff; t += 0.005) {
       const { q, yaw, speed } = p.sample(t)
-      if (!fieldClear(q[3], q[4], extent(yaw)))
+      if (!fieldClear(q[3], q[4], extent(yaw) - 1e-6))
         throw Error(`Guard contact on lap ${lap + 1} at ${t}`)
-      // A fixed seven-metre band excludes both launch and docking ramps.
       if (q[3] >= -9.5 && q[3] <= -2.5) {
-        minimum = Math.min(minimum, speed)
         sum += speed
         samples++
       }
-      worst = Math.min(worst, trafficRisk({ x: q[3], z: q[4], yaw }, traffic.predict(t)))
-      peak = Math.max(peak, p.forces(t).usage)
+      const frame = impacts!.sample(t)!
+      worst = Math.min(worst, trafficRisk(frame.own, frame.peers))
     }
-    traffic.sample(p.settled)
-    match.record(p)
+    traffic.sample(handoff)
+    initial = p.historyAt!(handoff)!
+    expect(initial.camera.elapsed).toBeCloseTo(traffic.now - epoch, 8)
+    match = match.projected(p)
     if (lap === 2) expect(match.points).toBe(20)
-    if (lap < 26) raw = match.auto(p.c, endBase(p), departure(p, p.settled))!
+    if (lap < 26) raw = match.auto(p.c, endBase(p, handoff), departure(p, handoff))!
   }
-  expect(redirected).toBeTrue()
-  expect(worst).toBeGreaterThan(0)
-  expect(peak).toBeLessThanOrEqual(1)
-  expect(minimum).toBeGreaterThan(2.65)
-  expect(sum / samples).toBeGreaterThan(4)
+  expect(worst).toBeGreaterThan(-0.01)
+  expect(sum / samples).toBeGreaterThan(2.1)
   expect(match.points).toBe(135)
-  expect(traffic.now - epoch).toBeLessThan(335)
+  expect(traffic.now - epoch).toBeLessThan(430)
 }, 90000)
