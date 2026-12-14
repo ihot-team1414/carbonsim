@@ -1,0 +1,94 @@
+// Exercise the actual portable build through a horn with the default match loop.
+import { chromium } from 'playwright'
+import assert from 'node:assert/strict'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+const browser = await chromium.launch({
+  channel: 'chrome',
+  args: ['--enable-unsafe-swiftshader', '--disable-background-networking'],
+})
+const errors = []
+try {
+  const page = await browser.newPage({ viewport: { width: 1024, height: 720 }, offline: true })
+  page.on('pageerror', (e) => errors.push(e.message))
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push(m.text().slice(0, 200))
+  })
+  const url = pathToFileURL(resolve('output/Arm Lab 2024.html'))
+  url.search = '?seed=51&speed=4&view=field'
+  await page.goto(url.href)
+  await page.locator('#loading').waitFor({ state: 'hidden' })
+  const read = (id) => page.locator('#' + id).textContent()
+  const seed = async () =>
+    new URL(await page.locator('#repeatRun').getAttribute('href')).searchParams.get('seed')
+  const playing = () => page.locator('#play').getAttribute('aria-label')
+  assert.equal(await playing(), 'Pause match')
+  assert.equal(await read('gridLabel'), '1414 · Cleanup')
+  assert.equal(await seed(), '51')
+  await page.waitForFunction(() => Number(document.querySelector('#speaker').textContent) > 0)
+  await page.waitForFunction(() => Number(document.querySelector('#awayPoints').textContent) > 6)
+  assert.equal(await read('ourSide'), 'Blue')
+  assert.equal(await read('theirSide'), 'Red')
+  assert.equal(await page.locator('#awayStat').isVisible(), true)
+  console.log(
+    'Cleanup in progress',
+    await read('action'),
+    await read('gameTime'),
+    await read('gamePieces'),
+    await read('awayPoints'),
+  )
+  await page.waitForFunction(
+    () => Number(document.querySelector('#rivalStats .row:nth-child(5) b').textContent) > 0,
+  )
+  await page.waitForFunction(() => document.querySelector('#role').value === 'passer', null, {
+    timeout: 180000,
+  })
+  assert.equal(await playing(), 'Pause match')
+  assert.equal(await read('gridLabel'), '1414 · Passer')
+  const current = await seed()
+  assert.notEqual(current, '51')
+  await page.waitForFunction(() => Number(document.querySelector('#speaker').textContent) > 0)
+  await page.keyboard.press('Space')
+  assert.equal(await playing(), 'Play match')
+  const clock = await read('gameTime')
+  await page.waitForTimeout(400)
+  assert.equal(await read('gameTime'), clock)
+  const summary = await read('metrics')
+  assert.match(summary, /2 · Passer/)
+  assert.match(summary, /Cleanup · \d+–\d+/)
+  console.log('After horn', current, summary)
+  await page.locator('#view').click()
+  await page.locator('#follow').selectOption({ label: 'Follow R1' })
+  assert.match(await read('action'), /^R1 · /)
+  await page.locator('#follow').selectOption({ label: 'Follow R3' })
+  assert.match(await read('action'), /^R3 · /)
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('h')
+  assert.doesNotMatch(await read('action'), /^R3 · /)
+  await page.keyboard.press('r')
+  assert.equal(await seed(), current)
+  assert.equal(await read('gameTime'), '0:15')
+  assert.equal(await read('gridLabel'), '1414 · Passer')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.locator('#strategy').click()
+  await page.locator('#role').selectOption('cleanup')
+  assert.equal(await read('gridLabel'), '1414 · Cleanup')
+  await page.locator('#defense').selectOption('raid')
+  assert.equal(
+    new URL(await page.locator('#repeatRun').getAttribute('href')).searchParams.get('defense'),
+    'raid',
+  )
+  await page.locator('#alliance').selectOption('red')
+  assert.equal(await read('ourSide'), 'Red')
+  assert.equal(await read('theirSide'), 'Blue')
+  await page.locator('#trafficToggle').click()
+  assert.equal(await page.locator('#awayStat').isVisible(), false)
+  assert.equal(await page.locator('#defenseRow').isVisible(), false)
+  assert.equal(await page.locator('#roleRow').isVisible(), false)
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)
+  assert.deepEqual(errors, [])
+  console.log('Loop, replay, pause, mobile role selection and solo controls passed')
+} finally {
+  await browser.close()
+}

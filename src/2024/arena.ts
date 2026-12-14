@@ -21,6 +21,7 @@ import {
   type XZ,
 } from './field'
 import type { Game2024 } from './game'
+import { robot2024 as cad } from './calibration'
 import type { Match2024 } from './rules'
 
 import { fieldSurfaces } from '../../shared/view/fieldMaterials'
@@ -93,7 +94,7 @@ export function createArena(scene: T.Scene) {
     for (let i = 0; i <= 12; i++)
       box(parent, steel, start + (span * i) / 12, 0.26, z, 0.038, 0.5, 0.036)
   }
-  const indicators: ((m: Match2024) => void)[] = []
+  const indicators: ((home: Match2024, away?: Match2024) => void)[] = []
   function station(side: Alliance) {
     const x = (u: number) => X(side, u),
       s = sign(side),
@@ -104,8 +105,10 @@ export function createArena(scene: T.Scene) {
       stage = STAGES[side]
     const accent = new T.MeshBasicMaterial({ color: team[side] })
     const led = new T.MeshBasicMaterial({ color: team[side] })
-    indicators.push((m) => {
-      led.color.set(m.side === side && m.amplified ? 0xffb120 : team[side])
+    const indicate = (update: (m?: Match2024) => void) =>
+      indicators.push((home, away) => update(home.side === side ? home : away))
+    indicate((m) => {
+      led.color.set(m?.amplified ? 0xffb120 : team[side])
     })
     box(parent, mat, x(WING_X), 0.002, WIDTH / 2, 0.05, 0.002, WIDTH)
     box(parent, black, x(START_X), 0.002, 3.8, 0.05, 0.002, 6.68)
@@ -215,7 +218,7 @@ export function createArena(scene: T.Scene) {
     for (let j = 0; j < 2; j++) {
       const lamp = new T.MeshBasicMaterial()
       box(parent, lamp, amp.x + (j - 0.5) * 0.18, 1.4, 0, 0.14, 0.076, 0.08)
-      indicators.push((m) => lamp.color.set(m.side === side && m.charge > j ? 0xffc329 : 0x444958))
+      indicate((m) => lamp.color.set(m && m.charge > j ? 0xffc329 : 0x444958))
     }
     batch(parent)
     parent = g
@@ -249,8 +252,8 @@ export function createArena(scene: T.Scene) {
       for (const { o, solid, ghost } of pieces) o.material = blocked ? ghost : solid
     }
   })
-  return (m: Match2024, camera: T.Camera, b: XZ) => {
-    indicators.forEach((fn) => fn(m))
+  return (m: Match2024, camera: T.Camera, b: XZ, away?: Match2024) => {
+    indicators.forEach((fn) => fn(m, away))
     focus.set(b.x, 0.28, b.z)
     ray.origin.copy(camera.position)
     ray.direction.subVectors(focus, camera.position).normalize()
@@ -263,31 +266,57 @@ export function createTraffic(scene: T.Scene) {
     team,
     alliance: 'blue' as Alliance,
   }))
+  const arms: T.Group[] = []
   const models = practiceTraffic(
     scene,
     roster,
     fieldMaterial,
-    ({ slot, steel, rubber, trim, graphite, box, link, axle, belt, signal, camera }) => {
-      const h = 0.4 + slot * 0.028
-      const lower: Point = [-0.186, h],
-        upper: Point = [-0.145, h + 0.094]
-      const roller: Point = [0.326, 0.236]
+    ({
+      slot,
+      steel,
+      rubber,
+      trim,
+      graphite,
+      box,
+      link,
+      axle,
+      belt,
+      signal,
+      camera,
+      pivot,
+      joint,
+    }) => {
+      // Lightweight peers use the same pivot, release point and pitch
+      // as the detailed assembly, including past-vertical Amp deposits.
+      const origin: Point = [cad.shooterPivot[0], cad.shooterPivot[1]]
+      pivot(origin, 0.245)
+      const intake: Point = [cad.intakeX, cad.intakeY]
       for (const side of [-1, 1]) {
-        link(trim, [-0.21, 0.152], upper, side * 0.224, 0.052)
-        link(steel, [0.23, 0.164], lower, side * 0.212, 0.044)
-        link(graphite, roller, upper, side * 0.211, 0.039)
-        link(trim, lower, upper, side * 0.218, 0.06)
-        box(graphite, -0.21, h - 0.041, side * 0.219, 0.075, 0.093, 0.04)
-        for (const p of [upper, lower, roller]) {
-          if (side === 1) axle(steel, p, 0, 0.012, 0.48)
-          axle(rubber, p, side * 0.127, 0.039, 0.107, slot < 2 ? 0x23bca9 : 0x363c48)
-          axle(trim, p, side * 0.239, 0.026, 0.014)
-        }
-        belt(roller, upper, side * 0.244, 0.026)
+        link(steel, [0.21, 0.14], origin, side * 0.251, 0.052)
+        link(trim, intake, origin, side * 0.271, 0.04)
+        axle(rubber, intake, side * 0.14, 0.038, 0.246, 0x23bca9)
       }
-      box(steel, -0.153, h + 0.146, 0, 0.042, 0.024, 0.46)
-      camera(-0.143, h + 0.18, -0.126)
-      signal(-0.151, h + 0.16, 0.142)
+      box(graphite, -0.25, 0.244, 0, 0.08, 0.045, 0.54)
+      camera(-0.25, 0.293, -0.126)
+      signal(-0.25, 0.27, 0.142)
+      arms.push(
+        joint(origin, () => {
+          const [x, y] = cad.exit
+          const upper: Point = [x + 0.027, y + 0.064],
+            lower: Point = [x - 0.027, y - 0.064]
+          for (const side of [-1, 1]) {
+            link(trim, origin, upper, side * 0.221, 0.053)
+            link(graphite, origin, lower, side * 0.221, 0.046)
+            link(trim, lower, upper, side * 0.222, 0.066)
+            belt(origin, upper, side * 0.24, 0.022)
+            for (const p of [upper, lower]) {
+              if (side === 1) axle(steel, p, 0, 0.012, 0.48)
+              axle(rubber, p, side * 0.125, 0.05, 0.109, slot < 2 ? 0x23bca9 : 0x363c48)
+              axle(trim, p, side * 0.241, 0.025, 0.013)
+            }
+          }
+        }),
+      )
     },
   )
   let side: Alliance | undefined
@@ -300,7 +329,13 @@ export function createTraffic(scene: T.Scene) {
         models.roster(roster)
       }
       models.group.visible = g.traffic
-      if (g.traffic) models.update(g.peers)
+      if (g.traffic) {
+        models.update(g.peers)
+        models.group.children.forEach((robot, i) => {
+          robot.position.y = g.lift(g.peers[i]) * 0.26
+          arms[i].rotation.z = cad.pitch - g.peerPlayers[i].pitch
+        })
+      }
     },
   }
 }

@@ -7,6 +7,10 @@ export const AUTO_SECONDS = 15,
 export class Match2024 {
   elapsed = 0
   left = false
+  private otherLeaves = new Set<number>()
+  get leaves() {
+    return Number(this.left) + this.otherLeaves.size
+  }
   charge = 0
   private until = 0
   // Seconds from the human player's button press to each aperture crossing.
@@ -39,7 +43,7 @@ export class Match2024 {
   get score() {
     const c = this.counts
     return (
-      (this.left ? 2 : 0) +
+      2 * this.leaves +
       5 * (c.autoSpeaker + c.amplified) +
       2 * (c.autoAmp + c.speaker) +
       c.amp +
@@ -73,17 +77,29 @@ export class Match2024 {
     }
     return this.score - score
   }
-  tick(dt: number, robot: XZ & { half: number; yaw: number }) {
+  tick(
+    dt: number,
+    robot: XZ & { half: number; yaw: number },
+    others: (XZ & { half: number; yaw: number })[] = [],
+    parkRobot = robot,
+  ) {
     if (this.phase === 'done') return
     this.elapsed = Math.min(MATCH_SECONDS, this.elapsed + dt)
     for (const edge of [AUTO_SECONDS, MATCH_SECONDS - 20, MATCH_SECONDS])
       if (Math.abs(this.elapsed - edge) < 1e-8) this.elapsed = edge
-    const radius = robot.half * (Math.abs(Math.sin(robot.yaw)) + Math.abs(Math.cos(robot.yaw)))
-    if (this.elapsed <= AUTO_SECONDS && X(this.side, robot.x) - radius > START_X) this.left = true
+    if (this.elapsed <= AUTO_SECONDS) {
+      const left = (b: typeof robot) =>
+        X(this.side, b.x) - b.half * (Math.abs(Math.sin(b.yaw)) + Math.abs(Math.cos(b.yaw))) >
+        START_X
+      if (left(robot)) this.left = true
+      others.forEach((b, i) => {
+        if (left(b)) this.otherLeaves.add(i)
+      })
+    }
     if (
       this.elapsed === MATCH_SECONDS &&
       this.endgame === 'none' &&
-      inStage(this.side, robot, robot.half)
+      inStage(this.side, parkRobot, parkRobot.half)
     )
       this.endgame = 'park'
   }

@@ -6,7 +6,12 @@ export type Goal = 'speaker' | 'amp'
 export type Aim = Goal | 'pass'
 export type Mode2024 = 'auto' | 'manual'
 
+export type Defense = 'mixed' | 'source' | 'raid' | 'off'
+export type Role = 'cleanup' | 'passer'
+
 export type GameOptions = {
+  role?: Role
+  defense?: Defense
   side?: Alliance
   seed?: number
   mode?: Mode2024
@@ -24,6 +29,17 @@ export type Command2024 = Partial<Twist> & {
   climb?: boolean
 }
 
+export type Launch = XZ & {
+  player: '1414' | 'P1' | 'P2' | 'R1' | 'R2' | 'R3'
+  id: number
+  target: Aim
+  time: number
+  driveSpeed: number
+  scored?: Goal
+  intercepted?: boolean
+  receivedBy?: Launch['player']
+}
+
 export type Note = XZ & {
   id: number
   state: 'floor' | 'intake' | 'held' | 'feed' | 'flight' | 'scored'
@@ -33,6 +49,7 @@ export type Note = XZ & {
   vz: number
   yaw: number
   pitch: number
+  scoredFor?: Alliance
   caught?: { x: number; z: number }
   spin: number
   progress: number
@@ -61,9 +78,11 @@ export type AutoView = {
   ready: boolean
   target: Aim
   traffic: boolean
+  canClimb: boolean
   autoAmplify: boolean
   passes: number
   passTarget: XZ
+  margin: number
   solution: ShotSolution
   match: Readonly<Match2024>
 }

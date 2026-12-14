@@ -1,0 +1,240 @@
+import { stop, type Body } from '../../shared/physics'
+import { Perception, STEP_SECONDS as dt } from '../../shared/sim'
+import { Auto2024 } from './auto'
+import { DefensePlay, Passer } from './traffic'
+import { Player } from './robot'
+import { SPEAKERS, SOURCES, STAGES, sign, type Alliance, type XZ } from './field'
+import { floorNote, stagingArea, stagingSpots, shotMargin } from './notes'
+import { Match2024 } from './rules'
+import type { Role, Launch, Note, Defense } from './types'
+const { hypot, min } = Math
+const dist = (a: XZ, b: XZ) => hypot(a.x - b.x, a.z - b.z)
+
+// Each side owns one clock, scoring ledger, Source and set of pilots.
+// Game2024 is the sole owner of the six-body world and loose Notes.
+export class Alliance2024 {
+  readonly match: Match2024
+  readonly players: Player[]
+  readonly lead: Player
+  readonly cleanup: Player
+  readonly passers: Passer[]
+  readonly defense: DefensePlay[]
+  readonly tracker: Perception
+  readonly launches: Launch[] = []
+  readonly credits: number[] = []
+  readonly names: Launch['player'][]
+  private pilot = new Auto2024()
+  private sources = 45
+  private returns: number[] = []
+  private restock = 0
+  private spots
+  private reserved = 0
+  private manualClimb = false
+  steals = 0
+  climb = 0
+  autoAmplify = true
+  get time() {
+    return this.match.elapsed
+  }
+  get actions() {
+    // Match the roster order even when 1414 and P1 exchange assignments.
+    return this.players.map((p) => {
+      if (p === this.cleanup) return this.defense[0]?.action || this.pilot.action
+      const i = this.passers.findIndex((passer) => passer.player === p)
+      return this.defense[i + 1].action || this.passers[i].action
+    })
+  }
+  get passes() {
+    return this.players.reduce((sum, p) => sum + p.passes, 0)
+  }
+  get path() {
+    const own = this.lead === this.cleanup
+    const play = this.defense[own ? 0 : 1]
+    return play?.active ? play.path : own ? this.pilot.path : this.passers[0].path
+  }
+  get climber() {
+    return this.manualClimb ? this.lead : this.cleanup
+  }
+  constructor(
+    readonly side: Alliance,
+    private seed: number,
+    role: Role,
+    private traffic: boolean,
+    defense: Defense,
+    away: boolean,
+    notes: Note[],
+  ) {
+    this.match = new Match2024(side)
+    this.names = away ? ['R1', 'R2', 'R3'] : ['1414', 'P1', 'P2']
+    this.tracker = new Perception(seed)
+    this.spots = stagingSpots(side)
+    const make = (x: number, z: number, slot: number) =>
+      new Player(side, x, z, seed, slot + (away ? 3 : 0), notes)
+    const own = role === 'cleanup'
+    this.lead = own ? make(1.43, SPEAKERS[side].z, 0) : make(1.2, 5.4, 0)
+    this.cleanup = own ? this.lead : make(1.43, SPEAKERS[side].z, 1)
+    this.players = [this.lead]
+    this.passers = []
+    this.defense = []
+    if (traffic) {
+      const first = own ? make(1.2, 5.4, 1) : this.lead,
+        second = make(1.3, 1.03, 2)
+      this.players.push(own ? first : this.cleanup, second)
+      this.passers = [new Passer(first, 0, seed), new Passer(second, 1, seed)]
+      this.defense = [this.cleanup, first, second].map(
+        (p, i) => new DefensePlay(p, seed, i, defense),
+      )
+    }
+  }
+  staged(notes: Note[]) {
+    return notes.filter(
+      (n) => n.state === 'floor' && stagingArea(n, this.side) && hypot(n.vx, n.vz) < 0.15,
+    ).length
+  }
+  resetPilot() {
+    this.pilot = new Auto2024()
+  }
+  observe(notes: Note[], bodies: Body[], rival?: Alliance2024) {
+    for (const p of this.players) p.observe(this.time, notes)
+    this.tracker.record(this.time, {
+      own: this.cleanup.body,
+      peers: bodies.filter((b) => b !== this.cleanup.body),
+    })
+    if (rival) {
+      const opponents = [rival.cleanup, ...rival.passers.map((p) => p.player)]
+      this.defense.forEach((d) => d.observe(this.time, opponents))
+      this.passers.forEach((p, i) => p.observe(this.time, this.passers[1 - i].player, opponents))
+    }
+  }
+  decide(manual = false) {
+    const c = this.cleanup
+    if (c !== this.lead || !manual) {
+      c.command =
+        this.defense[0]?.command(this.time, !this.match.amplified && this.match.charge < 2) ??
+        this.pilot.command({
+          time: this.time,
+          side: this.side,
+          seed: this.seed,
+          robot: { ...c.body },
+          traffic: this.traffic,
+          passes: this.reserved,
+          passTarget: c.passTarget,
+          canClimb: !manual,
+          autoAmplify: this.autoAmplify,
+          notes: c.floor(this.time),
+          peers: this.tracker.snapshot(this.time).tracks,
+          held: c.held?.state,
+          ready: c.ready,
+          target: c.target,
+          solution: c.solution,
+          margin:
+            c.held && c.target === 'speaker'
+              ? shotMargin(c.body, this.side, c.solution, c.impact)
+              : 0,
+          match: this.match,
+        })
+    }
+    // At most one passer can leave the supply route on a raid.
+    this.passers.forEach((p, i) => {
+      if (p.player !== this.lead || !manual)
+        p.player.command =
+          this.defense[i + 1].command(this.time, !this.defense[2 - i].active) ??
+          p.command(this.time)
+    })
+  }
+  prepare(manual: boolean) {
+    if (this.autoAmplify && (!manual || this.cleanup !== this.lead) && this.cleanup.command.amplify)
+      this.match.amplify()
+    if (this.match.amplified) this.reserved = 0
+    if (this.lead === this.cleanup || manual)
+      this.lead.passTarget = this.spots[this.reserved % this.spots.length]
+    if (this.match.endgame !== 'climb' && this.manualClimb !== manual) {
+      this.climb = 0
+      this.manualClimb = manual
+    }
+    if (this.match.endgame === 'climb') this.climber.command = {}
+  }
+  tick() {
+    const b = this.climber.body,
+      m = this.match
+    m.tick(
+      dt,
+      this.lead.body,
+      this.players.slice(1).map((p) => p.body),
+      b,
+    )
+    if (
+      this.climber.command.climb &&
+      m.phase === 'endgame' &&
+      hypot(b.vx, b.vz) < 0.25 &&
+      dist(b, STAGES[this.side].center) < 0.96
+    ) {
+      this.climb = min(1, this.climb + dt / 2)
+      if (this.climb === 1) {
+        m.endgame = 'climb'
+        Object.assign(b, stop)
+      }
+    } else if (m.endgame !== 'climb') this.climb = 0
+  }
+  credit(n: Note, score: 'amp' | 'speaker') {
+    const at = this.time - dt * (1 - n.progress)
+    if (!this.match.scoreNote(score, at)) return false
+    this.credits.push(at)
+    this.returns.push(at + 12)
+    return true
+  }
+  launch(i: number, p: Player, n: Note) {
+    const { x, z, vx, vz } = p.body
+    const launch: Launch = {
+      player: this.names[i],
+      id: n.id,
+      target: p.target,
+      time: this.time,
+      x,
+      z,
+      driveSpeed: hypot(vx, vz),
+    }
+    this.launches.push(launch)
+    if (p === this.lead && p.target === 'pass') this.reserved++
+    return launch
+  }
+  supply(notes: Note[], manual: boolean) {
+    if (this.match.phase === 'auto' || this.match.phase === 'done') return
+    // A scored practice Note can return to the human player after transit.
+    // Preserve old Note IDs for the camera and scoring history.
+    while (this.returns.length && this.returns[0] <= this.time) {
+      this.returns.shift()
+      this.sources++
+    }
+    if (this.time < this.restock || !this.sources) return
+    const available = (p: XZ, r: number) =>
+      !notes.some((n) => n.state === 'floor' && dist(n, p) < r)
+    // Dispatch down one shared chute while the empty passer is approaching.
+    const receivers = this.passers.filter(
+      ({ player, pad }) => !player.held && dist(player.body, pad) < 2.05 && available(pad, 0.98),
+    )
+    const chute = SOURCES[this.side].feed
+    const feed =
+      receivers.sort((a, b) => dist(a.player.body, a.pad) - dist(b.player.body, b.pad))[0]?.pad ??
+      (!this.lead.held &&
+      (!this.traffic || manual) &&
+      dist(this.lead.body, chute) < 2.5 &&
+      available(chute, 1.6)
+        ? chute
+        : undefined)
+    if (!feed) return
+    const dx = sign(this.side) * 0.62,
+      dz = 0.42
+    const note = floorNote(notes.length, { x: feed.x + dx, z: feed.z + dz })
+    const scale = Math.sqrt(6 / hypot(dx, dz))
+    note.vx = -dx * scale
+    note.vz = -dz * scale
+    notes.push(note)
+    this.sources--
+    // In manual practice a driver may leave every pass on the carpet.
+    // Spread the remaining stock over the clock if returns stop arriving.
+    const reserve = this.sources + this.returns.length
+    const interval = this.staged(notes) < 4 ? 1.25 : this.match.remaining / (reserve + 1)
+    this.restock = this.time + Math.max(1.25, interval)
+  }
+}

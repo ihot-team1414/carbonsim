@@ -93,7 +93,8 @@ function machine(
   fieldMaterial: Finish,
 ) {
   const trim = fieldMaterial('plate', [0xc68b35, 0x228c82, 0x925581, 0x4676ac, 0xd0642e][slot])
-  const batches = new Map<T.Material, T.BufferGeometry[]>()
+  let batches = new Map<T.Material, T.BufferGeometry[]>()
+  const mechanisms: T.Group[] = []
   // The tread, cable jackets and compliant rollers share one matte material.
   // Tint the parts before merging to keep the entire assembly in one draw.
   function add(m: T.Material, g: T.BufferGeometry, dye = 0x1b1c20) {
@@ -239,7 +240,7 @@ function machine(
     )
   }
 
-  function finish() {
+  function mergeParts() {
     const robot = new T.Group()
     for (const [material, parts] of batches) {
       robot.add(new T.Mesh(mergeGeometries(parts), material))
@@ -247,7 +248,26 @@ function machine(
     return robot
   }
 
+  // Draw the mechanism in the chassis frame. Its merged parts then move
+  // together about a local pivot, with one draw call per material.
+  function joint([x, y]: Point, build: () => void) {
+    const chassis = batches
+    batches = new Map()
+    build()
+    const moving = mergeParts()
+    batches = chassis
+    moving.position.set(x, y, 0)
+    moving.children.forEach((part) => part.position.set(-x, -y, 0))
+    mechanisms.push(moving)
+    return moving
+  }
+  function finish() {
+    const robot = mergeParts()
+    for (const joint of mechanisms) robot.add(joint)
+    return robot
+  }
   return {
+    joint,
     slot,
     steel,
     graphite,
@@ -301,10 +321,11 @@ export function practiceTraffic(
     const robot = kit.finish()
     robot.name = `Team ${team.team} · ${team.alliance}`
     robot.add(new T.Mesh(pads, bumperCloth(team, fieldMaterial)))
-    for (const part of robot.children) {
+    robot.traverse((part) => {
+      if (!(part instanceof T.Mesh)) return
       part.castShadow = part.receiveShadow = true
       part.layers.enable(1) // Main robot's deck reflection camera.
-    }
+    })
     group.add(robot)
     return robot
   })

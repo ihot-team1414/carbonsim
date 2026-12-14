@@ -13,6 +13,8 @@ import {
   release,
   separateNotes,
   solveShot,
+  sampleExit,
+  shotMargin,
   stagingSpots,
 } from '../src/2024/notes'
 
@@ -123,6 +125,7 @@ test('manual timing banks a pair and the human can start the boost during Auto c
   g.step(44)
   expect(g.match.charge).toBe(2)
   expect(g.match.windows).toHaveLength(0)
+  expect(g.away!.match.windows.length).toBeGreaterThan(0)
   expect(g.held?.state).toBe('held')
   g.step(0.1, { amplify: true })
   expect(g.match.amplified).toBeTrue()
@@ -144,12 +147,43 @@ test('two passers supply the scorer. Frame partitioning preserves results and bo
     expect(g.match.counts.amplified).toBeGreaterThan(6)
     expect(g.match.endgame).toBe('climb')
     expect(g.match.score).toBeGreaterThan(40)
-    expect(g.notes.filter((n) => n.state === 'scored')).toHaveLength(g.credits.length)
-    return [g.credits, g.match.windows, g.robot, g.match.score]
+    const away = g.away!
+    expect(away.time).toBe(g.time)
+    expect(g.peers.every((b) => b.half === g.robot.half && b.mass === g.robot.mass)).toBeTrue()
+    const all = [...g.launches, ...away.launches]
+    const scored = g.notes.filter((n) => n.state === 'scored')
+    expect(scored).toHaveLength(g.credits.length + away.credits.length)
+    expect(new Set(all.filter((l) => l.scored).map((l) => l.id)).size).toBe(scored.length)
+    for (const team of [g.home, away]) {
+      expect(scored.filter((n) => n.scoredFor === team.side)).toHaveLength(team.credits.length)
+      expect(team.match.counts.amplified).toBeGreaterThan(0)
+      expect(team.match.leaves).toBe(3)
+      expect(team.launches.some((l) => l.player === team.names[0] && l.scored === 'amp')).toBeTrue()
+      for (const p of team.names.slice(1)) {
+        const passes = team.launches.filter((l) => l.player === p && l.target === 'pass')
+        expect(passes.some((l) => l.time > 120)).toBeTrue()
+        expect(
+          passes.some(
+            (l) =>
+              l.receivedBy === team.names[0] &&
+              team.launches.some((s) => s.id === l.id && s.time > l.time && s.scored === 'speaker'),
+          ),
+        ).toBeTrue()
+      }
+    }
+    return [
+      g.credits,
+      g.match.windows,
+      g.robot,
+      g.match.score,
+      away.credits,
+      away.match.windows,
+      g.peers,
+    ]
   }
   expect(run('blue', 0.25)).toEqual(run('blue', 150))
   run('red', 3)
-}, 30000)
+}, 60000)
 
 test('solo Auto builds a cache through its own passes', () => {
   const g = new Game2024({ traffic: false, seed: 1414 })
@@ -190,4 +224,218 @@ test('a crossing before the horn survives a physics step ending at the horn', ()
   m.tick(9, robot)
   expect(m.scoreNote('speaker', MATCH_SECONDS - 0.002)).toBe(5)
   expect(m.scoreNote('speaker')).toBe(0)
+})
+
+test('the rear shooter leads a moving chassis, from the wing to the far end', () => {
+  for (const side of sides) {
+    for (const [x, z, vx, vz] of [
+      [4, 1, 0, 3],
+      [9.3, 2, 0, -1],
+      [10, 1, 3, 0],
+      [15.3, 1.2, 0, 0],
+    ]) {
+      const g = new Game2024({ side, mode: 'manual', traffic: false })
+      Object.assign(g.robot, { x: X(side, x), z })
+      g.step(2, { aim: true, shoot: true, vx: side === 'blue' ? vx : -vx, vz })
+      expect(g.launches).toHaveLength(1)
+      const shot = g.launches[0]
+      expect(shot.driveSpeed).toBeCloseTo(Math.hypot(vx, vz), 1)
+      // The nominal shot must fit. The live stochastic shot may miss.
+      const b = { ...g.robot, x: shot.x, z: shot.z, vx: side === 'blue' ? vx : -vx, vz, omega: 0 }
+      const sol = solveShot(b, side)
+      expect(sol.reachable).toBeTrue()
+      b.yaw = sol.yaw
+      const ring = floorNote(99, b)
+      release(ring, b, sol.pitch, sol.speed)
+      let score
+      for (let i = 0; i < 140; i++) score ??= loose(ring, side, [], STEP_SECONDS)
+      expect(score).toBe('speaker')
+      expect(g.match.counts.autoSpeaker).toBe(shot.scored === 'speaker' ? 1 : 0)
+    }
+    const blocked = new Game2024({ side, mode: 'manual', traffic: false })
+    blocked.robot.x = X(side, 6.95)
+    blocked.step(2, { aim: true, shoot: true })
+    expect(blocked.solution.reachable).toBeFalse()
+    expect(blocked.held?.state).toBe('held')
+    expect(blocked.match.score).toBeLessThan(5)
+  }
+})
+
+test('Auto shoots on the move and stages midfield passes without dispensing Source Notes', () => {
+  const g = new Game2024({ seed: 51 })
+  g.step(15)
+  expect(g.notes).toHaveLength(11 + 6)
+  expect(
+    g.launches.some((l) => l.player === '1414' && l.driveSpeed > 1 && l.scored === 'speaker'),
+  ).toBeTrue()
+  expect(g.launches.some((l) => l.target === 'speaker' && !l.scored)).toBeTrue()
+  expect(g.supplyPasses).toBeGreaterThanOrEqual(4)
+  expect(g.received).toBeGreaterThan(0)
+  expect(g.match.counts.autoSpeaker).toBeGreaterThan(4)
+})
+
+test('the far Source feeds 1414 repeatedly as P1 cleans up through the horn', () => {
+  const g = new Game2024({ side: 'red', role: 'passer', seed: 51 })
+  let toStation = 0,
+    atStation = false
+  for (let i = 0; i < 600; i++) {
+    g.step(0.25)
+    const near = X(g.side, g.robot.x) > 13 && g.robot.z > 5.3
+    if (near && !atStation) toStation++
+    atStation = near
+  }
+  expect(toStation).toBeGreaterThan(12)
+  expect(g.passes).toBeGreaterThan(15)
+  expect(g.supplyPasses).toBeGreaterThan(15)
+  expect(g.received).toBeGreaterThan(8)
+  expect(
+    g.launches.some((l) => l.player === '1414' && l.time > 130 && l.target === 'pass'),
+  ).toBeTrue()
+  expect(g.launches.some((l) => l.player === 'P1' && l.scored === 'speaker')).toBeTrue()
+  expect(g.match.counts.amplified).toBeGreaterThan(8)
+  expect(g.launches.filter((l) => l.scored)).toHaveLength(g.credits.length)
+  expect(g.notes.length).toBeLessThanOrEqual(
+    17 + 2 * 45 + [...g.credits, ...g.away!.credits].filter((t) => t + 12 <= g.time).length,
+  )
+}, 20000)
+
+test('match rotation resets the world and varies traffic reproducibly while keeping driver choices', () => {
+  const g = new Game2024({ seed: 0, side: 'red', mode: 'manual' })
+  g.autoAmplify = false
+  g.step(4)
+  const second = g.nextMatch()
+  expect(second.role).toBe('passer')
+  expect(second.time).toBe(0)
+  expect(second.seed).not.toBe(g.seed)
+  expect(second.side).toBe('red')
+  expect(second.mode).toBe('manual')
+  expect(second.autoAmplify).toBeFalse()
+  expect(second.match.score).toBe(0)
+  expect(second.launches).toHaveLength(0)
+  expect(second.held).not.toBe(g.held)
+  const third = second.nextMatch()
+  expect(third.role).toBe('cleanup')
+  const repeat = new Game2024({ seed: third.seed, mode: 'manual', side: 'red' })
+  third.step(4)
+  repeat.step(4)
+  expect(third.peers.slice(2)).not.toEqual(g.peers.slice(2))
+  expect(third.peers).toEqual(repeat.peers)
+  expect(new Game2024({ traffic: false }).nextMatch().role).toBe('cleanup')
+})
+
+test('shot dispersion is repeatable and rewards a close look without contact', () => {
+  function series(x: number, z: number, impact = 0) {
+    const b = { ...robot, x, z, mass: 52, omega: 0, vx: 0, vz: 0 }
+    const sol = solveShot(b, 'blue')
+    b.yaw = sol.yaw
+    const results = []
+    for (let seed = 0; seed < 100; seed++) {
+      const n = floorNote(0, b)
+      const noise = sampleExit(seed, 100000, b, 'speaker', impact)
+      release(n, b, sol.pitch, sol.speed, noise)
+      let goal
+      for (let i = 0; i < 125; i++) goal ??= loose(n, 'blue', [], STEP_SECONDS)
+      results.push(goal === 'speaker')
+    }
+    return {
+      results,
+      goals: results.filter(Boolean).length,
+      margin: shotMargin(b, 'blue', sol, impact),
+    }
+  }
+  const near = series(2.1, 2.66),
+    bumped = series(2.1, 2.66, 40),
+    far = series(7, 1)
+  expect(series(7, 1)).toEqual(far)
+  expect(near.goals).toBeGreaterThan(90)
+  expect(near.goals).toBeGreaterThan(bumped.goals)
+  expect(bumped.goals).toBeGreaterThan(far.goals)
+  expect(far.goals).toBeGreaterThan(0)
+  expect(far.margin).toBeLessThan(near.margin)
+})
+
+test('empty-wing search leaves the sideline, then breaks off for a newly visible pickup', () => {
+  const g = new Game2024({ traffic: true })
+  for (const n of g.notes) if (n.state === 'floor') n.state = 'scored'
+  // Start from a real empty mechanism after firing the preload.
+  g.mode = 'manual'
+  g.step(0.9, { aim: true, shoot: true })
+  g.mode = 'auto'
+  expect(g.held).toBeUndefined()
+  g.step(0.5)
+  expect(g.action).toBe('Search for Notes')
+  expect(Math.hypot(g.robot.vx, g.robot.vz)).toBeGreaterThan(0.8)
+  const n = floorNote(g.notes.length, { x: 4.8, z: 1.5 })
+  g.notes.push(n)
+  g.step(0.2)
+  expect(g.action).toBe('Collect Note ' + (n.id + 1))
+})
+
+test('wing raids return the same Note, Source pressure draws screens, offense still plays without defense', () => {
+  for (const defense of ['raid', 'source', 'off'] as const) {
+    const g = new Game2024({ seed: 1414, defense })
+    const actions = new Set<string>()
+    for (let i = 0; i < 290; i++) {
+      g.step(0.2)
+      g.away!.actions.forEach((a) => actions.add(a))
+      for (const team of [g.home, g.away!])
+        expect(team.defense.slice(1).filter((d) => d.active).length).toBeLessThanOrEqual(1)
+    }
+    expect(actions.has('Block Source')).toBe(defense === 'source')
+    if (defense === 'source') expect(g.screens).toBeGreaterThan(0)
+    if (defense === 'raid') {
+      expect(g.away!.steals).toBeGreaterThan(0)
+      expect(actions.has('Extract')).toBeTrue()
+      expect(
+        g.launches.some(
+          (l) =>
+            l.intercepted &&
+            l.receivedBy?.startsWith('R') &&
+            g.away!.launches.some(
+              (r) =>
+                r.id === l.id &&
+                r.player === l.receivedBy &&
+                r.time > l.time &&
+                r.target === 'pass' &&
+                r.receivedBy === 'R1' &&
+                g.away!.launches.some(
+                  (shot) =>
+                    shot.id === r.id &&
+                    shot.player === 'R1' &&
+                    shot.time > r.time &&
+                    shot.scored === 'speaker',
+                ) &&
+                g.notes[l.id].scoredFor === g.away!.side,
+            ),
+        ),
+      ).toBeTrue()
+    } else {
+      expect(actions.has('Steal')).toBeFalse()
+      expect(actions.has('Shadow')).toBeFalse()
+    }
+    expect(g.away!.passes).toBeGreaterThan(5)
+    expect(g.away!.match.counts.autoSpeaker).toBeGreaterThan(0)
+    expect(g.nextMatch().defense).toBe(defense)
+  }
+}, 30000)
+
+test('each traffic shooter follows its own mechanism on either alliance', async () => {
+  const { Scene, Group } = await import('three')
+  const { createTraffic } = await import('../src/2024/arena')
+  const scene = new Scene()
+  const traffic = createTraffic(scene)
+  const robots = scene.getObjectByName('Match traffic')!.children
+  for (const side of sides) {
+    const g = new Game2024({ seed: 51, side })
+    g.step(1.1)
+    traffic.update(g)
+    expect(robots.length).toBe(5)
+    for (const [i, p] of g.peerPlayers.entries()) {
+      const model = robots[i]
+      const arm = model.children.find((o) => o instanceof Group)!
+      expect(model.name).toContain(p.side)
+      expect(arm.position.toArray()).toEqual([...cad.shooterPivot])
+      expect(arm.rotation.z).toBeCloseTo(cad.pitch - p.pitch, 8)
+    }
+  }
 })

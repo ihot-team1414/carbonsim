@@ -1,3 +1,4 @@
+import { draw } from '../../shared/sim'
 import type { Body } from '../../shared/physics'
 import { robot2024 as cad } from './calibration'
 import {
@@ -30,11 +31,12 @@ type Local = readonly [number, number, number]
 // Estimates for practice. The STEP fixes the pivots and wheel positions,
 // but does not specify software stops, motor settings or transport rates.
 export const SHOOTER = {
-  low: (18 * PI) / 180,
+  // Wider practice envelope for low, fast long-range Speaker shots.
+  low: (10 * PI) / 180,
   high: (68 * PI) / 180,
   ampHigh: (113 * PI) / 180,
   minSpeed: 2,
-  maxSpeed: 17,
+  maxSpeed: 32,
   slew: (110 * PI) / 180,
   spinUp: 30,
   feedSeconds: 0.13,
@@ -92,8 +94,8 @@ function world(body: Body, [x, y, z]: Local, yaw = body.yaw) {
 export const stagingSpots = (side: Alliance) =>
   [
     [2.66, 1.3],
-    [2.87, 2.56],
-    [2.27, 3.7],
+    [2.26, 2.33],
+    [2.91, 2.98],
   ].map(([x, z]) => ({ x: X(side, x), z }))
 export function stagingArea(p: XZ, side: Alliance) {
   return X(side, p.x) < 3.35 && p.z > 0.62 && p.z < 4.4
@@ -121,15 +123,10 @@ export function solveShot(
   // Resolve the radial and tangential shaft-to-exit offsets analytically.
   if (target === 'amp' && hypot(dx, dz) < 0.82) {
     const time = 0.24
-    const [px, py] = cad.shooterPivot
-    const x = cad.exit[0] - px,
-      y = cad.exit[1] - py
-    const radial = -x * cos(cad.pitch) + y * sin(cad.pitch)
-    const lateral = x * sin(cad.pitch) + y * cos(cad.pitch)
     const u = dx + robot.vx * time,
       w = dz + robot.vz * time
-    const across = hypot(u, w) - px,
-      rise = goal.y - py + (g * time * time) / 2
+    const across = hypot(u, w) - pivotX,
+      rise = goal.y - pivotY + (g * time * time) / 2
     const arm = sqrt(max(0, across ** 2 + rise ** 2 - lateral ** 2))
     const pitch = atan2(rise, -across) - atan2(lateral, arm)
     const speed = (arm - radial) / time
@@ -147,11 +144,8 @@ export function solveShot(
     }
   }
   const range = hypot(dx, goal.y - cad.exit[1], dz)
-  const time = pass
-    ? max(0.65, sqrt(0.32 * range))
-    : target === 'speaker'
-      ? min(0.54, range / 13)
-      : min(0.36, range / 5.4)
+  if (target === 'speaker') return speakerShot(robot, side, range)
+  const time = pass ? max(0.65, sqrt(0.255 * range)) : min(0.36, range / 5.4)
   let extra = 0
   let yaw = atan2(dz, dx),
     pitch = cad.pitch,
@@ -183,14 +177,112 @@ export function solveShot(
   }
 }
 
-export function release(note: Note, robot: Body, pitch: number, speed: number) {
+// Resolve the rear-facing exit in the rotating chassis frame. After subtracting
+// chassis travel, the horizontal target has a lateral component ω × exit × t.
+// The other component and the rise fix the arm angle and flywheel speed.
+// Re-evaluate the small angular term as the exit rotates about its sector.
+const [pivotX, pivotY] = cad.shooterPivot
+const armX = cad.exit[0] - pivotX,
+  armY = cad.exit[1] - pivotY
+const radial = -armX * cos(cad.pitch) + armY * sin(cad.pitch)
+const lateral = armX * sin(cad.pitch) + armY * cos(cad.pitch)
+
+function speakerShot(b: Body, side: Alliance, range: number): ShotSolution {
+  const goal = SPEAKERS[side]
+  // Limit gravity drop on long shots. A high lob which reaches the centre
+  // while descending may miss the shallow, slanted opening altogether.
+  let time = min(0.43, range / 13)
+  let pitch = cad.pitch,
+    yaw = b.yaw,
+    speed = 0
+  for (let i = 0; i < 5; i++) {
+    const dx = b.x - goal.x + b.vx * time
+    const dz = b.z - goal.z + b.vz * time
+    const tangent = b.omega * exit(pitch)[0] * time
+    const along = sqrt(max(0, dx * dx + dz * dz - tangent * tangent))
+    const rise = goal.y - pivotY + (g * time * time) / 2
+    const arm = sqrt(max(0, (along + pivotX) ** 2 + rise ** 2 - lateral ** 2))
+    yaw = atan2(dz, dx) + atan2(tangent, along)
+    pitch = atan2(rise, along + pivotX) - atan2(lateral, arm)
+    speed = (arm - radial) / time
+    if (i < 3 && speed > SHOOTER.maxSpeed) time *= speed / (SHOOTER.maxSpeed - 0.3)
+  }
+  const { low, high, minSpeed, maxSpeed } = SHOOTER
+  const reachable =
+    pitch >= low &&
+    pitch <= high &&
+    speed >= minSpeed &&
+    speed <= maxSpeed &&
+    clearSpeaker({ ...b, yaw }, side, pitch, speed)
+  return {
+    yaw,
+    pitch: max(low, min(high, pitch)),
+    speed: max(minSpeed, min(maxSpeed, speed)),
+    time,
+    reachable,
+  }
+}
+
+// Practice estimates, not a fit to robot telemetry. These are standard
+// deviations of exit yaw, elevation (radians) and fractional wheel speed.
+// Range magnifies even a constant error. Turning, motion and recent bumper
+// impulse add variation before the Note ever reaches an aperture.
+type Error3 = { yaw: number; pitch: number; speed: number }
+function spread(b: Body, target: Aim, impact: number): Error3 {
+  const motion = 1 + 0.15 * hypot(b.vx, b.vz) + 0.26 * abs(b.omega) + min(1.5, impact / 28)
+  const [yaw, pitch, speed] =
+    target === 'speaker'
+      ? [0.031, 0.022, 0.032]
+      : target === 'pass'
+        ? [0.018, 0.01, 0.014]
+        : [0.022, 0.025, 0.034]
+  return { yaw: yaw * motion, pitch: pitch * motion, speed: speed * motion }
+}
+
+// Independent deterministic draws per player and release. Aiming, rendering
+// and the frame rate cannot inspect or advance this sequence.
+export function sampleExit(seed: number, channel: number, b: Body, target: Aim, impact: number) {
+  const sigma = spread(b, target, impact)
+  const normal = (offset: number) => {
+    const r = sqrt(-2 * Math.log(1 - draw(seed, channel + offset)))
+    return max(-3, min(3, r * cos(2 * PI * draw(seed, channel + offset + 1))))
+  }
+  return {
+    yaw: normal(0) * sigma.yaw,
+    pitch: normal(2) * sigma.pitch,
+    speed: normal(4) * sigma.speed,
+  }
+}
+
+// Eight perturbed trajectories give the controller a margin test, never
+// access to the release draw. This is a robustness count, not a probability.
+export function shotMargin(b: Body, side: Alliance, sol: ShotSolution, impact: number) {
+  if (!sol.reachable) return 0
+  const sigma = spread(b, 'speaker', impact)
+  const aligned = { ...b, yaw: sol.yaw }
+  let clear = 0
+  for (let i = 0; i < 8; i++) {
+    if (
+      clearSpeaker(aligned, side, sol.pitch, sol.speed, {
+        yaw: (i & 1 ? 1 : -1) * sigma.yaw,
+        pitch: (i & 2 ? 1 : -1) * sigma.pitch,
+        speed: (i & 4 ? 1 : -1) * sigma.speed,
+      })
+    )
+      clear++
+  }
+  return clear
+}
+
+export function release(note: Note, robot: Body, pitch: number, speed: number, error?: Error3) {
   Object.assign(note, world(robot, exit(pitch)))
   note.state = 'flight'
-  note.yaw = robot.yaw + PI
-  note.pitch = pitch
-  note.vx += speed * cos(pitch) * cos(note.yaw)
-  note.vz += speed * cos(pitch) * sin(note.yaw)
-  note.vy = speed * sin(pitch)
+  note.yaw = robot.yaw + PI + (error?.yaw ?? 0)
+  note.pitch = pitch + (error?.pitch ?? 0)
+  speed *= 1 + (error?.speed ?? 0)
+  note.vx += speed * cos(note.pitch) * cos(note.yaw)
+  note.vz += speed * cos(note.pitch) * sin(note.yaw)
+  note.vy = speed * sin(note.pitch)
   note.progress = 0
 }
 
@@ -203,6 +295,64 @@ function extent(note: Note, x: number, y: number, z: number) {
   const across = z * cos(note.yaw) - x * sin(note.yaw)
   return (
     radius * hypot(across, along * cos(note.pitch) + y * sin(note.pitch)) + tube * hypot(x, y, z)
+  )
+}
+
+// Predict the first upward crossing using the same ring footprint as scoring.
+// No score is awarded here. The free Note still has to clear the field.
+export function clearSpeaker(
+  b: Body,
+  side: Alliance,
+  pitch: number,
+  speed: number,
+  error?: Error3,
+) {
+  const shot = floorNote(-1, b)
+  release(shot, b, pitch, speed, error)
+  const goal = SPEAKERS[side]
+  const slope = ((side === 'blue' ? 1 : -1) * goal.height) / goal.depth
+  const rise = goal.y + slope * (shot.x - goal.x) - shot.y
+  const normal = shot.vy - slope * shot.vx
+  const disc = normal * normal - 2 * g * rise
+  if (slope * shot.vx >= 0 || rise <= 0 || normal <= 0 || disc <= 0) return false
+  const t = (2 * rise) / (normal + sqrt(disc))
+  const x = shot.x + t * shot.vx,
+    z = shot.z + t * shot.vz
+  if (!fitsSpeaker(shot, side, x, z, sqrt(disc), 0.006)) return false
+  // Reject the solid Stage posts along the flight, including the ring radius.
+  for (const [x0, x1, z0, z1] of SOLIDS) {
+    if (x0 === 0 || x1 === LENGTH) continue
+    const u = max(
+      0,
+      min(
+        t,
+        ((x0 + x1 - 2 * shot.x) * shot.vx + (z0 + z1 - 2 * shot.z) * shot.vz) /
+          (2 * (shot.vx ** 2 + shot.vz ** 2)),
+      ),
+    )
+    if (shot.y + shot.vy * u - (g * u * u) / 2 > 1.85 + NOTE_RADIUS) continue
+    const px = shot.x + u * shot.vx,
+      pz = shot.z + u * shot.vz
+    if (hypot(px - max(x0, min(x1, px)), pz - max(z0, min(z1, pz))) < NOTE_RADIUS) return false
+  }
+  return true
+}
+
+function fitsSpeaker(
+  note: Note,
+  side: Alliance,
+  x: number,
+  z: number,
+  normalSpeed: number,
+  margin = 0,
+) {
+  const goal = SPEAKERS[side]
+  const slope = ((side === 'blue' ? 1 : -1) * goal.height) / goal.depth
+  const u = note.vx / normalSpeed,
+    v = note.vz / normalSpeed
+  return (
+    abs(x - goal.x) + extent(note, 1 + slope * u, -u, 0) + margin <= goal.depth / 2 &&
+    abs(z - goal.z) + extent(note, slope * v, -v, 1) + margin <= goal.width / 2
   )
 }
 
@@ -220,13 +370,7 @@ function crosses(
     const f = below / (below + above)
     const x = before.x + (note.x - before.x) * f,
       z = before.z + (note.z - before.z) * f
-    const u = note.vx / normalSpeed,
-      v = note.vz / normalSpeed
-    if (
-      abs(x - goal.x) + extent(note, 1 + slope * u, -u, 0) <= goal.depth / 2 &&
-      abs(z - goal.z) + extent(note, slope * v, -v, 1) <= goal.width / 2
-    )
-      return { goal: 'speaker', fraction: f }
+    if (fitsSpeaker(note, side, x, z, normalSpeed)) return { goal: 'speaker', fraction: f }
   }
   const amp = AMPS[side]
   if (before.z > amp.z && note.z <= amp.z && note.vz < 0) {
@@ -273,6 +417,11 @@ function local(n: Note, b: Body) {
   return [x * cos(b.yaw) + z * sin(b.yaw), -x * sin(b.yaw) + z * cos(b.yaw)]
 }
 function bumper(n: Note, b: Body, open: boolean) {
+  if (
+    abs(n.x - b.x) > b.half * Math.SQRT2 + NOTE_RADIUS ||
+    abs(n.z - b.z) > b.half * Math.SQRT2 + NOTE_RADIUS
+  )
+    return
   const [x, z] = local(n, b)
   const front = open && abs(z) < cad.intakeHalfWidth - 0.08 ? cad.intakeX - 0.004 : b.half
   const dx = x - max(-b.half, min(front, x)),
@@ -305,6 +454,7 @@ export function loose(n: Note, side: Alliance, bodies: Body[], dt: number, openI
     n.vy -= g * dt
     const hit = crosses(n, old, side)
     if (hit) {
+      n.scoredFor = side
       n.state = 'scored'
       n.progress = hit.fraction
       return hit.goal
@@ -355,6 +505,7 @@ export function separateNotes(notes: Note[]) {
     for (let j = 0; j < i; j++) {
       const a = floor[i],
         b = floor[j]
+      if (abs(a.x - b.x) >= 2 * NOTE_RADIUS || abs(a.z - b.z) >= 2 * NOTE_RADIUS) continue
       const d = hypot(a.x - b.x, a.z - b.z)
       if (d >= 2 * NOTE_RADIUS) continue
       const nx = d ? (a.x - b.x) / d : 1,

@@ -114,7 +114,7 @@ async function createRobot(scene: T.Scene, renderer: T.WebGLRenderer) {
       shade.position.set(b.x, 0.005, b.z)
       carriage.rotation.z = cad.pitch - g.pitch
       pinion.rotation.z = 8 * carriage.rotation.z
-      hooks.rotation.z = -1.3 * (g.match.endgame === 'climb' ? 1 : g.climb)
+      hooks.rotation.z = -1.3 * g.climb
       if (g.time < last) rollers.forEach((r) => (r.rotation.z = 0))
       const dt = max(0, g.time - last)
       rollers.forEach(
@@ -225,7 +225,7 @@ export async function createScene(host: HTMLElement) {
     )
     traffic.update(g)
     cones.show(layers.predictions && g.traffic ? g.estimate : undefined, [], true)
-    // The two passers and 1414 can all release at once. Retain a short
+    // All six robots can release at once. Retain a short
     // independent history for each Note and recycle the tubes after fadeout.
     for (const entry of trails) {
       const h = entry.history
@@ -239,7 +239,7 @@ export async function createScene(host: HTMLElement) {
         trails.push(entry)
       }
       entry.id = note.id
-      const point = vec(note.x, note.y + (note === g.held ? g.climb * 0.26 : 0), note.z)
+      const point = vec(note.x, note.y + g.noteLift(note) * 0.26, note.z)
       if (entry.history.at(-1)?.t !== g.time) entry.history.push({ t: g.time, point, cargo: true })
     }
     for (const { tube, history } of trails) tube.show(layers.trace ? history : [], g.time, false)
@@ -282,7 +282,7 @@ export async function createScene(host: HTMLElement) {
         shade.visible = obj.visible = !!n
         if (!n) return
         if (n === g.held) emitter = obj
-        obj.position.set(n.x, n.y + (n === g.held ? g.climb * 0.26 : 0), n.z)
+        obj.position.set(n.x, n.y + g.noteLift(n) * 0.26, n.z)
         obj.rotation.set(0, -n.yaw, n.pitch, 'YZX')
         obj.rotateY(n.spin)
         shade.position.set(n.x, 0.007, n.z)
@@ -292,7 +292,7 @@ export async function createScene(host: HTMLElement) {
     if (view !== 'Orbit' || camera.position.lengthSq() < 0.001) {
       const portrait = max(1, 1.24 / aspect)
       const moving = g.time > 0.02 || b !== g.robot
-      target.set(b.x, 0.32 + (b === g.robot ? g.climb * 0.26 : 0), b.z)
+      target.set(b.x, 0.32 + g.lift(b) * 0.26, b.z)
       if (watching === 'roam') {
         const shot = tour.sample(elapsed, aspect)
         target.set(shot.x, 0.46, shot.z)
@@ -338,7 +338,7 @@ export async function createScene(host: HTMLElement) {
     if (!dirty) return false
     dirty = false
     camera.updateMatrixWorld()
-    arena(g.match, camera, b)
+    arena(g.match, camera, b, g.away?.match)
     lights.update(camera, controls.target)
     updateRays?.()
     const beauty = () => lights.render(scene, camera)

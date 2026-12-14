@@ -1,210 +1,241 @@
-import { defaultLimits, stop, type Body, type Twist } from '../../shared/physics'
-import { draw } from '../../shared/sim'
+import { defaultLimits, type Body } from '../../shared/physics'
+import { cameraRange, DelayedCenters, draw } from '../../shared/sim'
 import { LENGTH, SOURCES, X, sign, type Alliance, type XZ } from './field'
-import { carried, capture, release, SHOOTER, solveShot, stagingArea, stagingSpots } from './notes'
-import type { Note } from './types'
+import { stagingSpots } from './notes'
+import { turn, type Player } from './robot'
+import { AUTO_SECONDS } from './rules'
+import type { Command2024, Defense } from './types'
 
-// Practice roles informed by the 2024 Einstein finals. These are simulated
-// chassis with their own commands and contact response, not recorded tracks.
 const { sin, cos, atan2, min, max, hypot, abs, sqrt, PI } = Math
 const distance = (a: XZ, b: XZ) => hypot(a.x - b.x, a.z - b.z)
 const wrap = (a: number) => atan2(sin(a), cos(a))
-const turn = (error: number) => Math.sign(error) * min(abs(error) * 7, sqrt(13 * abs(error)))
-function follow(b: Body, p: XZ, yaw: number, cap = defaultLimits.maxSpeed): Twist {
+function follow(b: Body, p: XZ, yaw: number, cap = defaultLimits.maxSpeed) {
   const d = distance(b, p)
   const k = min(4.5, cap / max(d, 0.001), sqrt(9 / max(0.001, d)))
   return { vx: (p.x - b.x) * k, vz: (p.z - b.z) * k, omega: turn(wrap(yaw - b.yaw)) }
 }
 
-type Passer = { held?: Note; aim?: XZ; readyAt: number; load: number; pitch: number; speed: number }
-export class Traffic {
-  readonly bodies: Body[]
-  private allies: Passer[]
+export class Passer {
+  readonly pad: XZ
   private spots
-  private next = 0
-  private routes
-  private waypoint = [0, 0, 0]
-  private pause = [0, 0, 0]
-  passes = 0
+  private vision = new DelayedCenters()
+  private screenUntil = 0
+  private stalledSince = 0
+  private separateUntil = 0
+  screens = 0
+  observe(time: number, partner: Player, opponents: Player[]) {
+    const own = this.player.body
+    const visible = (b: Body) => (distance(own, b) < cameraRange ? b : undefined)
+    this.vision.record(time, [
+      partner.held ? visible(partner.body) : undefined,
+      ...opponents.map((o) => visible(o.body)),
+    ])
+  }
+  path: XZ[] = []
+  action = 'Preload'
   constructor(
-    private side: Alliance,
+    readonly player: Player,
+    private lane: number,
     private seed: number,
   ) {
-    const point = (x: number, z: number) => ({ x: X(side, x), z })
+    const { side } = player
+    const feed = SOURCES[side].feed
+    this.pad = { x: feed.x - sign(side) * (lane ? 1.05 : 0.25), z: feed.z + (lane ? 0.74 : -0.36) }
     this.spots = stagingSpots(side)
-    this.allies = [0, 1].map((i) => ({
-      readyAt: 15 + i * 3.3,
-      load: 0,
-      pitch: SHOOTER.low,
-      speed: 0,
-    }))
-    this.bodies = [
-      [1.2, 5.4],
-      [1.3, 1.03],
-      [LENGTH - 1.53, 2.78],
-      [LENGTH - 1.3, 5.1],
-      [LENGTH - 1.2, 6.68],
-    ].map(([x, z], i) => ({
-      ...point(x, z),
-      ...stop,
-      yaw: i < 2 ? (side === 'blue' ? 0 : PI) : side === 'red' ? 0 : PI,
-      mass: 53,
-      half: 0.425,
-    }))
-    // A short-cycle opponent and two cross-field runs. Put oncoming
-    // traffic in the same open lane, with a second route along the amps.
-    this.routes = [
-      [
-        [14.34, 1.1],
-        [14.5, 3.6],
-        [12.7, 2.08],
-        [14.18, 2.6],
-        [14.64, 4.48],
-      ],
-      [
-        [12.1, 6.27],
-        [7.75, 6.44],
-        [1.92, 6.46],
-        [8.6, 7.3],
-        [13.79, 6.2],
-      ],
-      [
-        [14.34, 1.22],
-        [8.2, 1.2],
-        [6.86, 2.4],
-        [7.1, 6.52],
-        [2.6, 7.14],
-        [8.23, 6.36],
-        [13.9, 6.6],
-      ],
-    ].map((route) => route.map(([x, z]) => point(x, z)))
+    player.passTarget = this.spots[lane]
   }
-  private receiver(i: number) {
-    const feed = SOURCES[this.side].feed
-    return { x: feed.x - sign(this.side) * (i ? 1.05 : 0.25), z: feed.z + (i ? 0.74 : -0.36) }
-  }
-  // One source chute. A second passer may wait in a separate lane.
-  delivery(time: number, notes: Note[]) {
-    if (time < 15 || time > 140) return
-    for (let i = 0; i < 2; i++) {
-      const a = this.allies[i],
-        p = this.receiver(i)
-      if (
-        a.held ||
-        time < a.readyAt ||
-        distance(this.bodies[i], p) > 0.72 ||
-        hypot(this.bodies[i].vx, this.bodies[i].vz) > 0.3
+
+  command(time: number): Command2024 {
+    const { player: a, lane: i, pad } = this
+    const { side, body: b } = a
+    const x = X(side, b.x),
+      yaw = side === 'blue' ? 0 : PI
+    // Offset opposing crossings. After midfield, fork to separate handoffs.
+    const lane = (i ? 7.36 : 6.26) + 0.18 * (draw(this.seed, 20000 + 2 * a.passes + i) - 0.5)
+    const crossLane = side === 'blue' ? 6.28 : 7.43
+    const ampLane = side === 'blue' ? 1.83 : 0.85
+    const auto = time <= AUTO_SECONDS
+    const drive = (label: string, p: XZ, heading = yaw, cap = defaultLimits.maxSpeed) => {
+      this.action = label
+      this.path = [{ x: b.x, z: b.z }, p]
+      return { ...follow(b, p, heading, cap), target: 'pass' as const }
+    }
+    const point = (x: number, z: number) => ({ x: X(side, x), z })
+    const collect = (p: XZ) => {
+      const heading = atan2(p.z - b.z, p.x - b.x)
+      const d = distance(p, b)
+      // A shove or a moving feed can leave the ring behind the rollers.
+      // Reverse to expose it to the intake again instead of pinning it.
+      const speed =
+        d < 0.36 ? -0.78 : abs(wrap(heading - b.yaw)) > 0.42 ? 0 : min(2.35, max(0, d - 0.4) * 5)
+      return {
+        ...drive(auto ? 'Collect midfield' : 'Load at Source', p, heading, speed),
+        intake: true,
+      }
+    }
+    if (a.held) {
+      if (a.held.state !== 'feed') a.passTarget = this.spots[(a.passes * 2 + i) % this.spots.length]
+      // Stagger the two launch positions far enough apart for both
+      // square bumpers to rotate, even with lateral lane variation.
+      const p = auto ? point(6.8, i ? 1.1 : 6.52) : point(i ? 10.95 : 12.15, lane)
+      if (a.impact < 8 || hypot(b.vx, b.vz) > 0.25 || a.held.state !== 'held')
+        this.stalledSince = time
+      if (!auto && time - this.stalledSince > 0.55) {
+        this.separateUntil = time + 0.68
+        this.stalledSince = time
+      }
+      if (!auto && time < this.separateUntil) {
+        // Disengage in opposite directions with yaw held, then reacquire.
+        return drive('Make room to turn', point(i ? 10.1 : 13.25, lane), b.yaw, 2)
+      }
+      if (auto && !i && x < 2.3 && b.z < 6.15) return drive('Clear wing', point(2, 6.55))
+      // Do not wait for a pinned chassis to reach a fixed firing point.
+      const fire =
+        (distance(b, p) < 1.05 || (!auto && x > 10 && x < 14.5)) && hypot(b.vx, b.vz) < 1.4
+      return {
+        ...drive(fire ? 'Pass to wing' : 'Set up pass', p),
+        aim: fire || distance(b, p) < 3.5,
+        shoot: fire,
+      }
+    }
+    this.stalledSince = time
+    const floor = a.floor(time)
+    if (auto) {
+      // Each passer owns its outer centre-line pickup, leaving the middle
+      // open for the scorer. Never request a Source Note in Auto.
+      const id = i ? 6 : 10
+      const n = floor.find((n) => n.id === id)
+      if (a.passes === 1 && n && X(side, n.x) <= LENGTH / 2 + 0.1 && time < 10) return collect(n)
+      const second = floor.find((n) => n.id === 9)
+      if (!i && a.passes === 2 && second && X(side, second.x) <= LENGTH / 2 + 0.1 && time < 10)
+        return collect(second)
+      if (time > 10) return drive('Stage for Source', point(7.5, i ? ampLane : crossLane))
+      return drive('Stage for Source', point(7.28, i ? 1.25 : 6.54))
+    }
+    // Briefly screen an opponent closing the exit on our loaded partner.
+    // Both bodies still use normal motor limits and bumper response.
+    const [partner, ...opponents] = this.vision.snapshot(time)?.centers ?? []
+    if (partner && x > 10 && X(side, partner.x) > 12) {
+      const block = opponents.find(
+        (p) =>
+          p &&
+          X(side, p.x) > 11.2 &&
+          p.z > 5.75 &&
+          distance(p, partner) < 1.85 &&
+          distance(p, b) < 2.7,
       )
-        continue
-      if (!notes.some((n) => n.state === 'floor' && distance(n, p) < 0.88)) return p
+      if (block) {
+        if (time > this.screenUntil + 3) {
+          this.screenUntil = time + 1.1
+          this.screens++
+        }
+        if (time < this.screenUntil)
+          return drive('Screen defender', { x: block.x - sign(side) * 0.55, z: block.z }, yaw, 2.5)
+      }
+    }
+    if (x < 12.35 && b.z < 4.3) return drive('Cross midfield', point(13.65, ampLane))
+    if (x < 12.35) return drive('Return to Source', point(13.65, x < 10 ? crossLane : lane))
+    if (b.z < 5.45) return drive('Approach Source', point(13.45, lane))
+    const n = floor
+      .filter((n) => distance(n, pad) < 0.98)
+      .sort((u, v) => distance(u, pad) - distance(v, pad))[0]
+    if (n && distance(n, b) < 2.3) return collect(n)
+    return {
+      ...drive('Return to Source', { x: pad.x - sign(side) * 0.62, z: pad.z }),
+      intake: true,
     }
   }
-  requests(time: number, notes: Note[]) {
-    return this.bodies.map((b, i) => {
-      const x = X(this.side, b.x)
-      if (i < 2) {
-        const a = this.allies[i],
-          pad = this.receiver(i)
-        const yaw = this.side === 'blue' ? 0 : PI
-        if (time < 15) {
-          // Stay on our side in Auto and leave the wing clear for cleanup.
-          const z = i ? 1.05 : 6.6
-          return follow(b, { x: X(this.side, !i && b.z < 6.2 ? 2 : 7.23), z }, yaw)
-        }
-        const lane = i ? 7.36 : 6.26
-        if (!a.held) {
-          if (x < 8.5 && b.z < 5.9) return follow(b, { x: X(this.side, 7.26), z: lane }, yaw)
-          if (x < 12.9) return follow(b, { x: X(this.side, 13.65), z: lane }, yaw)
-          const n = notes.find((n) => n.state === 'floor' && distance(n, pad) < 0.96)
-          // Approach the loose Note from the feed side with the intake open.
-          if (n && time >= a.readyAt) {
-            const angle = atan2(n.z - b.z, n.x - b.x)
-            const d = distance(n, b)
-            return follow(
-              b,
-              n,
-              angle,
-              abs(wrap(angle - b.yaw)) > 0.36 ? 0 : min(1.45, max(0, d - 0.44) * 5),
-            )
-          }
-          return follow(b, { x: pad.x - sign(this.side) * 0.62, z: pad.z }, yaw)
-        }
-        const point = { x: X(this.side, i ? 7.43 : 9.46), z: lane }
-        const sol = solveShot(b, this.side, 'pass', a.aim)
-        return follow(b, point, sol.yaw)
-      }
-      const j = i - 2,
-        route = this.routes[j],
-        k = this.waypoint[j],
-        p = route[k % route.length]
-      if (time < 15 && j > 0)
-        return follow(
-          b,
-          { x: X(this.side, 9.18), z: j === 1 ? 6.6 : 1.02 },
-          this.side === 'blue' ? PI : 0,
-        )
-      if (distance(b, p) < 0.48 && this.pause[j] === 0)
-        this.pause[j] = time + 0.33 + draw(this.seed, 100 * j + k) * 1.55
-      if (this.pause[j] && time > this.pause[j]) {
-        this.pause[j] = 0
-        this.waypoint[j]++
-      }
-      return follow(
-        b,
-        p,
-        j === 0 ? atan2(b.z - 2.66, b.x - X(this.side, LENGTH)) : atan2(p.z - b.z, p.x - b.x),
-        4.55,
-      )
-    })
+}
+
+// A temporary defensive assignment interrupts an ordinary offensive route.
+// The same player, sensors and rollers keep possession across the switch.
+export class DefensePlay {
+  private vision = new DelayedCenters()
+  private until = 0
+  private next: number
+  private attempts = 0
+  private returning = false
+  private shadow = false
+  action = ''
+  path: XZ[] = []
+  get active() {
+    return !!this.action
   }
-  advance(time: number, dt: number, notes: Note[]) {
-    this.allies.forEach((a, i) => {
-      const b = this.bodies[i]
-      if (!a.held && time >= a.readyAt && time > 15) {
-        const n = notes.find(
-          (n) => n.state === 'floor' && distance(n, this.receiver(i)) < 1.7 && capture(n, b),
-        )
-        if (n) {
-          a.held = n
-          n.state = 'intake'
-          n.progress = 0
-          a.aim = this.spots[this.next++ % this.spots.length]
-          a.load = time
-        }
+  constructor(
+    private player: Player,
+    private seed: number,
+    private slot: number,
+    private mode: Defense,
+  ) {
+    this.next = AUTO_SECONDS + (slot === 0 ? 2 : 7 + slot * 3) + draw(seed, 51000 + slot) * 3
+  }
+  observe(time: number, rivals: Player[]) {
+    this.vision.record(
+      time,
+      rivals.map((p) => (distance(p.body, this.player.body) < cameraRange ? p.body : undefined)),
+    )
+  }
+  command(time: number, available: boolean): Command2024 | undefined {
+    this.action = ''
+    this.path = []
+    const a = this.player,
+      b = a.body,
+      side = a.side,
+      x = X(side, b.x)
+    const source = this.slot === 0
+    const point = (x: number, z: number) => ({ x: X(side, x), z })
+    const drive = (label: string, p: XZ, cap = 3.85, yaw = side === 'blue' ? 0 : PI) => {
+      this.action = label
+      this.path = [{ x: b.x, z: b.z }, p]
+      return follow(b, p, yaw, cap)
+    }
+    if (
+      this.mode === 'off' ||
+      (this.mode === 'source' && !source) ||
+      (this.mode === 'raid' && source)
+    )
+      return
+    // A loaded raider leaves by the outside lane and resumes the normal pass.
+    if (this.returning) {
+      if (b.z < 6.08 && x > 12.3)
+        return drive(a.held ? 'Extract' : 'Exit wing', point(LENGTH - 2.25, 6.55))
+      this.returning = false
+    }
+    if (source && (!available || time > 143)) return
+    if (available && !a.held && time >= this.next && (source ? x < 5 : x > 11.5)) {
+      const k = 52000 + 1000 * this.slot + this.attempts++ * 4
+      this.until = time + (source ? 4 : 4.8) + draw(this.seed, k) * 2
+      this.next = this.until + (this.mode === 'mixed' ? 15 : 8) + draw(this.seed, k + 1) * 8
+      this.shadow = this.slot === 2 && draw(this.seed, k + 2) < 0.7
+    }
+    if (a.held || time >= this.until) {
+      if (!source && x > 12.3 && b.z < 5.6 && this.until > 0) {
+        this.returning = true
+        this.until = 0
+        return drive(a.held ? 'Extract' : 'Exit wing', point(LENGTH - 2.25, 6.55))
       }
-      const n = a.held
-      if (!n) return
-      const sol = solveShot(b, this.side, 'pass', a.aim)
-      a.pitch += max(-dt * SHOOTER.slew, min(dt * SHOOTER.slew, sol.pitch - a.pitch))
-      a.speed += max(-dt * SHOOTER.spinUp, min(dt * SHOOTER.spinUp, sol.speed - a.speed))
-      if (n.state === 'intake') {
-        n.progress = min(1, n.progress + dt / SHOOTER.intakeSeconds)
-        if (n.progress === 1) n.state = 'held'
-      }
-      const loaded = notes.filter((p) => p.state === 'floor' && stagingArea(p, this.side)).length
-      if (
-        n.state === 'held' &&
-        loaded < 5 &&
-        sol.reachable &&
-        abs(wrap(b.yaw - sol.yaw)) < 0.015 &&
-        hypot(b.vx, b.vz) < 0.16 &&
-        abs(a.pitch - sol.pitch) < 0.015 &&
-        abs(a.speed - sol.speed) < 0.1 &&
-        X(this.side, b.x) < 10
-      ) {
-        n.state = 'feed'
-        n.progress = 0
-      }
-      carried(n, b, a.pitch)
-      if (n.state === 'feed') {
-        n.progress = min(1, n.progress + dt / SHOOTER.feedSeconds)
-        if (n.progress === 1) {
-          release(n, b, a.pitch, a.speed)
-          this.passes++
-          a.held = undefined
-          a.readyAt = max(time, a.load + 7.9 + draw(this.seed, 480 + this.passes) * 3.2)
-        }
-      }
-    })
+      return
+    }
+    const [scorer, ...others] = this.vision.snapshot(time)?.centers ?? []
+    if (source) {
+      const near = others
+        .filter((p): p is XZ => !!p)
+        .sort((u, v) => distance(b, u) - distance(b, v))[0]
+      const lane = near ? max(6.1, min(7.52, near.z)) : 6.64
+      if (b.z < 5.3 && x < 3.3) return drive('Block Source', point(2.36, 5.8))
+      return drive('Block Source', point(LENGTH - 12.66, lane))
+    }
+    if (b.z > 5.2 && x < LENGTH - 2.9) return drive('Enter wing', point(LENGTH - 2.27, 5.9))
+    const n = a
+      .floor(time)
+      .filter((n) => X(side, n.x) > LENGTH - 3.5 && n.z < 4.75)
+      .sort((u, v) => distance(b, u) - distance(b, v))[0]
+    if (n && (!this.shadow || !scorer)) {
+      const yaw = atan2(n.z - b.z, n.x - b.x)
+      const cap = distance(b, n) < 1.8 && abs(wrap(yaw - b.yaw)) > 0.5 ? 0 : 3
+      return { ...drive('Steal', n, cap, yaw), intake: true }
+    }
+    if (scorer) return drive('Shadow', { x: scorer.x - sign(side) * 0.85, z: scorer.z + 0.22 }, 3.2)
+    return drive('Contest wing', point(LENGTH - 2.4, 3.75))
   }
 }

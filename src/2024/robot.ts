@@ -1,0 +1,178 @@
+import { stop, type Body } from '../../shared/physics'
+import { cameraRange, DelayedCenters } from '../../shared/sim'
+import { robot2024 as cad } from './calibration'
+import { X, type Alliance, type XZ } from './field'
+import {
+  capture,
+  carried,
+  clearSpeaker,
+  floorNote,
+  release,
+  sampleExit,
+  SHOOTER,
+  solveShot,
+  stagingSpots,
+} from './notes'
+import type { Aim, Command2024, Note } from './types'
+
+const { abs, atan2, cos, hypot, max, min, PI, sin, sqrt } = Math
+const slew = (current: number, target: number, step: number) =>
+  current + min(step, max(-step, target - current))
+const angle = (a: number) => atan2(sin(a), cos(a))
+export const turn = (error: number) => Math.sign(error) * min(abs(error) * 7, sqrt(13 * abs(error)))
+
+// Independent sensors, actuators and possession. The same mechanism runs
+// on the pilot, driver and teammates regardless of their current jobs.
+export class Player {
+  readonly body: Body
+  private camera = new DelayedCenters()
+  command: Command2024 = {}
+  held?: Note
+  target: Aim = 'speaker'
+  passTarget: XZ
+  passes = 0
+  impact = 0
+  private serial = 0
+  pitch = cad.pitch
+  speed = 0
+  intake = 0
+  ready = false
+  solution
+  private coast?: XZ
+  constructor(
+    readonly side: Alliance,
+    x: number,
+    z: number,
+    private seed: number,
+    private slot: number,
+    notes: Note[],
+  ) {
+    this.body = {
+      ...stop,
+      x: X(side, x),
+      z,
+      yaw: side === 'blue' ? 0 : PI,
+      half: cad.halfWidth,
+      mass: 52,
+    }
+    this.held = floorNote(notes.length, this.body)
+    this.held.state = 'held'
+    carried(this.held, this.body, this.pitch)
+    notes.push(this.held)
+    this.passTarget = stagingSpots(side)[0]
+    this.solution = solveShot(this.body, side)
+  }
+
+  observe(time: number, notes: Note[]) {
+    this.camera.record(
+      time,
+      notes.map((n) =>
+        n.state === 'floor' && hypot(n.x - this.body.x, n.z - this.body.z) < cameraRange
+          ? n
+          : undefined,
+      ),
+    )
+  }
+  floor(time: number) {
+    return this.camera.snapshot(time)?.centers.flatMap((p, id) => (p ? [{ ...p, id }] : [])) ?? []
+  }
+  private solve(b: Body) {
+    return solveShot(b, this.side, this.target, this.passTarget)
+  }
+  // Continue tracking during the feed. Feed forward the change in bearing
+  // due to translation, in addition to correcting the measured heading.
+  request() {
+    const c = this.command,
+      b = this.body
+    if (this.held?.state !== 'feed') this.target = c.target ?? this.target
+    const tracking = c.aim || !!this.coast
+    let omega = c.omega ?? 0
+    if (tracking) {
+      const sol = this.solve(b)
+      omega = turn(angle(sol.yaw - b.yaw))
+      if (this.target === 'speaker') {
+        const dt = 1 / 30
+        const next = this.solve({ ...b, x: b.x + b.vx * dt, z: b.z + b.vz * dt })
+        omega += angle(next.yaw - sol.yaw) / dt
+      }
+    }
+    return { vx: this.coast?.x ?? c.vx ?? 0, vz: this.coast?.z ?? c.vz ?? 0, omega }
+  }
+
+  advance(dt: number, notes: Note[], manual: boolean, climbing: boolean) {
+    const c = this.command,
+      b = this.body
+    this.impact *= Math.exp(-dt / 0.3)
+    const spinning = c.aim || c.shoot || this.held?.state === 'feed'
+    const sol = (this.solution = this.solve(b))
+    this.pitch = slew(
+      this.pitch,
+      climbing ? 1.72 : spinning ? sol.pitch : cad.pitch,
+      dt * SHOOTER.slew,
+    )
+    this.speed = slew(this.speed, spinning ? sol.speed : 0, dt * SHOOTER.spinUp)
+    this.intake = slew(this.intake, c.intake || this.held?.state === 'intake' ? 1 : 0, dt * 8)
+    if (!this.held && this.intake > 0.3) {
+      const n = notes.find((n) => n.state === 'floor' && capture(n, b))
+      if (n) {
+        this.held = n
+        n.state = 'intake'
+        n.progress = 0
+      }
+    }
+    const n = this.held
+    const spun = abs(this.speed - sol.speed) < 0.12 && abs(this.pitch - sol.pitch) < 0.01
+    this.ready =
+      n?.state === 'held' &&
+      spun &&
+      sol.reachable &&
+      (this.target === 'speaker'
+        ? this.clearAtRelease()
+        : abs(angle(sol.yaw - b.yaw)) < 0.017 && abs(b.omega) < 0.16)
+    if (!n) return
+    if (n.state === 'held' && c.shoot && (c.aim ? this.ready : spun)) {
+      n.state = 'feed'
+      n.progress = 0
+      // Maintain the planned field velocity through the indexer stroke.
+      // Manual steering and any collision can still change the actual exit.
+      if (!manual && this.target !== 'amp') this.coast = { x: b.vx, z: b.vz }
+    }
+    if (n.state === 'intake' || n.state === 'feed')
+      n.progress = min(
+        1,
+        n.progress + dt / (n.state === 'feed' ? SHOOTER.feedSeconds : SHOOTER.intakeSeconds),
+      )
+    carried(n, b, this.pitch)
+    if (n.progress < 1) return
+    if (n.state === 'feed') {
+      const channel = 100000 + this.slot * 10000 + 6 * this.serial++
+      release(
+        n,
+        b,
+        this.pitch,
+        this.speed,
+        sampleExit(this.seed, channel, b, this.target, this.impact),
+      )
+      if (this.target === 'pass') this.passes++
+      this.held = undefined
+      this.coast = undefined
+    } else n.state = 'held'
+  }
+
+  private clearAtRelease() {
+    const b = this.body,
+      dt = SHOOTER.feedSeconds
+    const next = { ...b, x: b.x + b.vx * dt, z: b.z + b.vz * dt, yaw: b.yaw + b.omega * dt }
+    const sol = this.solve(next)
+    // A robot braking out of a fast turn will not continue at constant
+    // angular rate. Require an open line now as well as at feed completion.
+    return (
+      sol.reachable &&
+      clearSpeaker(b, this.side, this.pitch, this.speed) &&
+      abs(angle(b.yaw - this.solution.yaw)) < 0.07 &&
+      abs(sol.pitch - this.pitch) <= dt * SHOOTER.slew &&
+      abs(sol.speed - this.speed) <= dt * SHOOTER.spinUp &&
+      clearSpeaker(next, this.side, sol.pitch, sol.speed)
+    )
+  }
+}

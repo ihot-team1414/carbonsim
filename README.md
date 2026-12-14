@@ -4,7 +4,7 @@ Open [Encore · 2024](https://carbon.ihot1414.com/2024/?seed=51) or [Carbon · 2
 
 ## Encore · CRESCENDO
 
-Press **Space** to run a match. Two teammates pass Notes into your wing. Follow **P1** or **P2** in the camera menu to see the handoff, then **H** to follow 1414. Press **M** to take charge of amplification and **B** after two Amp scores to start the window. Try to score four Speaker Notes in ten seconds. **Statistics** shows the number of shots per window and the latest shot times.
+Both alliances play continuously. Each has two passers and a scorer, with the same drivetrain, intake and shooter on all six robots. With traffic on, 1414 alternates between cleanup at the Speaker and passing from the far Source. **Space** pauses or resumes. Open **Strategy** to select the role or practice [Source pressure](https://carbon.ihot1414.com/2024/?role=passer&defense=source) and [wing raids](https://carbon.ihot1414.com/2024/?role=cleanup&defense=raid). In Live drive, hold **X** while moving to lead a shot. **M** selects manual amplification and **B** spends the charge. Follow any robot from the camera menu, [watch the opposing scorer](https://carbon.ihot1414.com/2024/?seed=51&follow=R1) or press **H** to return to 1414.
 
 [Controls, field model and match footage](docs/2024.md) · [Run the scorer without graphics](tools/2024/game.ts) · [Add another season](shared/README.md)
 

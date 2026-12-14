@@ -16,7 +16,13 @@
   --accent: #cf3244;
   --accent-text: #ff9caa;
 }
-#scoreboard #gamePieces::before {
+#scoreboard #awayPoints {
+  color: #ff9caa;
+}
+.red #scoreboard #awayPoints {
+  color: #74bcff;
+}
+#scoreboard :is(#gamePieces, #awayPoints)::before {
   content: '';
   display: inline-block;
   width: 7px;
@@ -24,6 +30,9 @@
   background: var(--accent);
   border-radius: 50%;
   margin: 0 5px 2px 0;
+}
+#scoreboard #awayPoints::before {
+  background: currentColor;
 }
 #gridTotal.boosted :is(#gridPoints, #gridLabel),
 #boost:enabled {
@@ -44,6 +53,7 @@
   width: 28px;
 }
 #metrics,
+#rivalStats,
 #readings {
   display: grid;
   gap: 10px;
@@ -51,7 +61,7 @@
   font-size: 12px;
   color: var(--secondary);
 }
-:is(#metrics, #readings) b {
+:is(#metrics, #rivalStats, #readings) b {
   color: var(--mist-100);
   font-weight: 570;
   text-transform: capitalize;

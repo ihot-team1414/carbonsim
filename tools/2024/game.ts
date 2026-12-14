@@ -1,35 +1,82 @@
 // Headless run of the browser's fixed-step game. A row records when the
 // Note crosses the aperture, independent of any scoreboard processing delay.
 import { Game2024 } from '../../src/2024/game'
-import { MATCH_SECONDS } from '../../src/2024/rules'
+import { X } from '../../src/2024/field'
+import { MATCH_SECONDS, AUTO_SECONDS } from '../../src/2024/rules'
 
 const args = process.argv.slice(2)
 const seeds = args.filter((arg) => !arg.startsWith('--')).map(Number)
 for (const seed of seeds.length ? seeds : [1414]) {
   const game = new Game2024({
     seed,
+    defense: args.includes('--source')
+      ? 'source'
+      : args.includes('--raid')
+        ? 'raid'
+        : args.includes('--open')
+          ? 'off'
+          : 'mixed',
+    role: args.includes('--passer') ? 'passer' : 'cleanup',
     traffic: !args.includes('--solo'),
     side: args.includes('--red') ? 'red' : 'blue',
   })
   const launches: number[] = []
-  let peak = 0
+  let peak = 0,
+    dry = 0
   for (let i = 0; i < MATCH_SECONDS * 30; i++) {
     const prior = game.supplyPasses + game.passes
     game.step(1 / 30)
     for (let j = prior; j < game.supplyPasses + game.passes; j++) launches.push(game.time)
+    if (
+      game.role === 'cleanup' &&
+      game.time > AUTO_SECONDS &&
+      game.time < MATCH_SECONDS - 4.8 &&
+      !game.held &&
+      !game.notes.some((n) => n.state === 'floor' && X(game.side, n.x) < 5.25)
+    )
+      dry += 1 / 30
     peak = Math.max(peak, Math.hypot(game.robot.vx, game.robot.vz))
   }
-  const { counts, score, windows, endgame, left } = game.match
+  const { counts, score, windows, endgame, left, leaves } = game.match
+  const rival = game.away
   const round = (s: number) => Number(s.toFixed(3))
   console.log(
     JSON.stringify({
       side: game.side,
+      role: game.role,
+      defense: game.defense,
+      steals: game.home.steals,
+      opponent: rival && {
+        side: rival.side,
+        score: rival.match.score,
+        counts: rival.match.counts,
+        passes: rival.passes,
+        credits: rival.credits.map(round),
+        windows: rival.match.windows.map((w) => ({
+          start: round(w.start),
+          shotOffsets: w.shots.map(round),
+        })),
+        leaves: rival.match.leaves,
+        endgame: rival.match.endgame,
+        steals: rival.steals,
+        interceptions: rival.launches.filter((l) => l.intercepted).length,
+        handoffs: rival.launches.filter(
+          (l) => l.target === 'pass' && !l.intercepted && l.receivedBy === 'R1',
+        ).length,
+      },
+      screens: game.screens,
+      interceptions: game.launches.filter((l) => l.intercepted).length,
+      emptyWingSeconds30Hz: game.role === 'cleanup' ? round(dry) : undefined,
+      handoffs: game.received,
+      movingSpeaker: game.movingGoals,
+      misses: game.misses,
       seed,
       traffic: game.traffic,
       score,
       counts,
       endgame,
       left,
+      leaves,
       passes: game.passes,
       teammatePasses: game.supplyPasses,
       passSeconds30Hz: launches.map(round),

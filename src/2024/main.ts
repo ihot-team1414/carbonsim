@@ -17,7 +17,7 @@ import {
   showPanel,
 } from '../../shared/ui/chrome'
 import { icon } from '../../shared/ui/icons'
-import { Game2024, type Aim } from './game'
+import { Game2024, type Aim, type Defense } from './game'
 import { createScene, views, type View } from './scene'
 
 mountTools()
@@ -31,28 +31,36 @@ const pressed = (id: string, on: boolean) => {
     button.setAttribute('aria-pressed', String(on))
 }
 const query = new URLSearchParams(location.search)
-const seed = runSeed(query),
-  rates = [...playbackRates, 4]
+const rates = [...playbackRates, 4]
 let rate = rates.find((r) => r === Number(query.get('speed'))) ?? 1
 installChrome(rate, rates, (r) => (rate = r))
 seasonLink(el('nextSeason'), '2023 Charged Up', '../', 'Arm Lab.html')
 const traffic = input('trafficOn'),
+  role = el<HTMLSelectElement>('role'),
+  defense = el<HTMLSelectElement>('defense'),
   alliance = el<HTMLSelectElement>('alliance')
 const play = el<HTMLButtonElement>('play'),
   boost = el<HTMLButtonElement>('boost'),
   setup = el<HTMLDialogElement>('setup')
 alliance.value = query.get('side') === 'red' ? 'red' : 'blue'
 traffic.checked = query.get('traffic') !== '0'
+role.value = query.get('role') === 'passer' ? 'passer' : 'cleanup'
+defense.value = query.get('defense') ?? 'mixed'
+if (!defense.value) defense.value = 'mixed'
 stat('speedLimit', defaultLimits.maxSpeed + ' m/s')
-const makeGame = () =>
+const makeGame = (seed: number) =>
   new Game2024({
     seed,
+    defense: defense.value as Defense,
+    role: role.value === 'passer' ? 'passer' : 'cleanup',
     side: alliance.value === 'red' ? 'red' : 'blue',
     mode: query.get('mode') === 'manual' ? 'manual' : 'auto',
     traffic: traffic.checked,
   })
-let game = makeGame(),
-  playing = false,
+let game = makeGame(runSeed(query)),
+  playing = query.get('paused') !== '1',
+  matchNumber = 1,
+  lastResult = '—',
   goal: Aim = 'speaker',
   amplify = false
 game.autoAmplify = query.get('timing') !== 'manual'
@@ -161,16 +169,34 @@ const metricRows = (id: string, labels: string[]) => {
     data.forEach((value, i) => showStat(values[i], String(value)))
 }
 const metrics = metricRows('metrics', [
-  'Notes scored',
+  'Match',
+  'Last result',
+  'Alliance Notes',
   'Boosted Speaker',
   'Amplified runs',
   'Last run · shot times',
   '1414 passes',
   'Teammate passes',
+  '1414 handoffs',
+  'Moving goals',
+  'Missed shots',
+  'Notes stolen',
+  'Screen attempts',
   'Notes staged',
   'Last cycle',
   'Average cycle',
   'Endgame',
+])
+const rivalStats = metricRows('rivalStats', [
+  'Speaker',
+  'Boosted Speaker',
+  'Amp',
+  'Amplification',
+  'Passes',
+  'Notes stolen',
+  'R1 · Cleanup',
+  'R2 · Passer',
+  'R3 · Passer',
 ])
 const readings = metricRows('readings', [
   'Drivetrain',
@@ -178,15 +204,18 @@ const readings = metricRows('readings', [
   'Shooter pitch',
   'Exit speed',
   'Flight time',
+  'Speaker look',
   'Note',
 ])
 const score = scoreBug()
+const follow = el<HTMLSelectElement>('follow')
 const targets = document.querySelectorAll<HTMLButtonElement>('[data-aim]')
 function update() {
   const m = game.match,
     c = m.counts,
     live = game.mode === 'manual',
     done = m.phase === 'done'
+  const look = game.look
   const speed = Math.hypot(game.robot.vx, game.robot.vz).toFixed(1)
   const times = game.credits,
     n = times.length
@@ -194,14 +223,41 @@ function update() {
   const last = n > 1 ? times[n - 1] - times[n - 2] : undefined
   stat('phase', { auto: 'Auto', teleop: 'Teleop', endgame: 'Endgame', done: 'Final' }[m.phase])
   score(m.remaining, m.score, avg, last)
+  const rival = game.away
+  if (rival) {
+    const r = rival.match,
+      counts = r.counts
+    stat('awayPoints', r.score)
+    rivalStats(
+      counts.autoSpeaker + counts.speaker + counts.amplified,
+      counts.amplified,
+      counts.autoAmp + counts.amp,
+      r.amplified
+        ? r.ampRemaining.toFixed(1) + 's · ' + r.ampShotsLeft + ' left'
+        : r.charge + ' / 2',
+      rival.passes,
+      rival.steals,
+      ...rival.actions,
+    )
+  }
   stat('speaker', c.speaker + c.autoSpeaker + c.amplified)
   stat('amp', c.amp + c.autoAmp)
   stat('charge', m.charge + ' / 2')
-  stat('gridLabel', m.amplified ? 'Amplified · ' + m.ampShotsLeft + ' left' : 'Crescendo · 2024')
+  const job = game.role === 'cleanup' ? 'Cleanup' : 'Passer'
+  stat('gridLabel', '1414 · ' + job)
+  stat(
+    'teamPlan',
+    !game.traffic
+      ? 'Solo practice. Collect at the Source and stage your own passes.'
+      : (game.role === 'passer'
+          ? '1414 and P2 supply P1 at the Speaker.'
+          : 'P1 and P2 send Notes to 1414.') +
+          ' R2 and R3 feed R1. Defense applies to both sides. Roles alternate each match.',
+  )
   stat(
     'gridPoints',
     m.amplified
-      ? m.ampRemaining.toFixed(1) + 's'
+      ? m.ampRemaining.toFixed(1) + 's · ' + m.ampShotsLeft + ' left'
       : done
         ? 'Final score'
         : m.charge === 2
@@ -211,21 +267,35 @@ function update() {
             : 'Manual timing',
   )
   el('gridTotal').classList.toggle('boosted', m.amplified)
-  stat(
-    'action',
-    done ? 'Match complete' : !game.time ? (live ? 'Live drive' : 'Auto cycle') : game.action,
-  )
+  const peerIndex = Number(follow.value)
+  const watching = game.peerPlayers[peerIndex]
+  const subject = watching ?? game.home.lead
+  const owner = subject.side === game.side ? game.home : game.away!
+  const slot = owner.players.indexOf(subject)
+  const action = watching
+    ? owner.names[slot] + ' · ' + owner.actions[slot]
+    : !game.time
+      ? live
+        ? 'Live drive'
+        : 'Auto cycle'
+      : game.action
+  stat('action', done ? 'Match complete' : action)
   stat(
     'detail',
     done
       ? 'Play again'
-      : game.ready
-        ? 'Ready · ' + game.target
-        : game.speed > 0.1
-          ? Math.round((game.pitch * 180) / Math.PI) + '° · ' + game.speed.toFixed(1) + ' m/s'
-          : game.held
-            ? 'Note aboard'
-            : speed + ' m/s',
+      : !watching && live && game.held && game.target === 'speaker' && goal === 'speaker'
+        ? look + ' · ' + (game.ready ? 'Ready' : 'Speaker')
+        : subject.ready
+          ? 'Ready · ' + subject.target
+          : subject.speed > 0.1
+            ? Math.round((subject.pitch * 180) / Math.PI) +
+              '° · ' +
+              subject.speed.toFixed(1) +
+              ' m/s'
+            : subject.held
+              ? 'Note aboard'
+              : Math.hypot(subject.body.vx, subject.body.vz).toFixed(1) + ' m/s',
   )
   const title = playing ? 'Pause match' : done ? 'Replay match' : 'Play match'
   if (play.ariaLabel !== title) {
@@ -250,18 +320,29 @@ function update() {
       ? 'Hold F to collect. Hold X to ' +
           (goal === 'pass'
             ? 'pass to the marked staging spot.'
-            : 'aim and shoot at the ' + goal + '.')
+            : goal === 'speaker'
+              ? 'lead a Speaker shot while driving.'
+              : 'aim and score in the Amp.')
       : game.autoAmplify
-        ? 'Score twice in the Amp. Auto waits for nearby Notes, then starts a 10-second boost for up to four Speaker shots.'
+        ? game.role === 'passer'
+          ? 'Return to the far Source for each Note. P1 collects your passes and times the boost.'
+          : 'Score twice in the Amp. Auto waits for nearby Notes, then starts a 10-second boost for up to four Speaker shots.'
         : 'After two Amp scores, press B anytime in Teleop. Aim for four Speaker shots in 10 seconds.',
   )
   metrics(
+    matchNumber + ' · ' + job,
+    lastResult,
     n,
     c.amplified,
     m.windows.map((w) => w.shots.length).join(' · ') || '—',
     m.lastWindow?.shots.map((t) => t.toFixed(1) + 's').join('  ') || '—',
     game.passes,
     game.supplyPasses,
+    game.received,
+    game.movingGoals,
+    game.misses,
+    game.home.steals,
+    game.screens,
     game.staged,
     secondsText(last),
     secondsText(avg),
@@ -273,6 +354,7 @@ function update() {
     Math.round((game.pitch * 180) / Math.PI) + '°',
     game.speed.toFixed(1) + ' m/s',
     game.solution.time.toFixed(2) + 's',
+    look,
     game.held?.state ?? 'Empty',
   )
 }
@@ -281,13 +363,13 @@ async function start() {
   el('loading').hidden = true
   play.disabled = false
   let camera: View = views.find((v) => v.toLowerCase() === query.get('view')) ?? 'Follow'
-  const follow = el<HTMLSelectElement>('follow')
   for (const [i, name] of scene.subjects.entries())
     follow.add(new Option('Follow ' + name, String(i)))
   function setView(view: View, watch = view === 'Orbit' ? 'free' : '1414') {
     follow.value = watch
     camera = view
     scene.setView(view, watch)
+    update()
     el('view').title = view + ' · Camera, layers and help'
     for (const button of el('views').children)
       button.classList.toggle('on', watch !== 'roam' && button.textContent === view)
@@ -306,7 +388,9 @@ async function start() {
     setView(follow.value === 'free' ? 'Orbit' : 'Follow', follow.value)
     follow.blur()
   }
-  setView(camera)
+  const followSlot = scene.subjects.indexOf(query.get('follow') ?? '')
+  if (game.traffic && followSlot >= 0) setView('Follow', String(followSlot))
+  else setView(camera)
   scene.controls.addEventListener('start', () => {
     if (camera !== 'Orbit') setView('Orbit')
   })
@@ -345,7 +429,9 @@ async function start() {
   }
   const setupLinks = () => {
     const url = new URL(location.href)
-    url.searchParams.set('seed', String(seed))
+    url.searchParams.set('seed', String(game.seed))
+    url.searchParams.set('role', game.role)
+    url.searchParams.set('defense', game.defense)
     url.searchParams.set('side', game.side)
     url.searchParams.set('mode', game.mode)
     url.searchParams.set('traffic', String(Number(game.traffic)))
@@ -354,12 +440,19 @@ async function start() {
     url.searchParams.delete('seed')
     el<HTMLAnchorElement>('shuffleRun').href = url.href
   }
-  const reset = () => {
-    playing = amplify = false
+  const startMatch = (next: Game2024) => {
+    game = next
+    amplify = false
     releaseKeys()
-    goal = 'speaker'
-    game = Object.assign(makeGame(), { mode: game.mode, autoAmplify: game.autoAmplify })
-    document.body.classList.toggle('red', game.side === 'red')
+    role.value = game.role
+    el('roleRow').hidden = el('defenseRow').hidden = !game.traffic
+    goal = game.role === 'passer' ? 'pass' : 'speaker'
+    const red = game.side === 'red'
+    document.body.classList.toggle('red', red)
+    stat('ourSide', red ? 'Red' : 'Blue')
+    stat('theirSide', red ? 'Blue' : 'Red')
+    stat('rivalLabel', red ? 'Blue alliance' : 'Red alliance')
+    el('awayStat').hidden = el('rivals').hidden = !game.away
     for (const o of follow.options)
       if (Number.isInteger(Number(o.value)) && o.value !== '1414') o.hidden = !game.traffic
     if (!game.traffic && follow.selectedOptions[0]?.hidden) setView('Follow')
@@ -367,6 +460,18 @@ async function start() {
     scene.reset()
     update()
   }
+  const reset = () =>
+    startMatch(
+      Object.assign(makeGame(game.seed), {
+        mode: game.mode,
+        autoAmplify: game.autoAmplify,
+      }),
+    )
+  for (const select of [role, defense])
+    select.onchange = () => {
+      reset()
+      select.blur()
+    }
   traffic.onchange = reset
   alliance.onchange = () => {
     reset()
@@ -393,7 +498,6 @@ async function start() {
       }),
   )
   const toggle = () => {
-    if (game.match.phase === 'done') reset()
     playing = !playing
     update()
   }
@@ -417,7 +521,13 @@ async function start() {
     amplify = true
     if (!playing) toggle()
   }
+  let resume = false
+  setup.onclose = () => {
+    playing = resume
+    update()
+  }
   el('help').onclick = el('keyboard').onclick = () => {
+    resume = playing
     playing = false
     releaseKeys()
     closeMenus()
@@ -489,14 +599,21 @@ async function start() {
         climb: held('C'),
       })
       if (game.time > before) amplify = false
-      if (game.match.phase === 'done') playing = false
-      update()
+      if (game.match.phase === 'done') {
+        lastResult =
+          (game.role === 'passer' ? 'Passer' : 'Cleanup') +
+          ' · ' +
+          game.match.score +
+          (game.away ? '–' + game.away.match.score : ' pts')
+        matchNumber++
+        startMatch(game.nextMatch())
+      } else update()
     }
     const rateText = fps.sample(now, scene.draw(game, dt, goal))
     if (rateText) stat('fps', rateText)
     requestAnimationFrame(frame)
   }
-  reset()
+  startMatch(game)
   requestAnimationFrame(frame)
 }
 start().catch((e) => {

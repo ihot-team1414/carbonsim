@@ -1,77 +1,124 @@
-import { DriveWorld, stop, type Body } from '../../shared/physics'
-import { DelayedCenters, Perception, STEP_SECONDS } from '../../shared/sim'
-import { Traffic } from './traffic'
-import { Auto2024 } from './auto'
-import { robot2024 as cad } from './calibration'
-import { FIELD, SPEAKERS, SOURCES, STAGES, START_NOTES, X, sign, type XZ } from './field'
-import {
-  SHOOTER,
-  separateNotes,
-  capture,
-  carried,
-  floorNote,
-  loose,
-  release,
-  solveShot,
-  stagingArea,
-  stagingSpots,
-} from './notes'
-import { Match2024 } from './rules'
-import type { Command2024, GameOptions, Note, Aim, Mode2024 } from './types'
+import { DriveWorld, type Body } from '../../shared/physics'
+import { draw, nextSeed, Perception, STEP_SECONDS as dt } from '../../shared/sim'
+import { Alliance2024 } from './alliance'
+import { FIELD, LENGTH, START_NOTES, X } from './field'
+import { floorNote, loose, separateNotes, shotMargin } from './notes'
+import type { Command2024, GameOptions, Note, Mode2024, Role, Launch } from './types'
 export type * from './types'
-
-const { sin, cos, hypot, atan2, abs, min, max, PI } = Math
-const slew = (current: number, target: number, step: number) =>
-  current + min(step, max(-step, target - current))
-const dist = (a: XZ, b: XZ) => hypot(a.x - b.x, a.z - b.z)
-const dt = STEP_SECONDS
 
 export class Game2024 {
   readonly side
   readonly seed
   readonly traffic
-  readonly match
+  readonly defense
+  readonly role: Role
   readonly robot: Body
-  readonly peers: Body[] = []
+  readonly peers: Body[]
+  readonly peerPlayers
   readonly notes: Note[]
-  // Same motor, gearing, module spacing and limits as the 2023 drive.
   readonly world = new DriveWorld(FIELD)
-  private partners?: Traffic
-  get supplyPasses() {
-    return this.partners?.passes ?? 0
-  }
-  private camera = new DelayedCenters()
+  readonly home: Alliance2024
+  readonly away?: Alliance2024
+  private sides: Alliance2024[]
+  private bodies: Body[]
+  private player
   private tracker: Perception
-  private pilot = new Auto2024()
   private lastMode: Mode2024
   private ticks = 0
   private accrued = 0
-  private command: Command2024 = {}
-  private restock = 0
-  private sourceLeft = 45
+  private latest = new Map<number, { team: Alliance2024; launch: Launch }>()
   mode: Mode2024
-  held?: Note
-  target: Aim = 'speaker'
-  private spots: XZ[]
-  private reserved = 0
-  passes = 0
-  credits: number[] = []
-  autoAmplify = true
-  get passTarget() {
-    return this.spots[this.reserved % this.spots.length]
+  get match() {
+    return this.home.match
   }
-  get staged() {
-    return this.notes.filter(
-      (n) => n.state === 'floor' && stagingArea(n, this.side) && hypot(n.vx, n.vz) < 0.15,
+  get credits() {
+    return this.home.credits
+  }
+  get launches() {
+    return this.home.launches
+  }
+  get received() {
+    return this.launches.filter(
+      (l) =>
+        l.target === 'pass' &&
+        l.receivedBy &&
+        !l.intercepted &&
+        l.receivedBy !== l.player &&
+        (this.role === 'passer' ? l.player === '1414' : l.receivedBy === '1414'),
     ).length
   }
-  pitch = cad.pitch
-  speed = 0
-  intake = 0
-  climb = 0
-  ready = false
+  get autoAmplify() {
+    return this.home.autoAmplify
+  }
+  set autoAmplify(value: boolean) {
+    this.home.autoAmplify = value
+  }
+  get climb() {
+    return this.lift(this.robot)
+  }
+  lift(b: Body) {
+    return this.sides.find((t) => t.climb > 0 && t.climber.body === b)?.climb ?? 0
+  }
+  noteLift(n: Note) {
+    return this.sides.find((t) => t.climb > 0 && t.climber.held === n)?.climb ?? 0
+  }
   action = 'Preload'
-  solution
+  get held() {
+    return this.player.held
+  }
+  get pitch() {
+    return this.player.pitch
+  }
+  get speed() {
+    return this.player.speed
+  }
+  get intake() {
+    return this.player.intake
+  }
+  get ready() {
+    return this.player.ready
+  }
+  get look() {
+    if (!this.held || this.target !== 'speaker') return '—'
+    if (!this.solution.reachable) return 'Blocked'
+    const margin = shotMargin(this.robot, this.side, this.solution, this.player.impact)
+    return margin >= 7 ? 'Clear' : margin >= 5 ? 'Tight' : 'Risky'
+  }
+  get movingGoals() {
+    return this.launches.filter((l) => l.scored === 'speaker' && l.driveSpeed > 0.5).length
+  }
+  get solution() {
+    return this.player.solution
+  }
+  get target() {
+    return this.player.target
+  }
+  get passes() {
+    return this.player.passes
+  }
+  get passTarget() {
+    return this.player.passTarget
+  }
+  get supplyPasses() {
+    return this.home.passes - this.player.passes
+  }
+  get misses() {
+    return this.launches.filter(
+      (l) =>
+        l.target !== 'pass' &&
+        !l.scored &&
+        (this.latest.get(l.id)?.launch !== l ||
+          this.notes[l.id].state !== 'flight' ||
+          this.match.phase === 'done'),
+    ).length
+  }
+
+  get screens() {
+    return this.home.passers.reduce((n, p) => n + p.screens, 0)
+  }
+  get staged() {
+    return this.home.staged(this.notes)
+  }
   get estimate() {
     return this.tracker.snapshot(this.time)
   }
@@ -79,195 +126,149 @@ export class Game2024 {
     return this.match.elapsed
   }
   get path() {
-    return this.mode === 'auto' ? this.pilot.path : []
+    return this.mode === 'auto' ? this.home.path : []
   }
   constructor(options: GameOptions = {}) {
     this.seed = options.seed ?? 1414
-    this.tracker = new Perception(this.seed)
     this.side = options.side ?? 'blue'
-    this.spots = stagingSpots(this.side)
     this.mode = this.lastMode = options.mode ?? 'auto'
     this.traffic = options.traffic ?? true
-    this.match = new Match2024(this.side)
-    this.robot = {
-      ...stop,
-      x: X(this.side, 1.43),
-      z: SPEAKERS[this.side].z,
-      yaw: this.side === 'blue' ? 0 : PI,
-      half: cad.halfWidth,
-      mass: 52,
-    }
-    this.solution = solveShot(this.robot, this.side)
-    if (this.traffic) {
-      this.partners = new Traffic(this.side, this.seed)
-      this.peers = this.partners.bodies
-    }
+    this.defense = options.defense ?? 'mixed'
+    this.role = this.traffic ? (options.role ?? 'cleanup') : 'cleanup'
     this.notes = START_NOTES.map((p, id) => floorNote(id, p))
-    this.held = floorNote(this.notes.length, this.robot)
-    this.held.state = 'held'
-    carried(this.held, this.robot, this.pitch)
-    this.notes.push(this.held)
+    this.home = new Alliance2024(
+      this.side,
+      this.seed,
+      this.role,
+      this.traffic,
+      this.defense,
+      false,
+      this.notes,
+    )
+    this.sides = [this.home]
+    if (this.traffic) {
+      this.away = new Alliance2024(
+        this.side === 'blue' ? 'red' : 'blue',
+        this.seed ^ 0x4ac97,
+        'cleanup',
+        true,
+        this.defense,
+        true,
+        this.notes,
+      )
+      this.sides.push(this.away)
+    }
+    this.player = this.home.lead
+    this.robot = this.player.body
+    this.peerPlayers = this.sides.flatMap((t) => t.players).slice(1)
+    this.peers = this.peerPlayers.map((p) => p.body)
+    this.bodies = [this.robot, ...this.peers]
+    this.tracker = this.role === 'cleanup' ? this.home.tracker : new Perception(this.seed)
     this.observe()
   }
-  private observe() {
-    this.camera.record(
-      this.time,
-      this.notes.map((n) => (n.state === 'floor' && dist(n, this.robot) < 7.5 ? n : undefined)),
-    )
-    this.tracker.record(this.time, { own: this.robot, peers: this.peers })
-  }
-  private decide() {
-    const frame = this.camera.snapshot(this.time)
-    this.command = this.pilot.command({
-      time: this.time,
+  // A fresh world at the horn, preserving driver choices. Repeating the
+  // current seed and role reconstructs that match independently.
+  nextMatch() {
+    const next = new Game2024({
       side: this.side,
-      seed: this.seed,
-      robot: { ...this.robot },
+      seed: nextSeed(this.seed || 1),
+      defense: this.defense,
+      mode: this.mode,
       traffic: this.traffic,
-      passes: this.reserved,
-      passTarget: this.passTarget,
-      autoAmplify: this.autoAmplify,
-      notes: frame?.centers.flatMap((p, id) => (p ? [{ ...p, id }] : [])) ?? [],
-      peers: this.tracker.snapshot(this.time).tracks,
-      held: this.held?.state,
-      ready: this.ready,
-      target: this.target,
-      solution: this.solution,
-      match: this.match,
+      role: this.role === 'cleanup' ? 'passer' : 'cleanup',
     })
-    this.action = this.pilot.action
+    next.autoAmplify = this.autoAmplify
+    return next
+  }
+
+  private observe() {
+    this.home.observe(this.notes, this.bodies, this.away)
+    this.away?.observe(this.notes, this.bodies, this.home)
+    if (this.tracker !== this.home.tracker)
+      this.tracker.record(this.time, { own: this.robot, peers: this.peers })
   }
   step(seconds: number, input: Command2024 = {}) {
     if (!Number.isFinite(seconds) || seconds <= 0) return
     this.accrued += seconds
     while (this.accrued + 1e-10 >= dt && this.match.phase !== 'done') {
       this.accrued -= dt
-      const changed = this.mode !== this.lastMode
-      if (changed) {
-        this.pilot = new Auto2024()
-        this.lastMode = this.mode
+      const changed = this.mode !== this.lastMode,
+        manual = this.mode === 'manual'
+      if (changed && this.role === 'cleanup') this.home.resetPilot()
+      this.lastMode = this.mode
+      if (changed || this.ticks % 6 === 0) {
+        this.home.decide(manual)
+        this.away?.decide()
+        this.action = this.home.actions[0]
       }
-      if (this.mode === 'auto' && (changed || this.ticks % 6 === 0)) this.decide()
-      if (input.amplify && this.mode === 'auto') this.match.amplify()
-      this.advance(this.mode === 'auto' ? this.command : input)
+      if (input.amplify) this.match.amplify()
+      if (manual) {
+        this.player.command = input
+        this.action = input.shoot
+          ? 'Fire'
+          : input.aim
+            ? 'Tracking ' + (input.target ?? this.target)
+            : input.intake
+              ? 'Collect'
+              : 'Driver control'
+      }
+      this.advance(manual)
       this.ticks++
     }
   }
-  private advance(c: Command2024) {
-    const b = this.robot,
-      m = this.match
-    if (m.endgame === 'climb') c = {}
-    if (this.held?.state !== 'feed') this.target = c.target ?? this.target
-    if (c.amplify) m.amplify()
-    if (m.amplified) this.reserved = 0
-    const sol = (this.solution = solveShot(b, this.side, this.target, this.passTarget))
-    const error = atan2(sin(sol.yaw - b.yaw), cos(sol.yaw - b.yaw))
-    const request = {
-      vx: c.vx ?? 0,
-      vz: c.vz ?? 0,
-      omega: c.aim
-        ? Math.sign(error) * min(7 * abs(error), Math.sqrt(13 * abs(error)))
-        : (c.omega ?? 0),
-    }
-    const bodies = [b, ...this.peers]
-    const traffic = this.partners?.requests(this.time, this.notes) ?? []
-    if (m.endgame === 'climb') this.world.step(this.peers, traffic, dt)
-    else this.world.step(bodies, [request, ...traffic], dt)
-    m.tick(dt, b)
-    if (
-      c.climb &&
-      m.phase === 'endgame' &&
-      hypot(b.vx, b.vz) < 0.25 &&
-      dist(b, STAGES[this.side].center) < 0.96
-    ) {
-      this.climb = min(1, this.climb + dt / 2)
-      if (this.climb === 1) {
-        m.endgame = 'climb'
-        Object.assign(b, stop)
-      }
-    } else if (m.endgame !== 'climb') this.climb = 0
-    const spinning = c.aim || c.shoot || this.held?.state === 'feed'
-    this.pitch = slew(
-      this.pitch,
-      this.climb > 0 ? 1.72 : spinning ? sol.pitch : cad.pitch,
-      dt * SHOOTER.slew,
+  private advance(manual: boolean) {
+    for (const team of this.sides) team.prepare(manual && team === this.home)
+    const active = this.sides.flatMap((team) =>
+      team.match.endgame === 'climb'
+        ? team.players.filter((p) => p !== team.climber)
+        : team.players,
     )
-    this.speed = slew(this.speed, spinning ? sol.speed : 0, dt * SHOOTER.spinUp)
-    this.intake = slew(this.intake, c.intake || this.held?.state === 'intake' ? 1 : 0, dt * 8)
-    const spun = abs(this.speed - sol.speed) < 0.12 && abs(this.pitch - sol.pitch) < 0.01
-    this.ready =
-      this.held?.state === 'held' &&
-      spun &&
-      sol.reachable &&
-      abs(error) < 0.017 &&
-      abs(b.omega) < 0.16
-    if (this.mode === 'manual')
-      this.action = c.shoot
-        ? 'Fire'
-        : c.aim
-          ? 'Tracking ' + this.target
-          : c.intake
-            ? 'Collect'
-            : 'Driver control'
-    const chute = SOURCES[this.side].feed
-    const feed =
-      this.partners?.delivery(this.time, this.notes) ??
-      (!this.held &&
-      dist(b, chute) < 2.5 &&
-      (!this.traffic || this.mode === 'manual') &&
-      !this.notes.some((n) => n.state === 'floor' && dist(n, chute) < 1.6)
-        ? chute
-        : undefined)
-    if (feed && m.phase !== 'auto' && this.time >= this.restock && this.sourceLeft) {
-      const dx = sign(this.side) * 0.62,
-        dz = 0.42
-      const note = floorNote(this.notes.length, { x: feed.x + dx, z: feed.z + dz })
-      const scale = Math.sqrt(6 / hypot(dx, dz))
-      note.vx = -dx * scale
-      note.vz = -dz * scale
-      this.notes.push(note)
-      this.sourceLeft--
-      this.restock = this.time + 1.25
+    this.world.step(
+      active.map((p) => p.body),
+      active.map((p) => p.request()),
+      dt,
+      (i, j, hit) => {
+        active[i].impact += hit.impulse
+        active[j].impact += hit.impulse
+      },
+    )
+    for (const team of this.sides) {
+      team.tick()
+      team.supply(this.notes, manual && team === this.home)
     }
+    // A Note belongs to neither alliance. Resolve one flight once and
+    // credit the opening it actually crosses, even on an errant pass.
     for (const n of this.notes) {
-      if (n.state === 'scored') continue
-      if (n.state === 'floor' && !this.held && this.intake > 0.3 && capture(n, b)) {
-        this.held = n
-        n.state = 'intake'
-        n.progress = 0
-      }
-      if (n === this.held) {
-        if (n.state === 'held' && c.shoot && (c.aim ? this.ready : spun)) {
-          n.state = 'feed'
-          n.progress = 0
-        }
-        if (n.state === 'intake' || n.state === 'feed')
-          n.progress = min(
-            1,
-            n.progress + dt / (n.state === 'feed' ? SHOOTER.feedSeconds : SHOOTER.intakeSeconds),
-          )
-        carried(n, b, this.pitch)
-        if (n.progress >= 1) {
-          if (n.state === 'feed') {
-            release(n, b, this.pitch, this.speed)
-            if (this.target === 'pass') {
-              this.passes++
-              this.reserved++
-            }
-            this.held = undefined
-          } else n.state = 'held'
-        }
-      } else if (n.state === 'floor' || n.state === 'flight') {
-        const score = loose(n, this.side, bodies, dt, this.traffic ? 3 : 1)
-        if (score) {
-          const at = this.time - dt * (1 - n.progress)
-          if (m.scoreNote(score, at)) this.credits.push(at)
-        }
+      if (n.state !== 'floor' && n.state !== 'flight') continue
+      const team = this.away && X(this.side, n.x) > LENGTH / 2 ? this.away : this.home
+      const score = loose(n, team.side, this.bodies, dt, this.bodies.length)
+      if (score && team.credit(n, score)) {
+        const entry = this.latest.get(n.id)
+        if (entry) entry.launch.scored = score
       }
     }
-    this.partners?.advance(this.time, dt, this.notes)
+    // Alternate priority for simultaneous intake claims. A contested
+    // Note can enter one mechanism only, never two on the same tick.
+    const first = this.away && draw(this.seed, 300000 + this.ticks) < 0.5 ? 1 : 0
+    for (let j = 0; j < this.sides.length; j++) {
+      const team = this.sides[(j + first) % this.sides.length]
+      team.players.forEach((p, i) => {
+        const before = p.held
+        p.advance(dt, this.notes, p === this.player && manual, p === team.climber && team.climb > 0)
+        if (before && !p.held) {
+          this.latest.set(before.id, { team, launch: team.launch(i, p, before) })
+        } else if (!before && p.held) {
+          const previous = this.latest.get(p.held.id)
+          if (previous && previous.team !== team) {
+            team.steals++
+            if (previous.launch.target === 'pass') previous.launch.intercepted = true
+          }
+          if (previous?.launch.target === 'pass') previous.launch.receivedBy = team.names[i]
+        }
+      })
+    }
     separateNotes(this.notes)
     if (this.ticks % 9 === 8) this.observe()
-    if (m.phase === 'done') this.action = 'Match complete'
+    if (this.match.phase === 'done') this.action = 'Match complete'
   }
 }
