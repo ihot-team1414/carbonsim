@@ -1,14 +1,7 @@
 import type { Config } from './kinematics'
+import { draw, nextSeed } from '../shared/sim/random'
 
-// One immutable draw per delivery. Solving another candidate, seeking the
-// timeline, or losing a worker race must never change a throw already in play.
-// Zero is the calibration run used for comparisons in the teaching labs.
-export function draw(seed: number, channel: number) {
-  let h = (seed + Math.imul(channel, 0x9e3779b9)) >>> 0
-  h = Math.imul(h ^ (h >>> 16), 0x21f0aaad)
-  h = Math.imul(h ^ (h >>> 15), 0x735a2d97)
-  return ((h ^ (h >>> 15)) >>> 0) / 4294967296
-}
+export { draw }
 
 // Alternative human-player feeds for a crossing that closes before pickup.
 // They share the delivery's seed without consuming the next delivery.
@@ -44,12 +37,7 @@ export function alternatePickups(c: Config): Config[] {
 export function nextDelivery(c: Config): Config {
   c = preferredPickup(c)
   if (!c.seed) return c
-  // Xorshift32 cycles through all nonzero states, even after a grid reset.
-  let x = c.seed
-  x ^= x << 13
-  x ^= x >>> 17
-  x ^= x << 5
-  return { ...c, seed: x >>> 0, feedError: undefined }
+  return { ...c, seed: nextSeed(c.seed), feedError: undefined }
 }
 
 export function offset(c: Config) {

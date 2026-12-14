@@ -1,5 +1,6 @@
 // Predict the clearance of two oriented square bumpers on all four separating
 // axes. A negative value means overlap. Distances are in metres.
+import { bumperClearance } from '../shared/physics/bumpers'
 import { BUMPER, DRIVE_ACCEL, clamp } from './kinematics'
 import { type Base, type Twist } from './physics'
 import { constrainField } from './fieldContact'
@@ -9,12 +10,7 @@ export const otherHalf = 0.41
 export type Robot = Base & { vx: number; vz: number; uncertainty?: number }
 export type Forecast = (seconds: number) => Robot[]
 export function clearance(a: Base, b: Base, half = BUMPER) {
-  const dx = b.x - a.x,
-    dz = b.z - a.z
-  const overlap = abs(cos(a.yaw - b.yaw)) + abs(sin(a.yaw - b.yaw))
-  const axis = (yaw: number) =>
-    max(abs(dx * cos(yaw) + dz * sin(yaw)), abs(dx * sin(yaw) - dz * cos(yaw)))
-  return max(axis(a.yaw) - half - otherHalf * overlap, axis(b.yaw) - otherHalf - half * overlap)
+  return bumperClearance(a, b, half, otherHalf)
 }
 export function trafficRisk(robot: Base, others: (Base & { uncertainty?: number })[]) {
   let worst = 1

@@ -1,4 +1,14 @@
-# Carbon
+# Team 1414 simulators
+
+Open [Encore · 2024](https://carbon.ihot1414.com/2024/?seed=51) or [Carbon · 2023](https://carbon.ihot1414.com/). You can switch seasons in the camera menu. Both run locally with `bun run dev` and share [the simulation and rendering library](shared/README.md).
+
+## Encore · CRESCENDO
+
+Press **Space** to run a match. Two teammates pass Notes into your wing. Follow **P1** or **P2** in the camera menu to see the handoff, then **H** to follow 1414. Press **M** to take charge of amplification and **B** after two Amp scores to start the window. Try to score four Speaker Notes in ten seconds. **Statistics** shows the number of shots per window and the latest shot times.
+
+[Controls, field model and match footage](docs/2024.md) · [Run the scorer without graphics](tools/2024/game.ts) · [Add another season](shared/README.md)
+
+## Carbon · CHARGED UP
 
 A browser simulator for Team 1414’s three-joint arm on a four-module swerve drive. Watch a full-field CHARGED UP cycle, interrupt it with a new target, then use the classroom workspaces to investigate the decisions behind the motion. The browser computes trajectories from the robot’s current state.
 
@@ -156,7 +166,7 @@ node tools/browser.mjs --full --grid
 python3 tools/package.py
 ```
 
-The build writes **output/Arm Lab.html** and **dist**. To deploy on a static HTTPS host, upload the contents of **dist**. Relative paths work under subdirectories. Serve **assembly.bin** as an opaque binary file. The application decodes its internal gzip stream. The supplied CARBON wordmark identifies the simulator. The social image in `public/og-carbon.png` uses the robot assembly. The interface uses the Tailwind Mist palette and the team’s #0779e1 accent. No backend, tokens, hosted assets or user accounts are required. Distributing either build shares the simplified robot geometry with recipients.
+The build writes **output/Arm Lab.html**, **output/Arm Lab 2024.html** and **dist**. Keep the two HTML files together if you want the season links to work offline. To deploy on a static HTTPS host, upload the contents of **dist**. Relative paths work under subdirectories. Serve **assembly.bin** and **2024/robot.bin** as opaque binary files. The application decodes its internal gzip stream. The supplied CARBON wordmark identifies the simulator. The social image in `public/og-carbon.png` uses the robot assembly. The interface uses the Tailwind Mist palette and the team’s #0779e1 accent. No backend, tokens, hosted assets or user accounts are required. Distributing either build shares the simplified robot geometry with recipients.
 
 The optional demo generator uses Chrome to capture the actual app at 24 frames per second. Run it with an empty **output/frames** directory. The opening cycle plays at normal speed. The remaining footage shows a thrown cube, the first link, bumper contact, the teaching workspaces and recovery after a miss.
 
@@ -166,6 +176,8 @@ ffmpeg -framerate 24 -i output/frames/%04d.jpg -c:v libx264 -preset fast -crf 16
 ```
 
 ## Code map
+
+The [architecture guide](docs/architecture/README.md) traces one Auto cycle and shows what to reuse next season.
 
 - [Kinematics](src/kinematics.ts) defines the joints, grip offsets, bumper envelope and forward and inverse equations. [Intake](src/intake.ts) checks contact geometry. [Roller draw](src/rollerDraw.ts) integrates traction, lift and centering.
 - [Navigation](src/navigation.ts) builds a visibility graph around expanded obstacles. It smooths the route with a cubic B-spline, budgets acceleration along the curve and reduces squared acceleration on the timed spline. [Handoff](src/handoff.ts) checks overlapping drive and arm moves.

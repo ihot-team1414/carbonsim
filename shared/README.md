@@ -1,0 +1,43 @@
+# Team 1414 simulation library
+
+Both games import TypeScript directly from this folder. The package is private and has no dependency on either season. Run the physics and planning modules in Bun without loading WebGL. The browser modules use Three.js, Inter and Phosphor icons through Vite. This is a source package. It has no publish or compile step of its own.
+
+## Choose a starting point
+
+| Module | Shared responsibility | Supply from the game |
+| --- | --- | --- |
+| [sim](sim/index.ts) | Fixed stepping, simulation and period clocks, seeded draws, delayed centre samples, occlusion and short-horizon forecasts | Sensor positions, visible game pieces, identity slots and field bounds |
+| [physics](physics/index.ts) | Four-module swerve kinematics, motor and acceleration limits, swept walls, square bumper impulses and friction | Mass, bumper size, geometry and control requests. Override hardware with `swerveDrive` if needed |
+| [planning](planning/index.ts) | Rate ranking, feasible alternatives, weighted A*, box inflation, visibility routing and time parameterization | Objectives, legal poses, margins, mechanism state space and the policy for changing plans |
+| [view](view/index.ts) | Mesh decoder, materials, renderer, lights, cloth, cameras, path ribbons, reflections, prediction cones and traffic bodies | Assembly groups, pivots, field fixtures, lighting inputs and camera targets |
+| [ui](ui/index.ts) | Score display, camera menu, controls panel, playback and season links | Score interpretation, mechanism readouts, keyboard bindings and touch commands |
+| [cad](cad/assembly.py) | Python STEP traversal, component extraction, mesh batching, occlusion and gzip format | The assembly selection, part IDs, simplification and calibration for each robot |
+
+Take the [2024 game](../src/2024/game.ts) as the smallest complete example. Carbon keeps its own stage and replay system in [contacts.ts](../src/contacts.ts). It uses the same motor, integration, wall and contact functions as Encore, with extra checks for the arm load and the charge stations.
+
+## Drive a new body
+
+Run this from a file at the repository root with Bun. Field axes are X/Z in metres, Y points up and positive yaw turns +X toward +Z. A body owns its measured pose and velocities. Commands use field m/s and rad/s.
+
+```ts
+import { DriveWorld, stop } from './shared/physics'
+import { STEP_SECONDS } from './shared/sim'
+
+const field = new DriveWorld({
+  bounds: [0, 16, 0, 8],
+  obstacles: [[7, 9, 3, 5]],
+  segments: [[14, 8, 16, 7]],
+})
+const robot = { x: 1, z: 1, yaw: 0, mass: 52, half: 0.45, ...stop }
+for (let i = 0; i < 180; i++) {
+  field.step([robot], [{ vx: 3, vz: 0, omega: 0 }], STEP_SECONDS)
+}
+console.log(robot.x, robot.vx)
+```
+
+1. Define field faces once. Physics accepts unexpanded boxes and straight segments. For planning, inflate obstacles for the heading envelope before calling `shortestPath`. Check the rounded path against the field. A timed path takes normalized progress from 0 to 1. Reject nonfinite durations and handle stops before dividing by time.
+2. Keep all moving robots in one world step, in the same order as their requests. Give the planner odometry, the scoreboard and delivered observations. Keep future routes and exact unseen poses inside the simulation. The default camera rate is 20 Hz with 80 ms latency. Immediate bumper feedback can use resolved contacts.
+3. Use the resulting pose for pickup, discharge and scoring. A selected objective is an intention. Award points when the object satisfies the season's scoring test. A replay should read recorded state without advancing the controller.
+4. Register the new page in [Vite](../vite.config.ts), its embedded assets in [portable.mjs](../tools/portable.mjs) and the source folder in [package.py](../tools/package.py). Check the package boundary and both existing games with `bun test --timeout 100000 tests`. Run `bun run build` to produce static and offline artifacts.
+
+The package exports are listed in [package.json](package.json). For a separate project, use a local directory dependency on this folder with a TypeScript-capable bundler. The view and UI code depends on the corresponding optional peers. Some of the shared shaders and styles already know about specific piece shapes or scoreboard widgets. Extend those at the rendering boundary when a new game needs a different shape.

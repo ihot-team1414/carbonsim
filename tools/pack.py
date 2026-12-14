@@ -1,9 +1,16 @@
 """Batch the two STEP sources into rigid material groups for the WebGL client."""
-from collections import defaultdict
-import pickle,gzip,numpy as np,json,struct
-batches=defaultdict(list)
-def add(body,surface,v,f):
- batches[body,surface].append((v,f))
+from pathlib import Path
+import pickle
+import sys
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from shared.cad.assembly import Assembly, solids
+
+assembly = Assembly()
+add = assembly.add
+
 def get(name):
  items,meshes=pickle.load(open('cad/'+name+'.pkl','rb'))
  for i,(path,key,tm) in enumerate(items):
@@ -37,79 +44,6 @@ def field():
   if k in [283,284,293,294,295,298]: mat='glass'
   if k in [224,237,238,279,281,291]: mat='steel'
   add('field',mat,v- [6892.6,0,-1260.2],f)
-def bake():
- from embreex.rtcore_scene import EmbreeScene
- from embreex.mesh_construction import TriangleMesh
- scenes={}
- for (body,surface),parts in batches.items():
-  if surface=='glass':continue
-  s=scenes.setdefault(body,EmbreeScene())
-  for v,f in parts: TriangleMesh(s,np.ascontiguousarray(v,dtype='f'),np.ascontiguousarray(f,dtype='i'))
- return scenes
-def occlusion(scene,vn):
- # Uniform low discrepancy directions, oriented around the face normal.
- v=vn[:,:3].astype('f')*.1
- n=vn[:,3:].astype('f')*.001
- origin=v+.38*n
- amount=np.zeros(len(v),'f')
- count=24
- for i in range(count):
-  y=(i+.5)*2/count-1
-  r=np.sqrt(1-y*y); theta=i*2.39996323
-  rays=n+np.array([r*np.cos(theta),y,r*np.sin(theta)],'f')
-  rays/=np.maximum(.0001,np.linalg.norm(rays,axis=1))[:,None]
-  d=scene.run(origin,rays,query='DISTANCE')
-  amount+=np.maximum(0,1-d/88)
- return np.rint(255*(1-.87*amount/count)).astype('u1')
-def save():
- scenes=bake()
- payload=bytearray()
- info=[]
- for (body,surface),parts in batches.items():
-  vs=[];fs=[];offset=0
-  for v,f in parts:
-   vs.append(v)
-   fs.append(f+offset);offset+=len(v)
-  v=np.vstack(vs)
-  f=np.vstack(fs)
-  u=v[f[:,1]]-v[f[:,0]];w=v[f[:,2]]-v[f[:,0]]
-  fn=np.cross(u,w)
-  norms=np.linalg.norm(fn,axis=1)
-  good=norms>.0001
-  f=f[good];fn=fn[good]/norms[good,None]
-  n=np.zeros_like(v)
-  for i in range(3): np.add.at(n,f[:,i],fn)
-  n/=np.maximum(.0001,np.linalg.norm(n,axis=1))[:,None]
-  assert np.abs(v).max()<3276
-  vn=np.c_[np.rint(v*10),np.rint(n*1000)].astype('<i2')
-  vn,idx=np.unique(vn,axis=0,return_inverse=True)
-  f=idx.ravel()[f]
-  print(body,surface,len(parts),len(vn),len(f))
-  info.append([body,surface,len(vn),f.size])
-  payload.extend(vn.tobytes());payload.extend(f.astype('<u4').tobytes())
-  payload.extend(occlusion(scenes[body],vn).tobytes());payload.extend(b' ' * (-len(payload)%4))
- header=json.dumps(info).encode()
- header+=b' '*(-len(header)%4)
- open('public/assembly.bin','wb').write(gzip.compress(struct.pack('<I',len(header))+header+payload,5,mtime=0))
-def solids(v,f):
- # extract.py walks the STEP solids in order, with separate vertices per face.
- # Close one shell at a time so touching parts (plate/standoff, tube/socket)
- # do not get welded together and assigned the same material.
- _,mapping=np.unique(np.round(v,4),axis=0,return_inverse=True)
- edges=set()
- start=0
- for end,(a,b,c) in enumerate(mapping.ravel()[f].tolist(),1):
-  for u,w in ((a,b),(b,c),(c,a)):
-   if u==w:continue
-   edge=(min(u,w),max(u,w))
-   if edge in edges:edges.remove(edge)
-   else:edges.add(edge)
-  if not edges:
-   vid,face=np.unique(f[start:end],return_inverse=True)
-   yield v[vid],face.reshape(-1,3)
-   start=end
- if edges:raise ValueError("Unclosed STEP shell")
-
 # Arm V4 and Intake and Wrist V2 MANIFOLD_SOLID_BREP order in robot.step.
 arm_surfaces=[
  ('base','plate'),     # 0502 outer gearbox plate
@@ -185,4 +119,4 @@ def robot():
   elif i<=8:part('base','steel',v,f)
   elif k==66:part('base','iron',v,f) # Keep the hubs without MAXSwerve plates.
 if __name__=='__main__':
- field();robot();save()
+ field();robot();assembly.save('public/assembly.bin')

@@ -1,3 +1,5 @@
+import { fitViewport, orientAxes } from '../shared/view/camera'
+import { createRenderer } from '../shared/view/renderer'
 import { Compliance } from './compliance'
 import { roadInput } from './roadInput'
 import { FieldTour } from './camera'
@@ -81,20 +83,7 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
   let roadGain = 0
   const scene = new T.Scene(),
     camera = new T.PerspectiveCamera(32, 1, 0.03, 150)
-  const renderer = new T.WebGLRenderer({
-    antialias: true,
-    alpha: false,
-    powerPreference: 'high-performance',
-  })
-  host.prepend(renderer.domElement)
-  renderer.domElement.className = 'world'
-  renderer.setPixelRatio(
-    Math.min(
-      window.devicePixelRatio,
-      2,
-      Math.sqrt(2850000 / (window.innerWidth * window.innerHeight)),
-    ),
-  )
+  const renderer=createRenderer(host)
   const lights = createLighting(scene, renderer)
   const terrain = createTerrain(scene)
   const traffic = trafficModel(scene, zebraTeams)
@@ -390,63 +379,14 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
   control.addEventListener('change', () => {
     changed = true
   })
-  const aside = document.querySelector('aside')!
-  const toolbar = document.querySelector('header')!
-  let reveal = 0,
-    shiftFrame = 0
-  // Keep the focus on the robot as the inspector slides in. Moving the
-  // projection window leaves the field coordinates and user orbit intact.
-  function frameView() {
-    const w = host.clientWidth,
-      h = host.clientHeight
-    if (!w || !h) return
-    const phone = w <= 800
-    const right = phone ? 0 : (aside.offsetWidth + 22) * reveal
-    const top = toolbar.offsetTop + toolbar.offsetHeight + 5
-    const sheet = phone && h >= 640
-    const bottom = 30 + (sheet ? aside.offsetHeight * reveal : 0)
-    const visibleWidth = w - right,
-      visibleHeight = Math.max(230, h - top - bottom)
-    availableAspect = visibleWidth / visibleHeight
-    camera.setViewOffset(visibleWidth, visibleHeight, 0, -top, w, h)
+  const { panel, resize } = fitViewport(host, renderer, camera, (aspect) => {
+    availableAspect = aspect
     if (!manual && !fieldTour) {
       setView(view)
       if (recent) joints(pose, -base.rotation.y)
     }
     changed = true
-  }
-  function panel(open: boolean, immediate: boolean) {
-    cancelAnimationFrame(shiftFrame)
-    const from = reveal,
-      to = Number(open)
-    if (immediate || from === to) {
-      reveal = to
-      frameView()
-      return
-    }
-    let start: number | undefined
-    function ease(now: number) {
-      start ??= now
-      const u = Math.min(1, (now - start) / 340)
-      reveal = from + (to - from) * (1 - (1 - u) ** 3)
-      frameView()
-      if (u < 1) shiftFrame = requestAnimationFrame(ease)
-    }
-    shiftFrame = requestAnimationFrame(ease)
-  }
-  const resize = () => {
-    if (!host.clientWidth || !host.clientHeight) return
-    renderer.setSize(host.clientWidth, host.clientHeight)
-    panel(!document.body.classList.contains('quiet'), true)
-  }
-  new ResizeObserver(resize).observe(host)
-  let toolbarHeight = 0
-  new ResizeObserver(() => {
-    if (toolbarHeight === toolbar.offsetHeight) return
-    toolbarHeight = toolbar.offsetHeight
-    frameView()
-  }).observe(toolbar)
-  resize()
+  })
   let shotSpeed = 0
   const throwCamera = new ThrowCamera()
   const tossOffset = new V()
@@ -615,8 +555,7 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
       sectors +
       `<path d="M${project(p.wx, p.wy)} L${end}" stroke="#00a184" stroke-width="1.8" stroke-dasharray="4 3"/><circle cx="${end[0]}" cy="${end[1]}" r="5" fill="#00957c" stroke="white" stroke-width="2"/>`
   }
-  const pnt = new V(),
-    axis = new V()
+  const pnt = new V()
   function annotate() {
     diagrams()
     gridOwners.hidden = !columns || manual || view !== 'Grid' || focus || compare || dynamicsOn
@@ -657,16 +596,7 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
       el.querySelector('span')!.textContent =
         ['Shoulder', 'Elbow', 'Wrist'][i] + (focus ? '  ' + Math.round(pose[i]) + '°' : '')
     })
-    for (let i = 0; i < 3; i++) {
-      axis
-        .set(i === 0 ? 1 : 0, i === 1 ? 1 : 0, i === 2 ? 1 : 0)
-        .transformDirection(camera.matrixWorldInverse)
-      const g = gizmo.children[i],
-        line = g.children[0]
-      line.setAttribute('x2', String(axis.x * 21))
-      line.setAttribute('y2', String(-axis.y * 21))
-      g.children[1].setAttribute('transform', 'translate(' + axis.x * 26 + ',' + -axis.y * 26 + ')')
-    }
+    orientAxes(gizmo, camera)
   }
   function update(
     plan: Plan,

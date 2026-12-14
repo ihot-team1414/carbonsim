@@ -2,12 +2,12 @@ import { clearance, otherHalf, type Robot, type Forecast } from './avoidance'
 import { Alliance, allianceHistory, type AllianceMemory, type AllianceWorld, type Roster } from './alliance'
 import { Match, fixedAgreement, idOf, type Placement, type TeammateScore } from './match'
 import type { Traffic } from './traffic'
-import { collide, type Body } from './bumperContact'
+import { defaultLimits, integrate, limitedTwist, resolveContacts, type Body } from '../shared/physics'
+import { STEP_SECONDS as step, odometry } from '../shared/sim'
 import { BumperRoll, type Pressure } from './glance'
 import { ContactEscape, DockTracker, startAtContact, type Point } from './contactTracking'
 import {
   BUMPER,
-  DRIVE_ACCEL,
   PATH_ACCEL,
   clamp,
   extent,
@@ -22,7 +22,7 @@ import { constrainField } from './fieldContact'
 import { GRID } from './fieldLayout'
 import { rollerContact } from './intake'
 import { clearSegment, fieldClear } from './navigation'
-import { driveDemand, dynamics, swerve, weights, type Twist } from './physics'
+import { dynamics, swerve, weights, type Twist } from './physics'
 import {
   blendEstimate,
   decisionPeriod,
@@ -42,7 +42,7 @@ import type { Driver } from './drive'
 
 const { abs, atan2, cos, sin, hypot, min, max } = Math
 const turn = (a: number) => atan2(sin(a), cos(a))
-const step = 1 / 180
+
 type Motion = Robot & { omega: number }
 export type Impact = {
   time: number
@@ -85,12 +85,11 @@ function robot(p: Plan, t: number, mass: number) {
 // Track error relative to the unmodified Zebra data. Exact tracking requires
 // no integration until contact. The perturbed robot uses limited traction to
 // recover its line instead of snapping back to a recorded pose on the next tick.
-function follow(previous: Body, goal: Body, dt: number, dock = false,
+function follow(previous: Body, goal: Body, dt: number, own: boolean, dock = false,
   roll?: Pick<BumperRoll, 'steer'>, slide = false, record?: (v: WheelRequest) => void,
 ) {
   // Compensate for the motion between encoder samples. Otherwise a
   // tracking controller adds an extra frame of forward speed after a tap.
-  const own = goal.half === BUMPER
   const dx = goal.x - previous.x - (own ? (goal.vx + previous.vx) * dt * 0.5 : 0),
     dz = goal.z - previous.z - (own ? (goal.vz + previous.vz) * dt * 0.5 : 0),
     da = turn(goal.yaw - previous.yaw - (own ? (goal.omega + previous.omega) * dt * 0.5 : 0))
@@ -102,7 +101,7 @@ function follow(previous: Body, goal: Body, dt: number, dock = false,
     vz = goal.vz + clamp(gainP * dz, -cap, cap)
   const wantX = vx, wantZ = vz
   if (roll) ({ vx, vz } = roll.steer(previous, { vx, vz }))
-  const limit = min(1, 5.12 / max(0.001, hypot(vx, vz)))
+  const limit = min(1, defaultLimits.maxSpeed / max(0.001, hypot(vx, vz)))
   // Preview only the resolved request, after local steering and before
   // acceleration limits. A later contact may change the measured velocity.
   record?.({ vx: vx * limit, vz: vz * limit, override: wantX !== vx || wantZ !== vz })
@@ -112,7 +111,7 @@ function follow(previous: Body, goal: Body, dt: number, dock = false,
   const out = body(previous, goal.mass, goal.half)
   out.vx += ax * gain
   out.vz += az * gain
-  const turnLimit = min(3.6, Math.sqrt(13 * abs(da)))
+  const turnLimit = min(defaultLimits.maxOmega, Math.sqrt(13 * abs(da)))
   const turnRate = own
     ? clamp(da * (dock ? 12 : 5), -turnLimit, turnLimit)
     : dock
@@ -131,14 +130,14 @@ function follow(previous: Body, goal: Body, dt: number, dock = false,
     return { ...goal }
   return out
 }
-function walls(b: Body, prior?: Body, exposed = false) {
+function walls(b: Body, peer: boolean, prior?: Body, exposed = false) {
   // A gyro wrap is still a short turn. Preserve unwrapped angles in the
   // recording and sweep from the equivalent heading beside this sample.
   const start =
     prior && abs(b.yaw - prior.yaw) > Math.PI
       ? { x: prior.x, z: prior.z, yaw: b.yaw - turn(b.yaw - prior.yaw) }
       : prior
-  constrainField(b, start, exposed, b.half === otherHalf ? 'peer' : 'own')
+  constrainField(b, start, exposed, peer ? 'peer' : 'own')
 }
 
 type WheelRequest = Pick<Twist, 'vx' | 'vz'> & { override: boolean }
@@ -204,7 +203,7 @@ function clippedCorner(prior: Body[], bodies: Body[]) {
     if (!prior[i] || abs(a.x - b.x) > 1.4 || abs(a.z - b.z) > 1.4 || clearance(a, b) > 0.06)
       continue
     for (const u of [0.5, 0.25, 0.75]) {
-      if (clearance(interpolate(prior[0], a, u), interpolate(prior[i], b, u)) < -0.0015) return u
+      if (clearance(interpolate(prior[0], a, u), interpolate(prior[i], b, u, true)) < -0.0015) return u
     }
   }
   return 0
@@ -258,43 +257,9 @@ function supportAt(
 }
 
 function limitMotion(prior: Body, driven: Body, dt: number, support?: Support) {
-  let { twist } = driveDemand(
-    prior,
-    driven,
-    prior.yaw,
-    dt,
-    driven.mass,
-    min(DRIVE_ACCEL, 324 / driven.mass),
-  )
-  if (support) {
-    // A yaw correction with a raised piece can exhaust the remaining
-    // stability margin before the wheels saturate. Limit the requested
-    // acceleration, while preserving velocity imparted by a collision.
-    const usage = (next: Twist) => motorLoad(support, prior, next, dt).usage
-    const demand = usage(twist)
-    if (demand > 1 + 1e-8) {
-      let lo = 0,
-        hi = 1
-      const mix = (u: number) => ({
-        vx: prior.vx + u * (twist.vx - prior.vx),
-        vz: prior.vz + u * (twist.vz - prior.vz),
-        omega: prior.omega + u * (twist.omega - prior.omega),
-      })
-      if (usage(prior) < 0.999) {
-        for (let i = 0; i < 9; i++) {
-          const mid = (lo + hi) / 2
-          if (usage(mix(mid)) > 0.999) hi = mid
-          else lo = mid
-        }
-        twist = mix(lo)
-      }
-    }
-  }
-  if (twist === driven) return
-  driven.x = prior.x + (prior.vx + twist.vx) * dt * 0.5
-  driven.z = prior.z + (prior.vz + twist.vz) * dt * 0.5
-  driven.yaw = prior.yaw + (prior.omega + twist.omega) * dt * 0.5
-  Object.assign(driven, twist)
+  const usage = support ? (next: Twist) => motorLoad(support, prior, next, dt).usage : undefined
+  const twist = limitedTwist(prior, driven, dt, driven.mass, undefined, undefined, usage)
+  if (twist !== driven) integrate(driven, prior, twist, dt)
 }
 
 class World {
@@ -335,6 +300,7 @@ class World {
         prior,
         i === 0 && waypoint ? { ...g, ...waypoint, vx: 0, vz: 0 } : g,
         dt,
+        i === 0,
         i === 0 && fixedTarget && !g.vx && !g.vz,
         i ? undefined : roll,
         !i && waypoint?.slide,
@@ -359,24 +325,11 @@ class World {
     let pressure: Pressure | undefined
     // A switch begins at the measured instant, with no elapsed time.
     // Resolve a newly introduced crossing on the first forward step.
-    const passes = this.own && !this.poses ? 0 : 36
-    for (let pass = 0; pass < passes; pass++) {
-      let touched = false
-      for (let i = 0; i < bodies.length; i++) {
-        const a = bodies[i]
-        const { x, z, yaw } = a
-        walls(a, this.poses?.[i], !i && support?.exposed)
-        // Earlier pairs were checked before this chassis met the wall.
-        // A divider can push it back into them, even on a split tick.
-        if (!touched && i && (x !== a.x || z !== a.z || yaw !== a.yaw))
-          for (let j = 0; j < i; j++)
-            if (clearance(bodies[j], a, bodies[j].half) < 0) touched = true
-        for (let j = i + 1; j < bodies.length; j++) {
-          const motorX = a.vx,
-            motorZ = a.vz
-          const hit = collide(a, bodies[j])
-          if (!hit) continue
-          touched = true
+    if (!this.own || this.poses) {
+      resolveContacts(bodies,
+        (b, i) => walls(b, !!i, this.poses?.[i], !i && support?.exposed),
+        (i, j, hit, motorX, motorZ) => {
+          const a = bodies[i]
           if (!i && hit.impulse > 4) {
             const strike = { ...hit, time, index: j - 1 }
             this.strikes?.push(strike)
@@ -395,13 +348,9 @@ class World {
               vz: motorZ,
               yaw: a.yaw,
             }
-        }
-      }
-      if (!touched) break
-      for (let i = 0; i < bodies.length; i++)
-        walls(bodies[i], this.poses?.[i], !i && support?.exposed)
-      // Only a stack wedged against a rail needs extra constraint passes.
-      if (pass >= 5 && !bodies.some((b, i) => i && clearance(bodies[0], b) < -0.001)) break
+        },
+        0,
+      )
     }
     // Defer committing the trial contacts until the interval is clear.
     const before = this.poses
@@ -409,7 +358,7 @@ class World {
     if (before && u) {
       if (this.strikes && mark !== undefined) this.strikes.length = mark
       const [mid, ...others] = goals.map((g, i) =>
-        before[i] && !this.previous[i] ? interpolate(before[i], g, u) : g,
+        before[i] && !this.previous[i] ? interpolate(before[i], g, u, !!i) : g,
       )
       const frame = this.advance(
         mid,
@@ -541,7 +490,7 @@ export class LiveContact {
   }
 }
 
-function interpolate(a: Body, b: Body, u: number): Body {
+function interpolate(a: Body, b: Body, u: number, peer = false): Body {
   // At a handoff the measured pose and twist own the entire first tick.
   if (!u) return { ...a }
   const result = {
@@ -557,7 +506,7 @@ function interpolate(a: Body, b: Body, u: number): Body {
   // The support radius is nonlinear in yaw. A straight interpolation
   // between two wall contacts can put a rotating corner outside the rail.
   const { vx, vz, omega } = result
-  walls(result)
+  walls(result, peer)
   // Position projection is not a second velocity impulse.
   result.vx = vx
   result.vz = vz
@@ -695,7 +644,7 @@ export function restoreContact(original: Plan, data: ContactData) {
     own.mass = mass[+(!p.missed && t >= grab && t < drop)]
     return {
       own,
-      peers: a.peers.map((v, j) => interpolate(v, b.peers[j] ?? v, u)),
+      peers: a.peers.map((v, j) => interpolate(v, b.peers[j] ?? v, u, true)),
       last: a.last,
     }
   }
@@ -948,7 +897,7 @@ export function restoreContact(original: Plan, data: ContactData) {
 // Reserve enough of the acceleration circle to brake at the measured
 // bumper clearance. A sideways correction can otherwise use all of it.
 function brakeToDock(x: number, mass: number, roll?: BumperRoll): Pick<BumperRoll, 'steer'> {
-  const accel = min(PATH_ACCEL, 324 / mass)
+  const accel = min(PATH_ACCEL, defaultLimits.maxForce / mass)
   return {
     steer(b, goal) {
       const v = roll?.steer(b, goal) ?? goal
@@ -1066,15 +1015,7 @@ export function observedDrive(
         drive,
         rate,
         observe,
-        odom
-          ? {
-              x: odom.x + odom.vx * step,
-              z: odom.z + odom.vz * step,
-              yaw: odom.yaw,
-              vx: odom.vx,
-              vz: odom.vz,
-            }
-          : initial?.own,
+        odom ? odometry(odom, step) : initial?.own,
       ) ?? 1
     const p = pilot?.plan ?? base
     const dock = windows.find((d) => drive >= d.stop && progress < d.commit)

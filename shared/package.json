@@ -1,0 +1,32 @@
+{
+  "name": "@ihot/sim",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./physics": "./physics/index.ts",
+    "./planning": "./planning/index.ts",
+    "./sim": "./sim/index.ts",
+    "./view": "./view/index.ts",
+    "./ui": "./ui/index.ts",
+    "./ui/style.css": "./ui/style.css",
+    "./ui/*": "./ui/*.ts",
+    "./view/*": "./view/*.ts"
+  },
+  "peerDependencies": {
+    "three": "^0.187.0",
+    "@phosphor-icons/core": "^2.1.1",
+    "@fontsource-variable/inter": "^5.3.1"
+  },
+  "peerDependenciesMeta": {
+    "three": {
+      "optional": true
+    },
+    "@phosphor-icons/core": {
+      "optional": true
+    },
+    "@fontsource-variable/inter": {
+      "optional": true
+    }
+  }
+}

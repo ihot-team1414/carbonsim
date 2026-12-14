@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#090b0c" />
+    <link rel="icon" href="../src/ihot.png?inline" />
+    <meta name="description" content="Drive Team 1414’s Encore, collect passes and time four Speaker shots in an amplified 2024 match." />
+    <link rel="canonical" href="https://carbon.ihot1414.com/2024/" />
+    <title>Encore · Team 1414 · Crescendo 2024</title>
+  </head>
+  <body class="quiet">
+    <header>
+      <div class="team-mark" aria-label="Encore">ENC<span>O</span>RE</div>
+      <nav aria-label="Workspace">
+        <button id="simulator" class="active" title="Simulator" aria-label="Simulator">
+          <i data-icon="Cube"></i>Simulator
+        </button>
+        <button id="strategy" title="Strategy" aria-label="Strategy">
+          <i data-icon="Path"></i>Strategy
+        </button>
+        <button id="stats" title="Match statistics" aria-label="Match statistics">
+          <i data-icon="Pulse"></i>Statistics
+        </button>
+      </nav>
+      <div id="scoreboard" role="group" aria-label="Team 1414 match statistics">
+        <span><span id="phase">Auto</span><b id="gameTime">0:15</b></span>
+        <span>1414<small> points</small><b id="gamePieces">0</b></span>
+        <span>Speaker<b id="speaker">0</b></span>
+        <span>Amp<b id="amp">0</b></span>
+        <span id="chargeStat">Charge<b id="charge">0 / 2</b></span>
+        <span id="avgStat">Avg<small> cycle</small><b id="avgCycle">—</b></span>
+      </div>
+      <div id="gridTotal">
+        <span id="gridLabel">Crescendo · 2024</span><strong id="gridPoints">Auto timing</strong>
+      </div>
+      <template id="cameraTools">
+        <a id="nextSeason" href="../">2023 · Charged Up ↗</a>
+        <div id="director" class="selectWrap">
+          <select id="follow" aria-label="Camera tracking">
+            <option value="1414">Follow 1414 · Encore</option>
+            <option value="roam">Roam the field</option>
+            <option value="free">Free orbit</option></select
+          ><i data-icon="CaretDown"></i>
+        </div>
+        <div id="options">
+          <label>Mechanism labels <kbd>L</kbd><input type="checkbox" id="labelsOn" /></label>
+          <label>Note path <kbd>P</kbd><input type="checkbox" id="traceOn" checked /></label>
+          <label>Drivetrain path <kbd>N</kbd><input type="checkbox" id="driveOn" checked /></label>
+          <label>Match bumpers <kbd>V</kbd><input type="checkbox" id="bumpersOn" checked /></label>
+          <label title="Changing traffic restarts this match"
+            >Match traffic <kbd>5</kbd><input type="checkbox" id="trafficOn"
+          /></label>
+          <label
+            >Traffic predictions <kbd>0</kbd><input type="checkbox" id="predictionsOn" checked
+          /></label>
+          <div class="speed-scale"><span>0</span><i></i><span id="speedLimit"></span></div>
+        </div>
+        <div class="menu-help">
+          <button id="keyboard"><i data-icon="Keyboard"></i>Keyboard shortcuts <kbd>?</kbd></button>
+        </div>
+      </template>
+    </header>
+    <main>
+      <div class="stage">
+        <div id="scene" aria-label="Crescendo field">
+          <div id="loading" role="status"><span></span>Loading Encore assembly…</div>
+          <div id="labels" hidden>
+            <div class="joint" style="--c: #59afff"><b></b><span>Intake</span></div>
+            <div class="joint" style="--c: #ffa464"><b></b><span>Sector gear</span></div>
+            <div class="joint" style="--c: #37d5b5"><b></b><span>Electronics</span></div>
+          </div>
+          <svg viewBox="-35 -35 70 70" id="xyz" width="65" height="65"></svg>
+        </div>
+      </div>
+      <aside id="controls" aria-label="Controls" inert>
+        <div class="panelBody">
+          <section id="sim">
+            <div class="heading">
+              <h1>Driver station</h1>
+              <button
+                id="help"
+                title="Controls and match setup"
+                aria-label="Controls and match setup"
+              >
+                <i data-icon="BookOpenText"></i>
+              </button>
+            </div>
+            <div class="seg" id="controlMode">
+              <button id="liveMode"><i data-icon="GameController"></i>Live drive</button>
+              <button id="auto"><i data-icon="Path"></i>Auto cycle</button>
+            </div>
+            <div class="heading">
+              <h3>Alliance</h3>
+              <div class="selectWrap">
+                <select id="alliance" aria-label="Alliance">
+                  <option value="blue">Blue</option>
+                  <option value="red">Red</option></select
+                ><i data-icon="CaretDown"></i>
+              </div>
+            </div>
+            <div class="heading trafficHeading">
+              <h3>Match traffic <kbd>5</kbd></h3>
+              <button id="trafficToggle" aria-label="Match traffic">
+                <span class="switch"></span>
+              </button>
+            </div>
+            <p class="note">
+              P1 and P2 pass Notes to your wing. R1–R3 are opponents. Changing alliance or traffic
+              restarts the match.
+            </p>
+            <div class="heading">
+              <h2>Strategy</h2>
+              <span id="intent"></span>
+            </div>
+            <div class="seg" id="targets">
+              <button data-aim="speaker">Speaker</button><button data-aim="amp">Amp</button
+              ><button data-aim="pass">Pass</button>
+            </div>
+            <div class="heading trafficHeading">
+              <h3>Manual amp timing <kbd>M</kbd></h3>
+              <button id="timing" aria-label="Manual amp timing">
+                <span class="switch"></span>
+              </button>
+            </div>
+            <p id="simNote" class="note"></p>
+            <div class="row note">
+              <a id="repeatRun">Repeat seed</a><a id="shuffleRun">Shuffle run</a>
+            </div>
+          </section>
+          <section id="telemetry">
+            <div class="heading">
+              <h2>Match statistics</h2>
+              <span class="live"><b></b>1414</span>
+            </div>
+            <div id="metrics"></div>
+            <h2>Mechanisms</h2>
+            <div id="readings"></div>
+          </section>
+        </div>
+      </aside>
+      <div id="hands" hidden>
+        <div id="stick" class="floating" aria-label="Movement joystick"><i></i></div>
+        <div id="commands" class="floating">
+          <button data-key="KeyQ" aria-label="Rotate left">
+            <i data-icon="ArrowCounterClockwise"></i>
+          </button>
+          <button id="target">Speaker</button>
+          <button data-key="KeyE" aria-label="Rotate right">
+            <i data-icon="ArrowClockwise"></i>
+          </button>
+          <button data-key="KeyF">Intake</button><button data-key="KeyZ">Aim</button>
+          <button data-key="KeyX" id="shoot">Shoot</button><button data-key="KeyC">Climb</button>
+        </div>
+      </div>
+      <div class="transport floating" role="group" aria-label="Playback">
+        <div class="scrub">
+          <button id="play" aria-label="Play match" title="Play or pause (Space)" disabled>
+            <i data-icon="Play"></i>
+          </button>
+          <button id="reset" title="Restart match (R)" aria-label="Restart match">
+            <i data-icon="ArrowCounterClockwise"></i>
+          </button>
+          <div id="status"><b id="action">Preload</b><span id="detail"></span></div>
+          <button id="boost" title="Amplify (B)">Amplify <kbd>B</kbd></button>
+          <template id="rateTools"></template>
+        </div>
+      </div>
+    </main>
+    <dialog id="setup">
+      <div class="heading">
+        <h1>Driving Encore</h1>
+        <button id="close" aria-label="Close"><i data-icon="X"></i></button>
+      </div>
+      <p>
+        Use Auto cycle for both periods or take over at any time. Collect Notes from the front and
+        shoot from the rear. In teleop, your Source supplies Notes at the far corner.
+      </p>
+      <div id="article"></div>
+      <p>
+        Two Amp scores charge a boost. During teleop, amplify for up to ten seconds or four Speaker
+        scores. With manual timing, Auto waits for your signal. Hold Climb while stopped underneath
+        the Stage in endgame.
+      </p>
+    </dialog>
+    <script type="module" src="../src/2024/main.ts"></script>
+  </body>
+</html>

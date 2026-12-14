@@ -1,27 +1,68 @@
 """Create fresh static and source archives after running the production build."""
+
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 
 def archive(name, files, base):
-    output = Path('output') / ('Arm Lab - ' + name + '.zip')
-    with ZipFile(output, 'w', ZIP_DEFLATED, compresslevel=7) as bundle:
+    output = Path("output") / ("Arm Lab - " + name + ".zip")
+    with ZipFile(output, "w", ZIP_DEFLATED, compresslevel=7) as bundle:
         for item in sorted(files):
             if item.is_file():
                 bundle.write(item, item.relative_to(base))
     with ZipFile(output) as bundle:
         assert bundle.testzip() is None
-        assert 'index.html' in bundle.namelist()
-        assert not any(p.lower().endswith(('.step', '.pkl', '.stp')) for p in bundle.namelist())
-        print(output, len(bundle.namelist()), 'files', output.stat().st_size, 'bytes')
+        entries = set(bundle.namelist())
+        assert {"index.html", "2024/index.html"} <= entries
+        if name == "source":
+            assert {
+                "shared/package.json",
+                "src/2024/game.ts",
+                "public/2024/robot.bin",
+                "shared/cad/step.py",
+            } <= entries
+        else:
+            assert {"assembly.bin", "2024/robot.bin"} <= entries
+        assert not any(
+            p.lower().endswith((".step", ".pkl", ".stp")) for p in bundle.namelist()
+        )
+        print(output, len(bundle.namelist()), "files", output.stat().st_size, "bytes")
 
 
-if __name__ == '__main__':
-    archive('static site', Path('dist').rglob('*'), 'dist')
-    source = [Path(p) for p in ('index.html', 'package.json', 'bun.lock', 'bunfig.toml', 'tsconfig.json',
-                               'vite.config.ts', 'README.md', 'TEACHING.md',
-                               '.gitignore', '.vercelignore')]
-    for folder in ['public', 'src', 'tests', 'tools']:
-        source.extend(p for p in Path(folder).iterdir()
-                      if p.suffix in {'.ts', '.svg', '.css', '.txt', '.png', '.bin', '.mjs', '.py'})
-    archive('source', source, '.')
+if __name__ == "__main__":
+    archive("static site", Path("dist").rglob("*"), "dist")
+    source = [
+        Path(p)
+        for p in (
+            "index.html",
+            "package.json",
+            "bun.lock",
+            "bunfig.toml",
+            "tsconfig.json",
+            "vite.config.ts",
+            "README.md",
+            "TEACHING.md",
+            ".gitignore",
+            ".vercelignore",
+        )
+    ]
+    for folder in ["2024", "public", "src", "tests", "tools", "shared", "docs"]:
+        source.extend(
+            p
+            for p in Path(folder).rglob("*")
+            if p.suffix
+            in {
+                ".md",
+                ".html",
+                ".json",
+                ".ts",
+                ".svg",
+                ".css",
+                ".txt",
+                ".png",
+                ".bin",
+                ".mjs",
+                ".py",
+            }
+        )
+    archive("source", source, ".")

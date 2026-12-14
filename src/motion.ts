@@ -1,3 +1,9 @@
+import {
+  cubicSpline,
+  segmentDistanceSquared as distSq,
+  slew,
+  weightedPath,
+} from '../shared/planning'
 import { CHUTE_OVERHANG, createCapture } from './capture'
 import { CHUTE_PITCH, coneFeed, frontContact, timeToSeat } from './coneFeed'
 export { CHUTE_PITCH, CHUTE_SLIDE } from './coneFeed'
@@ -131,12 +137,6 @@ export function target(c: Config) {
   const y = c.row === 2 ? 0.004 : cone ? [1.166, 0.861][c.row] : [0.827, 0.523][c.row]
   return { x, y, z, rest: cone && c.row !== 2 ? y - 0.221 : y }
 }
-function distSq(x: number, y: number, x0: number, y0: number, x1: number, y1: number) {
-  const u = x1 - x0,
-    v = y1 - y0,
-    t = clamp(((x - x0) * u + (y - y0) * v) / (u * u + v * v), 0, 1)
-  return (x - x0 - u * t) ** 2 + (y - y0 - v * t) ** 2
-}
 // Conservative segment samples for a planar arm in a 3-D field. The wrist
 // spans 0.54 m. Tall obstacles only matter in lanes touched by that span.
 export function blocked(
@@ -262,103 +262,30 @@ export function clear(a: Pose, b: Pose, c: Config, loaded: boolean, resolution =
   for (let i = 0; i <= n; i++) if (blocked(lerp(a, b, i / (n || 1)), c, loaded)) return false
   return true
 }
-type State = { q: Pose; g: number; f: number; prev?: State }
-// Weighted A* in joint space. Each edge is tested between the lattice points.
-// The priority queue is ordered by estimated remaining weighted angular travel.
+// Only the three relative angles move on the 9° lattice. The two base
+// coordinates remain fixed until the direct connection to the goal.
 export function search(a: Pose, b: Pose, c: Config, loaded: boolean) {
-  if (clear(a, b, c, loaded)) return [a, b]
-  const heap: State[] = [],
-    seen = new Map<number, number>()
-  const push = (s: State) => {
-    let i = heap.length
-    while (i > 0) {
-      const k = (i - 1) >> 1
-      if (heap[k].f <= s.f) break
-      heap[i] = heap[k]
-      i = k
-    }
-    heap[i] = s
-  }
-  const pop = () => {
-    const first = heap[0],
-      last = heap.pop()!
-    if (heap.length) {
-      let i = 0
-      while (i * 2 + 1 < heap.length) {
-        let k = i * 2 + 1
-        if (k + 1 < heap.length && heap[k + 1].f < heap[k].f) k++
-        if (heap[k].f >= last.f) break
-        heap[i] = heap[k]
-        i = k
-      }
-      heap[i] = last
-    }
-    return first
-  }
-  push({ q: a, g: 0, f: 0 })
   const step = 9
-  let expanded = 0
-  while (heap.length && expanded++ < 28000) {
-    const s = pop()
-    if (distance(s.q, b) < 125 && clear(s.q, b, c, loaded)) {
-      const path = [b]
-      for (let j: State | undefined = s; j; j = j.prev) path.unshift(j.q)
-      const direct = [path[0]]
-      for (let i = 0; i < path.length - 1;) {
-        let j = path.length - 1
-        while (j > i + 1 && !clear(path[i], path[j], c, loaded, 0.75)) j--
-        direct.push(path[j])
-        i = j
-      }
-      return direct
-    }
-    for (let i = -1; i < 2; i++)
-      for (let j = -1; j < 2; j++)
-        for (let k = -1; k < 2; k++) {
-          if (!i && !j && !k) continue
-          const q: Pose = [s.q[0] + i * step, s.q[1] + j * step, s.q[2] + k * step, a[3], a[4]]
-          const key = Math.round(q[0]) * 1e6 + Math.round(q[1]) * 1e3 + Math.round(q[2])
-          const g = s.g + distance(q, s.q)
-          if ((seen.get(key) ?? Infinity) <= g + 0.001) continue
-          if (blocked(q, c, loaded)) {
-            seen.set(key, -1)
-            continue
+  const path = weightedPath(a, b, {
+    distance,
+    weight: 1.65,
+    tolerance: 0.001,
+    maxExpansions: 28000,
+    connectWithin: 125,
+    key: (q) => Math.round(q[0]) * 1e6 + Math.round(q[1]) * 1e3 + Math.round(q[2]),
+    *neighbors(q): Iterable<Pose> {
+      for (let i = -1; i < 2; i++)
+        for (let j = -1; j < 2; j++)
+          for (let k = -1; k < 2; k++) {
+            if (!i && !j && !k) continue
+            yield [q[0] + i * step, q[1] + j * step, q[2] + k * step, a[3], a[4]]
           }
-          if (!clear(s.q, q, c, loaded, 1.1)) continue
-          seen.set(key, g)
-          push({ q, g, f: g + 1.65 * distance(q, b), prev: s })
-        }
-  }
-  throw Error('No clear joint path with these limits.')
-}
-// An open uniform cubic B-spline has continuous velocity and acceleration.
-// Repeated endpoints make it interpolate task goals. Insert controls along
-// the collision-checked polyline until the rounded path also clears.
-function spline(points: Pose[]) {
-  const controls = [points[0], points[0], ...points, points.at(-1)!, points.at(-1)!]
-  return (s: number): Pose => {
-    const f = clamp(s, 0, 1) * (controls.length - 3)
-    const i = min(Math.floor(f), controls.length - 4),
-      u = f - i,
-      v = 1 - u
-    const [a, b, c, d] = [controls[i], controls[i + 1], controls[i + 2], controls[i + 3]]
-    return a.map(
-      (x, k) =>
-        (v ** 3 * x +
-          (4 - 6 * u * u + 3 * u ** 3) * b[k] +
-          (4 - 6 * v * v + 3 * v ** 3) * c[k] +
-          u ** 3 * d[k]) /
-        6,
-    ) as Pose
-  }
-}
-// Integrate a smooth ramp, cruise, and symmetric brake. The end positions
-// still have zero velocity and acceleration, without a long slow approach.
-function slew(t: number, ramp: number): number {
-  if (t > 1 - ramp) return 1 - slew(1 - t, ramp)
-  if (t >= ramp) return (t - ramp / 2) / (1 - ramp)
-  const u = t / ramp
-  return (ramp / (1 - ramp)) * u * u * u * (1 - 0.5 * u)
+    },
+    blocked: (q) => !!blocked(q, c, loaded),
+    clear: (p, q, edge) => clear(p, q, c, loaded, edge === 'step' ? 1.1 : edge === 'shortcut' ? 0.75 : 1.6),
+  })
+  if (!path) throw Error('No clear joint path with these limits.')
+  return path
 }
 function fit(points: Pose[], c: Config, loaded: boolean, name: string) {
   const axial =
@@ -399,7 +326,7 @@ function fit(points: Pose[], c: Config, loaded: boolean, name: string) {
         }
       }
     }
-    const curve = spline(controls)
+    const curve = cubicSpline(controls)
     const start = fk(points[0], c.piece),
       end = fk(points.at(-1)!, c.piece)
     // When the tip is between the rollers, linear joint interpolation can miss

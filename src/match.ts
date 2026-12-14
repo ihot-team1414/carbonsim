@@ -1,3 +1,4 @@
+import { firstFeasible, rankByRate } from '../shared/planning'
 import { alternatePickups, draw } from './variation'
 import type { AllyPickup } from './alliance'
 import type { GridAgreement } from './agreement'
@@ -271,9 +272,7 @@ export class Match {
         candidates.push({ config: here, seconds: estimate, gain, rate: gain.total / estimate })
       }
     }
-    return candidates.sort(
-      (a, b) => b.rate - a.rate || b.gain.total - a.gain.total || a.seconds - b.seconds,
-    )
+    return rankByRate(candidates, (c) => c.gain.total, (c) => c.seconds)
   }
   nearestOpen(piece: Config['piece'], row: number, z: number) {
     let best: Node | undefined
@@ -308,15 +307,17 @@ export class Match {
         )
       : alternatePickups(stop)
     for (const pickup of [stop, ...alternatives]) {
-      for (const candidate of this.choices(pickup, base, pickup === stop || stop.source !== 'low')) {
-        try {
-          const p: Plan = plan(candidate.config, { mode: 'cycle', ...base, brake })
+      const choices = this.choices(pickup, base, pickup === stop || stop.source !== 'low')
+      const result = firstFeasible(
+        choices,
+        ({ config }) => {
+          const p: Plan = plan(config, { mode: 'cycle', ...base, brake })
           if (this.agreement) p.agreement = this.agreement
           return p
-        } catch {
-          continue
-        }
-      }
+        },
+        () => true,
+      )
+      if (result) return result
     }
     throw Error('No remaining target is reachable with these limits.')
   }
@@ -324,14 +325,15 @@ export class Match {
 // A closed approach, including an unreachable floor piece after a strike,
 // can still leave a player feed open for the same piece type and node.
 export function alternatePickupPlan(c: Config, req: Request) {
-  for (const other of alternatePickups(c)) {
-    try {
+  return firstFeasible(
+    alternatePickups(c),
+    (other) => {
       const next = plan(other, req)
       if (!next.missed && next.flight.scored) return next
-    } catch {
-      // The same barrier can also block this shelf.
-    }
-  }
+    },
+    // The same barrier can also block this shelf.
+    () => true,
+  )
 }
 // A driver can pin a node whose preferred pickup cannot be reached from
 // the current pose. Preserve the node, seed and measured brake on retry.

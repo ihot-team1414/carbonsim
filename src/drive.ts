@@ -1,3 +1,4 @@
+import { defaultLimits } from '../shared/physics/drive'
 import { BumperRoll } from './glance'
 import { chuteSkew, offset } from './variation'
 import { steer, type Forecast } from './avoidance'
@@ -91,7 +92,7 @@ export class Driver {
     if (!contact && resting && !traffic && !x && !z && !goal.omega) return false
     const mass = weights(c, this.held).reduce((a, b) => a + b)
     // About 31 A per module at full thrust. Heavier setups stay force-limited.
-    const accel = min(DRIVE_ACCEL, 324 / mass)
+    const accel = min(DRIVE_ACCEL, defaultLimits.maxForce / mass)
     const target = traffic ? steer(this.pose, this.twist, goal, traffic, accel) : goal
     const commanded = target.vx || target.vz || target.omega
     if (resting && !commanded && !contact) return false

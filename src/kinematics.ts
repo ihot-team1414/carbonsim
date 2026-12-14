@@ -1,3 +1,4 @@
+import { defaultLimits } from '../shared/physics/drive'
 // Metres, seconds, degrees. Joint angles are RELATIVE to the previous link.
 // x points toward the grid, y is up, z runs across the scoring lanes.
 export type Piece = 'cone' | 'cube'
@@ -50,7 +51,7 @@ export const H = 0.14605,
   STEP = 0.5588
 // Translation in m/s². Reserve room for smoothing and steering
 // before checking the finished spline against the chassis limit.
-export const DRIVE_ACCEL = 6.15
+export const DRIVE_ACCEL = defaultLimits.acceleration
 export const PATH_ACCEL = DRIVE_ACCEL - 0.45
 export function extent(yaw: number) {
   return BUMPER * (Math.abs(Math.cos(yaw)) + Math.abs(Math.sin(yaw)))

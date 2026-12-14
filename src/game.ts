@@ -1,3 +1,5 @@
+import { periodEvents, SimClock } from '../shared/sim/time'
+
 // The teleoperated period is measured on the simulation clock. The first
 // score is a partial cycle since we start at a loading station.
 export const GAME_SECONDS = 135
@@ -5,13 +7,12 @@ export const GAME_SECONDS = 135
 // Each new command has its own scrub clock, including a retry or redirect.
 // Keep 1414's settlement times on a continuous clock. A handoff can
 // precede the last rebound and a match can span more than one grid.
-export class GameClock {
-  private start = 0
+export class GameClock extends SimClock {
   private landings: number[] = []
   private nodes = new Set<number>()
 
-  reset(t = 0) {
-    this.start = -t
+  override reset(t = 0) {
+    super.reset(t)
     this.landings = []
     this.nodes.clear()
   }
@@ -21,15 +22,7 @@ export class GameClock {
     // period, including a score exactly on the horn. Earlier playback is
     // restored from its own bookmark.
     this.nodes.clear()
-    this.landings = this.landings.filter(time => time >= this.start - 2 * GAME_SECONDS)
-  }
-
-  advance(seconds: number) {
-    this.start += seconds
-  }
-
-  timeAt(t: number) {
-    return this.start + t
+    this.landings = this.landings.filter(time => time >= this.timeAt() - 2 * GAME_SECONDS)
   }
 
   record(node: number, settled: number) {
@@ -38,12 +31,12 @@ export class GameClock {
     this.landings.push(this.timeAt(settled))
   }
 
-  bookmark() {
-    const start = this.start
+  override bookmark() {
+    const restore = super.bookmark()
     const landings = this.landings.slice()
     const nodes = new Set(this.nodes)
     return () => {
-      this.start = start
+      restore()
       this.landings = landings.slice()
       this.nodes = new Set(nodes)
     }
@@ -61,23 +54,15 @@ export class GameClock {
 // Rebuild the displayed period from the cursor so seeking either way across
 // a horn neither double counts the rebound nor erases earlier settlements.
 export function periodStats(landings: readonly number[], elapsed: number) {
-  const now = Math.max(0, elapsed)
-  const period = Math.max(1, Math.ceil(now / GAME_SECONDS))
-  const start = (period - 1) * GAME_SECONDS
-  const times = landings
-    .filter(t => (period === 1 ? t >= 0 : t > start) && t <= now)
-    .map(t => t - start)
-  const current = gameStats(times, now - start)
-  const previous = period === 1 ? undefined : landings.filter(
-    t => t <= start && (period === 2 ? t >= 0 : t > start - GAME_SECONDS),
-  ).length
+  const { times, period, previous, elapsed: local } = periodEvents(landings, elapsed, GAME_SECONDS)
+  const current = gameStats(times, local)
   // The first delivery can be a partial trip. Project from the first
   // settlement using measured complete cycles. A late return should lower
   // the projection even before the next successful delivery.
   const { pieces, average, remaining } = current
   const pace = !remaining ? pieces : average && average > 0
     ? 1 + (GAME_SECONDS - times[0]) /
-        Math.max(average, (now - start - times[0]) / pieces)
+        Math.max(average, (local - times[0]) / pieces)
     : undefined
   return { ...current, period, previous, pace }
 }

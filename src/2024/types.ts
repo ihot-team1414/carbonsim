@@ -1,0 +1,69 @@
+import type { Body, Twist } from '../../shared/physics'
+import type { Alliance, XZ } from './field'
+import type { Match2024 } from './rules'
+
+export type Goal = 'speaker' | 'amp'
+export type Aim = Goal | 'pass'
+export type Mode2024 = 'auto' | 'manual'
+
+export type GameOptions = {
+  side?: Alliance
+  seed?: number
+  mode?: Mode2024
+  traffic?: boolean
+}
+
+// Field velocity (m/s), yaw rate (rad/s). Aim takes the yaw axis only.
+// Shooting without aim leaves the driver's heading in control.
+export type Command2024 = Partial<Twist> & {
+  intake?: boolean
+  aim?: boolean
+  shoot?: boolean
+  target?: Aim
+  amplify?: boolean
+  climb?: boolean
+}
+
+export type Note = XZ & {
+  id: number
+  state: 'floor' | 'intake' | 'held' | 'feed' | 'flight' | 'scored'
+  y: number
+  vx: number
+  vy: number
+  vz: number
+  yaw: number
+  pitch: number
+  caught?: { x: number; z: number }
+  spin: number
+  progress: number
+}
+
+// Desired chassis heading and elevation above the rearward (-X) axis,
+// exit speed relative to the chassis and seconds from exit to aperture.
+export type ShotSolution = {
+  yaw: number
+  pitch: number
+  speed: number
+  time: number
+  reachable: boolean
+}
+
+// The controller receives odometry, sensors, the scoreboard and observations.
+// No live references to the other bodies, the note inventory or their routes.
+export type AutoView = {
+  time: number
+  side: Alliance
+  seed: number
+  robot: Body
+  notes: readonly (XZ & { id: number })[]
+  peers: readonly (XZ & { vx: number; vz: number })[]
+  held: Note['state'] | undefined
+  ready: boolean
+  target: Aim
+  traffic: boolean
+  autoAmplify: boolean
+  passes: number
+  passTarget: XZ
+  solution: ShotSolution
+  match: Readonly<Match2024>
+}

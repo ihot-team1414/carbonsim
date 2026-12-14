@@ -1,3 +1,5 @@
+import { cameraTools, mountTools, closeMenus, showPanel, installChrome } from '../shared/ui/chrome'
+import { runSeed, playbackRates, scoreBug, showStat, seasonLink } from '../shared/ui'
 import './style.css'
 import { type Continuation, type observedDrive, LiveContact } from './contacts'
 import { checkRoute, rejoin, retryThrow } from './rejoin'
@@ -81,6 +83,7 @@ import {
   type Plan,
 } from './motion'
 import { createScene, colors, type View } from './scene'
+mountTools()
 const $ = <E extends HTMLElement = HTMLElement>(s: string) => document.querySelector<E>(s)!
 const all = (s: string) => [...document.querySelectorAll<HTMLElement>(s)]
 const input = (s: string) => $<HTMLInputElement>('#' + s)
@@ -91,7 +94,6 @@ const html = (s: string, h: string) => {
   parent.innerHTML = h
   if (sliderId) input(sliderId)?.focus({ preventScroll: true })
 }
-all('[data-icon]').forEach((el) => (el.outerHTML = icon(el.dataset.icon as IconName)))
 const cone = (id: string) =>
   `<svg viewBox="0 0 44 44" width="37" height="37" aria-hidden="true"><defs><linearGradient id="c${id}" x2="1" y2="0"><stop stop-color="#da8100"/><stop offset=".35" stop-color="#ffdc46"/><stop offset=".69" stop-color="#ffbe0e"/><stop offset="1" stop-color="#e09000"/></linearGradient></defs><path d="m4 32 18-5 18 4v3l-17 6-19-5Z" fill="#d89005"/><path d="m4 32 17-5 19 4-17 6Z" fill="#ffcb1a"/><path d="m20 5-9 26c0 4 22 4 22 0L24 5Z" fill="url(#c${id})"/><ellipse cx="22" cy="5" rx="2" ry="1" fill="#d59613"/></svg>`
 const cube = `<svg viewBox="0 0 44 44" width="37" height="37" aria-hidden="true"><path d="M6 13q0-3 3-4l11-4q2-1 5 0l10 4q3 1 3 4v17q0 3-3 4l-10 5q-3 1-6 0L9 34q-3-1-3-4Z" fill="#8143dc"/><path d="M22 17 37 11q1 1 1 3v16q0 3-3 4l-10 5-3 .6Z" fill="#6426bd"/><path d="M7 10.5 20 5q2-1 5 0l12 5.5-15 7Z" fill="#ab76fe"/><path d="m8 14 1 15q0 2 2 3l8 4" fill="none" stroke="#a464eb" stroke-width="1.4"/></svg>`
@@ -99,7 +101,7 @@ const hybrid = icon('SquaresFour')
 const rows = ['High', 'Mid', 'Hybrid'],
   sections = ['Left', 'Center', 'Right']
 const query = new URLSearchParams(location.search)
-const playbackRates = [0.25, 0.5, 0.75, 1, 1.5, 2]
+seasonLink($<HTMLAnchorElement>('#nextSeason'),'2024 Crescendo','./2024/','Arm Lab 2024.html')
 const routeSelect = $<HTMLSelectElement>('#passage')
 const follow = $<HTMLSelectElement>('#follow')
 const fps = new FrameRate()
@@ -108,9 +110,7 @@ const maxFeedCm = Math.round(100 * MAX_FEED_ERROR)
 const initialFeed = query.has('feed')
   ? clamp(Number(query.get('feed')) || 0, -maxFeedCm, maxFeedCm) / 100
   : undefined
-const seed = query.has('seed')
-  ? Number(query.get('seed')) >>> 0
-  : crypto.getRandomValues(new Uint32Array(1))[0] || 1
+const seed = runSeed(query)
 const runLink = new URL(location.href)
 runLink.searchParams.set('seed', String(seed))
 const repeatRun = $<HTMLAnchorElement>('#repeatRun')
@@ -208,20 +208,12 @@ html(
       )
       .join(''),
 )
+installChrome(speed, playbackRates, (rate) => (speed = rate))
 html(
   '#labels',
   names
     .map(
       (n, i) => `<div class="joint" style="--c:${colors[i]}" hidden><b></b><span>${n}</span></div>`,
-    )
-    .join(''),
-)
-html(
-  '#xyz',
-  ['#ef655a', '#22a184', '#0779e1']
-    .map(
-      (c, i) =>
-        `<g><line stroke="${c}" stroke-width="1.8"/><g><circle fill="${c}" r="8"/><text y="3.5" text-anchor="middle" fill="white">${'XYZ'[i]}</text></g></g>`,
     )
     .join(''),
 )
@@ -273,28 +265,16 @@ let completedGrid = ''
 const dropTimes = new WeakMap<Placement, number>()
 const previousCycle = $<HTMLButtonElement>('#previousCycle')
 const recentCycles: Array<() => void> = []
-const gameTime = $('#gameTime')
 const gameLabel = $('#gameLabel')
-const gamePieces = $('#gamePieces')
 const gamePace = $('#gamePace')
 const priorMatch = $('#priorMatch')
 const priorPieces = $('#priorPieces')
-const lastCycle = $('#lastCycle')
-const avgCycle = $('#avgCycle')
-const secondsText = (s?: number) => (s === undefined ? '—' : s.toFixed(1) + 's')
-function showStat(el: HTMLElement, value: string) {
-  if (el.textContent !== value) el.textContent = value
-}
+const score = scoreBug()
 function updateGame() {
   const stats = game.read(t, landed(), cycle.settled)
-  const seconds = Math.ceil(stats.remaining)
-  const left = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
+  score(stats.remaining, stats.pieces, stats.average, stats.last)
   showStat(gameLabel, 'Match ' + stats.period)
-  showStat(gameTime, left)
-  showStat(gamePieces, String(stats.pieces))
   showStat(gamePace, stats.pace?.toFixed(1) ?? '—')
-  showStat(avgCycle, secondsText(stats.average))
-  showStat(lastCycle, secondsText(stats.last))
   if (priorMatch.hidden !== (stats.previous === undefined)) priorMatch.hidden = stats.previous === undefined
   showStat(priorPieces, String(stats.previous ?? 0))
 }
@@ -2319,25 +2299,6 @@ all('[data-tab]').forEach(
       if (resume) toggle()
     }),
 )
-function closeMenus() {
-  all('.menu').forEach((m) => (m.hidden = true))
-  all('.popover [aria-controls]').forEach((b) => b.setAttribute('aria-expanded', 'false'))
-}
-document.addEventListener('click', (e) => {
-  if (!(e.target as Element).closest('.popover')) closeMenus()
-})
-for (const [btn, menu] of [
-  ['view', 'viewMenu'],
-  ['rate', 'speeds'],
-]) {
-  $('#' + btn).onclick = () => {
-    const m = $('#' + menu),
-      closed = m.hidden
-    closeMenus()
-    m.hidden = !closed
-    $('#' + btn).setAttribute('aria-expanded', String(closed))
-  }
-}
 let activeView: View = 'Perspective'
 function applyTracking() {
   const subject = follow.value
@@ -2373,16 +2334,6 @@ all('#views button').forEach(
       const open = !$('#viewMenu').hidden
       view(b.textContent as View)
       if (open) $('#view').focus()
-    }),
-)
-html('#speeds', playbackRates.map((v) => `<button>${v}×</button>`).join(''))
-$('#rate span').textContent = speed + '×'
-all('#speeds button').forEach(
-  (b) =>
-    (b.onclick = () => {
-      speed = parseFloat(b.textContent!)
-      $('#rate span').textContent = speed + '×'
-      closeMenus()
     }),
 )
 input('labelsOn').onchange = layers
@@ -2516,14 +2467,7 @@ matchSelect.onchange = teamSelect.onchange = () => setTraffic(true)
 let simulatorPanel = false
 function panel(open: boolean) {
   if (tab === 'sim') simulatorPanel = open
-  const button = $('#panelToggle')
-  const aside = $('aside')
-  if (!open && aside.contains(document.activeElement)) button.focus({ preventScroll: true })
-  closeMenus()
-  document.body.classList.toggle('quiet', !open)
-  button.setAttribute('aria-expanded', String(open))
-  button.title = (open ? 'Hide' : 'Show') + ' controls (backslash)'
-  aside.inert = !open
+  showPanel(open)
   scene?.panel(open, reducedMotion.matches)
   dirty = true
 }
@@ -2552,13 +2496,7 @@ function playback() {
   }
 }
 $('#home').onclick = () => view(tab === 'sim' || tab === 'power' ? 'Perspective' : 'Side')
-$('#plus').onclick = () => scene?.zoom(0.82)
-$('#minus').onclick = () => scene?.zoom(1 / 0.82)
-$('#fullscreen').onclick = async () => {
-  if (document.fullscreenElement) await document.exitFullscreen()
-  else await document.documentElement.requestFullscreen()
-}
-if (!document.fullscreenEnabled) $('#fullscreen').hidden = true
+cameraTools((factor) => scene?.zoom(factor))
 const dialog = $<HTMLDialogElement>('#manual')
 function routeFailure(error: unknown) {
   const afterFold = withdrawing(cycle)
