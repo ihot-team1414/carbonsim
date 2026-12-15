@@ -31,7 +31,7 @@ for (const seed of seeds.length ? seeds : [1414]) {
   const game = new Game2024({
     seed,
     defense,
-    homeDefense: homeDefense ?? defaultHome(role),
+    homeDefense: args.includes('--adaptive') ? 'adaptive' : (homeDefense ?? defaultHome(role)),
     role,
     traffic: !args.includes('--solo'),
     side: args.includes('--red') ? 'red' : 'blue',
@@ -68,6 +68,12 @@ for (const seed of seeds.length ? seeds : [1414]) {
       defense: game.defense,
       homeDefense: game.homeDefense,
       policy: game.home.policy,
+      scouting: game.scout && {
+        lastRead: game.scout.estimate,
+        finalPlay: game.home.tactic,
+        finalRole: game.home.role,
+        switches: game.scout.switches.map((c) => ({ ...c, at: round(c.at) })),
+      },
       leadSteals: game.home.takeaways[0],
       shift: game.home.shift,
       margin: rival && score - rival.match.score,

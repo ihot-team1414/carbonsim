@@ -1,6 +1,14 @@
 import { DriveWorld, type Body } from '../../shared/physics'
 import { draw, nextSeed, Perception, STEP_SECONDS as dt } from '../../shared/sim'
-import { nextRole, isStrategy, roleFor, defaultHome, defaultRival } from './strategy'
+import {
+  nextRole,
+  openingStrategy,
+  isStrategy,
+  roleFor,
+  defaultHome,
+  defaultRival,
+} from './strategy'
+import { StrategyScout } from './scout'
 import { RivalCoach } from './adaptive'
 import { Referee } from './referee'
 import { AUTO_SECONDS } from './rules'
@@ -24,6 +32,8 @@ export class Game2024 {
   readonly world = new DriveWorld(FIELD)
   readonly referee: Referee
   private coach?: RivalCoach
+  readonly scout?: StrategyScout
+  private readonly openingPolicy
   readonly home: Alliance2024
   readonly away?: Alliance2024
   private sides: Alliance2024[]
@@ -124,7 +134,7 @@ export class Game2024 {
   }
 
   get screens() {
-    return this.home.passers.reduce((n, p) => n + p.screens, 0)
+    return this.home.screens
   }
   get staged() {
     return this.home.staged(this.notes)
@@ -151,22 +161,29 @@ export class Game2024 {
       (options.defense === 'adaptive' ? defaultHome(requested) : options.defense) ??
       defaultHome(requested)
     this.homeDefense =
-      requested === 'defender' && !isStrategy(home) && home !== 'contain' && home !== 'flex'
+      requested === 'defender' &&
+      home !== 'adaptive' &&
+      !isStrategy(home) &&
+      home !== 'contain' &&
+      home !== 'flex'
         ? 'press'
         : home
-    this.role = roleFor(this.homeDefense, requested)
+    const opening = openingStrategy(this.homeDefense)
+    this.role = roleFor(opening, requested)
+    if (this.traffic && this.homeDefense === 'adaptive') this.scout = new StrategyScout(this.side)
     this.notes = START_NOTES.map((p, id) => floorNote(id, p))
     this.home = new Alliance2024(
       this.side,
       this.seed,
       this.role,
       this.traffic,
-      this.homeDefense,
+      opening,
       false,
       this.notes,
       options.rotation,
       options.policy,
     )
+    this.openingPolicy = this.home.policy
     this.sides = [this.home]
     if (this.traffic) {
       const tactic =
@@ -203,19 +220,25 @@ export class Game2024 {
       seed: nextSeed(this.seed || 1),
       defense: this.defense,
       homeDefense: this.homeDefense,
-      policy: this.home.policy,
+      policy: this.openingPolicy,
       opponentPolicy: this.coach ? this.coach.steal : this.away?.policy,
       rotation: this.home.rotation,
       opponentRotation: this.away?.rotation,
       mode: this.mode,
       traffic: this.traffic,
-      role: nextRole(this.homeDefense, this.role),
+      role: nextRole(openingStrategy(this.homeDefense), this.role),
     })
     next.autoAmplify = this.autoAmplify
     return next
   }
 
   private observe() {
+    if (this.scout && this.away)
+      this.scout.observe(
+        this.time,
+        this.home.players.map((p) => p.body),
+        this.away.players,
+      )
     this.home.observe(this.notes, this.bodies, this.away)
     this.away?.observe(this.notes, this.bodies, this.home)
     if (this.tracker !== this.home.tracker)
@@ -228,13 +251,21 @@ export class Game2024 {
       this.accrued -= dt
       const manual = this.liveDrive
       const changed = manual !== this.lastManual
-      if (changed && (this.role === 'cleanup' || this.homeDefense === 'steal'))
+      if (changed && (this.role === 'cleanup' || this.home.tactic === 'steal'))
         this.home.resetPilot()
       this.lastManual = manual
       if (changed || this.ticks % 6 === 0) {
         for (const team of this.sides)
           for (const p of team.players) p.pinCount = this.referee.pinSignal(p)
         if (this.coach && this.away) this.away.adapt(this.coach, this.home.match)
+        if (this.scout && this.away) {
+          this.scout.update(this.time)
+          const call = this.scout.recommendation(
+            this.time,
+            this.match.score - this.away.match.score,
+          )
+          if (!manual && call && this.home.counter(call.plan)) this.scout.switches.push(call)
+        }
         this.home.decide(manual)
         this.away?.decide()
         this.action = this.home.actions[0]

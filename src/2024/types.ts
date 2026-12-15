@@ -20,7 +20,7 @@ export type GameOptions = {
   opponentRotation?: Rotation
   role?: Role
   defense?: Defense | 'adaptive'
-  homeDefense?: Defense
+  homeDefense?: Defense | 'adaptive'
   side?: Alliance
   seed?: number
   mode?: Mode2024

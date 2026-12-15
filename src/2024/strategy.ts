@@ -39,6 +39,9 @@ export const roleName = (mode: Defense, role: Role) =>
       ? 'Rail passer'
       : roleNames[role]
 
+export const openingStrategy = (mode: Defense | 'adaptive'): Defense =>
+  mode === 'adaptive' ? 'double' : mode
+
 export const defaultHome = (role: Role): Strategy =>
   role === 'cycler' ? 'steal' : role === 'defender' ? 'single' : 'double'
 export const defaultRival: Strategy = 'steal'

@@ -141,7 +141,7 @@ try {
     assert.equal(link.searchParams.get('homeDefense'), ours)
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)
   }
-  assert.equal(await page.locator('#homeDefense option[value="adaptive"]').count(), 0)
+  assert.equal(await page.locator('#homeDefense option[value="adaptive"]').count(), 1)
   await page.locator('#defense').selectOption('adaptive')
   assert.match(
     await read('teamPlan'),
@@ -169,9 +169,41 @@ try {
   url.search = '?seed=51&paused=1'
   await page.goto(url.href)
   await page.locator('#loading').waitFor({ state: 'hidden' })
-  assert.equal(await page.locator('#homeDefense').inputValue(), 'double')
+  assert.equal(await page.locator('#homeDefense').inputValue(), 'adaptive')
   assert.equal(await page.locator('#defense').inputValue(), 'steal')
+  assert.equal(await read('opponentRead'), 'Starts in Teleop')
+  assert.equal(await read('livePlan'), 'Double passing')
   assert.match(await read('teamPlan'), /P1 passes through the Stage/)
+  url.search = '?homeDefense=adaptive&defense=steal&role=stage&seed=1414&speed=4&view=field'
+  await page.goto(url.href)
+  await page.locator('#loading').waitFor({ state: 'hidden' })
+  await page.locator('#strategy').click()
+  await page.waitForFunction(
+    () => document.querySelector('#livePlan').textContent === 'Single + defense',
+    null,
+    { timeout: 90000 },
+  )
+  await page.keyboard.press('Space')
+  assert.equal(await read('opponentRead'), 'Note stealing')
+  assert.match(await read('readDetail'), /Switched at/)
+  assert.equal(await read('gridLabel'), '1414 · Defender')
+  assert.match(await read('teamPlan'), /1414 guards the rail/)
+  assert.equal(await page.locator('#scouting').isVisible(), true)
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)
+  const repeat = new URL(await page.locator('#repeatRun').getAttribute('href'))
+  assert.equal(repeat.searchParams.get('homeDefense'), 'adaptive')
+  assert.equal(repeat.searchParams.get('role'), 'stage')
+  console.log(
+    'Adaptive handoff',
+    await read('opponentRead'),
+    await read('livePlan'),
+    await read('readDetail'),
+  )
+  await page.keyboard.press('r')
+  assert.equal(await read('opponentRead'), 'Starts in Teleop')
+  assert.equal(await read('gridLabel'), '1414 · Stage passer')
+  await page.locator('#homeDefense').selectOption('double')
+  assert.equal(await page.locator('#scouting').isVisible(), false)
   url.search = '?seed=930&role=cycler&homeDefense=steal&defense=double&view=field&speed=4'
   await page.goto(url.href)
   await page.locator('#loading').waitFor({ state: 'hidden' })

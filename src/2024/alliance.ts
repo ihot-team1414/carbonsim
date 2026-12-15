@@ -2,7 +2,7 @@ import { CyclingPair } from './pair'
 import type { RivalCoach } from './adaptive'
 import { stop, type Body } from '../../shared/physics'
 import { draw, Perception, STEP_SECONDS as dt } from '../../shared/sim'
-import { isStrategy, trained, type Policy } from './strategy'
+import { isStrategy, trained, roleFor, type Strategy, type Policy } from './strategy'
 import { Auto2024 } from './auto'
 import { DefensePlay, Passer } from './traffic'
 import { Player } from './robot'
@@ -24,6 +24,10 @@ export class Alliance2024 {
   readonly players: Player[]
   readonly lead: Player
   readonly cleanup: Player
+  private priorScreens = 0
+  get screens() {
+    return this.priorScreens + this.passers.reduce((n, p) => n + p.screens, 0)
+  }
   passers: Passer[]
   defense: DefensePlay[]
   designatedDefender?: Player
@@ -131,7 +135,7 @@ export class Alliance2024 {
   constructor(
     readonly side: Alliance,
     private seed: number,
-    role: Role,
+    private readonly openingRole: Role,
     private traffic: boolean,
     public tactic: Defense,
     private readonly away: boolean,
@@ -139,6 +143,7 @@ export class Alliance2024 {
     readonly rotation: Rotation = defaultRotation,
     public policy: Policy | undefined = isStrategy(tactic) ? trained[tactic] : undefined,
   ) {
+    const role = this.openingRole
     this.match = new Match2024(side)
     this.names = away ? ['R1', 'R2', 'R3'] : ['1414', 'P1', 'P2']
     this.tracker = new Perception(seed)
@@ -147,7 +152,7 @@ export class Alliance2024 {
       new Player(side, x, z, seed, slot + (away ? 3 : 0), notes)
     const own = role === 'cleanup'
     // Keep the physical opening lanes fixed as 1414 swaps roster slots.
-    const rail = isStrategy(tactic) && (role === 'passer' || role === 'cycler')
+    const rail = isStrategy(tactic) && this.onRail
     this.lead = own
       ? make(1.43, SPEAKERS[side].z, 0)
       : rail
@@ -166,7 +171,7 @@ export class Alliance2024 {
   }
   adapt(coach: RivalCoach, rival: Match2024) {
     if (!this.away || !isStrategy(this.tactic)) return
-    const [first, second] = this.passers.map((p) => p.player)
+    const first = this.passers[0].player
     const next = coach.update(
       this.match,
       rival,
@@ -175,10 +180,34 @@ export class Alliance2024 {
       !first.held && this.players.every((p) => p.held?.state !== 'feed' && !p.pinCount?.seconds),
     )
     if (!next || next === this.tactic) return
+    this.changePlan(next, coach.policy(next))
+  }
+  private get onRail() {
+    return this.openingRole === 'passer' || this.openingRole === 'cycler'
+  }
+  get role() {
+    return roleFor(this.tactic, this.openingRole)
+  }
+  counter(next: Strategy) {
+    if (this.away || !this.traffic || !isStrategy(this.tactic) || next === this.tactic) return false
+    // The Stage passer becomes the guard. Keep the old jobs until that
+    // Note is away, every feed finishes and even paused pin counts clear.
+    const guard = this.passers[this.onRail ? 1 : 0].player
+    if (
+      (next !== 'double' && guard.held) ||
+      this.players.some((p) => p.held?.state === 'feed' || p.pinCount)
+    )
+      return false
+    this.changePlan(next, trained[next])
+    return true
+  }
+  private changePlan(next: Strategy, policy: Policy) {
+    const [first, second] = this.passers.map((p) => p.player)
+    this.priorScreens = this.screens
     this.tactic = next
-    this.policy = coach.policy(next)
+    this.policy = policy
     this.resetPilot()
-    this.configure('cleanup', first, second, false)
+    this.configure(this.role, first, second, this.onRail)
   }
   private configure(role: Role, first: Player, second: Player, rail: boolean) {
     const { tactic, policy, rotation, seed } = this

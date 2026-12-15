@@ -1,0 +1,49 @@
+opponent,seed,starting_role,side,auto_ours,auto_theirs,fixed_ours,fixed_theirs,fixed_earned,adaptive_ours,adaptive_theirs,adaptive_earned,first_read_s,correct_samples,unknown_samples,all_samples,rival_changes_with_fixed,rival_changes_with_adaptive,reads,switches
+double,16811,cleanup,blue,36,46,241,237,241,110,114,90,20.4,1024,26,1050,15.0=double,15.0=double,20.4=double 87.9=? 90.5=double,20.3=steal
+double,16811,cleanup,red,36,46,217,221,217,108,95,98,20.3,1050,0,1050,15.0=double,15.0=double,20.3=double,20.2=steal
+double,42899,cleanup,blue,41,36,242,219,242,112,74,102,22.0,1050,0,1050,15.0=double,15.0=double,22.0=double,21.9=steal
+double,42899,cleanup,red,41,36,232,238,232,116,73,116,25.5,1019,31,1050,15.0=double,15.0=double,25.5=double 122.3=? 125.0=double,25.4=steal
+double,57839,passer,blue,36,31,240,234,240,127,72,117,20.4,1050,0,1050,15.0=double,15.0=double,20.4=double,20.3=steal
+double,57839,passer,red,41,31,227,227,227,84,112,84,20.3,1050,0,1050,15.0=double,15.0=double,20.3=double,20.2=steal
+double,90911,passer,blue,36,36,244,234,244,110,84,110,20.2,1050,0,1050,15.0=double,15.0=double,20.2=double,20.1=steal
+double,90911,passer,red,36,36,229,232,229,96,103,96,25.2,1049,1,1050,15.0=double,15.0=double,25.2=double,25.1=steal
+double,31723,stage,blue,41,36,242,214,242,116,92,96,23.1,1050,0,1050,15.0=double,15.0=double,23.1=double,24.3=steal
+double,31723,stage,red,41,31,218,231,218,138,77,98,22.8,1050,0,1050,15.0=double,15.0=double,22.8=double,24.3=steal
+double,71317,stage,blue,46,41,249,232,249,109,67,109,20.2,1050,0,1050,15.0=double,15.0=double,20.2=double,20.1=steal
+double,71317,stage,red,46,36,241,231,241,93,109,93,20.6,1050,0,1050,15.0=double,15.0=double,20.6=double,20.5=steal
+steal,16811,cleanup,blue,36,46,74,107,69,108,76,93,20.2,1050,0,1050,15.0=steal,15.0=steal,20.2=steal,20.4=single
+steal,16811,cleanup,red,36,46,72,104,72,104,75,79,20.2,1050,0,1050,15.0=steal,15.0=steal,20.2=steal,20.1=single
+steal,42899,cleanup,blue,41,36,100,113,80,127,64,107,20.2,1050,0,1050,15.0=steal,15.0=steal,20.2=steal,20.3=single
+steal,42899,cleanup,red,41,36,78,118,58,132,66,107,20.2,1031,19,1050,15.0=steal,15.0=steal,20.2=steal 126.7=? 128.6=steal,20.1=single
+steal,57839,passer,blue,36,31,77,95,72,110,66,100,20.2,1050,0,1050,15.0=steal,15.0=steal,20.2=steal,20.3=single
+steal,57839,passer,red,36,31,78,104,63,87,61,72,20.2,1050,0,1050,15.0=steal,15.0=steal,20.2=steal,20.1=single
+steal,90911,passer,blue,36,36,104,92,79,101,69,91,20.2,1050,0,1050,15.0=steal,15.0=steal,20.2=steal,20.3=single
+steal,90911,passer,red,36,36,116,94,86,115,77,90,20.2,1050,0,1050,15.0=steal,15.0=steal,20.2=steal,20.1=single
+steal,31723,stage,blue,41,41,65,100,65,110,70,100,20.2,1050,0,1050,15.0=steal,15.0=steal,20.2=steal,20.4=single
+steal,31723,stage,red,41,36,75,121,70,125,65,95,20.2,1050,0,1050,15.0=steal,15.0=steal,20.2=steal,20.1=single
+steal,71317,stage,blue,46,41,97,91,87,142,70,122,20.2,1050,0,1050,15.0=steal,15.0=steal,20.2=steal,20.3=single
+steal,71317,stage,red,46,36,106,96,86,119,64,109,20.2,1050,0,1050,15.0=steal,15.0=steal,20.2=steal,20.1=single
+single,16811,cleanup,blue,36,46,168,178,168,168,178,168,22.5,1050,0,1050,15.0=single,15.0=single,22.5=single,-
+single,16811,cleanup,red,36,46,162,143,162,162,143,162,22.1,1050,0,1050,15.0=single,15.0=single,22.1=single,-
+single,42899,cleanup,blue,41,36,189,131,189,189,131,189,23.9,1050,0,1050,15.0=single,15.0=single,23.9=single,-
+single,42899,cleanup,red,41,36,194,143,194,194,143,194,23.0,995,55,1050,15.0=single,15.0=single,23.0=single 47.4=? 52.9=single,-
+single,57839,passer,blue,36,31,191,141,186,191,141,186,22.6,1050,0,1050,15.0=single,15.0=single,22.6=single,-
+single,57839,passer,red,41,31,185,162,185,185,162,185,22.1,1050,0,1050,15.0=single,15.0=single,22.1=single,-
+single,90911,passer,blue,36,36,170,159,170,170,159,170,22.6,1050,0,1050,15.0=single,15.0=single,22.6=single,-
+single,90911,passer,red,36,36,172,164,172,172,164,172,24.0,1050,0,1050,15.0=single,15.0=single,24.0=single,-
+single,31723,stage,blue,41,36,175,127,175,175,127,175,23.2,1050,0,1050,15.0=single,15.0=single,23.2=single,-
+single,31723,stage,red,41,31,158,151,158,158,151,158,24.0,1003,47,1050,15.0=single,15.0=single,24.0=single 111.9=? 116.6=single,-
+single,71317,stage,blue,46,41,188,171,183,188,171,183,22.5,1050,0,1050,15.0=single,15.0=single,22.5=single,-
+single,71317,stage,red,46,36,188,160,188,188,160,188,22.4,999,51,1050,15.0=single,15.0=single,22.4=single 88.7=? 93.8=single,-
+adaptive,16811,cleanup,blue,36,46,123,147,123,110,116,105,22.5,727,112,1050,15.0=single 50.6=steal 82.7=double 98.1=steal,15.0=single 50.6=steal 82.7=double 98.0=steal 117.6=double,22.5=single 57.6=steal 87.1=double 93.5=? 103.1=steal 112.0=single 116.5=steal 122.8=double 128.5=?,57.5=single 87.0=steal 103.0=single 122.7=steal
+adaptive,16811,cleanup,red,36,46,155,154,155,89,97,89,22.1,681,0,1050,15.0=single 33.1=steal 50.6=double 67.1=steal 98.0=double 119.4=single,15.0=single 33.1=steal 50.6=double 67.1=steal 82.7=double 119.9=single,22.1=single 37.1=steal 54.3=double 72.3=steal 92.7=single 100.9=double 125.7=single,38.3=single 54.2=steal 72.2=single 92.6=double 105.3=steal
+adaptive,42899,cleanup,blue,41,36,171,150,171,81,68,81,22.0,778,31,1050,15.0=double 33.4=steal 52.2=double 72.0=steal 104.5=double 121.9=steal,15.0=double 34.4=steal 52.2=double 70.1=steal 87.7=double 104.5=steal,22.0=double 38.6=steal 57.8=double 75.4=steal 90.6=double 98.5=? 101.6=double 110.6=steal,21.9=steal 38.5=single 57.9=steal 75.3=single 90.5=steal 110.5=single
+adaptive,42899,cleanup,red,41,36,200,158,195,108,103,103,25.5,684,104,1050,15.0=double 34.7=steal 52.2=double 71.9=steal 87.7=double 104.5=steal 121.9=double,15.0=double 34.2=steal 70.1=double 87.9=steal 104.5=double 121.9=steal,25.5=double 40.1=? 43.9=steal 73.4=double 81.3=? 86.9=double 93.8=? 94.4=steal 109.0=double 128.5=steal,25.4=steal 51.9=single 73.3=steal 94.3=single 110.6=steal
+adaptive,57839,passer,blue,36,31,173,150,173,142,97,117,20.2,513,403,1050,15.0=steal 33.1=double 49.4=steal 64.7=double 103.5=steal,15.0=steal 33.1=double 49.2=steal 64.7=double 81.7=steal 101.5=double 120.7=steal,20.2=steal 35.9=double 43.8=? 54.0=steal 69.4=double 76.1=? 88.3=steal 107.4=? 125.3=steal,20.3=single
+adaptive,57839,passer,red,36,31,165,139,160,141,99,106,20.2,739,123,1050,15.0=steal 33.1=double 49.2=steal 81.7=double,15.0=steal 33.2=double 49.2=steal 64.7=double 83.3=steal 120.7=double,20.2=steal 37.5=double 44.0=? 55.5=steal 69.3=double 89.1=? 89.9=steal 124.8=double,20.1=single
+adaptive,90911,passer,blue,36,36,160,162,155,95,104,90,20.2,719,16,1050,15.0=double 34.2=steal 51.0=double 66.5=steal 102.7=double 121.1=steal,15.0=double 33.1=steal 48.9=double 67.3=steal 102.7=double 121.2=steal,20.2=double 41.1=steal 53.7=? 54.7=double 73.1=single 75.3=steal 107.5=double 127.1=? 127.7=steal,20.1=steal 41.0=single 54.6=steal 73.0=double 85.0=single 107.4=steal
+adaptive,90911,passer,red,36,36,192,178,192,128,97,113,25.2,736,42,1050,15.0=double 33.1=steal 48.9=double 65.2=steal 83.7=double,15.0=double 33.1=steal 48.9=double 65.2=steal 102.7=double 120.7=steal,25.2=double 37.4=steal 53.0=double 60.2=? 63.7=double 70.8=steal 108.6=double 113.5=? 113.7=double 128.0=? 128.4=steal,25.1=steal 37.6=single 53.0=steal 70.7=single
+adaptive,31723,stage,blue,41,36,153,161,153,135,113,130,23.2,776,2,1050,15.0=single 49.3=double 66.6=steal 86.3=double 104.8=steal 122.8=double,15.0=single 49.3=double 66.6=steal 86.3=double 104.2=steal 122.8=single,23.2=single 52.5=double 74.1=? 74.3=steal 91.5=double 108.2=steal,52.4=steal 74.2=single
+adaptive,31723,stage,red,41,31,137,126,122,153,97,118,24.0,633,215,1050,15.0=single 33.1=double 49.3=steal 86.3=double 105.0=steal,15.0=single 33.1=double 49.3=steal 86.3=double 103.6=steal 122.8=double,24.0=single 41.3=? 50.4=double 55.7=steal 89.1=double 96.8=? 109.2=steal 126.7=double,50.3=steal 66.1=single
+adaptive,71317,stage,blue,46,41,183,154,183,119,79,114,20.2,695,207,1050,15.0=steal 33.1=double 52.9=steal 69.0=double 88.9=steal 106.6=double,15.0=steal 33.1=double 52.9=steal 88.8=double 106.6=steal,20.2=steal 39.2=? 59.9=steal 92.3=double 111.8=steal,20.3=single
+adaptive,71317,stage,red,46,36,193,143,188,84,118,84,20.2,612,168,1050,15.0=steal 33.1=double 54.9=steal 69.0=double 88.9=steal 106.6=double,15.0=steal 33.1=double 52.9=steal 69.0=double 108.0=steal,20.2=steal 37.0=double 44.1=? 60.9=steal 67.3=single 86.3=double 112.1=steal,20.1=single 36.9=steal 60.8=single 72.8=double 86.2=steal 112.0=single

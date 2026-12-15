@@ -36,11 +36,13 @@ import {
   strategies,
   strategyNames,
   defaultHome,
+  openingStrategy,
   defaultRival,
 } from './strategy'
 import { Game2024, type Aim, type Defense, type Role } from './game'
 import { createScene, views, type View } from './scene'
 import { supplyExit } from './press'
+import { counter, lockAt } from './scout'
 
 mountTools()
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
@@ -69,36 +71,40 @@ alliance.value = query.get('side') === 'red' ? 'red' : 'blue'
 traffic.checked = query.get('traffic') !== '0'
 const requestedRole = query.get('role') as Role | null
 for (const mode of strategies) el('matchStrategies').append(new Option(strategyNames[mode], mode))
+el('matchStrategies').append(new Option('Adaptive', 'adaptive'))
 for (const group of defense.children) {
   const copy = group.cloneNode(true) as HTMLElement
   copy.removeAttribute('id')
   homeDefense.append(copy)
 }
-el('matchStrategies').append(new Option('Adaptive', 'adaptive'))
 defense.value = query.get('defense') ?? defaultRival
 if (!defense.value) defense.value = defaultRival
 homeDefense.value =
   query.get('homeDefense') ??
   (query.has('defense') && defense.value !== 'adaptive'
     ? defense.value
-    : defaultHome(requestedRole ?? 'cleanup'))
+    : requestedRole || query.has('defense')
+      ? defaultHome(requestedRole ?? 'cleanup')
+      : 'adaptive')
 if (!homeDefense.value) homeDefense.value = defaultHome('cleanup')
 // Legacy Defender links against a non-defending drill still assign 1414
 // to Full pressure while keeping the requested opponent.
-if (requestedRole === 'defender' && rolesFor(homeDefense.value as Defense).length === 2)
+const homeChoice = () => homeDefense.value as Defense | 'adaptive'
+if (requestedRole === 'defender' && rolesFor(openingStrategy(homeChoice())).length === 2)
   homeDefense.value = 'press'
-function setRoles(mode: Defense, preferred: string) {
+function setRoles(choice: Defense | 'adaptive', preferred: string) {
+  const mode = openingStrategy(choice)
   const jobs = rolesFor(mode)
   role.replaceChildren(...jobs.map((job) => new Option(roleName(mode, job), job)))
   role.value = roleFor(mode, preferred)
 }
-setRoles(homeDefense.value as Defense, requestedRole ?? 'cleanup')
+setRoles(homeChoice(), requestedRole ?? 'cleanup')
 stat('speedLimit', defaultLimits.maxSpeed + ' m/s')
 const makeGame = (seed: number) =>
   new Game2024({
     seed,
     defense: defense.value as Defense | 'adaptive',
-    homeDefense: homeDefense.value as Defense,
+    homeDefense: homeChoice(),
     role: role.value as keyof typeof roleNames,
     side: alliance.value === 'red' ? 'red' : 'blue',
     mode: query.get('mode') === 'manual' ? 'manual' : 'auto',
@@ -311,29 +317,19 @@ function update() {
   stat('speaker', c.speaker + c.autoSpeaker + c.amplified)
   stat('amp', c.amp + c.autoAmp)
   stat('charge', m.charge + ' / 2')
-  const job = roleName(game.homeDefense, game.role)
+  const { tactic, role: jobSlot } = game.home
+  const job = roleName(tactic, jobSlot)
   stat('gridLabel', '1414 · ' + job)
   const third =
-    game.role === 'cleanup'
-      ? 'P1'
-      : game.role === 'passer' || game.role === 'cycler'
-        ? 'P2'
-        : '1414'
+    jobSlot === 'cleanup' ? 'P1' : jobSlot === 'passer' || jobSlot === 'cycler' ? 'P2' : '1414'
   const feed =
-    game.role === 'passer'
-      ? '1414 feeds P1'
-      : game.role === 'cleanup'
-        ? 'P2 feeds 1414'
-        : 'P2 feeds P1'
+    jobSlot === 'passer' ? '1414 feeds P1' : jobSlot === 'cleanup' ? 'P2 feeds 1414' : 'P2 feeds P1'
   let plan =
-    game.role === 'passer'
-      ? '1414 and P2 supply P1 at the Speaker.'
-      : 'P1 and P2 send Notes to 1414.'
-  if (isStrategy(game.homeDefense)) {
-    if (game.homeDefense === 'double')
-      plan = feed + ' from the rail. ' + third + ' passes through the Stage.'
-    if (game.homeDefense === 'steal') {
-      const hunter = game.home.hunter ?? (game.role === 'cycler' ? '1414' : 'P2')
+    jobSlot === 'passer' ? '1414 and P2 supply P1 at the Speaker.' : 'P1 and P2 send Notes to 1414.'
+  if (isStrategy(tactic)) {
+    if (tactic === 'double') plan = feed + ' from the rail. ' + third + ' passes through the Stage.'
+    if (tactic === 'steal') {
+      const hunter = game.home.hunter ?? (jobSlot === 'cycler' ? '1414' : 'P2')
       const cleanup = game.home.names.find((n) => n !== third && n !== hunter)
       plan =
         cleanup +
@@ -345,10 +341,10 @@ function update() {
       if (game.home.ampOwner) plan += ' ' + game.home.ampOwner + ' takes the Amp.'
       if (game.home.contester) plan += ' ' + game.home.contester + ' contests the shot or pickup.'
     }
-    if (game.homeDefense === 'single') plan = feed + '. ' + third + ' guards the rail passer.'
+    if (tactic === 'single') plan = feed + '. ' + third + ' guards the rail passer.'
   } else if (game.home.designatedDefender) {
     let action = 'defends against R1.'
-    if (game.homeDefense === 'contain') action = 'cuts off passes outside the Source.'
+    if (tactic === 'contain') action = 'cuts off passes outside the Source.'
     if (game.home.shift) {
       if (game.time >= supplyExit) action = 'clears the climb lane.'
       else if (game.home.rotating) action = 'joins the relay through the Stage.'
@@ -357,16 +353,39 @@ function update() {
     }
     plan = feed + '. ' + third + ' ' + action
   }
+  const scout = game.scout
   let opponentPlan = ''
-  if (game.defense === 'adaptive' && rival && isStrategy(rival.tactic))
-    opponentPlan = ' Adaptive · ' + strategyNames[rival.tactic] + '.'
-  if (game.defense === 'double') opponentPlan = ' R2 and R3 feed R1.'
-  if (game.defense === 'steal') opponentPlan = ' R1 and R3 cycle. R2 guards the rail.'
-  if (game.defense === 'single') opponentPlan = ' R2 marks our rail passer.'
-  if (game.defense === 'press') opponentPlan = ' R2 pressures our scorer.'
-  if (game.defense === 'contain') opponentPlan = ' R2 challenges our passer.'
-  if (rival?.shift && game.time < supplyExit) {
-    opponentPlan = rival.rotating ? ' R2 helps R3 pass.' : ' R2 challenges our passer.'
+  if (scout && rival && isStrategy(tactic)) {
+    const read = scout.estimate
+    const change = scout.switches.at(-1)
+    const label = read ? strategyNames[read] : m.phase === 'auto' ? 'Starts in Teleop' : 'Watching…'
+    stat('opponentRead', label)
+    stat('livePlan', strategyNames[tactic])
+    const evidence = {
+      double: 'Two robots running the supply lanes.',
+      single: 'A loaded runner and a rail guard.',
+      steal: 'A rail guard with a roaming cycler.',
+    }
+    const reason = read ? evidence[read] : 'Watching the Source, rail and receiving lane.'
+    let call = change ? 'Switched at ' + secondsText(change.at) + ' elapsed.' : ''
+    if (live) call = 'Live drive holds the lineup.'
+    else if (game.time >= lockAt) call = 'Lineup locked for endgame.'
+    else if (read && counter[read] !== tactic)
+      call =
+        scout.hold(game.time, m.score - rival.match.score) ??
+        'Preparing ' + strategyNames[counter[read]] + '.'
+    stat('readDetail', [reason, call].filter(Boolean).join(' '))
+  } else {
+    if (game.defense === 'adaptive' && rival && isStrategy(rival.tactic))
+      opponentPlan = ' Adaptive · ' + strategyNames[rival.tactic] + '.'
+    if (game.defense === 'double') opponentPlan = ' R2 and R3 feed R1.'
+    if (game.defense === 'steal') opponentPlan = ' R1 and R3 cycle. R2 guards the rail.'
+    if (game.defense === 'single') opponentPlan = ' R2 marks our rail passer.'
+    if (game.defense === 'press') opponentPlan = ' R2 pressures our scorer.'
+    if (game.defense === 'contain') opponentPlan = ' R2 challenges our passer.'
+    if (rival?.shift && game.time < supplyExit) {
+      opponentPlan = rival.rotating ? ' R2 helps R3 pass.' : ' R2 challenges our passer.'
+    }
   }
   stat(
     'teamPlan',
@@ -543,24 +562,24 @@ function update() {
               : 'aim and score in the Amp.')
       : locked
         ? 'Live drive starts at Teleop. Switch traffic off for immediate solo control.'
-        : game.role === 'cycler'
+        : jobSlot === 'cycler'
           ? 'Steal a delivery, relay from midfield or score. The quicker loaded cycler takes the Amp.'
-          : game.role === 'stage'
+          : jobSlot === 'stage'
             ? 'Take the inner Source pickup and pass through the Stage gap. Switch to the outside lane before endgame.'
-            : game.role === 'defender'
-              ? game.homeDefense === 'steal'
+            : jobSlot === 'defender'
+              ? tactic === 'steal'
                 ? 'Guard the rail. Switch to a loaded passer leaving the Source and release pins.'
-                : game.homeDefense === 'single'
+                : tactic === 'single'
                   ? 'Mark one passer between the Stage and the rail. Stay clear of the protected Source and release pins.'
-                  : game.homeDefense === 'flex'
+                  : tactic === 'flex'
                     ? 'Guard the Source exit. In midmatch, join P2 as a second passer, then return to defense.'
-                    : game.homeDefense === 'contain'
+                    : tactic === 'contain'
                       ? 'Challenge passes outside the protected Source. Back off during a pin and park clear of the climber.'
                       : 'After Auto, cut off pickups, challenge the shooter and release pins. The pilot leaves before Stage protection begins.'
-              : game.homeDefense === 'steal'
+              : tactic === 'steal'
                 ? 'Share the Amp with your partner. Meet a relay, steal a pass or cycle from the Source.'
                 : game.autoAmplify
-                  ? game.role === 'passer'
+                  ? jobSlot === 'passer'
                     ? 'Return to the far Source for each Note. P1 collects your passes and times the boost.'
                     : 'Score twice in the Amp. Auto waits for nearby Notes, then starts a 10-second boost for up to four Speaker shots.'
                   : 'After two Amp scores, press B anytime in Teleop. Aim for four Speaker shots in 10 seconds.',
@@ -692,6 +711,8 @@ async function start() {
     homeDefense.value = game.homeDefense
     defense.value = game.defense
     setRoles(game.homeDefense, game.role)
+    el('scouting').hidden = !game.scout
+    stat('roleLabel', game.scout ? '1414 start' : '1414 role')
     for (const id of ['roleRow', 'homeDefenseRow', 'defenseRow']) el(id).hidden = !game.traffic
     goal = game.role === 'passer' || game.role === 'stage' ? 'pass' : 'speaker'
     const red = game.side === 'red'
@@ -716,7 +737,7 @@ async function start() {
     )
   for (const select of [role, homeDefense, defense])
     select.onchange = () => {
-      if (select === homeDefense) setRoles(homeDefense.value as Defense, role.value)
+      if (select === homeDefense) setRoles(homeChoice(), role.value)
       if (select === role && role.value === 'defender') game.mode = 'auto'
       reset()
       select.blur()
@@ -851,7 +872,7 @@ async function start() {
       if (game.time > before) amplify = false
       if (game.match.phase === 'done') {
         lastResult =
-          roleName(game.homeDefense, game.role) +
+          roleName(game.home.tactic, game.home.role) +
           ' · ' +
           game.match.score +
           (game.away ? '–' + game.away.match.score : ' pts')

@@ -1,0 +1,167 @@
+import { cameraRange, DelayedCenters, framePeriod } from '../../shared/sim'
+import { LENGTH, WING_X, X, type Alliance, type XZ } from './field'
+import { AUTO_SECONDS, ENDGAME_START } from './rules'
+import type { Strategy } from './strategy'
+
+// Matchup hypotheses, independent of the opponent's configured plan.
+export const counter: Record<Strategy, Strategy> = {
+  double: 'steal',
+  steal: 'single',
+  single: 'double',
+}
+
+class Track {
+  supply = 0
+  loaded = 0
+  raid = 0
+  guard = 0
+  seen = -Infinity
+  lastGuard = -Infinity
+  enteredWing = -Infinity
+  carry = -Infinity
+  inLane = false
+
+  record(
+    t: number,
+    decay: number,
+    weight: number,
+    side: Alliance,
+    p: XZ | undefined,
+    loaded: boolean,
+  ) {
+    this.supply *= decay
+    this.loaded *= decay
+    this.raid *= decay
+    this.guard *= decay
+    if (!p) return
+    this.seen = t
+    const x = X(side, p.x)
+    // Count even the loaded passer pinned near midfield. A robot that
+    // takes that Note across the line instead is acting as a cycler.
+    this.inLane = x < LENGTH / 2 && p.z > 3.85
+    if (this.inLane) {
+      this.supply += weight
+      if (x < WING_X) this.enteredWing = t
+      if (loaded) this.loaded += weight
+    } else if (loaded && this.loaded > 0.12 && (x > LENGTH / 2 + 0.25 || p.z < 3.15)) {
+      this.carry = t
+    }
+    if (x < WING_X && p.z < 3.25) this.raid += weight
+    if (!loaded && x > LENGTH / 2 && x < LENGTH - 1.8 && p.z > 5.7) {
+      this.guard += weight
+      if (this.guard > 0.52) this.lastGuard = t
+    }
+  }
+  get runner() {
+    return this.supply > 0.18 && this.loaded > 0.04
+  }
+}
+type Switch = { at: number; read: Strategy; plan: Strategy }
+const settle = 1.2
+const cooldown = 12
+export const lockAt = ENDGAME_START - 7
+
+// One radio report per exposure, in stable robot slots. Only centers and
+// visible possession survive the camera delay. Never infer a guard simply
+// because a second passer is outside camera range.
+export class StrategyScout {
+  private camera = new DelayedCenters()
+  private tracks: Track[] = []
+  private last = -Infinity
+  private candidate?: Strategy
+  private since = 0
+  private confirmed = -Infinity
+  estimate?: Strategy
+  readonly switches: Switch[] = []
+
+  constructor(private side: Alliance) {}
+
+  observe(time: number, team: readonly XZ[], rivals: readonly { body: XZ; held?: unknown }[]) {
+    if (time <= AUTO_SECONDS || time >= ENDGAME_START) return
+    const centers = rivals.flatMap((rival) => {
+      const { body } = rival
+      const visible = team.some((p) => Math.hypot(p.x - body.x, p.z - body.z) < cameraRange)
+      return [visible ? body : undefined, visible && rival.held ? body : undefined]
+    })
+    this.camera.record(time, centers)
+  }
+
+  private classify(time: number): Strategy | undefined {
+    // Require positive evidence from distinct jerseys. A guard who
+    // crosses midfield to join the supply run is an early second passer.
+    const visible = this.tracks.filter((t) => time - t.seen <= 0.3)
+    const lanes = visible.filter((t) => t.inLane && t.supply > 0.18)
+    const guard = visible.find((t) => time - t.lastGuard < 0.45 && !t.inLane)
+    if (guard) {
+      const partners = visible.filter((t) => t !== guard)
+      const raiding = partners.some(
+        (t) => t.raid > (this.estimate === 'steal' ? 0.1 : 0.35) || time - t.carry < 3,
+      )
+      // Both cyclers sometimes visit the Source together while the
+      // third robot stays on defense. A lone supply run can be temporary.
+      if (raiding || (lanes.length === 2 && guard.guard > 0.75 && this.estimate === 'steal'))
+        return 'steal'
+      if (lanes.length === 1 && lanes[0].runner) return 'single'
+    }
+    // A guard may chase a passer a little past midfield. Require a
+    // loaded run or a return all the way into the Source wing.
+    if (
+      lanes.length >= 2 &&
+      lanes.every((t) => t.runner || (time - t.lastGuard < 5 && t.enteredWing > t.lastGuard))
+    )
+      return 'double'
+  }
+
+  update(now: number) {
+    if (now <= AUTO_SECONDS || now >= ENDGAME_START) return
+    const frame = this.camera.snapshot(now)
+    if (!frame || now - frame.time > 0.25) {
+      this.candidate = undefined
+    } else if (frame.time > this.last) {
+      const { time, centers } = frame
+      // Exponential occupancy, 2.5 s time constant. A blind interval
+      // decays old evidence without filling in the missing observations.
+      const gap = time - this.last
+      const decay = Math.exp(-gap / 2.5)
+      const weight = 1 - Math.exp(-Math.min(framePeriod, gap) / 2.5)
+      this.last = time
+      for (let i = 0; i < centers.length; i += 2) {
+        const track = (this.tracks[i / 2] ??= new Track())
+        track.record(time, decay, weight, this.side, centers[i], !!centers[i + 1])
+      }
+      const read = this.classify(time)
+      if (read !== this.candidate || gap > 0.2) this.since = time
+      this.candidate = read
+      // Let the Amp-side passer finish crossing to the Source after
+      // Auto. A single supply run during a change is weak evidence.
+      const required = read === 'single' && this.estimate !== 'single' ? 3 : settle
+      if (read && time >= AUTO_SECONDS + 5 && time - this.since >= required) {
+        this.estimate = read
+        this.confirmed = time
+      }
+    }
+    if (now - this.confirmed > 5) this.estimate = undefined
+  }
+
+  hold(now: number, margin: number) {
+    if (now >= lockAt) return 'Lineup locked for endgame.'
+    const last = this.switches.at(-1)
+    // Once a counter is working, protect a two-amplified-Note lead
+    // instead of sending players on another full-field rotation.
+    if (last && margin >= 10) return 'Holding our lead.'
+    if (last && now - last.at < cooldown) return 'Finishing the rotation.'
+    if (
+      !this.candidate ||
+      this.candidate !== this.estimate ||
+      this.last !== this.confirmed ||
+      now - this.confirmed >= 0.25
+    )
+      return 'Checking the latest sightings.'
+  }
+
+  // Recheck at handoff. A blocked switch never queues a stale counter.
+  recommendation(now: number, margin = 0) {
+    const read = this.estimate
+    if (read && !this.hold(now, margin)) return { at: now, read, plan: counter[read] }
+  }
+}
