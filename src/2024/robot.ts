@@ -1,5 +1,5 @@
 import { stop, type Body } from '../../shared/physics'
-import { cameraRange, DelayedCenters } from '../../shared/sim'
+import { Sight } from './vision'
 import { robot2024 as cad } from './calibration'
 import { canFeedHome, wingEdge } from './zones'
 import { AMPS, X, type Alliance, type XZ } from './field'
@@ -27,7 +27,7 @@ export const turn = (error: number) => Math.sign(error) * min(abs(error) * 7, sq
 // on the pilot, driver and teammates regardless of their current jobs.
 export class Player {
   readonly body: Body
-  private camera = new DelayedCenters()
+  private camera: Sight
   command: Command2024 = {}
   held?: Note
   target: Aim = 'speaker'
@@ -53,7 +53,9 @@ export class Player {
     private seed: number,
     private slot: number,
     notes: Note[],
+    readonly perfect = false,
   ) {
+    this.camera = new Sight(perfect)
     this.body = {
       ...stop,
       x: X(side, x),
@@ -74,11 +76,7 @@ export class Player {
   observe(time: number, notes: Note[]) {
     this.camera.record(
       time,
-      notes.map((n) =>
-        n.state === 'floor' && hypot(n.x - this.body.x, n.z - this.body.z) < cameraRange
-          ? n
-          : undefined,
-      ),
+      notes.map((n) => (n.state === 'floor' && this.camera.visible(this.body, n) ? n : undefined)),
     )
   }
   floor(time: number) {

@@ -1,5 +1,6 @@
 import { guardProfiles, type Variant } from './strategy'
-import { cameraRange, DelayedCenters, draw } from '../../shared/sim'
+import { Sight } from './vision'
+import { draw } from '../../shared/sim'
 import { defaultLimits, FieldContacts } from '../../shared/physics'
 import { FIELD, SPEAKERS, STAGES, X, sign, type XZ } from './field'
 import { AUTO_SECONDS, ENDGAME_START, MATCH_SECONDS } from './rules'
@@ -139,11 +140,12 @@ class Motion {
   private last?: XZ & { time: number }
   private vx = 0
   private vz = 0
-  sample(p: XZ | undefined, time: number) {
+  sample(p: (XZ & { vx?: number; vz?: number }) | undefined, time: number) {
     if (!p) {
       this.last = undefined
       return
     }
+    if (p.vx !== undefined && p.vz !== undefined) return { p, vx: p.vx, vz: p.vz }
     if (!this.last || time - this.last.time > 0.21) this.vx = this.vz = 0
     else if (time > this.last.time) {
       const dt = time - this.last.time
@@ -373,13 +375,16 @@ export class SupplyDefense {
   }
 }
 
-// Both pressure roles use the same delayed observation of a scorer.
+// Both pressure roles use the same observation of a scorer.
 // The second slot marks a visible Note in the mechanism.
 class ScorerTrack {
-  private camera = new DelayedCenters()
+  private camera: Sight
+  constructor(perfect: boolean) {
+    this.camera = new Sight(perfect)
+  }
   private motion = new Motion()
   observe(now: number, own: XZ, scorer: Player) {
-    const b = dist(own, scorer.body) < cameraRange ? scorer.body : undefined
+    const b = this.camera.visible(own, scorer.body) ? scorer.body : undefined
     this.camera.record(now, [b, scorer.held ? b : undefined])
   }
   sample(time: number) {
@@ -394,16 +399,19 @@ class ScorerTrack {
 // Re-evaluate possession, public amplification, pickup races and protected
 // space every command. Break off early when a better pickup opens up.
 export class Challenge {
-  private tracks = [new ScorerTrack()]
+  private tracks: ScorerTrack[] = []
   private cover = new Coverage()
   private amplified = false
   private until = 0
   private next = 0
 
-  constructor(private variant: Variant) {}
+  constructor(
+    private variant: Variant,
+    private perfect = false,
+  ) {}
   observe(now: number, own: XZ, rivals: Player[], boosted: boolean) {
     for (const [slot, p] of rivals.entries())
-      (this.tracks[slot] ??= new ScorerTrack()).observe(now, own, p)
+      (this.tracks[slot] ??= new ScorerTrack(this.perfect)).observe(now, own, p)
     this.amplified = boosted
   }
   command(time: number, player: Player, drive: Drive, brief = false) {
@@ -516,9 +524,9 @@ export class Challenge {
 
 // Single assignment for a whole teleoperated shift. The opposing scorer
 // is tracked through the camera, including an observed Note in its arm.
-// No future commands, shot solutions, or ground-truth scorer velocities.
+// Only Overpowered has the scorer’s exact current velocity.
 export class Press {
-  private track = new ScorerTrack()
+  private track: ScorerTrack
   private cover = new Coverage()
   private nextFlank = 0
   private closingSince?: number
@@ -528,7 +536,12 @@ export class Press {
   private flank = 1
   private episode = 0
 
-  constructor(private seed: number) {}
+  constructor(
+    private seed: number,
+    perfect = false,
+  ) {
+    this.track = new ScorerTrack(perfect)
+  }
   observe(now: number, own: XZ, scorer: Player) {
     this.track.observe(now, own, scorer)
   }

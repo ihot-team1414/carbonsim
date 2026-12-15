@@ -13,7 +13,11 @@ export type Role = 'cleanup' | 'passer' | 'defender' | 'stage' | 'cycler'
 
 // Seconds on the match clock, measured from the start of Auto.
 export type Rotation = Readonly<{ start: number; finish: number }>
+export type Comms = 'classic' | 'instant' | 'noisy'
+export type Difficulty = 'standard' | 'overpowered'
 export type GameOptions = {
+  comms?: Comms
+  difficulty?: Difficulty
   policy?: Policy
   opponentPolicy?: Policy
   rotation?: Rotation

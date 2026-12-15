@@ -3,7 +3,8 @@ import { Cycle, guardedLane, type Relay } from './cycle'
 import type { Match2024 } from './rules'
 import { Challenge, Press, PinRelease, SupplyDefense, supplyExit } from './press'
 import { defaultLimits, type Body } from '../../shared/physics'
-import { cameraRange, DelayedCenters, draw } from '../../shared/sim'
+import { Sight } from './vision'
+import { draw } from '../../shared/sim'
 import { LENGTH, WIDTH, SOURCES, X, sign, type Alliance, type XZ } from './field'
 import { canFeedHome, wingEdge, markingsFor, opponent, overlaps, pocket } from './zones'
 import { SHOOTER, stagingSpots, solveShot } from './notes'
@@ -24,7 +25,7 @@ export class Passer {
   readonly pad: XZ
   private spots
   private outlets
-  private vision = new DelayedCenters()
+  private vision: Sight
   private screenUntil = 0
   private stalledSince = 0
   private separateUntil = 0
@@ -50,7 +51,7 @@ export class Passer {
   observe(time: number, partner: Player, opponents: Player[], notes: readonly Note[] = []) {
     this.cycle?.observe(time, notes)
     const own = this.player.body
-    const visible = (b: Body) => (distance(own, b) < cameraRange ? b : undefined)
+    const visible = (b: Body) => (this.vision.visible(own, b) ? b : undefined)
     this.vision.record(time, [
       partner.held ? visible(partner.body) : undefined,
       ...opponents.map((o) => visible(o.body)),
@@ -68,6 +69,7 @@ export class Passer {
     intercept: Variant = 0,
     adaptive = false,
   ) {
+    this.vision = new Sight(player.perfect)
     const { side } = player
     const feed = SOURCES[side].feed
     // A single supplier can use the shorter outside circuit in either roster slot.
@@ -344,7 +346,7 @@ export class Passer {
 // A temporary defensive assignment interrupts an ordinary offensive route.
 // The same player, sensors and rollers keep possession across the switch.
 export class DefensePlay {
-  private vision = new DelayedCenters()
+  private vision: Sight
   private until = 0
   private next: number
   private attempts = 0
@@ -353,7 +355,7 @@ export class DefensePlay {
   private shadow = false
   private press?: Press
   private challenge?: Challenge
-  private cargo = new DelayedCenters()
+  private cargo: Sight
   opportunity = false
   private supplyDefense?: SupplyDefense
   private release = new PinRelease()
@@ -372,8 +374,10 @@ export class DefensePlay {
     variant: Variant = 0,
     private fluid = false,
   ) {
-    if (mode === 'steal' && variant) this.challenge = new Challenge(variant)
-    if (mode === 'press' && slot > 0) this.press = new Press(seed)
+    this.vision = new Sight(player.perfect)
+    this.cargo = new Sight(player.perfect)
+    if (mode === 'steal' && variant) this.challenge = new Challenge(variant, player.perfect)
+    if (mode === 'press' && slot > 0) this.press = new Press(seed, player.perfect)
     if ((mode === 'contain' || mode === 'single') && slot > 0)
       this.supplyDefense = new SupplyDefense(
         variation * (draw(seed, 64000 + slot) - 0.5),
@@ -394,13 +398,13 @@ export class DefensePlay {
       this.cargo.record(
         time,
         rivals.map((p) =>
-          p.held && distance(p.body, this.player.body) < cameraRange ? p.body : undefined,
+          p.held && this.vision.visible(this.player.body, p.body) ? p.body : undefined,
         ),
       )
     this.press?.observe(time, this.player.body, rivals[0])
     this.vision.record(
       time,
-      rivals.map((p) => (distance(p.body, this.player.body) < cameraRange ? p.body : undefined)),
+      rivals.map((p) => (this.vision.visible(this.player.body, p.body) ? p.body : undefined)),
     )
   }
   // A single radio call from cleanup. Only report defenders that have

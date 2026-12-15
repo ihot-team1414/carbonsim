@@ -30,6 +30,8 @@ const defense = args.includes('--rival-adaptive')
 for (const seed of seeds.length ? seeds : [1414]) {
   const game = new Game2024({
     seed,
+    comms: args.includes('--noisy') ? 'noisy' : args.includes('--instant') ? 'instant' : 'classic',
+    difficulty: args.includes('--overpowered') ? 'overpowered' : 'standard',
     defense,
     homeDefense: args.includes('--adaptive') ? 'adaptive' : (homeDefense ?? defaultHome(role)),
     role,
@@ -65,6 +67,15 @@ for (const seed of seeds.length ? seeds : [1414]) {
     JSON.stringify({
       side: game.side,
       role: game.role,
+      comms: game.comms,
+      difficulty: game.difficulty,
+      radio: game.home.radio && {
+        sent: game.home.radio.sent,
+        lost: game.home.radio.lost,
+        meanMs: game.home.radio.received
+          ? round((1000 * game.home.radio.delay) / game.home.radio.received)
+          : undefined,
+      },
       defense: game.defense,
       homeDefense: game.homeDefense,
       policy: game.home.policy,
@@ -88,6 +99,7 @@ for (const seed of seeds.length ? seeds : [1414]) {
       steals: game.home.steals,
       opponent: rival && {
         side: rival.side,
+        comms: rival.comms,
         tactic: rival.tactic,
         policy: rival.policy,
         shift: rival.shift,

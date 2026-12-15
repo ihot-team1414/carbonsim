@@ -1,4 +1,5 @@
-import { Perception } from '../../shared/sim'
+import type { Radio, Channel } from './radio'
+import { tracker } from './vision'
 import type { Body } from '../../shared/physics'
 import { Auto2024 } from './auto'
 import { Passer, type DefensePlay } from './traffic'
@@ -13,7 +14,7 @@ import type { Note } from './types'
 const distance = (a: XZ, b: XZ) => Math.hypot(a.x - b.x, a.z - b.z)
 
 // Common radio messages are our own odometry, charge, possession and
-// reservations. Each pilot still uses its own delayed floor and rival views.
+// reservations. Each pilot still uses its own floor and rival observations.
 export function ampETA(p: Player) {
   const dock = ampDock(p.side),
     b = p.body,
@@ -23,19 +24,41 @@ export function ampETA(p: Player) {
   return Math.max(turn / 3.6, d / 4.4 + Math.min(0.7, d / 2) - closing * 0.12) + 0.3
 }
 
+type Status = {
+  x: number
+  held?: number
+  claim?: number
+  eta: number
+  feeding: boolean
+  depositing: boolean
+  source: boolean
+  covered: boolean
+  relay?: Relay
+  landing?: XZ
+  until: number
+}
+
 export class AmpQueue {
   owner?: Player
   private inFlight = 0
   private deposits = 0
   private feeding = false
-  assign(match: Match2024, players: Player[]) {
-    const feeding = players.find((p) => p.held?.state === 'feed' && p.target === 'amp')
+  private eta = Infinity
+  assign(match: Match2024, players: Player[], reports?: Map<Player, Status>) {
+    const feeding = players.find((p) =>
+      reports ? reports.get(p)?.depositing : p.held?.state === 'feed' && p.target === 'amp',
+    )
     if (this.feeding && !feeding) this.inFlight = match.elapsed + 0.28
     this.feeding = !!feeding
     if (match.counts.amp !== this.deposits) this.inFlight = 0
     this.deposits = match.counts.amp
-    const available = players.filter((p) => p.held && p.held.state !== 'feed')
-    const cost = (p: Player) => ampETA(p) - (p === this.owner ? 0.2 : 0)
+    const available = players.filter((p) => {
+      if (!reports) return p.held && p.held.state !== 'feed'
+      const report = reports.get(p)
+      return report?.held !== undefined && !report.feeding
+    })
+    const eta = (p: Player) => (reports ? reports.get(p)!.eta : ampETA(p))
+    const cost = (p: Player) => eta(p) - (p === this.owner ? 0.2 : 0)
     this.owner =
       feeding ??
       (match.amplified ||
@@ -44,12 +67,10 @@ export class AmpQueue {
       match.elapsed < this.inFlight
         ? undefined
         : available.sort((a, b) => cost(a) - cost(b))[0])
+    this.eta = this.owner ? eta(this.owner) : Infinity
   }
   pending(match: Match2024) {
-    return (
-      match.charge === 1 &&
-      (match.elapsed < this.inFlight || (!!this.owner && ampETA(this.owner) < 2.3))
-    )
+    return match.charge === 1 && (match.elapsed < this.inFlight || this.eta < 2.3)
   }
 }
 
@@ -65,12 +86,36 @@ class Cycler {
   auto = new Auto2024()
   possession?: Note
   staged?: number
-  receiveUntil = 0
-  readonly vision: Perception
+  readonly vision: ReturnType<typeof tracker>
   current: Auto2024 | Passer
   relay?: Relay
   private finishing = false
-  receive?: XZ
+  landing?: XZ
+  until = 0
+  link?: Channel<Status>
+  report(time: number, wobble: (v: number) => number): Status {
+    const p = this.player
+    const feeding = p.held?.state === 'feed'
+    return {
+      x: wobble(this.x),
+      held: p.held?.id,
+      feeding,
+      depositing: feeding && p.target === 'amp',
+      eta: Math.max(0, wobble(ampETA(p))),
+      source: this.source,
+      covered: this.defense.deliveriesCovered(time),
+      claim:
+        !p.held && this.current === this.auto && !this.defense.action
+          ? this.auto.pickup
+          : undefined,
+      relay: this.relay,
+      landing:
+        this.landing && (this.relay || this.until > time)
+          ? { x: wobble(this.landing.x), z: wobble(this.landing.z) }
+          : undefined,
+      until: this.until,
+    }
+  }
   source = false
   constructor(
     readonly run: Passer,
@@ -78,7 +123,7 @@ class Cycler {
     readonly variation: number,
     seed: number,
   ) {
-    this.vision = new Perception(seed)
+    this.vision = tracker(seed, run.player.perfect)
     this.current = this.auto
   }
   get player() {
@@ -89,10 +134,10 @@ class Cycler {
   }
   // Re-evaluate until the feeder starts. A defender can leave the
   // receiver just as easily as it can arrive after the pickup.
-  distribute(match: Match2024, mate: Cycler, open: boolean) {
+  distribute(match: Match2024, receiverX: number | undefined, loaded: boolean) {
     const p = this.player
     if (p.held?.state === 'feed') {
-      if (p.target === 'pass' && this.relay) mate.receiveUntil = match.elapsed + 1.9
+      if (p.target === 'pass' && this.relay) this.until = match.elapsed + 1.9
       return
     }
     if (this.possession !== p.held) {
@@ -110,23 +155,23 @@ class Cycler {
     // miss the boost, finish in parallel. Keep the last trip home too.
     const eta = 1.35 + distance(p.body, { x: X(p.side, 2), z: 1.6 }) / 4.65
     const slack = match.ampRemaining - eta
-    if (this.x > 9 && ((mate.player.held && slack > 0 && slack < 1.2) || match.remaining < eta + 5))
+    if (this.x > 9 && ((loaded && slack > 0 && slack < 1.2) || match.remaining < eta + 5))
       this.finishing = true
-    if (this.finishing || !open || this.x <= 8.5 || match.remaining <= 5.7) {
+    if (this.finishing || receiverX === undefined || this.x <= 8.5 || match.remaining <= 5.7) {
       this.relay = undefined
       return
     }
 
     // Keep the hunter in the far pocket if the receiver can meet a
     // neutral drop. Otherwise clear the Wing for a pass to the Speaker.
-    const advanced = mate.x > 5 || (mate.player.held && mate.x > 3)
+    const advanced = receiverX > 5 || (loaded && receiverX > 3)
     const short =
       this.x > 11.8 &&
       p.body.z < 3.25 &&
       match.remaining > 9 &&
       (advanced || this.relay === 'midfield')
     this.relay = short ? 'midfield' : 'wing'
-    mate.receive = { x: X(p.side, short ? 6.62 : 1.84), z: 1.52 }
+    this.landing = { x: X(p.side, short ? 6.62 : 1.84), z: 1.52 }
   }
 }
 
@@ -150,6 +195,7 @@ export class CyclingPair {
     private policy: Policy,
     variant: Variant,
     variation: (p: Player) => number,
+    private radio?: Radio,
   ) {
     this.profile = profiles[variant]
     this.bots = [
@@ -171,15 +217,23 @@ export class CyclingPair {
       new Cycler(partner, defenses[1], variation(partner.player), seed + 17),
     ]
     this.hunter = this.bots[1]
+    this.bots.forEach((c, i) => (c.link = radio?.channel(10 + i)))
+  }
+  clearCalls() {
+    for (const c of this.bots) {
+      c.link?.clear()
+      c.until = 0
+      c.landing = undefined
+    }
   }
   reset(p: Player) {
     const c = this.bots.find((c) => c.player === p)
     if (c) {
       c.auto = new Auto2024()
       c.possession = c.staged = undefined
-      c.receiveUntil = 0
+      c.until = 0
       c.source = false
-      c.relay = c.receive = undefined
+      c.relay = c.landing = undefined
       c.run.resumeAfterDefense()
       c.defense.clear()
     }
@@ -207,37 +261,64 @@ export class CyclingPair {
         bot.relay = undefined
       }
     }
+    // Publish both pilots' last choices before either makes a new one.
+    // Reservations are allocated once from the same delivered messages.
+    const reports = this.radio ? new Map<Player, Status>() : undefined
+    if (reports)
+      for (const c of available) {
+        c.link!.send(time, (wobble) => c.report(time, wobble))
+        const status = c.link!.read(time)
+        if (status) reports.set(c.player, status)
+      }
+    const x = (c: Cycler) => (reports ? reports.get(c.player)?.x : c.x)
+    const held = (c: Cycler) => (reports ? reports.get(c.player)?.held : c.player.held?.id)
     if (match.charge !== this.lastCharge) this.waitingSince = time
     this.lastCharge = match.charge
     if (this.hunter.player === manual) this.hunter = other(this.hunter)
     const partner = other(this.hunter)
+    const px = x(partner),
+      hx = x(this.hunter)
     if (
+      px !== undefined &&
+      hx !== undefined &&
       partner.player !== manual &&
-      !partner.player.held &&
+      held(partner) === undefined &&
       time >= this.nextSwap &&
-      (this.hunter.player.held || this.hunter.x < 7.8) &&
-      partner.x > this.hunter.x + this.profile.swap &&
-      partner.x > 5.6
+      (held(this.hunter) !== undefined || hx < 7.8) &&
+      px > hx + this.profile.swap &&
+      px > 5.6
     ) {
       this.hunter = partner
       this.nextSwap = time + 2.5
     }
-    if (available.some((c) => c.player.held)) this.lastPossession = time
-    const covered = available.some((c) => c.defense.deliveriesCovered(time))
+    if (available.some((c) => held(c) !== undefined)) this.lastPossession = time
+    const marked = (c: Cycler) =>
+      c.defense.deliveriesCovered(time) ||
+      (reports
+        ? !!reports.get(other(c).player)?.covered
+        : other(c).player !== manual && other(c).defense.deliveriesCovered(time))
     for (const c of available) {
       const mate = other(c)
-      c.distribute(match, mate, !covered && mate.player !== manual && mate.x < this.profile.relay)
+      const mx = x(mate)
+      const open =
+        !marked(c) && mate.player !== manual && mx !== undefined && mx < this.profile.relay
+      c.distribute(match, open ? mx : undefined, held(mate) !== undefined)
     }
     this.queue.assign(
       match,
-      available.filter((c) => !c.relay).map((c) => c.player),
+      available
+        .filter((c) => (reports ? !reports.get(c.player)?.relay : !c.relay))
+        .map((c) => c.player),
+      reports,
     )
     let contest = false
     let claim: number | undefined
     // Give the closer pilot first choice on the home floor.
-    for (const c of available.sort((a, b) => a.x - b.x)) {
+    for (const c of available.sort((a, b) => (x(a) ?? Infinity) - (x(b) ?? Infinity))) {
       const p = c.player,
         mate = other(c)
+      const status = reports?.get(mate.player)
+      const covered = marked(c)
       c.source = false
       // Let a delivered pass finish dropping before committing to a hit.
       const intervention = c.defense.command(
@@ -251,10 +332,17 @@ export class CyclingPair {
         p.command = intervention
         continue
       }
-      const notes = p.floor(time).filter((n) => n.id !== claim && n.id !== mate.player.held?.id)
+      // Resolve simultaneous claims by the same ordering on both pilots.
+      const reserved = reports
+        ? available[0] === c && status?.claim === c.auto.pickup
+          ? undefined
+          : status?.claim
+        : claim
+      const notes = p.floor(time).filter((n) => n.id !== reserved && n.id !== held(mate))
       const pickup = notes.some((n) => distance(n, p.body) < 2.2 && X(p.side, n.x) < 7.4)
       const returning = c === a && match.remaining < 5.6
-      const expecting = mate.relay || time < c.receiveUntil
+      const partnerCall = reports ? status : mate
+      const expecting = partnerCall && (partnerCall.relay || time < partnerCall.until)
       const hunt = c === this.hunter && !p.held && !pickup && !returning && !expecting
       if (hunt || c.relay) {
         c.current = c.run
@@ -279,7 +367,7 @@ export class CyclingPair {
         autoAmplify &&
         match.remaining > 10 &&
         time - this.waitingSince < this.profile.wait &&
-        (expecting || !!mate.player.held) &&
+        (!!expecting || held(mate) !== undefined) &&
         !notes.some((n) => stagingArea(n, p.side))
       const owner = this.queue.owner === p
       const pending = !owner && this.queue.pending(match)
@@ -288,14 +376,18 @@ export class CyclingPair {
       // A dry boost window justifies an earlier break for the Source.
       const support =
         mate === this.hunter &&
-        mate.x > 8 &&
-        !mate.source &&
-        !mate.player.held &&
+        (x(mate) ?? 0) > 8 &&
+        !partnerCall?.source &&
+        held(mate) === undefined &&
         !covered &&
         match.remaining > 8 &&
         time - this.lastPossession < (match.ampRemaining > 2 ? 4.6 : this.profile.cover) &&
         c.x < 8
-      const receive = expecting ? c.receive : support ? { x: X(p.side, 4.6), z: 1.57 } : undefined
+      const receive = expecting
+        ? partnerCall.landing
+        : support
+          ? { x: X(p.side, 4.6), z: 1.57 }
+          : undefined
       p.command = c.auto.command({
         time,
         match,

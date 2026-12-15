@@ -136,6 +136,28 @@
                 </select><i data-icon="CaretDown"></i>
               </div>
             </div>
+            <div id="information">
+              <div class="heading">
+                <h3>Team calls</h3>
+                <div class="selectWrap">
+                  <select id="comms" aria-label="Team calls">
+                    <option value="noisy">Noisy</option>
+                    <option value="instant">Instant</option>
+                    <option value="classic">Classic</option>
+                  </select><i data-icon="CaretDown"></i>
+                </div>
+              </div>
+              <div class="heading">
+                <h3>Rival vision</h3>
+                <div class="selectWrap">
+                  <select id="difficulty" aria-label="Rival vision">
+                    <option value="standard">Standard</option>
+                    <option value="overpowered">Overpowered</option>
+                  </select><i data-icon="CaretDown"></i>
+                </div>
+              </div>
+              <p class="note" id="radioDetail"></p>
+            </div>
             <div id="scouting" hidden>
               <div class="row"><span>1414’s read</span><b id="opponentRead"></b></div>
               <div class="row"><span>Our play</span><b id="livePlan"></b></div>
@@ -228,6 +250,13 @@
         from the rear. Hold X while driving to lead a Speaker shot.
         Range, rotation and contact increase the chance of a miss.
         Follow R1, R2 or R3 from the camera menu.
+      </p>
+      <p>
+        Noisy calls can arrive late, miss a teammate or give an imprecise location.
+        Instant shares calls immediately. Classic replays the original coordination
+        without landing calls from dedicated passers. Standard rivals use the same
+        setting as your team. Overpowered rivals see the entire field at every decision
+        and communicate instantly. Both teams still have to make their shots.
       </p>
       <div id="article"></div>
       <p>

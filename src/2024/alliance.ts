@@ -1,7 +1,9 @@
+import { LineupCall, Radio, Channel } from './radio'
 import { CyclingPair } from './pair'
 import type { RivalCoach } from './adaptive'
 import { stop, type Body } from '../../shared/physics'
-import { draw, Perception, STEP_SECONDS as dt } from '../../shared/sim'
+import { tracker } from './vision'
+import { draw, STEP_SECONDS as dt } from '../../shared/sim'
 import { isStrategy, trained, roleFor, type Strategy, type Policy } from './strategy'
 import { Auto2024 } from './auto'
 import { DefensePlay, Passer } from './traffic'
@@ -10,7 +12,7 @@ import { SPEAKERS, SOURCES, STAGES, LENGTH, X, sign, type Alliance, type XZ } fr
 import { floorNote, stagingArea, stagingSpots, shotMargin } from './notes'
 import { fieldZone } from './zones'
 import { ENDGAME_START, Match2024 } from './rules'
-import type { Role, Launch, Note, Defense, Rotation } from './types'
+import type { Role, Launch, Note, Defense, Rotation, Comms } from './types'
 
 // Selected by tools/2024/selfPlay.ts. Both alliances use these bounds.
 export const defaultRotation: Rotation = { start: 25, finish: 95 }
@@ -32,6 +34,17 @@ export class Alliance2024 {
   defense: DefensePlay[]
   designatedDefender?: Player
   private pair?: CyclingPair
+  readonly radio?: Radio
+  readonly lineup: LineupCall
+  private lane?: Channel<{ marked: boolean; roaming: boolean; passes: number }>
+  private deliveries: Channel<XZ>[] = []
+  private coachCover?: Channel<boolean>
+  clearCalls() {
+    this.pair?.clearCalls()
+    this.lane?.clear()
+    this.deliveries.forEach((link) => link.clear())
+    this.coachCover?.clear()
+  }
   get ampOwner() {
     const p = this.pair?.queue.owner
     if (p) return this.names[this.players.indexOf(p)]
@@ -72,7 +85,7 @@ export class Alliance2024 {
       this.lastContested.set(scorer, scorer.releases)
     }
   }
-  readonly tracker: Perception
+  readonly tracker: ReturnType<typeof tracker>
   readonly launches: Launch[] = []
   readonly credits: number[] = []
   readonly names: Launch['player'][]
@@ -142,14 +155,22 @@ export class Alliance2024 {
     notes: Note[],
     readonly rotation: Rotation = defaultRotation,
     public policy: Policy | undefined = isStrategy(tactic) ? trained[tactic] : undefined,
+    readonly perfect = false,
+    readonly comms: Comms = 'classic',
   ) {
+    const radio = (this.radio = comms === 'noisy' ? new Radio(seed) : undefined)
+    this.lineup = new LineupCall(radio)
+    this.lane = radio?.channel(3)
+    this.coachCover = radio?.channel(4)
+    if (comms !== 'classic')
+      this.deliveries = [5, 6].map((id) => radio?.channel<XZ>(id) ?? new Channel<XZ>())
     const role = this.openingRole
     this.match = new Match2024(side)
     this.names = away ? ['R1', 'R2', 'R3'] : ['1414', 'P1', 'P2']
-    this.tracker = new Perception(seed)
+    this.tracker = tracker(seed, perfect)
     this.spots = stagingSpots(side)
     const make = (x: number, z: number, slot: number) =>
-      new Player(side, x, z, seed, slot + (away ? 3 : 0), notes)
+      new Player(side, x, z, seed, slot + (away ? 3 : 0), notes, perfect)
     const own = role === 'cleanup'
     // Keep the physical opening lanes fixed as 1414 swaps roster slots.
     const rail = isStrategy(tactic) && this.onRail
@@ -172,12 +193,15 @@ export class Alliance2024 {
   adapt(coach: RivalCoach, rival: Match2024) {
     if (!this.away || !isStrategy(this.tactic)) return
     const first = this.passers[0].player
+    const marked = this.defense[0].deliveriesCovered(this.time)
+    this.coachCover?.send(this.time, () => marked)
     const next = coach.update(
       this.match,
       rival,
       this.tactic,
-      this.defense[0].deliveriesCovered(this.time),
+      this.coachCover ? !!this.coachCover.read(this.time) : marked,
       !first.held && this.players.every((p) => p.held?.state !== 'feed' && !p.pinCount?.seconds),
+      this.lineup,
     )
     if (!next || next === this.tactic) return
     this.changePlan(next, coach.policy(next))
@@ -203,6 +227,7 @@ export class Alliance2024 {
   }
   private changePlan(next: Strategy, policy: Policy) {
     const [first, second] = this.passers.map((p) => p.player)
+    this.clearCalls()
     this.priorScreens = this.screens
     this.tactic = next
     this.policy = policy
@@ -271,6 +296,7 @@ export class Alliance2024 {
           policy,
           policy.coordination!,
           (p) => this.variation(p),
+          this.radio,
         )
       : undefined
   }
@@ -313,6 +339,16 @@ export class Alliance2024 {
       this.pair.decide(this.match, manual ? this.lead : undefined, this.autoAmplify)
       return
     }
+    const roaming = this.tactic === 'steal' && X(this.side, c.body.x) > 8.25 && !c.held
+    const marked =
+      this.tactic === 'steal' && (this.defense[0]?.deliveriesCovered(this.time) ?? false)
+    if (this.match.phase !== 'auto' && (this.tactic === 'steal' || c !== this.lead))
+      this.lane?.send(this.time, () => ({ roaming, marked, passes: this.reserved }))
+    const report = this.lane?.read(this.time)
+    // A pass call is a search hint only. Any usable floor sighting wins.
+    const receive = this.deliveries
+      .flatMap((channel) => channel.read(this.time) ?? [])
+      .sort((a, b) => dist(a, c.body) - dist(b, c.body))[0]
     if (c !== this.lead || !manual) {
       c.command =
         this.defense[0]?.command(
@@ -328,7 +364,8 @@ export class Alliance2024 {
           roam: this.tactic === 'steal',
           robot: { ...c.body },
           traffic: this.traffic,
-          passes: this.reserved,
+          passes: this.lane && c !== this.lead ? (report?.passes ?? 0) : this.reserved,
+          receive,
           passTarget: c.passTarget,
           canClimb: !manual,
           autoAmplify: this.autoAmplify,
@@ -348,9 +385,6 @@ export class Alliance2024 {
     if (!this.traffic) return
     // The far cycler can finish the run when the cleanup robot radios
     // that it has left to collect. No opposing pose is sent over radio.
-    const roaming = this.tactic === 'steal' && X(this.side, c.body.x) > 8.25 && !c.held
-    const marked =
-      this.tactic === 'steal' && (this.defense[0]?.deliveriesCovered(this.time) ?? false)
     // Decide the rail assignment first, even when 1414 has exchanged
     // slots with its teammate. A pin release can briefly free the other
     // cycler to challenge a pickup. The guard always has first refusal.
@@ -371,8 +405,8 @@ export class Alliance2024 {
           this.soloPasser,
           this.rotating || this.tactic === 'double',
           this.match,
-          marked,
-          roaming,
+          this.lane ? !!report?.marked : marked,
+          this.lane ? !!report?.roaming : roaming,
         )
       if (!play && p.screening) screening = true
     })
@@ -449,6 +483,18 @@ export class Alliance2024 {
     }
     this.launches.push(launch)
     if (p === this.lead && p.target === 'pass') this.reserved++
+    if (
+      this.comms !== 'classic' &&
+      !this.pair &&
+      p.target === 'pass' &&
+      this.match.phase !== 'auto'
+    ) {
+      const slot = this.passers.findIndex((r) => r.player === p)
+      this.deliveries[slot]?.send(this.time, (wobble) => ({
+        x: wobble(p.passTarget.x),
+        z: wobble(p.passTarget.z),
+      }))
+    }
     return launch
   }
   supply(notes: Note[], manual: boolean) {

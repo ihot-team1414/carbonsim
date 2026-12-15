@@ -22,6 +22,8 @@ export class Game2024 {
   readonly side
   readonly seed
   readonly traffic
+  readonly comms
+  readonly difficulty
   readonly defense
   readonly homeDefense
   readonly role: Role
@@ -39,7 +41,7 @@ export class Game2024 {
   private sides: Alliance2024[]
   private bodies: Body[]
   private player
-  private tracker: Perception
+  private tracker: Alliance2024['tracker']
   private lastManual = false
   private ticks = 0
   private accrued = 0
@@ -153,6 +155,8 @@ export class Game2024 {
     this.side = options.side ?? 'blue'
     this.mode = options.mode ?? 'auto'
     this.traffic = options.traffic ?? true
+    this.comms = options.comms ?? 'classic'
+    this.difficulty = options.difficulty ?? 'standard'
     this.defense = options.defense ?? defaultRival
     const requested = this.traffic ? (options.role ?? 'cleanup') : 'cleanup'
     // Preserve symmetric legacy links. An explicit strategy owns its third job.
@@ -170,7 +174,6 @@ export class Game2024 {
         : home
     const opening = openingStrategy(this.homeDefense)
     this.role = roleFor(opening, requested)
-    if (this.traffic && this.homeDefense === 'adaptive') this.scout = new StrategyScout(this.side)
     this.notes = START_NOTES.map((p, id) => floorNote(id, p))
     this.home = new Alliance2024(
       this.side,
@@ -182,7 +185,11 @@ export class Game2024 {
       this.notes,
       options.rotation,
       options.policy,
+      false,
+      this.traffic ? this.comms : 'classic',
     )
+    if (this.traffic && this.homeDefense === 'adaptive')
+      this.scout = new StrategyScout(this.side, this.home.radio)
     this.openingPolicy = this.home.policy
     this.sides = [this.home]
     if (this.traffic) {
@@ -200,6 +207,8 @@ export class Game2024 {
         this.notes,
         options.opponentRotation,
         this.coach && isStrategy(tactic) ? this.coach.policy(tactic) : options.opponentPolicy,
+        this.difficulty === 'overpowered',
+        this.difficulty === 'overpowered' ? 'instant' : this.comms,
       )
       this.sides.push(this.away)
     }
@@ -226,6 +235,8 @@ export class Game2024 {
       opponentRotation: this.away?.rotation,
       mode: this.mode,
       traffic: this.traffic,
+      comms: this.comms,
+      difficulty: this.difficulty,
       role: nextRole(openingStrategy(this.homeDefense), this.role),
     })
     next.autoAmplify = this.autoAmplify
@@ -240,7 +251,8 @@ export class Game2024 {
         this.away.players,
       )
     this.home.observe(this.notes, this.bodies, this.away)
-    this.away?.observe(this.notes, this.bodies, this.home)
+    if (!this.away?.perfect || this.ticks === 0)
+      this.away?.observe(this.notes, this.bodies, this.home)
     if (this.tracker !== this.home.tracker)
       this.tracker.record(this.time, { own: this.robot, peers: this.peers })
   }
@@ -251,20 +263,29 @@ export class Game2024 {
       this.accrued -= dt
       const manual = this.liveDrive
       const changed = manual !== this.lastManual
+      if (changed) this.home.clearCalls()
       if (changed && (this.role === 'cleanup' || this.home.tactic === 'steal'))
         this.home.resetPilot()
       this.lastManual = manual
       if (changed || this.ticks % 6 === 0) {
         for (const team of this.sides)
           for (const p of team.players) p.pinCount = this.referee.pinSignal(p)
-        if (this.coach && this.away) this.away.adapt(this.coach, this.home.match)
+        if (this.away?.perfect) this.away.observe(this.notes, this.bodies, this.home)
+        if (this.coach && this.away) {
+          const before = this.away.tactic
+          this.away.adapt(this.coach, this.home.match)
+          if (this.away.perfect && this.away.tactic !== before)
+            this.away.observe(this.notes, this.bodies, this.home)
+        }
         if (this.scout && this.away) {
           this.scout.update(this.time)
           const call = this.scout.recommendation(
             this.time,
             this.match.score - this.away.match.score,
           )
-          if (!manual && call && this.home.counter(call.plan)) this.scout.switches.push(call)
+          const plan = !manual && call?.plan !== this.home.tactic ? call?.plan : undefined
+          if (this.home.lineup.ready(this.time, plan) && call && this.home.counter(call.plan))
+            this.scout.switches.push(call)
         }
         this.home.decide(manual)
         this.away?.decide()

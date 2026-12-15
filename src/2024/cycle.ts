@@ -1,4 +1,4 @@
-import { DelayedCenters, cameraRange } from '../../shared/sim'
+import { Sight } from './vision'
 import { defaultLimits } from '../../shared/physics'
 import { X, sign, LENGTH, type XZ } from './field'
 import { SHOOTER, shotMargin } from './notes'
@@ -13,11 +13,14 @@ export type Relay = 'midfield' | 'wing'
 type Drive = (label: string, point: XZ, yaw?: number, cap?: number) => Command2024
 const dist = (a: XZ, b: XZ) => hypot(a.x - b.x, a.z - b.z)
 
-// Two range-limited, delivered image positions give a short lead to the
-// receiving lane. No launch target, true velocity, height or team ID.
+// Standard vision needs two delivered positions to estimate a crossing.
+// Overpowered gets the current horizontal velocity on its first sample.
 export class Incoming {
-  private camera = new DelayedCenters()
-  private previous?: ReturnType<DelayedCenters['snapshot']>
+  private camera: Sight
+  constructor(perfect = false) {
+    this.camera = new Sight(perfect)
+  }
+  private previous?: ReturnType<Sight['snapshot']>
   private last?: { time: number; z: number; vz: number; vx: number }
   // Flight height is unavailable. Use the lane crossing to estimate
   // a landing band, then drive through the drop with the rollers open.
@@ -34,7 +37,7 @@ export class Incoming {
     this.camera.record(
       time,
       notes.map((n) =>
-        n.state === 'flight' && dist(n, player.body) < cameraRange ? n : undefined,
+        n.state === 'flight' && this.camera.visible(player.body, n) ? n : undefined,
       ),
     )
   }
@@ -44,18 +47,22 @@ export class Incoming {
     if (!frame) return
     if (!old || frame.time > old.time) {
       this.previous = frame
-      if (old && frame.time - old.time < 0.12) {
+      if (this.camera.perfect || (old && frame.time - old.time < 0.12)) {
         let soonest = 1.5
         frame.centers.forEach((p, i) => {
-          const q = old.centers[i]
-          if (!p || !q) return
-          const vx = (sign(player.side) * (p.x - q.x)) / (frame.time - old.time)
+          if (!p) return
+          const q = old?.centers[i]
+          const dt = old ? frame.time - old.time : 0
+          const dx = p.vx ?? (q && (p.x - q.x) / dt)
+          const vz = p.vz ?? (q && (p.z - q.z) / dt)
+          if (dx === undefined || vz === undefined) return
+          const vx = sign(player.side) * dx
           if (vx < 1.65) return
           const eta = (13.64 - X(player.side, p.x)) / vx
-          const z = p.z + ((p.z - q.z) / (frame.time - old.time)) * eta
+          const z = p.z + vz * eta
           if (eta < 0 || eta >= soonest || z < 0.15 || z > 3.55) return
           soonest = eta
-          this.last = { time: frame.time + eta, z, vx, vz: (p.z - q.z) / (frame.time - old.time) }
+          this.last = { time: frame.time + eta, z, vx, vz }
         })
       }
     }
@@ -96,7 +103,7 @@ export class Cycle {
     private intercept: Variant = 0,
     private adaptive = false,
   ) {
-    if (intercept) this.inbound = new Incoming()
+    if (intercept) this.inbound = new Incoming(player.perfect)
   }
   resumeAfterDefense() {
     this.arrived = undefined

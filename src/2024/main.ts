@@ -39,7 +39,7 @@ import {
   openingStrategy,
   defaultRival,
 } from './strategy'
-import { Game2024, type Aim, type Defense, type Role } from './game'
+import { Game2024, type Aim, type Comms, type Defense, type Role } from './game'
 import { createScene, views, type View } from './scene'
 import { supplyExit } from './press'
 import { counter, lockAt } from './scout'
@@ -62,6 +62,8 @@ seasonLink(el('nextSeason'), '2023 Charged Up', '../', 'Arm Lab.html')
 const traffic = input('trafficOn'),
   role = el<HTMLSelectElement>('role'),
   defense = el<HTMLSelectElement>('defense'),
+  comms = el<HTMLSelectElement>('comms'),
+  difficulty = el<HTMLSelectElement>('difficulty'),
   homeDefense = el<HTMLSelectElement>('homeDefense'),
   alliance = el<HTMLSelectElement>('alliance')
 const play = el<HTMLButtonElement>('play'),
@@ -69,6 +71,9 @@ const play = el<HTMLButtonElement>('play'),
   setup = el<HTMLDialogElement>('setup')
 alliance.value = query.get('side') === 'red' ? 'red' : 'blue'
 traffic.checked = query.get('traffic') !== '0'
+comms.value = query.get('comms') ?? 'noisy'
+if (!comms.value) comms.value = 'noisy'
+difficulty.value = query.get('difficulty') === 'overpowered' ? 'overpowered' : 'standard'
 const requestedRole = query.get('role') as Role | null
 for (const mode of strategies) el('matchStrategies').append(new Option(strategyNames[mode], mode))
 el('matchStrategies').append(new Option('Adaptive', 'adaptive'))
@@ -105,6 +110,8 @@ const makeGame = (seed: number) =>
     seed,
     defense: defense.value as Defense | 'adaptive',
     homeDefense: homeChoice(),
+    comms: comms.value as Comms,
+    difficulty: difficulty.value === 'overpowered' ? 'overpowered' : 'standard',
     role: role.value as keyof typeof roleNames,
     side: alliance.value === 'red' ? 'red' : 'blue',
     mode: query.get('mode') === 'manual' ? 'manual' : 'auto',
@@ -300,6 +307,28 @@ function update() {
     const r = rival.match,
       counts = r.counts
     stat('awayPoints', r.score)
+    const radio = game.home.radio
+    const calls = radio
+      ? radio.received
+        ? 'Our calls average ' +
+          Math.round((1000 * radio.delay) / radio.received) +
+          ' ms · ' +
+          radio.lost +
+          ' of ' +
+          radio.sent +
+          ' lost.'
+        : 'Our calls take 180–480 ms. About 1 in 10 is lost.'
+      : game.comms === 'instant'
+        ? 'Our calls arrive instantly.'
+        : 'Original team coordination.'
+    stat(
+      'radioDetail',
+      calls +
+        ' ' +
+        (rival.perfect
+          ? 'Rivals see the whole field and call instantly.'
+          : 'Rivals use the same settings.'),
+    )
     rivalStats(
       counts.autoSpeaker + counts.speaker + counts.amplified,
       counts.amplified,
@@ -695,6 +724,8 @@ async function start() {
     url.searchParams.set('seed', String(game.seed))
     url.searchParams.set('role', game.role)
     url.searchParams.set('defense', game.defense)
+    url.searchParams.set('comms', game.comms)
+    url.searchParams.set('difficulty', game.difficulty)
     url.searchParams.set('homeDefense', game.homeDefense)
     url.searchParams.set('side', game.side)
     url.searchParams.set('mode', game.mode)
@@ -710,10 +741,13 @@ async function start() {
     releaseKeys()
     homeDefense.value = game.homeDefense
     defense.value = game.defense
+    comms.value = game.comms
+    difficulty.value = game.difficulty
     setRoles(game.homeDefense, game.role)
     el('scouting').hidden = !game.scout
     stat('roleLabel', game.scout ? '1414 start' : '1414 role')
-    for (const id of ['roleRow', 'homeDefenseRow', 'defenseRow']) el(id).hidden = !game.traffic
+    for (const id of ['roleRow', 'homeDefenseRow', 'defenseRow', 'information'])
+      el(id).hidden = !game.traffic
     goal = game.role === 'passer' || game.role === 'stage' ? 'pass' : 'speaker'
     const red = game.side === 'red'
     document.body.classList.toggle('red', red)
@@ -735,7 +769,7 @@ async function start() {
         autoAmplify: game.autoAmplify,
       }),
     )
-  for (const select of [role, homeDefense, defense])
+  for (const select of [role, homeDefense, defense, comms, difficulty])
     select.onchange = () => {
       if (select === homeDefense) setRoles(homeChoice(), role.value)
       if (select === role && role.value === 'defender') game.mode = 'auto'

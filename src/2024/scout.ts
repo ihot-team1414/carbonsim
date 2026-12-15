@@ -1,3 +1,4 @@
+import type { Radio, Channel } from './radio'
 import { cameraRange, DelayedCenters, framePeriod } from '../../shared/sim'
 import { LENGTH, WING_X, X, type Alliance, type XZ } from './field'
 import { AUTO_SECONDS, ENDGAME_START } from './rules'
@@ -61,11 +62,13 @@ const settle = 1.2
 const cooldown = 12
 export const lockAt = ENDGAME_START - 7
 
-// One radio report per exposure, in stable robot slots. Only centers and
+// One observation per jersey per exposure. Only centers and
 // visible possession survive the camera delay. Never infer a guard simply
 // because a second passer is outside camera range.
 export class StrategyScout {
   private camera = new DelayedCenters()
+  private reports?: Channel<{ time: number; centers: (XZ | undefined)[] }>
+  private remote = new DelayedCenters()
   private tracks: Track[] = []
   private last = -Infinity
   private candidate?: Strategy
@@ -74,24 +77,33 @@ export class StrategyScout {
   estimate?: Strategy
   readonly switches: Switch[] = []
 
-  constructor(private side: Alliance) {}
+  constructor(
+    private side: Alliance,
+    radio?: Radio,
+  ) {
+    this.reports = radio?.channel(2)
+  }
 
   observe(time: number, team: readonly XZ[], rivals: readonly { body: XZ; held?: unknown }[]) {
     if (time <= AUTO_SECONDS || time >= ENDGAME_START) return
-    const centers = rivals.flatMap((rival) => {
-      const { body } = rival
-      const visible = team.some((p) => Math.hypot(p.x - body.x, p.z - body.z) < cameraRange)
-      return [visible ? body : undefined, visible && rival.held ? body : undefined]
-    })
-    this.camera.record(time, centers)
+    const sights = (observers: readonly XZ[]) =>
+      rivals.flatMap((rival) => {
+        const { body } = rival
+        const visible = observers.some((p) => Math.hypot(p.x - body.x, p.z - body.z) < cameraRange)
+        return [visible ? body : undefined, visible && rival.held ? body : undefined]
+      })
+    if (this.reports) this.remote.record(time, sights(team.slice(1)))
+    this.camera.record(time, sights(this.reports ? team.slice(0, 1) : team))
   }
 
   private classify(time: number): Strategy | undefined {
     // Require positive evidence from distinct jerseys. A guard who
     // crosses midfield to join the supply run is an early second passer.
-    const visible = this.tracks.filter((t) => time - t.seen <= 0.3)
+    const visible = this.tracks.filter((t) => time - t.seen <= (this.reports ? 0.7 : 0.3))
     const lanes = visible.filter((t) => t.inLane && t.supply > 0.18)
-    const guard = visible.find((t) => time - t.lastGuard < 0.45 && !t.inLane)
+    const guard = visible.find(
+      (t) => time - t.lastGuard < (this.reports ? 0.75 : 0.45) && !t.inLane,
+    )
     if (guard) {
       const partners = visible.filter((t) => t !== guard)
       const raiding = partners.some(
@@ -119,6 +131,16 @@ export class StrategyScout {
       this.candidate = undefined
     } else if (frame.time > this.last) {
       const { time, centers } = frame
+      // Only transmit exposures already delivered to the other drivers.
+      // Report capture time travels with it. A late packet cannot overwrite
+      // a newer local sighting or contribute a second vote.
+      const remote = this.reports && this.remote.snapshot(now)
+      if (remote)
+        this.reports?.send(now, (wobble) => ({
+          time: remote.time,
+          centers: remote.centers.map((p) => p && { x: wobble(p.x), z: wobble(p.z) }),
+        }))
+      const report = this.reports?.read(now)
       // Exponential occupancy, 2.5 s time constant. A blind interval
       // decays old evidence without filling in the missing observations.
       const gap = time - this.last
@@ -127,7 +149,22 @@ export class StrategyScout {
       this.last = time
       for (let i = 0; i < centers.length; i += 2) {
         const track = (this.tracks[i / 2] ??= new Track())
-        track.record(time, decay, weight, this.side, centers[i], !!centers[i + 1])
+        if (
+          !centers[i] &&
+          report?.centers[i] &&
+          report.time > track.seen &&
+          time - report.time < 0.7
+        ) {
+          const span = Math.min(0.2, report.time - track.seen)
+          track.record(
+            report.time,
+            decay,
+            (1 - Math.exp(-span / 2.5)) * Math.exp((report.time - time) / 2.5),
+            this.side,
+            report.centers[i],
+            !!report.centers[i + 1],
+          )
+        } else track.record(time, decay, weight, this.side, centers[i], !!centers[i + 1])
       }
       const read = this.classify(time)
       if (read !== this.candidate || gap > 0.2) this.since = time

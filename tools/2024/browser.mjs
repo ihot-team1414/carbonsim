@@ -27,6 +27,8 @@ try {
   assert.equal(await read('gridLabel'), '1414 · Cleanup')
   assert.equal(await seed(), '51')
   assert.equal(await page.locator('#defense').inputValue(), 'flex')
+  assert.equal(await page.locator('#comms').inputValue(), 'noisy')
+  assert.equal(await page.locator('#difficulty').inputValue(), 'standard')
   assert.equal(await page.locator('#homeDefense').inputValue(), 'flex')
   assert.match(await read('teamPlan'), /P1 rotates from defense/)
   assert.match(await read('metrics'), /Score margin/)
@@ -151,6 +153,14 @@ try {
     new URL(await page.locator('#repeatRun').getAttribute('href')).searchParams.get('defense'),
     'adaptive',
   )
+  await page.locator('#difficulty').selectOption('overpowered')
+  await page.locator('#comms').selectOption('instant')
+  assert.match(await read('radioDetail'), /arrive instantly.*whole field/)
+  for (const id of ['repeatRun', 'shuffleRun']) {
+    const q = new URL(await page.locator('#' + id).getAttribute('href')).searchParams
+    assert.equal(q.get('comms'), 'instant')
+    assert.equal(q.get('difficulty'), 'overpowered')
+  }
   await page.locator('#alliance').selectOption('red')
   assert.equal(await read('ourSide'), 'Red')
   assert.equal(await read('theirSide'), 'Blue')
@@ -165,6 +175,7 @@ try {
   assert.equal(await page.locator('#defenseRow').isVisible(), false)
   assert.equal(await page.locator('#homeDefenseRow').isVisible(), false)
   assert.equal(await page.locator('#roleRow').isVisible(), false)
+  assert.equal(await page.locator('#information').isVisible(), false)
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)
   url.search = '?seed=51&paused=1'
   await page.goto(url.href)
@@ -186,6 +197,7 @@ try {
   await page.keyboard.press('Space')
   assert.equal(await read('opponentRead'), 'Note stealing')
   assert.match(await read('readDetail'), /Switched at/)
+  assert.match(await read('radioDetail'), /average .*ms .*lost/)
   assert.equal(await read('gridLabel'), '1414 · Defender')
   assert.match(await read('teamPlan'), /1414 guards the rail/)
   assert.equal(await page.locator('#scouting').isVisible(), true)
@@ -238,6 +250,23 @@ try {
   await page.locator('#role').selectOption('cleanup')
   assert.equal(await read('gridLabel'), '1414 · Cleanup cycler')
   assert.match(await read('teamPlan'), /1414 cycles from cleanup/)
+  url.search =
+    '?seed=1414&homeDefense=adaptive&defense=adaptive&difficulty=overpowered&comms=noisy&view=field&speed=4'
+  await page.goto(url.href)
+  await page.locator('#loading').waitFor({ state: 'hidden' })
+  await page.locator('#strategy').click()
+  await page.waitForFunction(
+    () => document.querySelector('#radioDetail').textContent.includes('average'),
+    null,
+    { timeout: 90000 },
+  )
+  await page.keyboard.press('Space')
+  assert.equal(await page.locator('#difficulty').inputValue(), 'overpowered')
+  assert.match(await read('radioDetail'), /whole field/)
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)
+  await page.locator('#difficulty').scrollIntoViewIfNeeded()
+  console.log('Noisy vs overpowered', await read('radioDetail'))
+  if (process.env.ENCORE_SCREENSHOT) await page.screenshot({ path: process.env.ENCORE_SCREENSHOT })
   assert.deepEqual(errors, [])
   console.log('Loop, replay, pause, mobile role selection and solo controls passed')
 } finally {

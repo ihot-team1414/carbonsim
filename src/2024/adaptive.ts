@@ -1,3 +1,4 @@
+import type { LineupCall } from './radio'
 import { draw } from '../../shared/sim'
 import { trained, type Policy, type Strategy } from './strategy'
 import { AUTO_SECONDS, ENDGAME_START, type Match2024 } from './rules'
@@ -22,7 +23,14 @@ export class RivalCoach {
   opening(): Strategy {
     return (['double', 'single', 'steal'] as const)[Math.floor(3 * draw(this.seed, 71200))]
   }
-  update(own: Match2024, rival: Match2024, tactic: Strategy, marked: boolean, ready: boolean) {
+  update(
+    own: Match2024,
+    rival: Match2024,
+    tactic: Strategy,
+    marked: boolean,
+    ready: boolean,
+    call?: LineupCall,
+  ) {
     const t = own.elapsed
     if (t <= AUTO_SECONDS) {
       this.lastOwn = own.notePoints
@@ -53,6 +61,7 @@ export class RivalCoach {
       else if (tactic === 'steal' && !crowded && attack < 13) this.pending = 'double'
       else if (!behind && tactic === 'double' && allowed >= 10) this.pending = 'single'
     }
+    if (call && !call.ready(t, this.pending)) return
     if (this.pending && ready) {
       const plan = this.pending
       this.pending = undefined
