@@ -1,5 +1,6 @@
 import { DriveWorld, type Body } from '../../shared/physics'
 import { draw, nextSeed, Perception, STEP_SECONDS as dt } from '../../shared/sim'
+import { nextRole, isStrategy, roleFor, defaultHome, defaultRival } from './strategy'
 import { Referee } from './referee'
 import { AUTO_SECONDS } from './rules'
 import { Alliance2024 } from './alliance'
@@ -140,13 +141,15 @@ export class Game2024 {
     this.side = options.side ?? 'blue'
     this.mode = options.mode ?? 'auto'
     this.traffic = options.traffic ?? true
-    this.defense = options.defense ?? 'flex'
-    this.role = this.traffic ? (options.role ?? 'cleanup') : 'cleanup'
-    // Older links set one defense for both sides. A Defender assignment
-    // always names a dedicated pilot, even against an offense-only rival.
-    const home = options.homeDefense ?? options.defense ?? 'flex'
+    this.defense = options.defense ?? defaultRival
+    const requested = this.traffic ? (options.role ?? 'cleanup') : 'cleanup'
+    // Preserve symmetric legacy links. An explicit strategy owns its third job.
+    const home = options.homeDefense ?? options.defense ?? defaultHome(requested)
     this.homeDefense =
-      this.role === 'defender' && home !== 'contain' && home !== 'flex' ? 'press' : home
+      requested === 'defender' && !isStrategy(home) && home !== 'contain' && home !== 'flex'
+        ? 'press'
+        : home
+    this.role = roleFor(this.homeDefense, requested)
     this.notes = START_NOTES.map((p, id) => floorNote(id, p))
     this.home = new Alliance2024(
       this.side,
@@ -157,6 +160,7 @@ export class Game2024 {
       false,
       this.notes,
       options.rotation,
+      options.policy,
     )
     this.sides = [this.home]
     if (this.traffic) {
@@ -169,6 +173,7 @@ export class Game2024 {
         true,
         this.notes,
         options.opponentRotation,
+        options.opponentPolicy,
       )
       this.sides.push(this.away)
     }
@@ -189,11 +194,13 @@ export class Game2024 {
       seed: nextSeed(this.seed || 1),
       defense: this.defense,
       homeDefense: this.homeDefense,
+      policy: this.home.policy,
+      opponentPolicy: this.away?.policy,
       rotation: this.home.rotation,
       opponentRotation: this.away?.rotation,
       mode: this.mode,
       traffic: this.traffic,
-      role: this.role === 'defender' ? 'defender' : this.role === 'cleanup' ? 'passer' : 'cleanup',
+      role: nextRole(this.homeDefense, this.role),
     })
     next.autoAmplify = this.autoAmplify
     return next
@@ -291,6 +298,7 @@ export class Game2024 {
           const previous = this.latest.get(p.held.id)
           if (previous && previous.team !== team) {
             team.steals++
+            team.takeaways[i]++
             if (previous.launch.target === 'pass') previous.launch.intercepted = true
           }
           if (previous?.launch.target === 'pass') previous.launch.receivedBy = team.names[i]

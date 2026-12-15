@@ -16,7 +16,7 @@ try {
     if (m.type() === 'error') errors.push(m.text().slice(0, 200))
   })
   const url = pathToFileURL(resolve('output/Arm Lab 2024.html'))
-  url.search = '?seed=51&speed=4&view=field'
+  url.search = '?seed=51&speed=4&view=field&defense=flex'
   await page.goto(url.href)
   await page.locator('#loading').waitFor({ state: 'hidden' })
   const read = (id) => page.locator('#' + id).textContent()
@@ -95,7 +95,7 @@ try {
   await page.locator('#strategy').click()
   await page.locator('#role').selectOption('defender')
   assert.equal(await read('gridLabel'), '1414 · Defender')
-  assert.equal(await read('defenseLabel'), 'Opponent defense')
+  assert.equal(await read('defenseLabel'), 'Opponent')
   assert.match(await read('teamPlan'), /1414 rotates from defense/)
   await page.locator('#homeDefense').selectOption('contain')
   assert.match(await read('teamPlan'), /1414 cuts off passes/)
@@ -118,6 +118,26 @@ try {
     new URL(await page.locator('#repeatRun').getAttribute('href')).searchParams.get('defense'),
     'raid',
   )
+  for (const [ours, rival, job, title] of [
+    ['double', 'single', 'stage', 'Stage passer'],
+    ['steal', 'double', 'cycler', 'Note stealer'],
+    ['single', 'steal', 'defender', 'Defender'],
+  ]) {
+    await page.locator('#homeDefense').selectOption(ours)
+    await page.locator('#defense').selectOption(rival)
+    const jobs = await page
+      .locator('#role option')
+      .evaluateAll((options) => options.map((o) => o.value))
+    assert.deepEqual(jobs, ['cleanup', 'passer', job])
+    await page.locator('#role').selectOption(job)
+    assert.equal(await read('gridLabel'), '1414 · ' + title)
+    assert.match(await read('teamPlan'), /1414 (passes|hunts|guards)/)
+    const link = new URL(await page.locator('#repeatRun').getAttribute('href'))
+    assert.equal(link.searchParams.get('role'), job)
+    assert.equal(link.searchParams.get('defense'), rival)
+    assert.equal(link.searchParams.get('homeDefense'), ours)
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)
+  }
   await page.locator('#alliance').selectOption('red')
   assert.equal(await read('ourSide'), 'Red')
   assert.equal(await read('theirSide'), 'Blue')
@@ -133,6 +153,12 @@ try {
   assert.equal(await page.locator('#homeDefenseRow').isVisible(), false)
   assert.equal(await page.locator('#roleRow').isVisible(), false)
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)
+  url.search = '?seed=51&paused=1'
+  await page.goto(url.href)
+  await page.locator('#loading').waitFor({ state: 'hidden' })
+  assert.equal(await page.locator('#homeDefense').inputValue(), 'double')
+  assert.equal(await page.locator('#defense').inputValue(), 'steal')
+  assert.match(await read('teamPlan'), /P1 passes through the Stage/)
   assert.deepEqual(errors, [])
   console.log('Loop, replay, pause, mobile role selection and solo controls passed')
 } finally {

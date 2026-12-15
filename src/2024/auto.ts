@@ -1,3 +1,4 @@
+import { cleanupProfiles } from './strategy'
 import { draw } from '../../shared/sim'
 import { defaultLimits, FieldContacts } from '../../shared/physics'
 import {
@@ -151,7 +152,7 @@ export class Auto2024 {
             base +
             abs(heading) * 0.22 +
             (v.variation ?? 0) * 0.23 * draw(v.seed, 65000 + n.id) +
-            exposure(v, n) * 0.55 +
+            exposure(v, n) * cleanupProfiles[v.cleanupVariant ?? 0].exposure +
             (m.charge < 2 && !m.amplified ? distance(n, AMPS[side]) * 0.15 : 0)
           )
         },
@@ -332,8 +333,9 @@ export class Auto2024 {
     const slack = deadline - v.solution.time
     const urgent =
       slack < 0.75 && (!contested || !m.amplified || (slack > SHOOTER.feedSeconds && v.margin >= 5))
-    // Under traffic allow one more feed stroke for the chassis to settle.
-    const settle = 1.35 + (contested ? SHOOTER.feedSeconds : 0)
+    // The traffic profile trades off settling time against another pickup.
+    const profile = cleanupProfiles[v.cleanupVariant ?? 0]
+    const settle = contested ? profile.settle : 1.35
     const goodLook = v.margin >= 7 || (v.margin >= 5 && time - this.loadedSince > settle) || urgent
     const fire =
       canFeedHome(v.side, b, m.phase === 'auto', SHOOTER.feedSeconds) &&
@@ -359,7 +361,7 @@ export class Auto2024 {
       bank &&
       aligned &&
       v.autoAmplify &&
-      (stocked || time - this.waitSince > (contested ? 0.5 : 2.5) || m.remaining < 14)
+      (stocked || time - this.waitSince > (contested ? profile.wait : 2.5) || m.remaining < 14)
     if (bank && aligned) r.advanced = time
     this.action =
       bank && aligned && !amplify

@@ -27,7 +27,18 @@ import {
   markingsFor,
   opponent,
 } from './zones'
-import { Game2024, type Aim, type Defense } from './game'
+import {
+  roleNames,
+  roleName,
+  isStrategy,
+  rolesFor,
+  roleFor,
+  strategies,
+  strategyNames,
+  defaultHome,
+  defaultRival,
+} from './strategy'
+import { Game2024, type Aim, type Defense, type Role } from './game'
 import { createScene, views, type View } from './scene'
 import { supplyExit } from './press'
 
@@ -56,14 +67,25 @@ const play = el<HTMLButtonElement>('play'),
   setup = el<HTMLDialogElement>('setup')
 alliance.value = query.get('side') === 'red' ? 'red' : 'blue'
 traffic.checked = query.get('traffic') !== '0'
-const roleNames = { cleanup: 'Cleanup', passer: 'Passer', defender: 'Defender' }
-role.value = query.get('role') ?? 'cleanup'
-if (!role.value) role.value = 'cleanup'
-defense.value = query.get('defense') ?? 'flex'
-if (!defense.value) defense.value = 'flex'
-for (const option of defense.options) homeDefense.add(option.cloneNode(true) as HTMLOptionElement)
-homeDefense.value = query.get('homeDefense') ?? defense.value
-if (!homeDefense.value) homeDefense.value = 'flex'
+const requestedRole = query.get('role') as Role | null
+for (const mode of strategies) el('matchStrategies').append(new Option(strategyNames[mode], mode))
+for (const group of defense.children) homeDefense.append(group.cloneNode(true))
+defense.value = query.get('defense') ?? defaultRival
+if (!defense.value) defense.value = defaultRival
+homeDefense.value =
+  query.get('homeDefense') ??
+  (query.has('defense') ? defense.value : defaultHome(requestedRole ?? 'cleanup'))
+if (!homeDefense.value) homeDefense.value = defaultHome('cleanup')
+// Legacy Defender links against a non-defending drill still assign 1414
+// to Full pressure while keeping the requested opponent.
+if (requestedRole === 'defender' && rolesFor(homeDefense.value as Defense).length === 2)
+  homeDefense.value = 'press'
+function setRoles(mode: Defense, preferred: string) {
+  const jobs = rolesFor(mode)
+  role.replaceChildren(...jobs.map((job) => new Option(roleName(mode, job), job)))
+  role.value = roleFor(mode, preferred)
+}
+setRoles(homeDefense.value as Defense, requestedRole ?? 'cleanup')
 stat('speedLimit', defaultLimits.maxSpeed + ' m/s')
 const makeGame = (seed: number) =>
   new Game2024({
@@ -207,6 +229,7 @@ const metrics = metricRows('metrics', [
   'Moving goals',
   'Missed shots',
   'Notes stolen',
+  '1414 steals',
   'Screen attempts',
   'Notes staged',
   'Last cycle',
@@ -281,9 +304,9 @@ function update() {
   stat('speaker', c.speaker + c.autoSpeaker + c.amplified)
   stat('amp', c.amp + c.autoAmp)
   stat('charge', m.charge + ' / 2')
-  const job = roleNames[game.role]
+  const job = roleName(game.homeDefense, game.role)
   stat('gridLabel', '1414 · ' + job)
-  const defender = game.role === 'defender' ? '1414' : game.role === 'passer' ? 'P2' : 'P1'
+  const third = game.role === 'cleanup' ? 'P1' : game.role === 'passer' ? 'P2' : '1414'
   const feed =
     game.role === 'passer'
       ? '1414 feeds P1'
@@ -294,7 +317,13 @@ function update() {
     game.role === 'passer'
       ? '1414 and P2 supply P1 at the Speaker.'
       : 'P1 and P2 send Notes to 1414.'
-  if (game.home.designatedDefender) {
+  if (isStrategy(game.homeDefense)) {
+    if (game.homeDefense === 'double')
+      plan = feed + ' from the rail. ' + third + ' passes through the Stage.'
+    if (game.homeDefense === 'steal')
+      plan = feed + '. ' + third + ' hunts loose Notes in the opposing Wing.'
+    if (game.homeDefense === 'single') plan = feed + '. ' + third + ' guards the passing lanes.'
+  } else if (game.home.designatedDefender) {
     let action = 'defends against R1.'
     if (game.homeDefense === 'contain') action = 'cuts off passes outside the Source.'
     if (game.home.shift) {
@@ -303,9 +332,12 @@ function update() {
       else if (game.time >= game.home.shift.finish) action = 'returns to pass defense.'
       else action = 'rotates from defense to passing and back.'
     }
-    plan = feed + '. ' + defender + ' ' + action
+    plan = feed + '. ' + third + ' ' + action
   }
   let opponentPlan = ''
+  if (game.defense === 'double') opponentPlan = ' R2 and R3 feed R1.'
+  if (game.defense === 'steal') opponentPlan = ' R2 hunts our passes.'
+  if (game.defense === 'single') opponentPlan = ' R2 guards the lanes.'
   if (game.defense === 'press') opponentPlan = ' R2 pressures our scorer.'
   if (game.defense === 'contain') opponentPlan = ' R2 challenges our passer.'
   if (rival?.shift && game.time < supplyExit) {
@@ -359,7 +391,7 @@ function update() {
       : owner.designatedDefender === subject &&
           owner.defender === owner.names[slot] &&
           !subject.held
-        ? owner.tactic === 'contain' || owner.tactic === 'flex'
+        ? owner.tactic === 'contain' || owner.tactic === 'flex' || owner.tactic === 'single'
           ? 'Deny passes'
           : 'Guard scorer'
         : restriction === 'G404'
@@ -492,17 +524,23 @@ function update() {
               : 'aim and score in the Amp.')
       : locked
         ? 'Live drive starts at Teleop. Switch traffic off for immediate solo control.'
-        : game.role === 'defender'
-          ? game.homeDefense === 'flex'
-            ? 'Guard the Source exit. In midmatch, join P2 as a second passer, then return to defense.'
-            : game.homeDefense === 'contain'
-              ? 'Challenge passes outside the protected Source. Back off during a pin and park clear of the climber.'
-              : 'After Auto, cut off pickups, challenge the shooter and release pins. The pilot leaves before Stage protection begins.'
-          : game.autoAmplify
-            ? game.role === 'passer'
-              ? 'Return to the far Source for each Note. P1 collects your passes and times the boost.'
-              : 'Score twice in the Amp. Auto waits for nearby Notes, then starts a 10-second boost for up to four Speaker shots.'
-            : 'After two Amp scores, press B anytime in Teleop. Aim for four Speaker shots in 10 seconds.',
+        : game.role === 'cycler'
+          ? 'Collect loose deliveries. Carry back for an amplified shot or pass from midfield. If the lane is empty, reload at the Source.'
+          : game.role === 'stage'
+            ? 'Take the inner Source pickup and pass through the Stage gap. Switch to the outside lane before endgame.'
+            : game.role === 'defender'
+              ? game.homeDefense === 'single'
+                ? 'Deny passes at the Source exit. Watch the inside route and protect our deliveries when a rival breaks through.'
+                : game.homeDefense === 'flex'
+                  ? 'Guard the Source exit. In midmatch, join P2 as a second passer, then return to defense.'
+                  : game.homeDefense === 'contain'
+                    ? 'Challenge passes outside the protected Source. Back off during a pin and park clear of the climber.'
+                    : 'After Auto, cut off pickups, challenge the shooter and release pins. The pilot leaves before Stage protection begins.'
+              : game.autoAmplify
+                ? game.role === 'passer'
+                  ? 'Return to the far Source for each Note. P1 collects your passes and times the boost.'
+                  : 'Score twice in the Amp. Auto waits for nearby Notes, then starts a 10-second boost for up to four Speaker shots.'
+                : 'After two Amp scores, press B anytime in Teleop. Aim for four Speaker shots in 10 seconds.',
   )
   metrics(
     matchNumber + ' · ' + job,
@@ -522,6 +560,7 @@ function update() {
     game.movingGoals,
     game.misses,
     game.home.steals,
+    game.home.takeaways[0],
     game.screens,
     game.staged,
     secondsText(last),
@@ -627,13 +666,11 @@ async function start() {
     game = next
     amplify = false
     releaseKeys()
-    role.value = game.role
     homeDefense.value = game.homeDefense
-    for (const option of homeDefense.options)
-      option.disabled =
-        game.role === 'defender' && !['flex', 'contain', 'press'].includes(option.value)
+    defense.value = game.defense
+    setRoles(game.homeDefense, game.role)
     for (const id of ['roleRow', 'homeDefenseRow', 'defenseRow']) el(id).hidden = !game.traffic
-    goal = game.role === 'passer' ? 'pass' : 'speaker'
+    goal = game.role === 'passer' || game.role === 'stage' ? 'pass' : 'speaker'
     const red = game.side === 'red'
     document.body.classList.toggle('red', red)
     stat('ourSide', red ? 'Red' : 'Blue')
@@ -656,6 +693,7 @@ async function start() {
     )
   for (const select of [role, homeDefense, defense])
     select.onchange = () => {
+      if (select === homeDefense) setRoles(homeDefense.value as Defense, role.value)
       if (select === role && role.value === 'defender') game.mode = 'auto'
       reset()
       select.blur()
@@ -790,7 +828,7 @@ async function start() {
       if (game.time > before) amplify = false
       if (game.match.phase === 'done') {
         lastResult =
-          roleNames[game.role] +
+          roleName(game.homeDefense, game.role) +
           ' · ' +
           game.match.score +
           (game.away ? '–' + game.away.match.score : ' pts')

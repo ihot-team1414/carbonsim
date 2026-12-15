@@ -1,3 +1,4 @@
+import type { Policy, Strategy, Variant } from './strategy'
 import type { fieldZone } from './zones'
 import type { Body, Twist } from '../../shared/physics'
 import type { Alliance, XZ } from './field'
@@ -7,12 +8,14 @@ export type Goal = 'speaker' | 'amp'
 export type Aim = Goal | 'pass'
 export type Mode2024 = 'auto' | 'manual'
 
-export type Defense = 'flex' | 'contain' | 'press' | 'mixed' | 'source' | 'raid' | 'off'
-export type Role = 'cleanup' | 'passer' | 'defender'
+export type Defense = Strategy | 'flex' | 'contain' | 'press' | 'mixed' | 'source' | 'raid' | 'off'
+export type Role = 'cleanup' | 'passer' | 'defender' | 'stage' | 'cycler'
 
 // Seconds on the match clock, measured from the start of Auto.
 export type Rotation = Readonly<{ start: number; finish: number }>
 export type GameOptions = {
+  policy?: Policy
+  opponentPolicy?: Policy
   rotation?: Rotation
   opponentRotation?: Rotation
   role?: Role
@@ -75,6 +78,7 @@ export type ShotSolution = {
 // The controller receives odometry, sensors, the scoreboard and observations.
 // No live references to the other bodies, the note inventory or their routes.
 export type AutoView = {
+  cleanupVariant?: Variant
   variation?: number
   time: number
   side: Alliance

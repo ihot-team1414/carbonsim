@@ -331,7 +331,7 @@ test('the far Source feeds 1414 repeatedly as P1 cleans up through the horn', ()
 }, 20000)
 
 test('match rotation resets the world and varies traffic reproducibly while keeping driver choices', () => {
-  const g = new Game2024({ seed: 0, side: 'red', mode: 'manual' })
+  const g = new Game2024({ seed: 0, side: 'red', mode: 'manual', defense: 'flex' })
   g.autoAmplify = false
   g.step(4)
   const second = g.nextMatch()
@@ -346,7 +346,7 @@ test('match rotation resets the world and varies traffic reproducibly while keep
   expect(second.held).not.toBe(g.held)
   const third = second.nextMatch()
   expect(third.role).toBe('cleanup')
-  const repeat = new Game2024({ seed: third.seed, mode: 'manual', side: 'red' })
+  const repeat = new Game2024({ seed: third.seed, mode: 'manual', side: 'red', defense: 'flex' })
   third.step(4)
   repeat.step(4)
   expect(third.peers.slice(2)).not.toEqual(g.peers.slice(2))

@@ -1,3 +1,4 @@
+import { guardProfiles, type Variant } from './strategy'
 import { cameraRange, DelayedCenters, draw } from '../../shared/sim'
 import { defaultLimits, FieldContacts } from '../../shared/physics'
 import { FIELD, SPEAKERS, X, sign, type XZ } from './field'
@@ -65,9 +66,13 @@ export class PinRelease {
 export const supplyExit = ENDGAME_START - 4
 
 export class SupplyDefense {
-  constructor(private style = 0) {}
+  constructor(
+    private style = 0,
+    private variant: Variant = 0,
+  ) {}
   private recoverUntil = 0
   private contestSince?: number
+  private protectUntil = 0
   private coverUntil = 0
   private nextCover = 0
 
@@ -91,6 +96,22 @@ export class SupplyDefense {
       if (time < MATCH_SECONDS - 1.55) return drive('Clear climb lane', point(7.63, 4.1), 3)
       return drive('Park at Stage', point(6.17, 4.1), 3)
     }
+    // A rival coming down the Amp lane can take our deliveries. Protect
+    // the landing area from the midfield side, leaving it open for cleanup.
+    if (this.variant && time > 19 && time < supplyExit - 3) {
+      const runner = passers.find((p) => p && p.z < 2.46 && X(side, p.x) < 6.55)
+      if (runner) this.protectUntil = time + (this.variant === 1 ? 4 : 9)
+      if (time < this.protectUntil) {
+        if (b.z > 4.94 && x < 6.55) return drive('Cross for cover', point(6.88, 6.58), 4.8)
+        if (b.z > 2.16 && x > 5) return drive('Cover Amp lane', point(6.84, 1.42), 4.8)
+        const lane = runner ? clamp(runner.z, 1.09, 1.97) : 1.42
+        return drive(
+          'Protect deliveries',
+          point(runner ? clamp(X(side, runner.x) + 0.45, 3.36, 5.15) : 4.42, lane),
+          3.9,
+        )
+      }
+    }
     // When the supplier cuts inside, meet it at the open truss exit.
     // Commit to one brief challenge, then release the lane. Always
     // pass the midfield foot on the outside before crossing its line.
@@ -104,8 +125,8 @@ export class SupplyDefense {
       time > this.recoverUntil &&
       time < supplyExit - 3
     ) {
-      this.coverUntil = time + 2.45
-      this.nextCover = time + 5.5
+      this.coverUntil = time + guardProfiles[this.variant].duration
+      this.nextCover = time + guardProfiles[this.variant].reset
     }
     if (time < this.coverUntil) {
       if (b.z > 5.85 && x < 6.5) return drive('Round Stage foot', point(6.96, 6.42), 4.6)
@@ -113,6 +134,8 @@ export class SupplyDefense {
     }
     // The second slot starts in the Amp lane. Let opening traffic cross
     // before entering the passing lane beside the near Stage foot.
+    if (this.variant && b.z < 2.34 && x < 6.6)
+      return drive('Return to coverage', point(6.96, 1.54), 4.8)
     if (b.z < 5.35 && x > 5.3) return drive('Cross to Source lane', point(7.65, 6.95), 4.8)
     if (time < AUTO_SECONDS + 1.66) return drive('Watch Source lane', point(6.83, 5.56), 4.45)
     if (time < AUTO_SECONDS + 3.42) return drive('Watch Source lane', point(5.01, 6.63), 4.45)
@@ -148,7 +171,11 @@ export class SupplyDefense {
     const envelope = { ...rival, yaw: 0, half: b.half * Math.SQRT2 + 0.12 }
     if (nx < 3.25 || pocket(opponent(side), envelope) === 'Source')
       return drive('Guard Source exit', point(4.92, z), 4.2)
-    return drive('Cut off pass', point(clamp(nx, 4.62, 5.93 + this.style * 0.45), z), 4.55)
+    return drive(
+      'Cut off pass',
+      point(clamp(nx, 4.62, guardProfiles[this.variant].reach + this.style * 0.45), z),
+      4.55,
+    )
   }
 }
 

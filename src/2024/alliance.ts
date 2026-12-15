@@ -1,5 +1,6 @@
 import { stop, type Body } from '../../shared/physics'
 import { draw, Perception, STEP_SECONDS as dt } from '../../shared/sim'
+import { isStrategy, trained, type Policy } from './strategy'
 import { Auto2024 } from './auto'
 import { DefensePlay, Passer } from './traffic'
 import { Player } from './robot'
@@ -57,13 +58,14 @@ export class Alliance2024 {
   private reserved = 0
   private manualClimb = false
   steals = 0
+  readonly takeaways = [0, 0, 0]
   climb = 0
   autoAmplify = true
   readonly shift?: Rotation
   // Same pilots on both sides. Scale repeatable choices, never sensor or shot error.
   private variation(p: Player) {
     // The original two-passer drills keep their existing seeded choices.
-    if (!this.designatedDefender) return 0
+    if (!this.designatedDefender && !isStrategy(this.tactic)) return 0
     return this.away ? 0.55 : p === this.lead ? 0.12 : 1
   }
   get rotating() {
@@ -71,7 +73,7 @@ export class Alliance2024 {
   }
   private get soloPasser() {
     return (
-      !!this.designatedDefender &&
+      (this.tactic === 'steal' || !!this.designatedDefender) &&
       !this.rotating &&
       (this.tactic !== 'press' || this.time < ENDGAME_START - 2.5)
     )
@@ -107,6 +109,7 @@ export class Alliance2024 {
     private readonly away: boolean,
     notes: Note[],
     readonly rotation: Rotation = defaultRotation,
+    readonly policy: Policy | undefined = isStrategy(tactic) ? trained[tactic] : undefined,
   ) {
     this.match = new Match2024(side)
     this.names = away ? ['R1', 'R2', 'R3'] : ['1414', 'P1', 'P2']
@@ -115,43 +118,56 @@ export class Alliance2024 {
     const make = (x: number, z: number, slot: number) =>
       new Player(side, x, z, seed, slot + (away ? 3 : 0), notes)
     const own = role === 'cleanup'
-    this.lead = own ? make(1.43, SPEAKERS[side].z, 0) : make(1.2, 5.4, 0)
+    // Keep the physical opening lanes fixed as 1414 swaps roster slots.
+    const rail = isStrategy(tactic) && role === 'passer'
+    this.lead = own
+      ? make(1.43, SPEAKERS[side].z, 0)
+      : rail
+        ? make(1.3, 1.03, 0)
+        : make(1.2, 5.4, 0)
     this.cleanup = own ? this.lead : make(1.43, SPEAKERS[side].z, 1)
     this.players = [this.lead]
     this.passers = []
     this.defense = []
     if (traffic) {
       const first = own ? make(1.2, 5.4, 1) : this.lead,
-        second = make(1.3, 1.03, 2)
+        second = rail ? make(1.2, 5.4, 2) : make(1.3, 1.03, 2)
       this.players.push(own ? first : this.cleanup, second)
-      const supplyDefense = tactic === 'flex' || tactic === 'contain'
+      const supplyDefense = tactic === 'flex' || tactic === 'contain' || tactic === 'single'
       const dedicated = role === 'defender' || tactic === 'press' || supplyDefense
-      const guard = role === 'passer' ? second : first
-      if (dedicated) this.designatedDefender = guard
+      const third = role === 'passer' ? second : first
+      if (dedicated) this.designatedDefender = third
       if (tactic === 'flex') {
-        const spread = this.variation(guard)
+        const spread = this.variation(third)
         this.shift = {
           start: rotation.start + spread * (draw(seed, 61000) - 0.5) * 10,
           finish: rotation.finish + spread * (draw(seed, 61001) - 0.5) * 12,
         }
       }
+      const supplyJob = (p: Player) => {
+        if (!supplyDefense && !isStrategy(tactic)) return 'pair'
+        if (p !== third) return 'relay'
+        return tactic === 'steal' ? 'cycle' : 'support'
+      }
       this.passers = [first, second].map(
         (p, i) =>
           new Passer(
             p,
-            i,
+            rail ? 1 - i : i,
             seed,
-            !supplyDefense ? 'pair' : p === this.designatedDefender ? 'support' : 'relay',
+            supplyJob(p),
             this.variation(p),
+            p === third ? policy?.specialist : policy?.passer,
+            policy?.intercept,
           ),
       )
       const assignment = (p: Player) => {
-        if (!dedicated) return tactic
+        if (!dedicated) return isStrategy(tactic) ? 'off' : tactic
         if (p !== this.designatedDefender) return 'off'
         return supplyDefense ? 'contain' : 'press'
       }
       this.defense = [this.cleanup, first, second].map(
-        (p, i) => new DefensePlay(p, seed, i, assignment(p), this.variation(p)),
+        (p, i) => new DefensePlay(p, seed, i, assignment(p), this.variation(p), policy?.specialist),
       )
     }
   }
@@ -172,7 +188,9 @@ export class Alliance2024 {
     if (rival) {
       const opponents = [rival.cleanup, ...rival.passers.map((p) => p.player)]
       this.defense.forEach((d) => d.observe(this.time, opponents))
-      this.passers.forEach((p, i) => p.observe(this.time, this.passers[1 - i].player, opponents))
+      this.passers.forEach((p, i) =>
+        p.observe(this.time, this.passers[1 - i].player, opponents, notes),
+      )
     }
   }
   decide(manual = false) {
@@ -190,6 +208,7 @@ export class Alliance2024 {
           side: this.side,
           seed: this.seed,
           variation: this.variation(c),
+          cleanupVariant: this.policy?.cleanup,
           robot: { ...c.body },
           traffic: this.traffic,
           passes: this.reserved,
@@ -215,7 +234,15 @@ export class Alliance2024 {
       if (p.player === this.lead && manual) return
       const available = !screening && !busy(i + 1)
       const play = this.defense[i + 1].command(this.time, available && !this.rotating)
-      p.player.command = play ?? p.command(this.time, available, this.soloPasser, this.rotating)
+      p.player.command =
+        play ??
+        p.command(
+          this.time,
+          available,
+          this.soloPasser,
+          this.rotating || this.tactic === 'double',
+          this.match,
+        )
       if (!play && p.screening) screening = true
     })
   }
@@ -296,7 +323,8 @@ export class Alliance2024 {
       !notes.some((n) => n.state === 'floor' && dist(n, p) < r)
     // Dispatch down one shared chute while the empty passer is approaching.
     const receivers = this.passers.filter(
-      ({ player, pad }) =>
+      ({ player, pad, wantsSource }) =>
+        (wantsSource || (manual && player === this.lead)) &&
         (!this.soloPasser ||
           player !== this.designatedDefender ||
           (player === this.lead && manual)) &&

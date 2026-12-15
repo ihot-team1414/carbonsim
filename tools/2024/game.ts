@@ -1,27 +1,36 @@
 // Headless run of the browser's fixed-step game. A row records when the
 // Note crosses the aperture, independent of any scoreboard processing delay.
 import { Game2024, type Defense } from '../../src/2024/game'
+import { strategies, defaultHome, defaultRival, roleNames } from '../../src/2024/strategy'
 import { X } from '../../src/2024/field'
 import { MATCH_SECONDS, AUTO_SECONDS } from '../../src/2024/rules'
 
 const args = process.argv.slice(2)
 const seeds = args.filter((arg) => !arg.startsWith('--')).map(Number)
-const modes: Defense[] = ['flex', 'contain', 'press', 'source', 'raid', 'off', 'mixed']
+const modes: Defense[] = [
+  ...strategies,
+  'flex',
+  'contain',
+  'press',
+  'source',
+  'raid',
+  'off',
+  'mixed',
+]
 const selection = (prefix: string) =>
   modes.find((mode) => args.includes(prefix + (mode === 'off' ? 'open' : mode)))
 // Keep legacy single-mode commands symmetric. --rival-* overrides one side.
 const homeDefense = selection('--')
-const defense = selection('--rival-') ?? homeDefense ?? 'flex'
+const role =
+  (Object.keys(roleNames) as (keyof typeof roleNames)[]).find((r) => args.includes('--' + r)) ??
+  'cleanup'
+const defense = selection('--rival-') ?? homeDefense ?? defaultRival
 for (const seed of seeds.length ? seeds : [1414]) {
   const game = new Game2024({
     seed,
     defense,
-    homeDefense: homeDefense ?? 'flex',
-    role: args.includes('--defender')
-      ? 'defender'
-      : args.includes('--passer')
-        ? 'passer'
-        : 'cleanup',
+    homeDefense: homeDefense ?? defaultHome(role),
+    role,
     traffic: !args.includes('--solo'),
     side: args.includes('--red') ? 'red' : 'blue',
   })
@@ -56,6 +65,8 @@ for (const seed of seeds.length ? seeds : [1414]) {
       role: game.role,
       defense: game.defense,
       homeDefense: game.homeDefense,
+      policy: game.home.policy,
+      leadSteals: game.home.takeaways[0],
       shift: game.home.shift,
       margin: rival && score - rival.match.score,
       earned: score - game.match.foulPoints,
@@ -69,6 +80,7 @@ for (const seed of seeds.length ? seeds : [1414]) {
       steals: game.home.steals,
       opponent: rival && {
         side: rival.side,
+        policy: rival.policy,
         shift: rival.shift,
         score: rival.match.score,
         earned: rival.match.score - rival.match.foulPoints,

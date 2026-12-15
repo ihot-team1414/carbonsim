@@ -1,3 +1,6 @@
+import { passProfiles, type Variant } from './strategy'
+import { Cycle } from './cycle'
+import type { Match2024 } from './rules'
 import { Press, PinRelease, SupplyDefense, supplyExit } from './press'
 import { defaultLimits, type Body } from '../../shared/physics'
 import { cameraRange, DelayedCenters, draw } from '../../shared/sim'
@@ -6,7 +9,7 @@ import { canFeedHome, wingEdge, markingsFor, opponent, overlaps, pocket } from '
 import { SHOOTER, stagingSpots, solveShot } from './notes'
 import { turn, type Player } from './robot'
 import { AUTO_SECONDS, ENDGAME_START } from './rules'
-import type { Command2024, Defense } from './types'
+import type { Command2024, Defense, Note } from './types'
 
 const { sin, cos, atan2, min, max, hypot, abs, sqrt, PI } = Math
 const distance = (a: XZ, b: XZ) => hypot(a.x - b.x, a.z - b.z)
@@ -25,16 +28,21 @@ export class Passer {
   private screenUntil = 0
   private stalledSince = 0
   private separateUntil = 0
+  private cycle?: Cycle
+  get wantsSource() {
+    return !this.cycle || this.cycle.sourcing
+  }
   private throughStage = false
   private get relay() {
     return this.job === 'relay'
   }
   private get relief() {
-    return this.job === 'support'
+    return this.job === 'support' || this.job === 'cycle'
   }
   screens = 0
   screening = false
-  observe(time: number, partner: Player, opponents: Player[]) {
+  observe(time: number, partner: Player, opponents: Player[], notes: readonly Note[] = []) {
+    this.cycle?.observe(time, notes)
     const own = this.player.body
     const visible = (b: Body) => (distance(own, b) < cameraRange ? b : undefined)
     this.vision.record(time, [
@@ -48,8 +56,10 @@ export class Passer {
     readonly player: Player,
     private lane: number,
     private seed: number,
-    private job: 'pair' | 'relay' | 'support' = 'pair',
+    private job: 'pair' | 'relay' | 'support' | 'cycle' = 'pair',
     private variation = 0,
+    private variant: Variant = 0,
+    intercept: Variant = 0,
   ) {
     const { side } = player
     const feed = SOURCES[side].feed
@@ -65,12 +75,20 @@ export class Passer {
     this.outlets = [[2.73, 0.97], [1.78, 1.15], this.relay ? [2.34, 1.43] : [2.57, 2.36]].map(
       ([x, z]) => ({ x: X(side, x), z }),
     )
+    if (this.job === 'cycle') this.cycle = new Cycle(player, variant, intercept)
     player.passTarget = this.spots[lane]
   }
 
-  command(time: number, canScreen = true, soloPasser = false, rotating = false): Command2024 {
+  command(
+    time: number,
+    canScreen = true,
+    soloPasser = false,
+    rotating = false,
+    match?: Readonly<Match2024>,
+  ): Command2024 {
     this.screening = false
     const { player: a, lane: i, pad } = this
+    const profile = passProfiles[this.variant]
     const { side, body: b } = a
     const x = X(side, b.x),
       yaw = side === 'blue' ? 0 : PI
@@ -108,6 +126,15 @@ export class Passer {
         ...drive(auto ? 'Collect midfield' : 'Load at Source', p, heading, speed),
         intake: true,
       }
+    }
+    if (!auto && this.cycle && match) {
+      const command = this.cycle.command(
+        time,
+        match,
+        this.vision.snapshot(time)?.centers.slice(1) ?? [],
+        drive,
+      )
+      if (command) return command
     }
     // An opponent can squeeze a returning passer against the Stage
     // before it has room to turn. Yield toward the rail while the
@@ -157,13 +184,16 @@ export class Passer {
         const spot = targets[(a.passes * 2 + i) % targets.length]
         a.passTarget = auto
           ? spot
-          : { x: spot.x + sign(side) * jitter(1) * 0.14, z: spot.z + jitter(2) * 0.105 }
+          : {
+              x: spot.x + sign(side) * jitter(1) * 0.14,
+              z: spot.z + jitter(2) * 0.105 + profile.spread,
+            }
       }
       // Stagger the two launch positions far enough apart for both
       // square bumpers to rotate, even with lateral lane variation.
       const edge = LENGTH - wingEdge - Math.SQRT2 * b.half
       // A lone passer can turn back sooner, still clear of the Wing.
-      const offset = relay || this.relief ? 0.21 : !i ? 0.04 : soloPasser ? 0.55 : 0.95
+      const offset = relay || this.relief ? profile.depth : !i ? 0.04 : soloPasser ? 0.55 : 0.95
       const p = auto ? point(wingEdge - 0.14, i ? 1.1 : 6.52) : point(edge - offset, lane)
       // A passer still in the Amp lane at the horn must clear the
       // truss before merging into the two-way Source lane.
@@ -282,7 +312,7 @@ export class Passer {
           'Load at Source',
           n,
           theta,
-          min(2.7, sqrt(max(0, 10.5 * (distance(n, b) - 0.535)))),
+          min(profile.approach, sqrt(max(0, 10.5 * (distance(n, b) - 0.535)))),
         ),
         intake: true,
       }
@@ -320,10 +350,11 @@ export class DefensePlay {
     private slot: number,
     private mode: Defense,
     variation = 0,
+    variant: Variant = 0,
   ) {
     if (mode === 'press' && slot > 0) this.press = new Press(seed)
     if (mode === 'contain' && slot > 0)
-      this.supplyDefense = new SupplyDefense(variation * (draw(seed, 64000 + slot) - 0.5))
+      this.supplyDefense = new SupplyDefense(variation * (draw(seed, 64000 + slot) - 0.5), variant)
     this.next = AUTO_SECONDS + (slot === 0 ? 2 : 7 + slot * 3) + draw(seed, 51000 + slot) * 3
   }
   observe(time: number, rivals: Player[]) {

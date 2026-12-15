@@ -236,7 +236,7 @@ test('pass defense follows the delayed lane track, backs out of a shove and yiel
 })
 
 test('both alliances can deny passes independently and role rotation preserves the matchup', () => {
-  const game = new Game2024()
+  const game = new Game2024({ defense: 'flex' })
   expect(game.homeDefense).toBe('flex')
   expect(game.defense).toBe('flex')
   expect(game.home.designatedDefender).toBe(game.home.players[1])
@@ -350,7 +350,7 @@ test('the defender can read the inside route, then yields and returns to the out
 
 test('teammate variation is larger, seeded and stable through a possession', () => {
   function targets(seed: number, role: 'cleanup' | 'passer') {
-    const g = new Game2024({ seed, role })
+    const g = new Game2024({ seed, role, defense: 'flex' })
     // Slot zero is P1 or 1414. Compare the same landing spot and random draw.
     const p = g.home.passers[0]
     Object.assign(p.player.body, { x: 11.4, z: 7.1 })
@@ -372,7 +372,7 @@ test('teammate variation is larger, seeded and stable through a possession', () 
 })
 
 test('both rotating alliances supply with two robots, defend again and keep the same rules', () => {
-  const g = new Game2024({ seed: 1414 })
+  const g = new Game2024({ seed: 1414, defense: 'flex' })
   const teams = [g.home, g.away!]
   const periods = teams.map(() => ({ early: false, late: false }))
   let multiple = false

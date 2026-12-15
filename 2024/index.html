@@ -107,34 +107,33 @@
                 <span class="switch"></span>
               </button>
             </div>
+            <div class="heading" id="homeDefenseRow">
+              <h3>Our strategy</h3>
+              <div class="selectWrap">
+                <select id="homeDefense" aria-label="Our strategy"></select><i data-icon="CaretDown"></i>
+              </div>
+            </div>
             <div class="heading" id="roleRow">
               <h3>1414 role</h3>
               <div class="selectWrap">
-                <select id="role" aria-label="1414 role">
-                  <option value="cleanup">Cleanup</option>
-                  <option value="passer">Passer</option>
-                  <option value="defender">Defender</option></select
-                ><i data-icon="CaretDown"></i>
-              </div>
-            </div>
-            <div class="heading" id="homeDefenseRow">
-              <h3>Our defense</h3>
-              <div class="selectWrap">
-                <select id="homeDefense" aria-label="Our defense"></select><i data-icon="CaretDown"></i>
+                <select id="role" aria-label="1414 role"></select><i data-icon="CaretDown"></i>
               </div>
             </div>
             <div class="heading" id="defenseRow">
-              <h3 id="defenseLabel">Opponent defense</h3>
+              <h3 id="defenseLabel">Opponent</h3>
               <div class="selectWrap">
-                <select id="defense" aria-label="Opponent defense">
-                  <option value="flex">Rotate &amp; deny</option>
-                  <option value="contain">Deny passes</option>
-                  <option value="press">Full pressure</option>
-                  <option value="mixed">Mixed</option>
-                  <option value="source">Source pressure</option>
-                  <option value="raid">Wing raids</option>
-                  <option value="off">Offense only</option></select
-                ><i data-icon="CaretDown"></i>
+                <select id="defense" aria-label="Opponent strategy">
+                  <optgroup label="Match strategies" id="matchStrategies"></optgroup>
+                  <optgroup label="Practice drills">
+                    <option value="flex">Rotate &amp; deny</option>
+                    <option value="contain">Deny passes</option>
+                    <option value="press">Full pressure</option>
+                    <option value="mixed">Mixed</option>
+                    <option value="source">Source pressure</option>
+                    <option value="raid">Wing raids</option>
+                    <option value="off">Offense only</option>
+                  </optgroup>
+                </select><i data-icon="CaretDown"></i>
               </div>
             </div>
             <p class="note" id="teamPlan"></p>
@@ -212,13 +211,13 @@
         <button id="close" aria-label="Close"><i data-icon="X"></i></button>
       </div>
       <p>
-        Matches play continuously. With traffic on, 1414 alternates between cleaning up near the
-        Speaker and passing from the far Source. Changing roles restarts this match. Collect
-        from the front and shoot from the rear. Hold X while driving to lead a Speaker shot.
-        Range, rotation and contact increase the chance of a miss. Set each alliance’s defense in Strategy.
-        Rotate &amp; deny sends the defender to help pass in midmatch. Deny passes guards the Source exit.
-        Full pressure targets the scorer.
-        Choose Defender to give 1414 that job. Each side assigns up to one defender.
+        Pick each alliance’s strategy, then choose 1414’s role. At the horn, 1414 moves to
+        the next role on the same team. Double passing uses the rail and Stage lanes. Note
+        stealing looks for loose passes across the field and falls back to the Source.
+        Single + defense sends one passer and one guard.
+        Changing a role or strategy restarts the same seed. Collect from the front and shoot
+        from the rear. Hold X while driving to lead a Speaker shot.
+        Range, rotation and contact increase the chance of a miss.
         Follow R1, R2 or R3 from the camera menu.
       </p>
       <div id="article"></div>
