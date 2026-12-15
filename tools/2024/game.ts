@@ -24,7 +24,9 @@ const homeDefense = selection('--')
 const role =
   (Object.keys(roleNames) as (keyof typeof roleNames)[]).find((r) => args.includes('--' + r)) ??
   'cleanup'
-const defense = selection('--rival-') ?? homeDefense ?? defaultRival
+const defense = args.includes('--rival-adaptive')
+  ? 'adaptive'
+  : (selection('--rival-') ?? homeDefense ?? defaultRival)
 for (const seed of seeds.length ? seeds : [1414]) {
   const game = new Game2024({
     seed,
@@ -80,6 +82,7 @@ for (const seed of seeds.length ? seeds : [1414]) {
       steals: game.home.steals,
       opponent: rival && {
         side: rival.side,
+        tactic: rival.tactic,
         policy: rival.policy,
         shift: rival.shift,
         score: rival.match.score,

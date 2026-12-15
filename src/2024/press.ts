@@ -160,6 +160,7 @@ export class SupplyDefense {
     private style = 0,
     private variant: Variant = 0,
     private railOnly = false,
+    private switchMarks = false,
   ) {}
   private recoverUntil = 0
   private contestSince?: number
@@ -176,6 +177,7 @@ export class SupplyDefense {
     centers: readonly (XZ | undefined)[],
     drive: Drive,
     frameTime: number,
+    loaded: readonly boolean[] = [],
   ) {
     if (player.held) return
     const { body: b, side } = player
@@ -256,7 +258,24 @@ export class SupplyDefense {
     // assignment. If the mark disappears, reacquire on the rail only.
     const lane = passers.filter((p) => X(side, p.x) < 9.3 && p.z > (this.railOnly ? 6.12 : 5.35))
     let rival = lane.sort((p, q) => dist(b, p) - dist(b, q)).at(0)
-    if (this.railOnly) {
+    if (this.switchMarks) {
+      // A loaded outbound crossing takes priority over an empty return.
+      // Retain a small lead for the current mark to avoid alternating
+      // targets in traffic. A rival disappearing into the truss gives
+      // up the lane as soon as the next exposure arrives.
+      const cost = (p: (typeof lane)[number]) =>
+        hypot(x - p.tx, b.z - p.tz) +
+        0.45 * abs(p.tz - 7.18) -
+        (loaded[p.slot] ? 2.25 : 0) -
+        (p.slot === this.mark ? 0.82 : 0) -
+        clamp(p.tx - X(side, p.x), -0.55, 0.55)
+      rival = lane.sort((a, b) => cost(a) - cost(b))[0]
+      if (this.mark !== rival?.slot) {
+        this.mark = rival?.slot
+        this.contestSince = undefined
+        if (rival && loaded[rival.slot]) this.recoverUntil = 0
+      }
+    } else if (this.railOnly) {
       rival = lane.find((p) => p.slot === this.mark)
       if (!rival && (this.mark === undefined || time - this.lastSeen > 1.35))
         rival = lane
@@ -349,19 +368,28 @@ class ScorerTrack {
 // Re-evaluate possession, public amplification, pickup races and protected
 // space every command. Break off early when a better pickup opens up.
 export class Challenge {
-  private track = new ScorerTrack()
+  private tracks = [new ScorerTrack()]
   private cover = new Coverage()
   private amplified = false
   private until = 0
   private next = 0
 
   constructor(private variant: Variant) {}
-  observe(now: number, own: XZ, scorer: Player, boosted: boolean) {
-    this.track.observe(now, own, scorer)
+  observe(now: number, own: XZ, rivals: Player[], boosted: boolean) {
+    for (const [slot, p] of rivals.entries())
+      (this.tracks[slot] ??= new ScorerTrack()).observe(now, own, p)
     this.amplified = boosted
   }
-  command(time: number, player: Player, drive: Drive) {
-    const seen = this.track.sample(time)
+  command(time: number, player: Player, drive: Drive, brief = false) {
+    // Select the live receiver from delayed observations. On a role swap
+    // each slot keeps its own velocity history.
+    const seen = this.tracks
+      .flatMap((track) => {
+        const r = track.sample(time)
+        if (!r || r.age > 0.21 || X(player.side, r.p.x) < 9.8 || r.p.z > 3.29) return []
+        return [{ ...r, cost: dist(player.body, r.p) - (r.loaded ? 1 : 0) }]
+      })
+      .sort((a, b) => a.cost - b.cost)[0]
     if (
       !seen ||
       seen.age > 0.21 ||
@@ -392,6 +420,13 @@ export class Challenge {
         (d < 0.95 && facing > 0.6) || (d < 1.65 && d + 0.34 * (1 - facing) < dist(n, future) - 0.15)
       )
     })
+    if (
+      brief &&
+      ((time >= this.until && time < this.next) ||
+        ready ||
+        notes.some((n) => dist(b, n) < 2.1 && dist(n, b) < dist(n, future) + 0.46))
+    )
+      return
     if (ready && !(loaded && this.amplified && gap < 1.55)) return
     const now = protectedContact(enemy, footprint(p), footprint(b), false)
     const ahead = protectedContact(enemy, footprint(future), footprint(stopped), false)
@@ -404,6 +439,7 @@ export class Challenge {
     ) {
       // Cover the exit without chasing into the protected area. Keep
       // lateral space while the scorer is travelling toward the Amp.
+      if (brief) return
       if (
         now?.area === 'Podium' ||
         ahead?.area === 'Podium' ||
@@ -426,15 +462,18 @@ export class Challenge {
       if (time < this.next) return
       const range = (aggressive ? 2.62 : 1.8) + (this.amplified ? 0.65 : 0) + (closing ? 0.27 : 0)
       if (gap > range || !(loaded || race || (closing && (aggressive || this.amplified)))) return
-      this.until = time + (aggressive ? 2.25 : 1.24) + (this.amplified ? 0.42 : 0)
-      this.next = this.until + (aggressive ? 0.33 : 0.64)
+      this.until = time + (brief ? 0.85 : aggressive ? 2.25 : 1.24) + (this.amplified ? 0.42 : 0)
+      this.next = this.until + (brief ? 1.85 : aggressive ? 0.33 : 0.64)
     }
     // Close across the shooter's travel, or put the intake between the
     // approaching scorer and its next pickup. Keep away from the Amp tape.
     const cut = !loaded && pickup ? min(0.85, 0.9 / max(0.1, dist(pickup, future))) : 0
     const tx = X(enemy, future.x) + (pickup ? cut * (X(enemy, pickup.x) - X(enemy, future.x)) : 0)
     const tz = future.z + (pickup ? cut * (pickup.z - future.z) : 0)
-    const goal = point(clamp(tx - (loaded ? 0.23 : 0.04), 1.58, 3.95), clamp(tz - 0.09, 1.28, 2.93))
+    const goal = point(
+      clamp(tx - (loaded ? 0.23 : 0.04), 1.58, 3.95),
+      clamp(tz - 0.09, brief ? 1.72 : 1.28, 2.93),
+    )
     const target = !loaded && pickup ? pickup : p
     const yaw = Math.atan2(target.z - b.z, target.x - b.x)
     return {

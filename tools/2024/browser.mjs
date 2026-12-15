@@ -141,6 +141,16 @@ try {
     assert.equal(link.searchParams.get('homeDefense'), ours)
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)
   }
+  assert.equal(await page.locator('#homeDefense option[value="adaptive"]').count(), 0)
+  await page.locator('#defense').selectOption('adaptive')
+  assert.match(
+    await read('teamPlan'),
+    /Adaptive · (Double passing|Note stealing|Single \+ defense)/,
+  )
+  assert.equal(
+    new URL(await page.locator('#repeatRun').getAttribute('href')).searchParams.get('defense'),
+    'adaptive',
+  )
   await page.locator('#alliance').selectOption('red')
   assert.equal(await read('ourSide'), 'Red')
   assert.equal(await read('theirSide'), 'Blue')

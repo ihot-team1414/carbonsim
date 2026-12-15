@@ -69,12 +69,19 @@ alliance.value = query.get('side') === 'red' ? 'red' : 'blue'
 traffic.checked = query.get('traffic') !== '0'
 const requestedRole = query.get('role') as Role | null
 for (const mode of strategies) el('matchStrategies').append(new Option(strategyNames[mode], mode))
-for (const group of defense.children) homeDefense.append(group.cloneNode(true))
+for (const group of defense.children) {
+  const copy = group.cloneNode(true) as HTMLElement
+  copy.removeAttribute('id')
+  homeDefense.append(copy)
+}
+el('matchStrategies').append(new Option('Adaptive', 'adaptive'))
 defense.value = query.get('defense') ?? defaultRival
 if (!defense.value) defense.value = defaultRival
 homeDefense.value =
   query.get('homeDefense') ??
-  (query.has('defense') ? defense.value : defaultHome(requestedRole ?? 'cleanup'))
+  (query.has('defense') && defense.value !== 'adaptive'
+    ? defense.value
+    : defaultHome(requestedRole ?? 'cleanup'))
 if (!homeDefense.value) homeDefense.value = defaultHome('cleanup')
 // Legacy Defender links against a non-defending drill still assign 1414
 // to Full pressure while keeping the requested opponent.
@@ -90,7 +97,7 @@ stat('speedLimit', defaultLimits.maxSpeed + ' m/s')
 const makeGame = (seed: number) =>
   new Game2024({
     seed,
-    defense: defense.value as Defense,
+    defense: defense.value as Defense | 'adaptive',
     homeDefense: homeDefense.value as Defense,
     role: role.value as keyof typeof roleNames,
     side: alliance.value === 'red' ? 'red' : 'blue',
@@ -326,8 +333,8 @@ function update() {
     if (game.homeDefense === 'double')
       plan = feed + ' from the rail. ' + third + ' passes through the Stage.'
     if (game.homeDefense === 'steal') {
-      const cleanup = game.role === 'cleanup' ? '1414' : 'P1'
-      const hunter = game.role === 'cycler' ? '1414' : 'P2'
+      const hunter = game.home.hunter ?? (game.role === 'cycler' ? '1414' : 'P2')
+      const cleanup = game.home.names.find((n) => n !== third && n !== hunter)
       plan =
         cleanup +
         ' cycles from cleanup. ' +
@@ -335,6 +342,8 @@ function update() {
         ' hunts loose Notes. ' +
         third +
         ' guards the rail.'
+      if (game.home.ampOwner) plan += ' ' + game.home.ampOwner + ' takes the Amp.'
+      if (game.home.contester) plan += ' ' + game.home.contester + ' contests the shot or pickup.'
     }
     if (game.homeDefense === 'single') plan = feed + '. ' + third + ' guards the rail passer.'
   } else if (game.home.designatedDefender) {
@@ -349,6 +358,8 @@ function update() {
     plan = feed + '. ' + third + ' ' + action
   }
   let opponentPlan = ''
+  if (game.defense === 'adaptive' && rival && isStrategy(rival.tactic))
+    opponentPlan = ' Adaptive · ' + strategyNames[rival.tactic] + '.'
   if (game.defense === 'double') opponentPlan = ' R2 and R3 feed R1.'
   if (game.defense === 'steal') opponentPlan = ' R1 and R3 cycle. R2 guards the rail.'
   if (game.defense === 'single') opponentPlan = ' R2 marks our rail passer.'
@@ -406,7 +417,8 @@ function update() {
   if (restriction === 'G404') hint = 'Return to your Wing'
   if (defending && owner.designatedDefender === subject)
     hint = owner.tactic === 'press' ? 'Guard scorer' : 'Deny passes'
-  if (defending && owner.tactic === 'steal') hint = owner.actions[slot]
+  if ((defending || owner.contester === owner.names[slot]) && owner.tactic === 'steal')
+    hint = owner.actions[slot]
   if (locked && !watching) hint = 'Controls at Teleop'
   stat('zoneName', zone)
   stat(
@@ -532,19 +544,21 @@ function update() {
       : locked
         ? 'Live drive starts at Teleop. Switch traffic off for immediate solo control.'
         : game.role === 'cycler'
-          ? 'Steal deliveries, carry to the Speaker or relay from midfield. P2 defends the rail.'
+          ? 'Steal a delivery, relay from midfield or score. The quicker loaded cycler takes the Amp.'
           : game.role === 'stage'
             ? 'Take the inner Source pickup and pass through the Stage gap. Switch to the outside lane before endgame.'
             : game.role === 'defender'
-              ? game.homeDefense === 'single' || game.homeDefense === 'steal'
-                ? 'Mark one passer between the Stage and the rail. Stay clear of the protected Source and release pins.'
-                : game.homeDefense === 'flex'
-                  ? 'Guard the Source exit. In midmatch, join P2 as a second passer, then return to defense.'
-                  : game.homeDefense === 'contain'
-                    ? 'Challenge passes outside the protected Source. Back off during a pin and park clear of the climber.'
-                    : 'After Auto, cut off pickups, challenge the shooter and release pins. The pilot leaves before Stage protection begins.'
+              ? game.homeDefense === 'steal'
+                ? 'Guard the rail. Switch to a loaded passer leaving the Source and release pins.'
+                : game.homeDefense === 'single'
+                  ? 'Mark one passer between the Stage and the rail. Stay clear of the protected Source and release pins.'
+                  : game.homeDefense === 'flex'
+                    ? 'Guard the Source exit. In midmatch, join P2 as a second passer, then return to defense.'
+                    : game.homeDefense === 'contain'
+                      ? 'Challenge passes outside the protected Source. Back off during a pin and park clear of the climber.'
+                      : 'After Auto, cut off pickups, challenge the shooter and release pins. The pilot leaves before Stage protection begins.'
               : game.homeDefense === 'steal'
-                ? 'Score nearby Notes first. When the wing is empty, hunt upfield or cycle from the Source.'
+                ? 'Share the Amp with your partner. Meet a relay, steal a pass or cycle from the Source.'
                 : game.autoAmplify
                   ? game.role === 'passer'
                     ? 'Return to the far Source for each Note. P1 collects your passes and times the boost.'

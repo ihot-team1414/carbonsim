@@ -1,3 +1,5 @@
+import { CyclingPair } from './pair'
+import type { RivalCoach } from './adaptive'
 import { stop, type Body } from '../../shared/physics'
 import { draw, Perception, STEP_SECONDS as dt } from '../../shared/sim'
 import { isStrategy, trained, type Policy } from './strategy'
@@ -22,9 +24,18 @@ export class Alliance2024 {
   readonly players: Player[]
   readonly lead: Player
   readonly cleanup: Player
-  readonly passers: Passer[]
-  readonly defense: DefensePlay[]
-  readonly designatedDefender?: Player
+  passers: Passer[]
+  defense: DefensePlay[]
+  designatedDefender?: Player
+  private pair?: CyclingPair
+  get ampOwner() {
+    const p = this.pair?.queue.owner
+    if (p) return this.names[this.players.indexOf(p)]
+  }
+  get hunter() {
+    const p = this.pair?.runner
+    if (p) return this.names[this.players.indexOf(p)]
+  }
   get defender() {
     const slot = this.defense.findIndex((d) => d.active)
     if (slot < 0) return
@@ -33,17 +44,28 @@ export class Alliance2024 {
   }
   aimContact = 0
   feedsContested = 0
-  private lastContested = -1
+  private lastAim = new WeakMap<Player, number>()
+  private lastContested = new WeakMap<Player, number>()
+  get contester() {
+    const p = this.pair?.bots.find((c) => c.defense.opportunity)?.player
+    if (p) return this.names[this.players.indexOf(p)]
+  }
+  isScorer(p: Player) {
+    return p === this.cleanup || !!this.pair?.bots.some((c) => c.player === p)
+  }
   // Accumulate observations once per physics step, regardless of how
   // many collision iterations were needed to resolve the same pair.
   recordPressure(scorer: Player) {
     if (!scorer.held || scorer.target !== 'speaker') return
-    if (scorer.command.aim) this.aimContact += dt
+    if (scorer.command.aim && this.lastAim.get(scorer) !== this.time) {
+      this.lastAim.set(scorer, this.time)
+      this.aimContact += dt
+    }
     // A missed Note can be picked up and fed again. Each stroke counts
     // once even if contact breaks and resumes during the same stroke.
-    if (scorer.held.state === 'feed' && this.lastContested !== scorer.releases) {
+    if (scorer.held.state === 'feed' && this.lastContested.get(scorer) !== scorer.releases) {
       this.feedsContested++
-      this.lastContested = scorer.releases
+      this.lastContested.set(scorer, scorer.releases)
     }
   }
   readonly tracker: Perception
@@ -61,7 +83,7 @@ export class Alliance2024 {
   readonly takeaways = [0, 0, 0]
   climb = 0
   autoAmplify = true
-  readonly shift?: Rotation
+  shift?: Rotation
   // Same pilots on both sides. Scale repeatable choices, never sensor or shot error.
   private variation(p: Player) {
     // The original two-passer drills keep their existing seeded choices.
@@ -84,6 +106,9 @@ export class Alliance2024 {
   get actions() {
     // Match the roster order even when 1414 and P1 exchange assignments.
     return this.players.map((p) => {
+      const cycler = this.pair?.bots.find((c) => c.player === p)
+      if (cycler && this.match.phase !== 'auto')
+        return cycler.defense.action || cycler.current.action
       if (p === this.cleanup) return this.defense[0]?.action || this.pilot.action
       const i = this.passers.findIndex((passer) => passer.player === p)
       return this.defense[i + 1].action || this.passers[i].action
@@ -93,6 +118,9 @@ export class Alliance2024 {
     return this.players.reduce((sum, p) => sum + p.passes, 0)
   }
   get path() {
+    const cycler = this.pair?.bots.find((c) => c.player === this.lead)
+    if (cycler && this.match.phase !== 'auto')
+      return cycler.defense.action ? cycler.defense.path : cycler.current.path
     const own = this.lead === this.cleanup
     const play = this.defense[own ? 0 : 1]
     return play?.action ? play.path : own ? this.pilot.path : this.passers[0].path
@@ -105,11 +133,11 @@ export class Alliance2024 {
     private seed: number,
     role: Role,
     private traffic: boolean,
-    readonly tactic: Defense,
+    public tactic: Defense,
     private readonly away: boolean,
     notes: Note[],
     readonly rotation: Rotation = defaultRotation,
-    readonly policy: Policy | undefined = isStrategy(tactic) ? trained[tactic] : undefined,
+    public policy: Policy | undefined = isStrategy(tactic) ? trained[tactic] : undefined,
   ) {
     this.match = new Match2024(side)
     this.names = away ? ['R1', 'R2', 'R3'] : ['1414', 'P1', 'P2']
@@ -133,55 +161,89 @@ export class Alliance2024 {
       const first = own ? make(1.2, 5.4, 1) : this.lead,
         second = rail ? make(1.2, 5.4, 2) : make(1.3, 1.03, 2)
       this.players.push(own ? first : this.cleanup, second)
-      const railGuard = tactic === 'single' || tactic === 'steal'
-      const supplyDefense = tactic === 'flex' || tactic === 'contain' || railGuard
-      const dedicated = role === 'defender' || tactic === 'press' || supplyDefense
-      const third = role === 'passer' || role === 'cycler' ? second : first
-      if (dedicated) this.designatedDefender = third
-      if (tactic === 'flex') {
-        const spread = this.variation(third)
-        this.shift = {
-          start: rotation.start + spread * (draw(seed, 61000) - 0.5) * 10,
-          finish: rotation.finish + spread * (draw(seed, 61001) - 0.5) * 12,
-        }
-      }
-      const supplyJob = (p: Player) => {
-        if (!supplyDefense && !isStrategy(tactic)) return 'pair'
-        if (p !== third) return tactic === 'steal' ? 'cycle' : 'relay'
-        return tactic === 'steal' ? 'guard' : 'support'
-      }
-      this.passers = [first, second].map(
-        (p, i) =>
-          new Passer(
-            p,
-            rail ? 1 - i : i,
-            seed,
-            supplyJob(p),
-            this.variation(p),
-            p === third ? policy?.specialist : policy?.passer,
-            policy?.intercept,
-            !!policy?.challenge,
-          ),
-      )
-      const assignment = (p: Player) => {
-        if (tactic === 'steal' && p !== third && p !== this.cleanup && policy?.challenge)
-          return 'steal'
-        if (!dedicated) return isStrategy(tactic) ? 'off' : tactic
-        if (p !== this.designatedDefender) return 'off'
-        return railGuard ? 'single' : supplyDefense ? 'contain' : 'press'
-      }
-      this.defense = [this.cleanup, first, second].map(
-        (p, i) =>
-          new DefensePlay(
-            p,
-            seed,
-            i,
-            assignment(p),
-            this.variation(p),
-            tactic === 'steal' && p !== third ? policy?.challenge : policy?.specialist,
-          ),
-      )
+      this.configure(role, first, second, rail)
     }
+  }
+  adapt(coach: RivalCoach, rival: Match2024) {
+    if (!this.away || !isStrategy(this.tactic)) return
+    const [first, second] = this.passers.map((p) => p.player)
+    const next = coach.update(
+      this.match,
+      rival,
+      this.tactic,
+      this.defense[0].deliveriesCovered(this.time),
+      !first.held && this.players.every((p) => p.held?.state !== 'feed' && !p.pinCount?.seconds),
+    )
+    if (!next || next === this.tactic) return
+    this.tactic = next
+    this.policy = coach.policy(next)
+    this.resetPilot()
+    this.configure('cleanup', first, second, false)
+  }
+  private configure(role: Role, first: Player, second: Player, rail: boolean) {
+    const { tactic, policy, rotation, seed } = this
+    const fluid = tactic === 'steal' && policy?.coordination !== undefined
+    const railGuard = tactic === 'single' || tactic === 'steal'
+    const supplyDefense = tactic === 'flex' || tactic === 'contain' || railGuard
+    const dedicated = role === 'defender' || tactic === 'press' || supplyDefense
+    const third = role === 'passer' || role === 'cycler' ? second : first
+    this.designatedDefender = dedicated ? third : undefined
+    if (tactic === 'flex') {
+      const spread = this.variation(third)
+      this.shift = {
+        start: rotation.start + spread * (draw(seed, 61000) - 0.5) * 10,
+        finish: rotation.finish + spread * (draw(seed, 61001) - 0.5) * 12,
+      }
+    }
+    const supplyJob = (p: Player) => {
+      if (!supplyDefense && !isStrategy(tactic)) return 'pair'
+      if (p !== third) return tactic === 'steal' ? 'cycle' : 'relay'
+      return tactic === 'steal' ? 'guard' : 'support'
+    }
+    this.passers = [first, second].map(
+      (p, i) =>
+        new Passer(
+          p,
+          rail ? 1 - i : i,
+          seed,
+          supplyJob(p),
+          this.variation(p),
+          p === third ? policy?.specialist : policy?.passer,
+          policy?.intercept,
+          !!policy?.challenge,
+        ),
+    )
+    const assignment = (p: Player) => {
+      if (tactic === 'steal' && p !== third && (fluid || p !== this.cleanup) && policy?.challenge)
+        return 'steal'
+      if (!dedicated) return isStrategy(tactic) ? 'off' : tactic
+      if (p !== this.designatedDefender) return 'off'
+      return railGuard ? 'single' : supplyDefense ? 'contain' : 'press'
+    }
+    this.defense = [this.cleanup, first, second].map(
+      (p, i) =>
+        new DefensePlay(
+          p,
+          seed,
+          i,
+          assignment(p),
+          this.variation(p),
+          tactic === 'steal' && p !== third ? policy?.challenge : policy?.specialist,
+          fluid,
+        ),
+    )
+    const i = third === first ? 1 : 0
+    this.pair = fluid
+      ? new CyclingPair(
+          this.cleanup,
+          this.passers[i],
+          [this.defense[0], this.defense[i + 1]],
+          seed,
+          policy,
+          policy.coordination!,
+          (p) => this.variation(p),
+        )
+      : undefined
   }
   staged(notes: Note[]) {
     return notes.filter(
@@ -190,6 +252,7 @@ export class Alliance2024 {
   }
   resetPilot() {
     this.pilot = new Auto2024()
+    this.pair?.reset(this.lead)
   }
   observe(notes: Note[], bodies: Body[], rival?: Alliance2024) {
     for (const p of this.players) p.observe(this.time, notes)
@@ -199,6 +262,7 @@ export class Alliance2024 {
     })
     if (rival) {
       const opponents = [rival.cleanup, ...rival.passers.map((p) => p.player)]
+      this.pair?.observe(this.time, notes, bodies, opponents)
       this.defense.forEach((d) => d.observe(this.time, opponents, rival.match.amplified))
       this.passers.forEach((p, i) =>
         p.observe(this.time, this.passers[1 - i].player, opponents, notes),
@@ -209,6 +273,17 @@ export class Alliance2024 {
     const c = this.cleanup
     const busy = (slot: number) => this.defense.some((d, i) => i !== slot && d.active)
     if (manual) this.defense[c === this.lead ? 0 : 1]?.clear()
+    if (this.pair && this.match.phase !== 'auto') {
+      const i = this.passers.findIndex((p) => p.player === this.designatedDefender)
+      const guard = this.passers[i]
+      if (guard.player !== this.lead || !manual) {
+        guard.player.command =
+          this.defense[i + 1].command(this.time, true) ??
+          guard.command(this.time, false, true, false, this.match)
+      }
+      this.pair.decide(this.match, manual ? this.lead : undefined, this.autoAmplify)
+      return
+    }
     if (c !== this.lead || !manual) {
       c.command =
         this.defense[0]?.command(
@@ -274,10 +349,20 @@ export class Alliance2024 {
     })
   }
   prepare(manual: boolean) {
-    if (this.autoAmplify && (!manual || this.cleanup !== this.lead) && this.cleanup.command.amplify)
+    if (
+      this.autoAmplify &&
+      (this.pair && this.match.phase !== 'auto'
+        ? this.pair.bots.some(
+            (c) => (!manual || c.player !== this.lead) && c.player.command.amplify,
+          )
+        : (!manual || this.cleanup !== this.lead) && this.cleanup.command.amplify)
+    )
       this.match.amplify()
     if (this.match.amplified) this.reserved = 0
-    if ((this.lead === this.cleanup || manual) && this.lead.held?.state !== 'feed') {
+    if (
+      ((this.lead === this.cleanup && !this.pair) || manual) &&
+      this.lead.held?.state !== 'feed'
+    ) {
       const b = this.lead.body
       // In Live drive the marker offers a short, legal relay from the far
       // Wing. Hold the selected landing point through the entire feed.
@@ -351,7 +436,7 @@ export class Alliance2024 {
     // Dispatch down one shared chute while the empty passer is approaching.
     const receivers = this.passers.filter(
       ({ player, pad, wantsSource }) =>
-        (wantsSource || (manual && player === this.lead)) &&
+        ((!this.pair && wantsSource) || (manual && player === this.lead)) &&
         (!this.soloPasser ||
           player !== this.designatedDefender ||
           (player === this.lead && manual)) &&
@@ -360,11 +445,18 @@ export class Alliance2024 {
         available(pad, 0.98),
     )
     const chute = SOURCES[this.side].feed
-    const collecting =
-      this.tactic === 'steal' &&
-      !this.cleanup.held &&
-      dist(this.cleanup.body, chute) < 2.45 &&
-      available(chute, 1.25)
+    const collecting = this.pair
+      ? this.pair.bots.some(
+          (c) =>
+            c.source &&
+            !c.player.held &&
+            dist(c.player.body, chute) < 2.45 &&
+            available(chute, 1.25),
+        )
+      : this.tactic === 'steal' &&
+        !this.cleanup.held &&
+        dist(this.cleanup.body, chute) < 2.45 &&
+        available(chute, 1.25)
     const feed = collecting
       ? chute
       : (receivers.sort((a, b) => dist(a.player.body, a.pad) - dist(b.player.body, b.pad))[0]

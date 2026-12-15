@@ -289,7 +289,11 @@ export class Referee {
           bumperClearance(u, v, u.half, v.half) <= 1e-6)
       if (impact) {
         for (const { attacker, other } of [a, b]) {
-          if (attacker.team.defender === attacker.name && other.team.cleanup === other.player)
+          if (
+            (attacker.team.defender === attacker.name ||
+              attacker.team.contester === attacker.name) &&
+            other.team.isScorer(other.player)
+          )
             attacker.team.recordPressure(other.player)
         }
       }

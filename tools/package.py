@@ -53,6 +53,7 @@ if __name__ == "__main__":
             if p.suffix
             in {
                 ".md",
+                ".csv",
                 ".html",
                 ".json",
                 ".ts",

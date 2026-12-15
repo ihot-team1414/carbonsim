@@ -1,6 +1,7 @@
 import { DriveWorld, type Body } from '../../shared/physics'
 import { draw, nextSeed, Perception, STEP_SECONDS as dt } from '../../shared/sim'
 import { nextRole, isStrategy, roleFor, defaultHome, defaultRival } from './strategy'
+import { RivalCoach } from './adaptive'
 import { Referee } from './referee'
 import { AUTO_SECONDS } from './rules'
 import { Alliance2024 } from './alliance'
@@ -22,6 +23,7 @@ export class Game2024 {
   readonly notes: Note[]
   readonly world = new DriveWorld(FIELD)
   readonly referee: Referee
+  private coach?: RivalCoach
   readonly home: Alliance2024
   readonly away?: Alliance2024
   private sides: Alliance2024[]
@@ -144,7 +146,10 @@ export class Game2024 {
     this.defense = options.defense ?? defaultRival
     const requested = this.traffic ? (options.role ?? 'cleanup') : 'cleanup'
     // Preserve symmetric legacy links. An explicit strategy owns its third job.
-    const home = options.homeDefense ?? options.defense ?? defaultHome(requested)
+    const home =
+      options.homeDefense ??
+      (options.defense === 'adaptive' ? defaultHome(requested) : options.defense) ??
+      defaultHome(requested)
     this.homeDefense =
       requested === 'defender' && !isStrategy(home) && home !== 'contain' && home !== 'flex'
         ? 'press'
@@ -164,16 +169,20 @@ export class Game2024 {
     )
     this.sides = [this.home]
     if (this.traffic) {
+      const tactic =
+        this.defense === 'adaptive'
+          ? (this.coach = new RivalCoach(this.seed, options.opponentPolicy)).opening()
+          : this.defense
       this.away = new Alliance2024(
         this.side === 'blue' ? 'red' : 'blue',
         this.seed ^ 0x4ac97,
         'cleanup',
         true,
-        this.defense,
+        tactic,
         true,
         this.notes,
         options.opponentRotation,
-        options.opponentPolicy,
+        this.coach && isStrategy(tactic) ? this.coach.policy(tactic) : options.opponentPolicy,
       )
       this.sides.push(this.away)
     }
@@ -195,7 +204,7 @@ export class Game2024 {
       defense: this.defense,
       homeDefense: this.homeDefense,
       policy: this.home.policy,
-      opponentPolicy: this.away?.policy,
+      opponentPolicy: this.coach ? this.coach.steal : this.away?.policy,
       rotation: this.home.rotation,
       opponentRotation: this.away?.rotation,
       mode: this.mode,
@@ -219,11 +228,13 @@ export class Game2024 {
       this.accrued -= dt
       const manual = this.liveDrive
       const changed = manual !== this.lastManual
-      if (changed && this.role === 'cleanup') this.home.resetPilot()
+      if (changed && (this.role === 'cleanup' || this.homeDefense === 'steal'))
+        this.home.resetPilot()
       this.lastManual = manual
       if (changed || this.ticks % 6 === 0) {
         for (const team of this.sides)
           for (const p of team.players) p.pinCount = this.referee.pinSignal(p)
+        if (this.coach && this.away) this.away.adapt(this.coach, this.home.match)
         this.home.decide(manual)
         this.away?.decide()
         this.action = this.home.actions[0]

@@ -94,6 +94,9 @@ export class Auto2024 {
   path: XZ[] = []
   action = 'Preload'
   private active?: Route
+  get pickup() {
+    return this.active?.task.note
+  }
   private skip = new Map<string, number>()
   private waitSince = 0
   private sweep = 0
@@ -123,7 +126,13 @@ export class Auto2024 {
     if (v.canClimb && m.remaining < 5.6 && m.phase === 'endgame') {
       tasks.push({ key: 'stage', stage: true, point: STAGES[side].center })
     } else if (v.held) {
-      if (m.phase !== 'auto' && !m.amplified && m.charge < 2 && m.remaining > 9)
+      if (
+        v.ampOwner !== false &&
+        m.phase !== 'auto' &&
+        !m.amplified &&
+        m.charge < 2 &&
+        m.remaining > 9
+      )
         tasks.push({ key: 'amp', goal: 'amp', point: ampDock(side) })
       if (
         !v.traffic &&
@@ -173,7 +182,8 @@ export class Auto2024 {
           },
         })
       }
-      if ((m.phase !== 'auto' && !v.traffic) || roaming(v))
+      if (v.receive) tasks.push({ key: 'receive', point: v.receive })
+      else if ((m.phase !== 'auto' && !v.traffic) || roaming(v))
         tasks.push({ key: 'source', point: SOURCES[side].feed })
       else {
         // Sweep both open lanes within camera range of the landing spots,
@@ -223,8 +233,16 @@ export class Auto2024 {
     const end = v.canClimb && m.phase === 'endgame' && m.remaining < 5.6
     if (!v.held) this.loadedSince = time
     let r = this.active
+    if (
+      r?.task.key === 'receive' &&
+      (!v.receive ||
+        distance(r.task.point, v.receive) > 0.4 ||
+        this.candidates(v).some((n) => (this.skip.get('note' + n.id) ?? 0) <= time))
+    )
+      r = undefined
     if (r?.task.key.startsWith('search')) {
-      if (distance(b, r.task.point) < 0.6 || time - r.advanced > 1.1) {
+      if (v.receive || (v.ampOwner !== undefined && roaming(v))) r = undefined
+      else if (distance(b, r.task.point) < 0.6 || time - r.advanced > 1.1) {
         this.sweep = Number(r.task.key.slice(6)) + 1
         r = undefined
       } else if (this.candidates(v).some((n) => (this.skip.get('note' + n.id) ?? 0) <= time))
@@ -257,7 +275,9 @@ export class Auto2024 {
                     distance(n, SOURCES[v.side].feed) < 2),
               )
             : notes.some((n) => distance(n, SOURCES[v.side].feed) < 2))) ||
-        (r.task.goal === 'amp' && (m.amplified || m.charge === 2)))
+        (v.held !== 'feed' &&
+          ((r.task.goal === 'amp' && (m.amplified || m.charge === 2 || v.ampOwner === false)) ||
+            (r.task.goal === 'speaker' && v.ampOwner && (this.skip.get('amp') ?? 0) <= time))))
     )
       r = undefined
     const contested = inTraffic(v)
@@ -320,7 +340,7 @@ export class Auto2024 {
       ? min(1.65, d * 1.7)
       : min(defaultLimits.maxSpeed, sqrt(9.6 * max(0, d + (final ? 0 : 0.34))), final ? d * 4.3 : 4)
     const theta = atan2(p.z - b.z, p.x - b.x)
-    const angle = wrap(theta - b.yaw)
+    const angle = wrap((task.key === 'receive' ? (v.side === 'blue' ? 0 : Math.PI) : theta) - b.yaw)
     const approach = note && distance(b, note) < 2.35
     let gain = approach ? max(0, cos(angle)) : 1
     // Close the distance while turning, leaving room for the front rollers.
@@ -374,26 +394,31 @@ export class Auto2024 {
     const stocked = notes.filter((n) => stagingArea(n, v.side)).length >= 2
     const amplify =
       bank &&
+      !v.waitForCharge &&
       aligned &&
       v.autoAmplify &&
       (stocked || time - this.waitSince > (contested ? profile.wait : 2.5) || m.remaining < 14)
-    if (bank && aligned) r.advanced = time
+    if ((bank || v.waitForCharge) && aligned) r.advanced = time
     this.action =
-      bank && aligned && !amplify
-        ? v.autoAmplify
-          ? 'Wait for supply'
-          : 'Ready · Amplify with B'
-        : task.stage
-          ? 'Latch on stage'
-          : goal
-            ? speaker && !goodLook
-              ? 'Find a cleaner shot'
-              : (fire && v.ready ? 'Shoot ' : 'Line up · ') + goal
-            : task.key === 'source'
-              ? 'Collect at Source'
-              : note
-                ? 'Collect Note ' + (note.id + 1)
-                : 'Search for Notes'
+      v.waitForCharge && aligned
+        ? 'Stage for amplification'
+        : bank && aligned && !amplify
+          ? v.autoAmplify
+            ? 'Wait for supply'
+            : 'Ready · Amplify with B'
+          : task.stage
+            ? 'Latch on stage'
+            : goal
+              ? speaker && !goodLook
+                ? 'Find a cleaner shot'
+                : (fire && v.ready ? 'Shoot ' : 'Line up · ') + goal
+              : task.key === 'receive'
+                ? 'Meet relay'
+                : task.key === 'source'
+                  ? 'Collect at Source'
+                  : note
+                    ? 'Collect Note ' + (note.id + 1)
+                    : 'Search for Notes'
     this.path = [{ x: b.x, z: b.z }, ...waypoints]
     const omega =
       Math.sign(angle) * min(defaultLimits.maxOmega, abs(angle) * 6, sqrt(12 * abs(angle)))
@@ -409,7 +434,7 @@ export class Auto2024 {
             )
           : omega,
       aim,
-      shoot: fire && (!bank || amplify),
+      shoot: fire && !v.waitForCharge && (!bank || amplify),
       target: goal,
       amplify,
       intake: !v.held,

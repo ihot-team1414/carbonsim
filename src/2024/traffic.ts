@@ -29,6 +29,9 @@ export class Passer {
   private stalledSince = 0
   private separateUntil = 0
   private cycle?: Cycle
+  get inbound() {
+    return this.cycle?.lastIncoming ?? -Infinity
+  }
   resumeAfterDefense() {
     this.cycle?.resumeAfterDefense()
   }
@@ -92,6 +95,8 @@ export class Passer {
     match?: Readonly<Match2024>,
     marked = false,
     roaming = false,
+    relayHome = false,
+    patrol = 0,
   ): Command2024 {
     this.screening = false
     const { player: a, lane: i, pad } = this
@@ -142,6 +147,8 @@ export class Passer {
         drive,
         marked,
         roaming,
+        relayHome,
+        patrol,
       )
       if (command) return command
     }
@@ -346,13 +353,15 @@ export class DefensePlay {
   private shadow = false
   private press?: Press
   private challenge?: Challenge
+  private cargo = new DelayedCenters()
+  opportunity = false
   private supplyDefense?: SupplyDefense
   private release = new PinRelease()
   action = ''
   path: XZ[] = []
   private repositioning = false
   get active() {
-    return !!this.action && !this.repositioning
+    return !!this.action && !this.repositioning && !this.opportunity
   }
   constructor(
     private player: Player,
@@ -361,6 +370,7 @@ export class DefensePlay {
     private mode: Defense,
     variation = 0,
     variant: Variant = 0,
+    private fluid = false,
   ) {
     if (mode === 'steal' && variant) this.challenge = new Challenge(variant)
     if (mode === 'press' && slot > 0) this.press = new Press(seed)
@@ -369,11 +379,24 @@ export class DefensePlay {
         variation * (draw(seed, 64000 + slot) - 0.5),
         variant,
         mode === 'single',
+        fluid,
       )
     this.next = AUTO_SECONDS + (slot === 0 ? 2 : 7 + slot * 3) + draw(seed, 51000 + slot) * 3
   }
   observe(time: number, rivals: Player[], boosted = false) {
-    this.challenge?.observe(time, this.player.body, rivals[0], boosted)
+    this.challenge?.observe(
+      time,
+      this.player.body,
+      this.fluid ? rivals : rivals.slice(0, 1),
+      boosted,
+    )
+    if (this.fluid && this.supplyDefense)
+      this.cargo.record(
+        time,
+        rivals.map((p) =>
+          p.held && distance(p.body, this.player.body) < cameraRange ? p.body : undefined,
+        ),
+      )
     this.press?.observe(time, this.player.body, rivals[0])
     this.vision.record(
       time,
@@ -390,10 +413,11 @@ export class DefensePlay {
     )
   }
   clear() {
+    this.opportunity = false
     this.action = ''
     this.path = []
   }
-  command(time: number, available: boolean): Command2024 | undefined {
+  command(time: number, available: boolean, contest = false): Command2024 | undefined {
     this.clear()
     const a = this.player,
       b = a.body,
@@ -443,20 +467,29 @@ export class DefensePlay {
       if (time < this.yieldUntil)
         return drive('Clear protected Source', x < 2.95 ? point(2.25, 4.89) : point(4.21, 5.72), 3)
     }
-    if (!available) return
+    if (!available && !(contest && this.challenge)) return
     if (this.supplyDefense) {
       this.repositioning = time <= AUTO_SECONDS || time >= supplyExit
+      const cargo = this.fluid ? this.cargo.snapshot(time)?.centers.map(Boolean) : undefined
       return this.supplyDefense.command(
         time,
         a,
         this.mode === 'single' ? [...others, scorer] : others,
         drive,
         frame?.time ?? time,
+        cargo && [...cargo.slice(1), cargo[0]],
       )
     }
     this.repositioning = false
-    if (this.mode === 'steal')
-      return guardedLane(a, others) ? undefined : this.challenge?.command(time, a, drive)
+    if (this.mode === 'steal') {
+      const play = guardedLane(a, others)
+        ? undefined
+        : this.challenge?.command(time, a, drive, contest)
+      // A brief intake contest leaves the full-time rail job with the
+      // guard. Only one empty cycler can take this detour per decision.
+      this.opportunity = !!play && contest
+      return play
+    }
     if (this.mode === 'press') return this.press?.command(time, a, drive)
     if (
       this.mode === 'off' ||

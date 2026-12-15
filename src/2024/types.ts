@@ -19,7 +19,7 @@ export type GameOptions = {
   rotation?: Rotation
   opponentRotation?: Rotation
   role?: Role
-  defense?: Defense
+  defense?: Defense | 'adaptive'
   homeDefense?: Defense
   side?: Alliance
   seed?: number
@@ -80,6 +80,9 @@ export type ShotSolution = {
 export type AutoView = {
   cleanupVariant?: Variant
   roam?: boolean
+  ampOwner?: boolean
+  waitForCharge?: boolean
+  receive?: XZ
   variation?: number
   time: number
   side: Alliance
