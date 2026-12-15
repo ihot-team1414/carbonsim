@@ -27,6 +27,10 @@ try {
   assert.equal(await read('gridLabel'), '1414 · Cleanup')
   assert.equal(await seed(), '51')
   assert.equal(await page.locator('#defense').inputValue(), 'press')
+  assert.equal(await page.locator('#homeDefense').inputValue(), 'contain')
+  assert.match(await read('teamPlan'), /P1 cuts off passes/)
+  assert.match(await read('metrics'), /Score margin/)
+  assert.match(await read('metrics'), /Foul points conceded/)
   assert.match(await read('metrics'), /Contact during aim/)
   assert.match(await read('rivalStats'), /Feeds contested/)
   assert.equal(await page.locator('#zoneStrip').isVisible(), true)
@@ -87,7 +91,14 @@ try {
   await page.locator('#role').selectOption('defender')
   assert.equal(await read('gridLabel'), '1414 · Defender')
   assert.equal(await read('defenseLabel'), 'Opponent defense')
+  assert.match(await read('teamPlan'), /1414 cuts off passes/)
+  await page.locator('#homeDefense').selectOption('press')
   assert.match(await read('teamPlan'), /1414 defends against R1/)
+  await page.locator('#defense').selectOption('contain')
+  assert.match(await read('teamPlan'), /R2 challenges our passer/)
+  const matchup = new URL(await page.locator('#repeatRun').getAttribute('href')).searchParams
+  assert.equal(matchup.get('homeDefense'), 'press')
+  assert.equal(matchup.get('defense'), 'contain')
   assert.equal(
     new URL(await page.locator('#repeatRun').getAttribute('href')).searchParams.get('role'),
     'defender',
@@ -112,6 +123,7 @@ try {
   assert.equal(await read('callLog'), 'No penalties')
   assert.equal(await page.locator('#awayStat').isVisible(), false)
   assert.equal(await page.locator('#defenseRow').isVisible(), false)
+  assert.equal(await page.locator('#homeDefenseRow').isVisible(), false)
   assert.equal(await page.locator('#roleRow').isVisible(), false)
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)
   assert.deepEqual(errors, [])

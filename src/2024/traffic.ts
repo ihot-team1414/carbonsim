@@ -1,9 +1,9 @@
-import { Press, PinRelease } from './press'
+import { Press, PinRelease, SupplyDefense, supplyExit } from './press'
 import { defaultLimits, type Body } from '../../shared/physics'
 import { cameraRange, DelayedCenters, draw } from '../../shared/sim'
 import { LENGTH, SOURCES, X, sign, type Alliance, type XZ } from './field'
 import { canFeedHome, wingEdge, markingsFor, opponent, overlaps, pocket } from './zones'
-import { SHOOTER, stagingSpots } from './notes'
+import { SHOOTER, stagingSpots, solveShot } from './notes'
 import { turn, type Player } from './robot'
 import { AUTO_SECONDS, ENDGAME_START } from './rules'
 import type { Command2024, Defense } from './types'
@@ -41,18 +41,22 @@ export class Passer {
     readonly player: Player,
     private lane: number,
     private seed: number,
+    private relay = false,
   ) {
     const { side } = player
     const feed = SOURCES[side].feed
-    this.pad = { x: feed.x - sign(side) * (lane ? 1.05 : 0.25), z: feed.z + (lane ? 0.74 : -0.36) }
+    // A single supplier can use the shorter outside circuit in either roster slot.
+    const outer = lane || this.relay
+    this.pad = {
+      x: feed.x - sign(side) * (outer ? 1.05 : 0.25),
+      z: feed.z + (outer ? 0.74 : -0.36),
+    }
     this.spots = stagingSpots(side)
-    // Two separated Amp-side pickups and one central option. The
-    // passer remembers where it aimed even outside camera range.
-    this.outlets = [
-      [2.73, 0.97],
-      [1.78, 1.15],
-      [2.57, 2.36],
-    ].map(([x, z]) => ({ x: X(side, x), z }))
+    // Spread consecutive passes. A sole relay keeps the third landing
+    // near the Amp so the scorer can reload without crossing the defender.
+    this.outlets = [[2.73, 0.97], [1.78, 1.15], this.relay ? [2.34, 1.43] : [2.57, 2.36]].map(
+      ([x, z]) => ({ x: X(side, x), z }),
+    )
     player.passTarget = this.spots[lane]
   }
 
@@ -65,9 +69,11 @@ export class Passer {
     // Offset opposing crossings. After midfield, fork to separate handoffs.
     // The protected Stage extends beyond the truss feet in endgame.
     // Shift both lanes toward the rail to preserve turning clearance.
+    const relay = this.relay && soloPasser && time > AUTO_SECONDS
     const inside = time >= ENDGAME_START ? 6.44 : 6.28
     const outside = time >= ENDGAME_START ? 7.5 : 7.42
-    const lane = (i ? outside : inside) + 0.1 * (draw(this.seed, 20000 + 2 * a.passes + i) - 0.5)
+    const lane =
+      (i || relay ? outside : inside) + 0.1 * (draw(this.seed, 20000 + 2 * a.passes + i) - 0.5)
     const crossLane = side === 'blue' ? inside : time >= ENDGAME_START ? outside : 7.43
     const ampLane = side === 'blue' ? 1.83 : 0.85
     const auto = time <= AUTO_SECONDS
@@ -114,7 +120,7 @@ export class Passer {
       // square bumpers to rotate, even with lateral lane variation.
       const edge = LENGTH - wingEdge - Math.SQRT2 * b.half
       // A lone passer can turn back sooner, still clear of the Wing.
-      const offset = !i ? 0.04 : soloPasser ? 0.55 : 0.95
+      const offset = relay ? 0.21 : !i ? 0.04 : soloPasser ? 0.55 : 0.95
       const p = auto ? point(wingEdge - 0.14, i ? 1.1 : 6.52) : point(edge - offset, lane)
       // A passer still in the Amp lane at the horn must clear the
       // truss before merging into the two-way Source lane.
@@ -134,6 +140,12 @@ export class Passer {
       // Do not wait for a pinned chassis to reach a fixed firing point.
       const clear = canFeedHome(side, b, auto, SHOOTER.feedSeconds)
       const fire = clear && (distance(b, p) < 1.05 || (!auto && x > 7.8)) && hypot(b.vx, b.vz) < 1.4
+      // Turn toward the settled pass bearing while braking. Once slow,
+      // switch back to live velocity compensation and normal feed checks.
+      const preset = relay && !fire && distance(b, p) < 4 && hypot(b.vx, b.vz) > 1.25
+      const facing = preset
+        ? solveShot({ ...b, ...p, vx: 0, vz: 0, omega: 0 }, side, 'pass', a.passTarget).yaw
+        : yaw
       return {
         ...drive(
           fire
@@ -144,8 +156,9 @@ export class Passer {
                 ? 'Return to wing'
                 : 'Clear opponent wing',
           p,
+          facing,
         ),
-        aim: fire || distance(b, p) < 3.5,
+        aim: !preset && (fire || distance(b, p) < 3.5),
         shoot: fire,
       }
     }
@@ -228,13 +241,13 @@ export class DefensePlay {
   private returning = false
   private shadow = false
   private press?: Press
+  private supplyDefense?: SupplyDefense
   private release = new PinRelease()
   action = ''
   path: XZ[] = []
+  private repositioning = false
   get active() {
-    return (
-      !!this.action && this.action !== 'Clear protected Source' && this.action !== 'Release pin'
-    )
+    return !!this.action && !this.repositioning
   }
   constructor(
     private player: Player,
@@ -243,6 +256,7 @@ export class DefensePlay {
     private mode: Defense,
   ) {
     if (mode === 'press' && slot > 0) this.press = new Press(seed)
+    if (mode === 'contain' && slot > 0) this.supplyDefense = new SupplyDefense()
     this.next = AUTO_SECONDS + (slot === 0 ? 2 : 7 + slot * 3) + draw(seed, 51000 + slot) * 3
   }
   observe(time: number, rivals: Player[]) {
@@ -269,6 +283,7 @@ export class DefensePlay {
       this.path = [{ x: b.x, z: b.z }, p]
       return follow(b, p, yaw, cap)
     }
+    this.repositioning = true
     const visible = this.vision.snapshot(time)?.centers ?? []
     const release = this.release.command(time, a, visible, drive)
     if (release) return release
@@ -277,9 +292,9 @@ export class DefensePlay {
     // The referee uses the actual solved poses, including late shoves.
     const enemy = opponent(side)
     const envelope = (p: XZ) => ({ ...p, yaw: 0, half: b.half * Math.SQRT2 + 0.12 })
-    // A screen or a pickup can push the cleanup robot back toward the
-    // protected Source even after its defensive assignment has ended.
-    if (source && time > AUTO_SECONDS && x < 4.3 && b.z > 5) {
+    // A screen or a shove can push a robot into the protected Source,
+    // even after its defensive assignment has ended.
+    if ((source || this.supplyDefense) && time > AUTO_SECONDS && x < 4.3 && b.z > 5) {
       const predicted = envelope({ x: b.x + b.vx * 0.3, z: b.z + b.vz * 0.3 })
       if (
         others.some(
@@ -297,6 +312,11 @@ export class DefensePlay {
         return drive('Clear protected Source', x < 2.95 ? point(2.25, 4.89) : point(4.21, 5.72), 3)
     }
     if (!available) return
+    if (this.supplyDefense) {
+      this.repositioning = time <= AUTO_SECONDS || time >= supplyExit
+      return this.supplyDefense.command(time, a, others, drive)
+    }
+    this.repositioning = false
     if (this.mode === 'press') return this.press?.command(time, a, drive)
     if (
       this.mode === 'off' ||

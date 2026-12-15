@@ -1,7 +1,7 @@
 import { cameraRange, DelayedCenters, draw } from '../../shared/sim'
 import { defaultLimits, FieldContacts } from '../../shared/physics'
 import { FIELD, SPEAKERS, X, sign, type XZ } from './field'
-import { AUTO_SECONDS, ENDGAME_START } from './rules'
+import { AUTO_SECONDS, ENDGAME_START, MATCH_SECONDS } from './rules'
 import { opponent, markingsFor, pocket } from './zones'
 import type { Player } from './robot'
 
@@ -57,6 +57,71 @@ export class PinRelease {
       this.retry = time + 0.9
     }
     if (this.exit) return drive('Release pin', this.exit, 4.45, b.yaw)
+  }
+}
+
+// Leave time to cross the home Stage before the endgame. Parking on
+// the midfield side keeps both the Source lane and the center latch open.
+export const supplyExit = ENDGAME_START - 4
+
+export class SupplyDefense {
+  private recoverUntil = 0
+  private contestSince?: number
+
+  command(time: number, player: Player, passers: readonly (XZ | undefined)[], drive: Drive) {
+    if (player.held) return
+    const { body: b, side } = player
+    const x = X(side, b.x)
+    const point = (x: number, z: number) => ({ x: X(side, x), z })
+    if (time <= AUTO_SECONDS) {
+      // After the last midfield pickup, line up short of the crossing.
+      if (time > AUTO_SECONDS - 2.4 && b.z > 5.45 && x > 6.55)
+        return drive('Stage for defense', point(7.32, 5.95), 4)
+      return
+    }
+    if (time >= supplyExit) {
+      if (b.z > 5.01 && x > 5.08) return drive('Park at Stage', point(4.58, 6.49), 3.8)
+      if (b.z > 4.47) return drive('Park at Stage', point(4.64, 4.09), 3.5)
+      // A scorer coming around the outside post needs this entire gap.
+      // Let it enter first, then come back to overlap the Stage tape.
+      if (time < MATCH_SECONDS - 1.55) return drive('Clear climb lane', point(7.63, 4.1), 3)
+      return drive('Park at Stage', point(6.17, 4.1), 3)
+    }
+    // The second slot starts in the Amp lane. Let opening traffic cross
+    // before entering the passing lane beside the near Stage foot.
+    if (b.z < 5.35 && x > 5.3) return drive('Cross to Source lane', point(7.65, 6.95), 4.8)
+    if (time < AUTO_SECONDS + 1.66) return drive('Watch Source lane', point(6.83, 5.56), 4.45)
+    if (time < AUTO_SECONDS + 3.42) return drive('Watch Source lane', point(5.01, 6.63), 4.45)
+    const rival = passers
+      .filter((p): p is XZ => !!p && X(side, p.x) < 8 && p.z > 5.35)
+      .sort((p, q) => dist(b, p) - dist(b, q))[0]
+    const close = rival && dist(b, rival) < 1.48
+    if (close) this.contestSince ??= time
+    else this.contestSince = undefined
+
+    // Bound even open-floor shoves that never start a referee pin count.
+    // Brake early if pushed back toward the diagonal Source wall.
+    const approaching = x < 4.22 || x + sign(side) * b.vx * 0.32 < 3.95
+    if (approaching || (this.contestSince !== undefined && time - this.contestSince > 2.45)) {
+      this.recoverUntil = time + 1.22
+      this.contestSince = undefined
+    }
+    if (time < this.recoverUntil) {
+      // When pushed past the passer, leave sideways first. A straight
+      // return to our Wing here would keep pushing into the same robot.
+      if (x > 6.45 && b.z > 6.2 && close && X(side, rival.x) < x)
+        return drive('Reset passing lane', point(x, 5.42), 4.5)
+      if (x > 5.25) return drive('Reset passing lane', point(4.4, 6.58), 4.5)
+      if (b.z > 5.73 && x < 4.28) return drive('Clear Source traffic', point(4.46, 5.57), 4.35)
+      return drive('Reset passing lane', point(4.73, 5.63), 4.35)
+    }
+    if (!rival) return drive('Watch Source lane', point(5.1, 6.91), 4.45)
+    const nx = X(side, rival.x)
+    const z = clamp(rival.z, 6.32, 7.5)
+    const envelope = { ...rival, yaw: 0, half: b.half * Math.SQRT2 + 0.12 }
+    if (nx < 3.25 || pocket(opponent(side), envelope) === 'Source')
+      return drive('Guard Source exit', point(4.92, z), 4.2)
+    return drive('Cut off pass', point(clamp(nx, 4.62, 5.93), z), 4.55)
   }
 }
 

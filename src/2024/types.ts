@@ -7,12 +7,13 @@ export type Goal = 'speaker' | 'amp'
 export type Aim = Goal | 'pass'
 export type Mode2024 = 'auto' | 'manual'
 
-export type Defense = 'press' | 'mixed' | 'source' | 'raid' | 'off'
+export type Defense = 'contain' | 'press' | 'mixed' | 'source' | 'raid' | 'off'
 export type Role = 'cleanup' | 'passer' | 'defender'
 
 export type GameOptions = {
   role?: Role
   defense?: Defense
+  homeDefense?: Defense
   side?: Alliance
   seed?: number
   mode?: Mode2024

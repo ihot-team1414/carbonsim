@@ -83,7 +83,7 @@ export class Alliance2024 {
     private seed: number,
     role: Role,
     private traffic: boolean,
-    defense: Defense,
+    readonly tactic: Defense,
     away: boolean,
     notes: Note[],
   ) {
@@ -103,17 +103,20 @@ export class Alliance2024 {
       const first = own ? make(1.2, 5.4, 1) : this.lead,
         second = make(1.3, 1.03, 2)
       this.players.push(own ? first : this.cleanup, second)
-      this.passers = [new Passer(first, 0, seed), new Passer(second, 1, seed)]
-      const dedicated = role === 'defender' || defense === 'press'
+      const dedicated = role === 'defender' || tactic === 'press' || tactic === 'contain'
       if (dedicated) this.designatedDefender = role === 'passer' ? second : first
+      const relay = (p: Player) => tactic === 'contain' && p !== this.designatedDefender
+      this.passers = [
+        new Passer(first, 0, seed, relay(first)),
+        new Passer(second, 1, seed, relay(second)),
+      ]
+      const assignment = (p: Player) => {
+        if (!dedicated) return tactic
+        if (p !== this.designatedDefender) return 'off'
+        return tactic === 'contain' ? 'contain' : 'press'
+      }
       this.defense = [this.cleanup, first, second].map(
-        (p, i) =>
-          new DefensePlay(
-            p,
-            seed,
-            i,
-            dedicated ? (p === this.designatedDefender ? 'press' : 'off') : defense,
-          ),
+        (p, i) => new DefensePlay(p, seed, i, assignment(p)),
       )
     }
   }
@@ -171,7 +174,8 @@ export class Alliance2024 {
         })
     }
     // Only one defensive assignment per side, including Source pressure.
-    const soloPasser = !!this.designatedDefender && this.time < ENDGAME_START - 2.5
+    const soloPasser =
+      !!this.designatedDefender && (this.tactic === 'contain' || this.time < ENDGAME_START - 2.5)
     let screening = false
     this.passers.forEach((p, i) => {
       if (p.player === this.lead && manual) return
@@ -260,7 +264,7 @@ export class Alliance2024 {
     const receivers = this.passers.filter(
       ({ player, pad }) =>
         (player !== this.designatedDefender ||
-          this.time > ENDGAME_START - 2.5 ||
+          (this.tactic !== 'contain' && this.time > ENDGAME_START - 2.5) ||
           (player === this.lead && manual)) &&
         !player.held &&
         dist(player.body, pad) < 2.05 &&

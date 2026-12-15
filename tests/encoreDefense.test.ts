@@ -114,7 +114,12 @@ test('a real kick-plate pin counts, releases for six feet and five seconds, then
 
 test('1414 can play either color on defense, pressure a moving scorer and leave a functioning offense', () => {
   for (const side of sides) {
-    const g = new Game2024({ side, role: 'defender', seed: side === 'blue' ? 1414 : 902 })
+    const g = new Game2024({
+      side,
+      role: 'defender',
+      homeDefense: 'press',
+      seed: side === 'blue' ? 1414 : 902,
+    })
     const rival = g.away!
     expect(g.home.designatedDefender).toBe(g.home.lead)
     expect(g.nextMatch().role).toBe('defender')
@@ -180,3 +185,113 @@ test('mixed defense shares one assignment across Source pressure, raids and scre
   expect(jobs.has('1414')).toBeTrue()
   expect(jobs.has('P1') || jobs.has('P2')).toBeTrue()
 }, 25000)
+
+test('pass defense follows the delayed lane track, backs out of a shove and yields to the referee', () => {
+  for (const side of sides) {
+    const game = new Game2024({ side, role: 'defender', homeDefense: 'contain' })
+    const player = game.home.lead,
+      play = game.home.defense[1]
+    const enemy = game.away!,
+      passer = enemy.players[2]
+    player.held = undefined
+    Object.assign(player.body, { x: X(side, 7.8), z: 7.25 })
+    Object.assign(passer.body, { x: X(side, 6.8), z: 7.25 })
+    play.observe(20, [enemy.cleanup, passer])
+    play.command(20.07, true)
+    expect(play.action).toBe('Watch Source lane')
+    play.command(20.09, true)
+    expect(play.action).toBe('Cut off pass')
+    // Both robots are stopped in open space with the passer on the
+    // homeward side. Reversing straight into it would sustain the jam.
+    const exit = play.command(22.56, true)!
+    expect(play.action).toBe('Reset passing lane')
+    expect(exit.vz!).toBeLessThan(0)
+    expect(exit.vx).toBe(0)
+    Object.assign(passer.body, { x: X(side, 2.05), z: 7.4 })
+    play.observe(22.6, [enemy.cleanup, passer])
+    play.command(23.3, true)
+    expect(play.action).toBe('Reset passing lane')
+    play.command(23.8, true)
+    expect(play.action).toBe('Guard Source exit')
+    expect(X(side, play.path.at(-1)!.x)).toBeGreaterThan(4)
+    player.pinCount = { started: 21.4, seconds: 2.5 }
+    play.command(23.9, true)
+    expect(play.action).toBe('Release pin')
+    expect(play.active).toBeFalse()
+    player.pinCount = undefined
+    play.command(24, false)
+    expect(play.action).toBe('')
+    play.command(126, true)
+    expect(play.action).toBe('Park at Stage')
+    expect(play.active).toBeFalse()
+    Object.assign(player.body, { x: X(side, 6.2), z: 4.1 })
+    play.command(145, true)
+    expect(play.action).toBe('Clear climb lane')
+    expect(X(side, play.path.at(-1)!.x)).toBeGreaterThan(7.5)
+    play.command(148.5, true)
+    expect(play.action).toBe('Park at Stage')
+    expect(X(side, play.path.at(-1)!.x)).toBeLessThan(6.3)
+  }
+})
+
+test('both alliances can deny passes independently and role rotation preserves the matchup', () => {
+  const game = new Game2024()
+  expect(game.homeDefense).toBe('contain')
+  expect(game.defense).toBe('press')
+  expect(game.home.designatedDefender).toBe(game.home.players[1])
+  const next = game.nextMatch()
+  expect(next.homeDefense).toBe(game.homeDefense)
+  expect(next.defense).toBe(game.defense)
+  expect(next.home.designatedDefender).toBe(next.home.players[2])
+  expect(next.home.passers[0].pad).toEqual(game.home.passers[1].pad)
+  const reverse = new Game2024({ side: 'red', homeDefense: 'off', defense: 'contain' })
+  expect(reverse.home.designatedDefender).toBeUndefined()
+  expect(reverse.away!.designatedDefender).toBe(reverse.away!.players[1])
+  expect(reverse.nextMatch().homeDefense).toBe('off')
+  const legacy = new Game2024({ defense: 'raid' })
+  expect(legacy.homeDefense).toBe('raid')
+})
+
+test('one supplier keeps feeding through defense while the other slot denies passes and parks', () => {
+  const game = new Game2024({ seed: 1414 })
+  const rival = game.away!
+  const jobs = new Set<string>()
+  let multiple = false,
+    outOfPeriod = false,
+    stalled = 0,
+    longest = 0
+  for (let i = 0; i < 4500; i++) {
+    game.step(1 / 30)
+    const home = game.home
+    for (const team of [home, rival]) {
+      const active =
+        team.defense.filter((d) => d.active).length + team.passers.filter((p) => p.screening).length
+      multiple ||= active > 1
+    }
+    if (game.time <= 15 || game.time > 126.1) outOfPeriod ||= !!home.defender
+    jobs.add(home.actions[1])
+    const d = home.designatedDefender!.body,
+      p = rival.players[2].body
+    const close = Math.hypot(d.x - p.x, d.z - p.z) < 1.4
+    const slow = Math.max(Math.hypot(d.vx, d.vz), Math.hypot(p.vx, p.vz)) < 0.25
+    stalled = close && slow ? stalled + 1 : 0
+    longest = Math.max(stalled, longest)
+  }
+  expect(multiple).toBeFalse()
+  expect(outOfPeriod).toBeFalse()
+  expect(jobs.has('Cut off pass')).toBeTrue()
+  expect(jobs.has('Reset passing lane')).toBeTrue()
+  expect(longest / 30).toBeLessThan(3)
+  expect(game.match.parks).toBeGreaterThan(0)
+  const feeds = (team: typeof game.home) =>
+    team.launches.filter((l) => l.target === 'pass' && l.time > 15 && l.time < 126)
+  const own = feeds(game.home),
+    away = feeds(rival)
+  expect(own.every((l) => l.player === 'P2' && l.zone === 'Midfield')).toBeTrue()
+  expect(own.length).toBeGreaterThan(25)
+  expect(away.length).toBeLessThan(own.length)
+  expect(away.some((l) => l.time > 110)).toBeTrue()
+  expect(game.match.score - game.match.foulPoints).toBeGreaterThan(120)
+  expect(game.match.score).toBeGreaterThan(rival.match.score)
+  expect(rival.match.foulPoints).toBe(0)
+}, 45000)

@@ -1,23 +1,22 @@
 // Headless run of the browser's fixed-step game. A row records when the
 // Note crosses the aperture, independent of any scoreboard processing delay.
-import { Game2024 } from '../../src/2024/game'
+import { Game2024, type Defense } from '../../src/2024/game'
 import { X } from '../../src/2024/field'
 import { MATCH_SECONDS, AUTO_SECONDS } from '../../src/2024/rules'
 
 const args = process.argv.slice(2)
 const seeds = args.filter((arg) => !arg.startsWith('--')).map(Number)
+const modes: Defense[] = ['contain', 'press', 'source', 'raid', 'off', 'mixed']
+const selection = (prefix: string) =>
+  modes.find((mode) => args.includes(prefix + (mode === 'off' ? 'open' : mode)))
+// Keep legacy single-mode commands symmetric. --rival-* overrides one side.
+const homeDefense = selection('--')
+const defense = selection('--rival-') ?? homeDefense ?? 'press'
 for (const seed of seeds.length ? seeds : [1414]) {
   const game = new Game2024({
     seed,
-    defense: args.includes('--source')
-      ? 'source'
-      : args.includes('--raid')
-        ? 'raid'
-        : args.includes('--open')
-          ? 'off'
-          : args.includes('--mixed')
-            ? 'mixed'
-            : 'press',
+    defense,
+    homeDefense: homeDefense ?? 'contain',
     role: args.includes('--defender')
       ? 'defender'
       : args.includes('--passer')
@@ -56,6 +55,10 @@ for (const seed of seeds.length ? seeds : [1414]) {
       side: game.side,
       role: game.role,
       defense: game.defense,
+      homeDefense: game.homeDefense,
+      margin: rival && score - rival.match.score,
+      earned: score - game.match.foulPoints,
+      conceded: rival?.match.foulPoints,
       aimContact: round(game.home.aimContact),
       feedsContested: game.home.feedsContested,
       foulPoints: game.match.foulPoints,
@@ -66,6 +69,7 @@ for (const seed of seeds.length ? seeds : [1414]) {
       opponent: rival && {
         side: rival.side,
         score: rival.match.score,
+        earned: rival.match.score - rival.match.foulPoints,
         aimContact: round(rival.aimContact),
         feedsContested: rival.feedsContested,
         foulPoints: rival.match.foulPoints,

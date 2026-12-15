@@ -13,6 +13,7 @@ export class Game2024 {
   readonly seed
   readonly traffic
   readonly defense
+  readonly homeDefense
   readonly role: Role
   readonly robot: Body
   readonly peers: Body[]
@@ -141,13 +142,17 @@ export class Game2024 {
     this.traffic = options.traffic ?? true
     this.defense = options.defense ?? 'press'
     this.role = this.traffic ? (options.role ?? 'cleanup') : 'cleanup'
+    // Older links set one defense for both sides. A Defender assignment
+    // always names a dedicated pilot, even against an offense-only rival.
+    const home = options.homeDefense ?? options.defense ?? 'contain'
+    this.homeDefense = this.role === 'defender' && home !== 'contain' ? 'press' : home
     this.notes = START_NOTES.map((p, id) => floorNote(id, p))
     this.home = new Alliance2024(
       this.side,
       this.seed,
       this.role,
       this.traffic,
-      this.defense,
+      this.homeDefense,
       false,
       this.notes,
     )
@@ -180,6 +185,7 @@ export class Game2024 {
       side: this.side,
       seed: nextSeed(this.seed || 1),
       defense: this.defense,
+      homeDefense: this.homeDefense,
       mode: this.mode,
       traffic: this.traffic,
       role: this.role === 'defender' ? 'defender' : this.role === 'cleanup' ? 'passer' : 'cleanup',
