@@ -1,5 +1,5 @@
 import { stop, type Body } from '../../shared/physics'
-import { Perception, STEP_SECONDS as dt } from '../../shared/sim'
+import { draw, Perception, STEP_SECONDS as dt } from '../../shared/sim'
 import { Auto2024 } from './auto'
 import { DefensePlay, Passer } from './traffic'
 import { Player } from './robot'
@@ -7,7 +7,10 @@ import { SPEAKERS, SOURCES, STAGES, LENGTH, X, sign, type Alliance, type XZ } fr
 import { floorNote, stagingArea, stagingSpots, shotMargin } from './notes'
 import { fieldZone } from './zones'
 import { ENDGAME_START, Match2024 } from './rules'
-import type { Role, Launch, Note, Defense } from './types'
+import type { Role, Launch, Note, Defense, Rotation } from './types'
+
+// Selected by tools/2024/selfPlay.ts. Both alliances use these bounds.
+export const defaultRotation: Rotation = { start: 25, finish: 95 }
 const { hypot, min } = Math
 const dist = (a: XZ, b: XZ) => hypot(a.x - b.x, a.z - b.z)
 
@@ -56,6 +59,23 @@ export class Alliance2024 {
   steals = 0
   climb = 0
   autoAmplify = true
+  readonly shift?: Rotation
+  // Same pilots on both sides. Scale repeatable choices, never sensor or shot error.
+  private variation(p: Player) {
+    // The original two-passer drills keep their existing seeded choices.
+    if (!this.designatedDefender) return 0
+    return this.away ? 0.55 : p === this.lead ? 0.12 : 1
+  }
+  get rotating() {
+    return !!this.shift && this.time > this.shift.start && this.time < this.shift.finish
+  }
+  private get soloPasser() {
+    return (
+      !!this.designatedDefender &&
+      !this.rotating &&
+      (this.tactic !== 'press' || this.time < ENDGAME_START - 2.5)
+    )
+  }
   get time() {
     return this.match.elapsed
   }
@@ -84,8 +104,9 @@ export class Alliance2024 {
     role: Role,
     private traffic: boolean,
     readonly tactic: Defense,
-    away: boolean,
+    private readonly away: boolean,
     notes: Note[],
+    readonly rotation: Rotation = defaultRotation,
   ) {
     this.match = new Match2024(side)
     this.names = away ? ['R1', 'R2', 'R3'] : ['1414', 'P1', 'P2']
@@ -103,20 +124,34 @@ export class Alliance2024 {
       const first = own ? make(1.2, 5.4, 1) : this.lead,
         second = make(1.3, 1.03, 2)
       this.players.push(own ? first : this.cleanup, second)
-      const dedicated = role === 'defender' || tactic === 'press' || tactic === 'contain'
-      if (dedicated) this.designatedDefender = role === 'passer' ? second : first
-      const relay = (p: Player) => tactic === 'contain' && p !== this.designatedDefender
-      this.passers = [
-        new Passer(first, 0, seed, relay(first)),
-        new Passer(second, 1, seed, relay(second)),
-      ]
+      const supplyDefense = tactic === 'flex' || tactic === 'contain'
+      const dedicated = role === 'defender' || tactic === 'press' || supplyDefense
+      const guard = role === 'passer' ? second : first
+      if (dedicated) this.designatedDefender = guard
+      if (tactic === 'flex') {
+        const spread = this.variation(guard)
+        this.shift = {
+          start: rotation.start + spread * (draw(seed, 61000) - 0.5) * 10,
+          finish: rotation.finish + spread * (draw(seed, 61001) - 0.5) * 12,
+        }
+      }
+      this.passers = [first, second].map(
+        (p, i) =>
+          new Passer(
+            p,
+            i,
+            seed,
+            !supplyDefense ? 'pair' : p === this.designatedDefender ? 'support' : 'relay',
+            this.variation(p),
+          ),
+      )
       const assignment = (p: Player) => {
         if (!dedicated) return tactic
         if (p !== this.designatedDefender) return 'off'
-        return tactic === 'contain' ? 'contain' : 'press'
+        return supplyDefense ? 'contain' : 'press'
       }
       this.defense = [this.cleanup, first, second].map(
-        (p, i) => new DefensePlay(p, seed, i, assignment(p)),
+        (p, i) => new DefensePlay(p, seed, i, assignment(p), this.variation(p)),
       )
     }
   }
@@ -154,6 +189,7 @@ export class Alliance2024 {
           time: this.time,
           side: this.side,
           seed: this.seed,
+          variation: this.variation(c),
           robot: { ...c.body },
           traffic: this.traffic,
           passes: this.reserved,
@@ -174,14 +210,12 @@ export class Alliance2024 {
         })
     }
     // Only one defensive assignment per side, including Source pressure.
-    const soloPasser =
-      !!this.designatedDefender && (this.tactic === 'contain' || this.time < ENDGAME_START - 2.5)
     let screening = false
     this.passers.forEach((p, i) => {
       if (p.player === this.lead && manual) return
       const available = !screening && !busy(i + 1)
-      const play = this.defense[i + 1].command(this.time, available)
-      p.player.command = play ?? p.command(this.time, available, soloPasser)
+      const play = this.defense[i + 1].command(this.time, available && !this.rotating)
+      p.player.command = play ?? p.command(this.time, available, this.soloPasser, this.rotating)
       if (!play && p.screening) screening = true
     })
   }
@@ -263,8 +297,8 @@ export class Alliance2024 {
     // Dispatch down one shared chute while the empty passer is approaching.
     const receivers = this.passers.filter(
       ({ player, pad }) =>
-        (player !== this.designatedDefender ||
-          (this.tactic !== 'contain' && this.time > ENDGAME_START - 2.5) ||
+        (!this.soloPasser ||
+          player !== this.designatedDefender ||
           (player === this.lead && manual)) &&
         !player.held &&
         dist(player.body, pad) < 2.05 &&

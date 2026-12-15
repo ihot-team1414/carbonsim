@@ -140,12 +140,13 @@ export class Game2024 {
     this.side = options.side ?? 'blue'
     this.mode = options.mode ?? 'auto'
     this.traffic = options.traffic ?? true
-    this.defense = options.defense ?? 'press'
+    this.defense = options.defense ?? 'flex'
     this.role = this.traffic ? (options.role ?? 'cleanup') : 'cleanup'
     // Older links set one defense for both sides. A Defender assignment
     // always names a dedicated pilot, even against an offense-only rival.
-    const home = options.homeDefense ?? options.defense ?? 'contain'
-    this.homeDefense = this.role === 'defender' && home !== 'contain' ? 'press' : home
+    const home = options.homeDefense ?? options.defense ?? 'flex'
+    this.homeDefense =
+      this.role === 'defender' && home !== 'contain' && home !== 'flex' ? 'press' : home
     this.notes = START_NOTES.map((p, id) => floorNote(id, p))
     this.home = new Alliance2024(
       this.side,
@@ -155,6 +156,7 @@ export class Game2024 {
       this.homeDefense,
       false,
       this.notes,
+      options.rotation,
     )
     this.sides = [this.home]
     if (this.traffic) {
@@ -166,6 +168,7 @@ export class Game2024 {
         this.defense,
         true,
         this.notes,
+        options.opponentRotation,
       )
       this.sides.push(this.away)
     }
@@ -186,6 +189,8 @@ export class Game2024 {
       seed: nextSeed(this.seed || 1),
       defense: this.defense,
       homeDefense: this.homeDefense,
+      rotation: this.home.rotation,
+      opponentRotation: this.away?.rotation,
       mode: this.mode,
       traffic: this.traffic,
       role: this.role === 'defender' ? 'defender' : this.role === 'cleanup' ? 'passer' : 'cleanup',

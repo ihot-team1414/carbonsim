@@ -65,8 +65,11 @@ export class PinRelease {
 export const supplyExit = ENDGAME_START - 4
 
 export class SupplyDefense {
+  constructor(private style = 0) {}
   private recoverUntil = 0
   private contestSince?: number
+  private coverUntil = 0
+  private nextCover = 0
 
   command(time: number, player: Player, passers: readonly (XZ | undefined)[], drive: Drive) {
     if (player.held) return
@@ -80,12 +83,33 @@ export class SupplyDefense {
       return
     }
     if (time >= supplyExit) {
+      if (b.z > 4.47 && b.z < 6.05 && x > 6.2) return drive('Park at Stage', point(6.68, 4.1), 3.8)
       if (b.z > 5.01 && x > 5.08) return drive('Park at Stage', point(4.58, 6.49), 3.8)
       if (b.z > 4.47) return drive('Park at Stage', point(4.64, 4.09), 3.5)
       // A scorer coming around the outside post needs this entire gap.
       // Let it enter first, then come back to overlap the Stage tape.
       if (time < MATCH_SECONDS - 1.55) return drive('Clear climb lane', point(7.63, 4.1), 3)
       return drive('Park at Stage', point(6.17, 4.1), 3)
+    }
+    // When the supplier cuts inside, meet it at the open truss exit.
+    // Commit to one brief challenge, then release the lane. Always
+    // pass the midfield foot on the outside before crossing its line.
+    const under = passers.find(
+      (p) => p && X(side, p.x) > 3.1 && X(side, p.x) < 7.55 && p.z > 3.42 && p.z < 4.92,
+    )
+    if (
+      under &&
+      time > AUTO_SECONDS + 7 &&
+      time > this.nextCover &&
+      time > this.recoverUntil &&
+      time < supplyExit - 3
+    ) {
+      this.coverUntil = time + 2.45
+      this.nextCover = time + 5.5
+    }
+    if (time < this.coverUntil) {
+      if (b.z > 5.85 && x < 6.5) return drive('Round Stage foot', point(6.96, 6.42), 4.6)
+      return drive('Challenge inside pass', point(6.65, 4.16), 4.45)
     }
     // The second slot starts in the Amp lane. Let opening traffic cross
     // before entering the passing lane beside the near Stage foot.
@@ -102,7 +126,10 @@ export class SupplyDefense {
     // Bound even open-floor shoves that never start a referee pin count.
     // Brake early if pushed back toward the diagonal Source wall.
     const approaching = x < 4.22 || x + sign(side) * b.vx * 0.32 < 3.95
-    if (approaching || (this.contestSince !== undefined && time - this.contestSince > 2.45)) {
+    if (
+      approaching ||
+      (this.contestSince !== undefined && time - this.contestSince > 2.45 + this.style * 0.48)
+    ) {
       this.recoverUntil = time + 1.22
       this.contestSince = undefined
     }
@@ -121,7 +148,7 @@ export class SupplyDefense {
     const envelope = { ...rival, yaw: 0, half: b.half * Math.SQRT2 + 0.12 }
     if (nx < 3.25 || pocket(opponent(side), envelope) === 'Source')
       return drive('Guard Source exit', point(4.92, z), 4.2)
-    return drive('Cut off pass', point(clamp(nx, 4.62, 5.93), z), 4.55)
+    return drive('Cut off pass', point(clamp(nx, 4.62, 5.93 + this.style * 0.45), z), 4.55)
   }
 }
 

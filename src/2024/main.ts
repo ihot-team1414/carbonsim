@@ -29,6 +29,7 @@ import {
 } from './zones'
 import { Game2024, type Aim, type Defense } from './game'
 import { createScene, views, type View } from './scene'
+import { supplyExit } from './press'
 
 mountTools()
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
@@ -58,11 +59,11 @@ traffic.checked = query.get('traffic') !== '0'
 const roleNames = { cleanup: 'Cleanup', passer: 'Passer', defender: 'Defender' }
 role.value = query.get('role') ?? 'cleanup'
 if (!role.value) role.value = 'cleanup'
-defense.value = query.get('defense') ?? 'press'
-if (!defense.value) defense.value = 'press'
+defense.value = query.get('defense') ?? 'flex'
+if (!defense.value) defense.value = 'flex'
 for (const option of defense.options) homeDefense.add(option.cloneNode(true) as HTMLOptionElement)
-homeDefense.value = query.get('homeDefense') ?? (query.has('defense') ? defense.value : 'contain')
-if (!homeDefense.value) homeDefense.value = 'contain'
+homeDefense.value = query.get('homeDefense') ?? defense.value
+if (!homeDefense.value) homeDefense.value = 'flex'
 stat('speedLimit', defaultLimits.maxSpeed + ' m/s')
 const makeGame = (seed: number) =>
   new Game2024({
@@ -289,22 +290,27 @@ function update() {
       : game.role === 'cleanup'
         ? 'P2 feeds 1414'
         : 'P2 feeds P1'
-  const plan = game.home.designatedDefender
-    ? feed +
-      '. ' +
-      defender +
-      (game.homeDefense === 'contain'
-        ? ' cuts off passes outside the Source.'
-        : ' defends against R1.')
-    : game.role === 'passer'
+  let plan =
+    game.role === 'passer'
       ? '1414 and P2 supply P1 at the Speaker.'
       : 'P1 and P2 send Notes to 1414.'
-  const opponentPlan =
-    game.defense === 'press'
-      ? ' R2 pressures our scorer.'
-      : game.defense === 'contain'
-        ? ' R2 challenges our passer.'
-        : ''
+  if (game.home.designatedDefender) {
+    let action = 'defends against R1.'
+    if (game.homeDefense === 'contain') action = 'cuts off passes outside the Source.'
+    if (game.home.shift) {
+      if (game.time >= supplyExit) action = 'clears the climb lane.'
+      else if (game.home.rotating) action = 'joins the relay through the Stage.'
+      else if (game.time >= game.home.shift.finish) action = 'returns to pass defense.'
+      else action = 'rotates from defense to passing and back.'
+    }
+    plan = feed + '. ' + defender + ' ' + action
+  }
+  let opponentPlan = ''
+  if (game.defense === 'press') opponentPlan = ' R2 pressures our scorer.'
+  if (game.defense === 'contain') opponentPlan = ' R2 challenges our passer.'
+  if (rival?.shift && game.time < supplyExit) {
+    opponentPlan = rival.rotating ? ' R2 helps R3 pass.' : ' R2 challenges our passer.'
+  }
   stat(
     'teamPlan',
     game.traffic
@@ -353,7 +359,7 @@ function update() {
       : owner.designatedDefender === subject &&
           owner.defender === owner.names[slot] &&
           !subject.held
-        ? owner.tactic === 'contain'
+        ? owner.tactic === 'contain' || owner.tactic === 'flex'
           ? 'Deny passes'
           : 'Guard scorer'
         : restriction === 'G404'
@@ -487,9 +493,11 @@ function update() {
       : locked
         ? 'Live drive starts at Teleop. Switch traffic off for immediate solo control.'
         : game.role === 'defender'
-          ? game.homeDefense === 'contain'
-            ? 'Challenge passes outside the protected Source. Back off during a pin and park clear of the climber.'
-            : 'After Auto, cut off pickups, challenge the shooter and release pins. The pilot leaves before Stage protection begins.'
+          ? game.homeDefense === 'flex'
+            ? 'Guard the Source exit. In midmatch, join P2 as a second passer, then return to defense.'
+            : game.homeDefense === 'contain'
+              ? 'Challenge passes outside the protected Source. Back off during a pin and park clear of the climber.'
+              : 'After Auto, cut off pickups, challenge the shooter and release pins. The pilot leaves before Stage protection begins.'
           : game.autoAmplify
             ? game.role === 'passer'
               ? 'Return to the far Source for each Note. P1 collects your passes and times the boost.'
@@ -622,7 +630,8 @@ async function start() {
     role.value = game.role
     homeDefense.value = game.homeDefense
     for (const option of homeDefense.options)
-      option.disabled = game.role === 'defender' && !['contain', 'press'].includes(option.value)
+      option.disabled =
+        game.role === 'defender' && !['flex', 'contain', 'press'].includes(option.value)
     for (const id of ['roleRow', 'homeDefenseRow', 'defenseRow']) el(id).hidden = !game.traffic
     goal = game.role === 'passer' ? 'pass' : 'speaker'
     const red = game.side === 'red'

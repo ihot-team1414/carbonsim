@@ -7,10 +7,14 @@ export type Goal = 'speaker' | 'amp'
 export type Aim = Goal | 'pass'
 export type Mode2024 = 'auto' | 'manual'
 
-export type Defense = 'contain' | 'press' | 'mixed' | 'source' | 'raid' | 'off'
+export type Defense = 'flex' | 'contain' | 'press' | 'mixed' | 'source' | 'raid' | 'off'
 export type Role = 'cleanup' | 'passer' | 'defender'
 
+// Seconds on the match clock, measured from the start of Auto.
+export type Rotation = Readonly<{ start: number; finish: number }>
 export type GameOptions = {
+  rotation?: Rotation
+  opponentRotation?: Rotation
   role?: Role
   defense?: Defense
   homeDefense?: Defense
@@ -71,6 +75,7 @@ export type ShotSolution = {
 // The controller receives odometry, sensors, the scoreboard and observations.
 // No live references to the other bodies, the note inventory or their routes.
 export type AutoView = {
+  variation?: number
   time: number
   side: Alliance
   seed: number

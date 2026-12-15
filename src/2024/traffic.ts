@@ -1,7 +1,7 @@
 import { Press, PinRelease, SupplyDefense, supplyExit } from './press'
 import { defaultLimits, type Body } from '../../shared/physics'
 import { cameraRange, DelayedCenters, draw } from '../../shared/sim'
-import { LENGTH, SOURCES, X, sign, type Alliance, type XZ } from './field'
+import { LENGTH, WIDTH, SOURCES, X, sign, type Alliance, type XZ } from './field'
 import { canFeedHome, wingEdge, markingsFor, opponent, overlaps, pocket } from './zones'
 import { SHOOTER, stagingSpots, solveShot } from './notes'
 import { turn, type Player } from './robot'
@@ -25,6 +25,13 @@ export class Passer {
   private screenUntil = 0
   private stalledSince = 0
   private separateUntil = 0
+  private throughStage = false
+  private get relay() {
+    return this.job === 'relay'
+  }
+  private get relief() {
+    return this.job === 'support'
+  }
   screens = 0
   screening = false
   observe(time: number, partner: Player, opponents: Player[]) {
@@ -41,12 +48,13 @@ export class Passer {
     readonly player: Player,
     private lane: number,
     private seed: number,
-    private relay = false,
+    private job: 'pair' | 'relay' | 'support' = 'pair',
+    private variation = 0,
   ) {
     const { side } = player
     const feed = SOURCES[side].feed
     // A single supplier can use the shorter outside circuit in either roster slot.
-    const outer = lane || this.relay
+    const outer = !this.relief && (lane || this.relay)
     this.pad = {
       x: feed.x - sign(side) * (outer ? 1.05 : 0.25),
       z: feed.z + (outer ? 0.74 : -0.36),
@@ -60,7 +68,7 @@ export class Passer {
     player.passTarget = this.spots[lane]
   }
 
-  command(time: number, canScreen = true, soloPasser = false): Command2024 {
+  command(time: number, canScreen = true, soloPasser = false, rotating = false): Command2024 {
     this.screening = false
     const { player: a, lane: i, pad } = this
     const { side, body: b } = a
@@ -69,11 +77,17 @@ export class Passer {
     // Offset opposing crossings. After midfield, fork to separate handoffs.
     // The protected Stage extends beyond the truss feet in endgame.
     // Shift both lanes toward the rail to preserve turning clearance.
-    const relay = this.relay && soloPasser && time > AUTO_SECONDS
+    const relay = this.relay && (soloPasser || rotating) && time > AUTO_SECONDS
     const inside = time >= ENDGAME_START ? 6.44 : 6.28
     const outside = time >= ENDGAME_START ? 7.5 : 7.42
-    const lane =
+    // Draw per possession, never per frame. A driver stays committed to a
+    // landing point and its release checks even when another route opens.
+    const channel = 62000 + i * 1000 + 4 * a.passes
+    const jitter = (k: number) => this.variation * (draw(this.seed, channel + k) * 2 - 1)
+    let lane =
       (i || relay ? outside : inside) + 0.1 * (draw(this.seed, 20000 + 2 * a.passes + i) - 0.5)
+    if (time > AUTO_SECONDS)
+      lane = min(WIDTH - b.half * Math.SQRT2 - 0.01, lane + jitter(0) * 0.045)
     const crossLane = side === 'blue' ? inside : time >= ENDGAME_START ? outside : 7.43
     const ampLane = side === 'blue' ? 1.83 : 0.85
     const auto = time <= AUTO_SECONDS
@@ -113,19 +127,50 @@ export class Passer {
       if (blocked) return drive('Yield at Stage', { x: b.x, z: 7.45 }, b.yaw, 3)
     }
     if (a.held) {
-      // With two suppliers, keep the inner passer on the wider spread.
-      const targets = !auto && (soloPasser || i === 1) ? this.outlets : this.spots
-      if (a.held.state !== 'feed') a.passTarget = targets[(a.passes * 2 + i) % targets.length]
+      // The guard sits across the rail lane. Commit at pickup using
+      // delivered tracks, then take the gap between the two Stage feet.
+      // With two passers the support robot owns that gap exclusively.
+      if (!auto && time < ENDGAME_START - 10 && x > 12.35 && b.z > 5.6 && !this.throughStage) {
+        const rivals = this.vision.snapshot(time)?.centers.slice(1) ?? []
+        const guarded = rivals.some(
+          (p) => p && p.z > 5.52 && X(side, p.x) > 9.24 && X(side, p.x) < x,
+        )
+        const trussBlocked = rivals.some(
+          (p) => p && p.z > 3.38 && p.z < 4.86 && X(side, p.x) > 9.2 && X(side, p.x) < 12.45,
+        )
+        this.throughStage = (rotating && this.relief) || (soloPasser && guarded && !trussBlocked)
+      }
+      // Abort a stalled crossing before Stage protection starts. Trace
+      // the open gap back out before attempting the outside release.
+      if (this.throughStage && time >= ENDGAME_START - 6 && a.held.state !== 'feed') {
+        if (x < 11.19 && b.z < 5) return drive('Exit truss', point(12.47, 4.53))
+        if (b.z < 6.05) return drive('Exit truss', point(13.38, 6.87))
+        this.throughStage = false
+      }
+      if (this.throughStage) {
+        if (x > 11.65 && b.z > 5.025) return drive('Cut under Stage', point(11.53, 4.18), yaw, 4.9)
+        lane = 4.22 + jitter(0) * 0.055
+      }
+      const targets =
+        !auto && (soloPasser || i === 1 || this.job !== 'pair') ? this.outlets : this.spots
+      if (a.held.state !== 'feed') {
+        const spot = targets[(a.passes * 2 + i) % targets.length]
+        a.passTarget = auto
+          ? spot
+          : { x: spot.x + sign(side) * jitter(1) * 0.14, z: spot.z + jitter(2) * 0.105 }
+      }
       // Stagger the two launch positions far enough apart for both
       // square bumpers to rotate, even with lateral lane variation.
       const edge = LENGTH - wingEdge - Math.SQRT2 * b.half
       // A lone passer can turn back sooner, still clear of the Wing.
-      const offset = relay ? 0.21 : !i ? 0.04 : soloPasser ? 0.55 : 0.95
+      const offset = relay || this.relief ? 0.21 : !i ? 0.04 : soloPasser ? 0.55 : 0.95
       const p = auto ? point(wingEdge - 0.14, i ? 1.1 : 6.52) : point(edge - offset, lane)
       // A passer still in the Amp lane at the horn must clear the
       // truss before merging into the two-way Source lane.
-      if (!auto && b.z < 4.1 && x < 7.2) return drive('Cross midfield', point(8.9, ampLane))
-      if (!auto && b.z < 5.7 && x < 10.8) return drive('Change lane', point(8.9, lane))
+      if (!auto && !this.throughStage && b.z < 4.1 && x < 7.2)
+        return drive('Cross midfield', point(8.9, ampLane))
+      if (!auto && !this.throughStage && b.z < 5.7 && x < 10.8)
+        return drive('Change lane', point(8.9, lane))
       if (a.impact < 8 || hypot(b.vx, b.vz) > 0.25 || a.held.state !== 'held')
         this.stalledSince = time
       if (!auto && time - this.stalledSince > 0.55) {
@@ -142,7 +187,8 @@ export class Passer {
       const fire = clear && (distance(b, p) < 1.05 || (!auto && x > 7.8)) && hypot(b.vx, b.vz) < 1.4
       // Turn toward the settled pass bearing while braking. Once slow,
       // switch back to live velocity compensation and normal feed checks.
-      const preset = relay && !fire && distance(b, p) < 4 && hypot(b.vx, b.vz) > 1.25
+      const preset =
+        (relay || this.relief) && !fire && distance(b, p) < 4 && hypot(b.vx, b.vz) > 1.25
       const facing = preset
         ? solveShot({ ...b, ...p, vx: 0, vz: 0, omega: 0 }, side, 'pass', a.passTarget).yaw
         : yaw
@@ -163,6 +209,12 @@ export class Passer {
       }
     }
     this.stalledSince = time
+    if (this.throughStage && x < 13.5) {
+      if (x < 11.19 && b.z < 5)
+        return drive('Exit truss', point(12.47, 4.53), yaw + sign(side) * 0.6)
+      if (b.z < 6.05) return drive('Exit truss', point(13.38, 6.87), yaw + sign(side) * 0.72, 4.5)
+    }
+    this.throughStage = false
     const floor = a.floor(time)
     if (auto) {
       // Each passer owns its outer centre-line pickup, leaving the middle
@@ -202,6 +254,7 @@ export class Passer {
     // Cross the opponent's Stage between the feet, away from the
     // protected Amp and our own defender. Clear the far lip before
     // turning. Late returns stay in the open Source lane.
+    if (this.relief && x < 9.4 && b.z >= 5.9) return drive('Join relay', point(10.2, 6.68))
     if (b.z < 6.03 && x < LENGTH - 3.58 && time < ENDGAME_START - 3) {
       const through = LENGTH - 4.42
       if (x < through - 0.67 && b.z < 4.3)
@@ -222,6 +275,18 @@ export class Passer {
     const n = floor
       .filter((n) => distance(n, pad) < 0.98)
       .sort((u, v) => distance(u, pad) - distance(v, pad))[0]
+    if (n && (soloPasser || this.job !== 'pair') && distance(n, b) < 2.3 && distance(n, b) > 0.39) {
+      const theta = atan2(n.z - b.z, n.x - b.x)
+      return {
+        ...drive(
+          'Load at Source',
+          n,
+          theta,
+          min(2.7, sqrt(max(0, 10.5 * (distance(n, b) - 0.535)))),
+        ),
+        intake: true,
+      }
+    }
     if (n && distance(n, b) < 2.3) return collect(n)
     return {
       ...drive('Return to Source', { x: pad.x - sign(side) * 0.62, z: pad.z }),
@@ -254,9 +319,11 @@ export class DefensePlay {
     private seed: number,
     private slot: number,
     private mode: Defense,
+    variation = 0,
   ) {
     if (mode === 'press' && slot > 0) this.press = new Press(seed)
-    if (mode === 'contain' && slot > 0) this.supplyDefense = new SupplyDefense()
+    if (mode === 'contain' && slot > 0)
+      this.supplyDefense = new SupplyDefense(variation * (draw(seed, 64000 + slot) - 0.5))
     this.next = AUTO_SECONDS + (slot === 0 ? 2 : 7 + slot * 3) + draw(seed, 51000 + slot) * 3
   }
   observe(time: number, rivals: Player[]) {

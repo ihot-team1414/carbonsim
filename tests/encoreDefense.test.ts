@@ -77,7 +77,7 @@ test('brake for a fast Amp entry using the delivered second frame, then guard th
 
 test('a real kick-plate pin counts, releases for six feet and five seconds, then re-engages', () => {
   for (const side of sides) {
-    const g = new Game2024({ side, mode: 'manual' })
+    const g = new Game2024({ side, mode: 'manual', defense: 'press' })
     g.home.match.elapsed = g.away!.match.elapsed = 30
     const b = g.robot,
       p = g.away!.designatedDefender!,
@@ -118,6 +118,7 @@ test('1414 can play either color on defense, pressure a moving scorer and leave 
       side,
       role: 'defender',
       homeDefense: 'press',
+      defense: 'press',
       seed: side === 'blue' ? 1414 : 902,
     })
     const rival = g.away!
@@ -236,8 +237,8 @@ test('pass defense follows the delayed lane track, backs out of a shove and yiel
 
 test('both alliances can deny passes independently and role rotation preserves the matchup', () => {
   const game = new Game2024()
-  expect(game.homeDefense).toBe('contain')
-  expect(game.defense).toBe('press')
+  expect(game.homeDefense).toBe('flex')
+  expect(game.defense).toBe('flex')
   expect(game.home.designatedDefender).toBe(game.home.players[1])
   const next = game.nextMatch()
   expect(next.homeDefense).toBe(game.homeDefense)
@@ -253,7 +254,7 @@ test('both alliances can deny passes independently and role rotation preserves t
 })
 
 test('one supplier keeps feeding through defense while the other slot denies passes and parks', () => {
-  const game = new Game2024({ seed: 1414 })
+  const game = new Game2024({ seed: 1414, homeDefense: 'contain', defense: 'press' })
   const rival = game.away!
   const jobs = new Set<string>()
   let multiple = false,
@@ -294,4 +295,113 @@ test('one supplier keeps feeding through defense while the other slot denies pas
   expect(game.match.score - game.match.foulPoints).toBeGreaterThan(120)
   expect(game.match.score).toBeGreaterThan(rival.match.score)
   expect(rival.match.foulPoints).toBe(0)
+}, 45000)
+
+test('a solo passer takes the open Stage gap only after seeing the rail guard on camera', () => {
+  for (const side of sides) {
+    for (const blocked of [false, true]) {
+      const g = new Game2024({ side, defense: 'contain' })
+      const [partner, p] = g.home.passers
+      const [, guard, cover] = g.away!.players
+      Object.assign(p.player.body, { x: X(side, 13.25), z: 7.15 })
+      Object.assign(guard.body, { x: X(side, 11.21), z: 6.6 })
+      Object.assign(cover.body, { x: X(side, 10.4), z: blocked ? 4.17 : 1.4 })
+      p.observe(28, partner.player, [guard, cover])
+      // Move the live bodies after exposure. A controller that looked
+      // straight into the world would see a different open lane.
+      guard.body.z = 1
+      cover.body.z = 1
+      p.command(28.07, true, true)
+      expect(p.path.at(-1)!.z).toBeGreaterThan(6)
+      const cut = p.command(28.09, true, true)
+      expect(p.action === 'Cut under Stage').toBe(!blocked)
+      expect(cut.shoot).toBeFalsy()
+      if (!blocked) {
+        Object.assign(p.player.body, { x: X(side, 10.75), z: 4.2 })
+        expect(p.command(124.1, true, true).shoot).toBeFalsy()
+        expect(p.action).toBe('Exit truss')
+        expect(X(side, p.path.at(-1)!.x)).toBeGreaterThan(12)
+      }
+    }
+  }
+})
+
+test('the defender can read the inside route, then yields and returns to the outside lane', () => {
+  for (const side of sides) {
+    const g = new Game2024({ side, role: 'defender', defense: 'contain' })
+    const guard = g.home.lead,
+      play = g.home.defense[1],
+      enemy = g.away!
+    guard.held = undefined
+    Object.assign(guard.body, { x: X(side, 5.6), z: 6.9 })
+    Object.assign(enemy.players[2].body, { x: X(side, 5.15), z: 4.2 })
+    play.observe(30, [enemy.cleanup, enemy.players[2]])
+    play.command(30.07, true)
+    expect(play.action).toBe('Watch Source lane')
+    play.command(30.09, true)
+    expect(play.action).toBe('Round Stage foot')
+    guard.body.x = X(side, 6.71)
+    play.command(31, true)
+    expect(play.action).toBe('Challenge inside pass')
+    play.command(32.6, true)
+    expect(play.action).toBe('Watch Source lane')
+  }
+})
+
+test('teammate variation is larger, seeded and stable through a possession', () => {
+  function targets(seed: number, role: 'cleanup' | 'passer') {
+    const g = new Game2024({ seed, role })
+    // Slot zero is P1 or 1414. Compare the same landing spot and random draw.
+    const p = g.home.passers[0]
+    Object.assign(p.player.body, { x: 11.4, z: 7.1 })
+    p.command(55, true, false, true)
+    const first = { ...p.player.passTarget }
+    p.command(56, true, false, true)
+    expect(p.player.passTarget).toEqual(first)
+    return first
+  }
+  const spread = (role: 'cleanup' | 'passer') => {
+    const a = targets(51, role),
+      b = targets(52, role)
+    expect(targets(51, role)).toEqual(a)
+    return Math.hypot(a.x - b.x, a.z - b.z)
+  }
+  const leader = spread('passer')
+  expect(leader).toBeGreaterThan(0)
+  expect(spread('cleanup')).toBeGreaterThan(leader * 5)
+})
+
+test('both rotating alliances supply with two robots, defend again and keep the same rules', () => {
+  const g = new Game2024({ seed: 1414 })
+  const teams = [g.home, g.away!]
+  const periods = teams.map(() => ({ early: false, late: false }))
+  let multiple = false
+  for (let i = 0; i < 4500; i++) {
+    g.step(1 / 30)
+    teams.forEach((team, j) => {
+      const { start, finish } = team.shift!
+      if (team.defender && team.time < start) periods[j].early = true
+      if (team.defender && team.time > finish) periods[j].late = true
+      multiple ||=
+        team.defense.filter((d) => d.active).length +
+          team.passers.filter((p) => p.screening).length >
+        1
+    })
+  }
+  expect(multiple).toBeFalse()
+  expect(periods).toEqual([
+    { early: true, late: true },
+    { early: true, late: true },
+  ])
+  for (const team of teams) {
+    const { start, finish } = team.shift!
+    const feeds = team.launches.filter(
+      (l) => l.time > start && l.time < finish && l.target === 'pass',
+    )
+    expect(new Set(feeds.map((l) => l.player))).toEqual(new Set(team.names.slice(1)))
+    expect(feeds.every((l) => l.zone === 'Midfield')).toBeTrue()
+    expect(team.match.windows.every((w) => w.shots.length <= 4)).toBeTrue()
+    expect(team.match.score - team.match.foulPoints).toBeGreaterThan(140)
+    expect(team.match.phase).toBe('done')
+  }
 }, 45000)

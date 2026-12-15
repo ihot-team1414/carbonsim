@@ -26,9 +26,9 @@ try {
   assert.equal(await playing(), 'Pause match')
   assert.equal(await read('gridLabel'), '1414 · Cleanup')
   assert.equal(await seed(), '51')
-  assert.equal(await page.locator('#defense').inputValue(), 'press')
-  assert.equal(await page.locator('#homeDefense').inputValue(), 'contain')
-  assert.match(await read('teamPlan'), /P1 cuts off passes/)
+  assert.equal(await page.locator('#defense').inputValue(), 'flex')
+  assert.equal(await page.locator('#homeDefense').inputValue(), 'flex')
+  assert.match(await read('teamPlan'), /P1 rotates from defense/)
   assert.match(await read('metrics'), /Score margin/)
   assert.match(await read('metrics'), /Foul points conceded/)
   assert.match(await read('metrics'), /Contact during aim/)
@@ -56,6 +56,11 @@ try {
   )
   await page.waitForFunction(
     () => Number(document.querySelector('#rivalStats .row:nth-child(5) b').textContent) > 0,
+  )
+  await page.waitForFunction(
+    () => document.querySelector('#teamPlan').textContent.includes('joins the relay'),
+    null,
+    { timeout: 60000 },
   )
   await page.waitForFunction(() => document.querySelector('#role').value === 'passer', null, {
     timeout: 180000,
@@ -91,6 +96,8 @@ try {
   await page.locator('#role').selectOption('defender')
   assert.equal(await read('gridLabel'), '1414 · Defender')
   assert.equal(await read('defenseLabel'), 'Opponent defense')
+  assert.match(await read('teamPlan'), /1414 rotates from defense/)
+  await page.locator('#homeDefense').selectOption('contain')
   assert.match(await read('teamPlan'), /1414 cuts off passes/)
   await page.locator('#homeDefense').selectOption('press')
   assert.match(await read('teamPlan'), /1414 defends against R1/)

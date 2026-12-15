@@ -6,17 +6,17 @@ import { MATCH_SECONDS, AUTO_SECONDS } from '../../src/2024/rules'
 
 const args = process.argv.slice(2)
 const seeds = args.filter((arg) => !arg.startsWith('--')).map(Number)
-const modes: Defense[] = ['contain', 'press', 'source', 'raid', 'off', 'mixed']
+const modes: Defense[] = ['flex', 'contain', 'press', 'source', 'raid', 'off', 'mixed']
 const selection = (prefix: string) =>
   modes.find((mode) => args.includes(prefix + (mode === 'off' ? 'open' : mode)))
 // Keep legacy single-mode commands symmetric. --rival-* overrides one side.
 const homeDefense = selection('--')
-const defense = selection('--rival-') ?? homeDefense ?? 'press'
+const defense = selection('--rival-') ?? homeDefense ?? 'flex'
 for (const seed of seeds.length ? seeds : [1414]) {
   const game = new Game2024({
     seed,
     defense,
-    homeDefense: homeDefense ?? 'contain',
+    homeDefense: homeDefense ?? 'flex',
     role: args.includes('--defender')
       ? 'defender'
       : args.includes('--passer')
@@ -56,6 +56,7 @@ for (const seed of seeds.length ? seeds : [1414]) {
       role: game.role,
       defense: game.defense,
       homeDefense: game.homeDefense,
+      shift: game.home.shift,
       margin: rival && score - rival.match.score,
       earned: score - game.match.foulPoints,
       conceded: rival?.match.foulPoints,
@@ -68,6 +69,7 @@ for (const seed of seeds.length ? seeds : [1414]) {
       steals: game.home.steals,
       opponent: rival && {
         side: rival.side,
+        shift: rival.shift,
         score: rival.match.score,
         earned: rival.match.score - rival.match.foulPoints,
         aimContact: round(rival.aimContact),

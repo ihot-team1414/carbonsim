@@ -1,3 +1,4 @@
+import { draw } from '../../shared/sim'
 import { defaultLimits, FieldContacts } from '../../shared/physics'
 import {
   createField,
@@ -149,6 +150,7 @@ export class Auto2024 {
           return (
             base +
             abs(heading) * 0.22 +
+            (v.variation ?? 0) * 0.23 * draw(v.seed, 65000 + n.id) +
             exposure(v, n) * 0.55 +
             (m.charge < 2 && !m.amplified ? distance(n, AMPS[side]) * 0.15 : 0)
           )
