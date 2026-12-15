@@ -22,7 +22,7 @@ import {
   type XZ,
 } from './field'
 import { wingEdge, canFeedHome, opponent, pocket } from './zones'
-import { SHOOTER, solveShot, stagingArea } from './notes'
+import { ampDock, SHOOTER, solveShot, stagingArea } from './notes'
 import type { AutoView, Command2024, Aim } from './types'
 
 const { hypot, abs, sin, cos, atan2, min, max, sqrt } = Math
@@ -35,6 +35,52 @@ const walls = new FieldContacts(FIELD)
 const field = createField(BOUNDS, OBSTACLES)
 type Task = { key: string; point: XZ; goal?: Aim; note?: number; stage?: boolean }
 type Route = { task: Task; waypoints: XZ[]; best: number; advanced: number }
+
+// Estimate interception along the approach as well as at the destination.
+// Only use delivered tracks, with a short horizon for a changing heading.
+function exposure(v: AutoView, p: XZ) {
+  const b = v.robot,
+    x = p.x - b.x,
+    z = p.z - b.z,
+    d2 = max(0.01, x * x + z * z)
+  let risk = 0
+  for (const other of v.peers) {
+    const u = other.x + other.vx * 0.24 - b.x,
+      w = other.z + other.vz * 0.24 - b.z
+    // Project onto the finite segment. A peer already beside us has
+    // little bearing on a route moving away. A blocked endpoint matters most.
+    const t = min(1, max(0, (u * x + w * z) / d2))
+    const along = hypot(u - x * t, w - z * t)
+    const end = hypot(u - x, w - z)
+    risk = max(risk, max(0, 1.4 - end) * 2 + max(0, 1.22 - along) * t)
+  }
+  return risk
+}
+
+const inTraffic = (v: AutoView) => v.traffic && v.match.phase !== 'auto'
+function shootingLanes(v: AutoView) {
+  const { robot: b, side } = v
+  const goal = SPEAKERS[side]
+  const center = { x: X(side, 2.09), z: goal.z }
+  // During Auto and solo practice, lead toward the next visible pickup.
+  if (!inTraffic(v)) {
+    const next = v.notes
+      .filter((n) => distance(n, b) > 0.8 && X(side, n.x) < 5.25)
+      .sort((a, c) => distance(a, b) - distance(c, b))[0]
+    if (next && distance(b, goal) < 3.2 && distance(next, goal) < 3.4)
+      return [{ x: (next.x + b.x) / 2, z: (next.z + b.z) / 2 }, center]
+    return [center]
+  }
+  // Allow the scorer to use either shoulder of the goal. A short shot
+  // from the side can beat a trip through a defended central lane.
+  const points = [
+    { x: X(side, 1.63), z: 1.33 },
+    { x: X(side, 1.74), z: goal.z },
+    { x: X(side, 1.68), z: goal.z + 1.06 },
+  ]
+  const cost = (p: XZ) => distance(b, p) + exposure(v, p) * 1.9
+  return [...points.sort((a, c) => cost(a) - cost(c)), center]
+}
 
 // Decisions run at 30 Hz. Search only when a task changes, a selected
 // object moves, or measured progress ceases. The route never owns pose.
@@ -66,26 +112,13 @@ export class Auto2024 {
     })
   }
   private plan(v: AutoView) {
-    const { side, robot: b, notes, match: m, time } = v
+    const { side, robot: b, match: m, time } = v
     const tasks: Task[] = []
     if (v.canClimb && m.remaining < 5.6 && m.phase === 'endgame') {
       tasks.push({ key: 'stage', stage: true, point: STAGES[side].center })
     } else if (v.held) {
-      const amp = { x: AMPS[side].x, z: 0.605 }
-      const sp = SPEAKERS[side]
-      const here = { x: b.x, z: b.z }
-      // Stay in motion toward the next acquisition while lining up. If the
-      // direct shot is screened by a post, this route brings the opening
-      // back into view without tying the trigger to a particular position.
-      const nearby = notes
-        .filter((n) => distance(n, b) > 0.8 && X(side, n.x) < 5.25)
-        .sort((a, c) => distance(a, b) - distance(c, b))[0]
-      const aim =
-        nearby && distance(b, sp) < 3.2 && distance(nearby, sp) < 3.4
-          ? { x: (nearby.x + b.x) / 2, z: (nearby.z + b.z) / 2 }
-          : { x: X(side, 2.09), z: sp.z }
       if (m.phase !== 'auto' && !m.amplified && m.charge < 2 && m.remaining > 9)
-        tasks.push({ key: 'amp', goal: 'amp', point: amp })
+        tasks.push({ key: 'amp', goal: 'amp', point: ampDock(side) })
       if (
         !v.traffic &&
         m.charge === 2 &&
@@ -98,17 +131,28 @@ export class Auto2024 {
           key: 'pass',
           goal: 'pass',
           point: canFeedHome(side, b, false, SHOOTER.feedSeconds)
-            ? here
+            ? { x: b.x, z: b.z }
             : { x: X(side, LENGTH - wingEdge - 0.85), z: 6.7 },
         })
-      tasks.push({ key: 'speaker', goal: 'speaker', point: aim })
-      tasks.push({ key: 'speaker', goal: 'speaker', point: { x: X(side, 2.09), z: sp.z } })
+      for (const point of shootingLanes(v)) tasks.push({ key: 'speaker', goal: 'speaker', point })
     } else {
       const collect = this.candidates(v)
       const ranked = rankByRate(
         collect,
         (n) => (m.amplified && stagingArea(n, side) ? 5 : 2),
-        (n) => 0.65 + distance(n, b) / 3 + distance(n, SPEAKERS[side]) / 4,
+        (n) => {
+          const base = 0.65 + distance(n, b) / 3 + distance(n, SPEAKERS[side]) / 4
+          if (!inTraffic(v)) return base
+          // Budget the turn to the intake, blocked approaches, and the return
+          // to the Amp when the next two deposits can buy amplification.
+          const heading = wrap(atan2(n.z - b.z, n.x - b.x) - b.yaw)
+          return (
+            base +
+            abs(heading) * 0.22 +
+            exposure(v, n) * 0.55 +
+            (m.charge < 2 && !m.amplified ? distance(n, AMPS[side]) * 0.15 : 0)
+          )
+        },
       )
       for (const n of ranked) {
         const d = distance(n, b),
@@ -198,6 +242,16 @@ export class Auto2024 {
         (r.task.goal === 'amp' && (m.amplified || m.charge === 2)))
     )
       r = undefined
+    const contested = inTraffic(v)
+    // A stalled shooting lane can be replaced without suppressing the
+    // entire Speaker task. Briefly defer a covered pickup to try another.
+    if (contested && r && !end && v.held !== 'feed') {
+      if (r.task.goal === 'speaker' && time - r.advanced > 0.55) r = undefined
+      else if (n && time - r.advanced > 0.75 && exposure(v, n) > 0.28) {
+        this.skip.set(r.task.key, time + 0.75)
+        r = undefined
+      }
+    }
     if (r && time - r.advanced > 1.7 && !r.task.stage) {
       this.skip.set(r.task.key, time + 1.2)
       r = undefined
@@ -251,7 +305,8 @@ export class Auto2024 {
     const angle = wrap(theta - b.yaw)
     const approach = note && distance(b, note) < 2.35
     let gain = approach ? max(0, cos(angle)) : 1
-    if (approach && abs(angle) > 0.46) gain = 0
+    // Close the distance while turning, leaving room for the front rollers.
+    if (approach && abs(angle) > 0.46) gain = contested ? min(0.82, max(0, (d - 0.77) * 0.85)) : 0
     if (close && d < 0.33) gain = -1
     let vx = cos(theta) * gain * speed,
       vz = sin(theta) * gain * speed
@@ -270,8 +325,14 @@ export class Auto2024 {
     // Prefer a shot that tolerates bidirectional release error. Trade
     // margin for time near either horn or the end of amplification.
     const deadline = m.amplified ? m.ampRemaining : m.remaining
-    const urgent = deadline < v.solution.time + 0.75
-    const goodLook = v.margin >= 7 || (v.margin >= 5 && time - this.loadedSince > 1.35) || urgent
+    // An expiring boost only warrants an earlier release if a Tight
+    // shot can still cross before it ends. A late miss costs the next cycle.
+    const slack = deadline - v.solution.time
+    const urgent =
+      slack < 0.75 && (!contested || !m.amplified || (slack > SHOOTER.feedSeconds && v.margin >= 5))
+    // Under traffic allow one more feed stroke for the chassis to settle.
+    const settle = 1.35 + (contested ? SHOOTER.feedSeconds : 0)
+    const goodLook = v.margin >= 7 || (v.margin >= 5 && time - this.loadedSince > settle) || urgent
     const fire =
       canFeedHome(v.side, b, m.phase === 'auto', SHOOTER.feedSeconds) &&
       (speaker
@@ -279,9 +340,12 @@ export class Auto2024 {
         : aim && distance(b, task.point) < 0.085 && hypot(b.vx, b.vz) < 0.14)
     // Leave yaw to the tracker. Keep a smooth translation while it slews,
     // then the feeder holds the measured field velocity through release.
-    if (speaker && final && speed > 1.45) {
-      vx *= 1.45 / speed
-      vz *= 1.45 / speed
+    // Reposition briskly until the look is good enough for a moving shot.
+    if (speaker && final) {
+      const cap = contested && !goodLook ? 3.65 : 1.45
+      const scale = min(1, cap / max(0.01, speed))
+      vx *= scale
+      vz *= scale
     }
     const bank = goal === 'speaker' && m.charge === 2 && !m.amplified
     const aligned = fire && v.ready && v.target === goal && v.held === 'held'
@@ -293,7 +357,7 @@ export class Auto2024 {
       bank &&
       aligned &&
       v.autoAmplify &&
-      (stocked || time - this.waitSince > 2.5 || m.remaining < 14)
+      (stocked || time - this.waitSince > (contested ? 0.5 : 2.5) || m.remaining < 14)
     if (bank && aligned) r.advanced = time
     this.action =
       bank && aligned && !amplify

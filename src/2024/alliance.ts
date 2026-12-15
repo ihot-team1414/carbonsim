@@ -171,12 +171,13 @@ export class Alliance2024 {
         })
     }
     // Only one defensive assignment per side, including Source pressure.
+    const soloPasser = !!this.designatedDefender && this.time < ENDGAME_START - 2.5
     let screening = false
     this.passers.forEach((p, i) => {
       if (p.player === this.lead && manual) return
       const available = !screening && !busy(i + 1)
       const play = this.defense[i + 1].command(this.time, available)
-      p.player.command = play ?? p.command(this.time, available)
+      p.player.command = play ?? p.command(this.time, available, soloPasser)
       if (!play && p.screening) screening = true
     })
   }

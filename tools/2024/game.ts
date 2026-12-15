@@ -46,6 +46,11 @@ for (const seed of seeds.length ? seeds : [1414]) {
   const { counts, score, windows, endgame, left, leaves } = game.match
   const rival = game.away
   const round = (s: number) => Number(s.toFixed(3))
+  const teleop = game.credits.filter((t) => t > AUTO_SECONDS)
+  const shots = (target: 'speaker' | 'amp') => {
+    const attempts = game.launches.filter((l) => l.target === target)
+    return { attempts: attempts.length, misses: attempts.filter((l) => !l.scored).length }
+  }
   console.log(
     JSON.stringify({
       side: game.side,
@@ -87,6 +92,9 @@ for (const seed of seeds.length ? seeds : [1414]) {
       handoffs: game.received,
       movingSpeaker: game.movingGoals,
       misses: game.misses,
+      shots: { speaker: shots('speaker'), amp: shots('amp') },
+      notePoints: game.match.notePoints,
+      teleopGaps: teleop.slice(1).map((t, i) => round(t - teleop[i])),
       seed,
       traffic: game.traffic,
       score,

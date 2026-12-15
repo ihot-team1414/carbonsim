@@ -1,5 +1,5 @@
 import { cameraRange, DelayedCenters, draw } from '../../shared/sim'
-import { FieldContacts } from '../../shared/physics'
+import { defaultLimits, FieldContacts } from '../../shared/physics'
 import { FIELD, SPEAKERS, X, sign, type XZ } from './field'
 import { AUTO_SECONDS, ENDGAME_START } from './rules'
 import { opponent, markingsFor, pocket } from './zones'
@@ -121,6 +121,16 @@ export class Press {
     if (time > this.nextFlank && gap > 1.65) {
       this.flank = draw(this.seed, 72000 + this.episode++) < 0.5 ? -1 : 1
       this.nextFlank = time + 3
+    }
+    // The scorer can reach the protected tape while we are braking.
+    // Allow for the age of the camera frame and the time to reverse the
+    // closing drive. Separate first, then track laterally across the exit.
+    if (gap < 1.75 && this.vz < 0 && p.z < 2.6) {
+      const horizon =
+        time - frame.time + min(0.6, (max(0, -b.vz) + 1.25) / defaultLimits.acceleration)
+      const future = { x: p.x + this.vx * horizon, z: max(0, p.z + this.vz * horizon) }
+      if (pocket(enemy, envelope(future)) === 'Amp')
+        return drive('Block Amp exit', away(x, 2.55), 3)
     }
     if (pocket(enemy, envelope(p)) || min(p.z, predict.z) < 1.46 || b.z + b.vz * 0.22 < 1.24)
       return drive('Block Amp exit', away(clamp(targetX, 1.68, 3.65), 2.55), 3)

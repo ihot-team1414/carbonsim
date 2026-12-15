@@ -44,6 +44,37 @@ test('press waits for the delivered frame before reacting to possession and resp
   expect(act(16.19)).toBe('Block Amp exit')
 })
 
+test('brake for a fast Amp entry using the delivered second frame, then guard the exit', () => {
+  const g = new Game2024({ role: 'defender' })
+  const press = new Press(17),
+    player = g.home.lead,
+    scorer = g.away!.cleanup
+  player.held = undefined
+  const b = player.body
+  Object.assign(b, { x: X('red', 2.24), z: 2.91, vz: -2.5 })
+  Object.assign(scorer.body, { x: X('red', 1.83), z: 2.26 })
+  const act = (time: number) => {
+    let action = ''
+    let x = 0
+    press.command(time, player, (label, p) => {
+      action = label
+      x = p.x
+      return { vx: 0, vz: 0, omega: 0 }
+    })
+    return { action, x }
+  }
+  press.observe(16, b, scorer)
+  scorer.body.z = 2.1
+  press.observe(16.05, b, scorer)
+  expect(act(16.12).action).toBe('Pressure shot')
+  const braking = act(16.14)
+  expect(braking.action).toBe('Block Amp exit')
+  expect(braking.x).toBeCloseTo(b.x)
+  scorer.body.z = 2.36
+  press.observe(16.15, b, scorer)
+  expect(act(16.24).action).toBe('Pressure shot')
+})
+
 test('a real kick-plate pin counts, releases for six feet and five seconds, then re-engages', () => {
   for (const side of sides) {
     const g = new Game2024({ side, mode: 'manual' })
@@ -69,11 +100,19 @@ test('a real kick-plate pin counts, releases for six feet and five seconds, then
     g.step(0.5, { aim: true })
     expect(g.referee.pinSignal(p)).toBeUndefined()
     expect(g.away!.actions[1]).toBe('Pin at Speaker')
+    // Keep the same shooter at the kick plate through another legal
+    // separation. Fire during the third pin, when contact is guaranteed.
+    g.step(10.5, { aim: true })
+    expect(g.away!.aimContact).toBeGreaterThan(5)
+    expect(g.away!.feedsContested).toBe(0)
+    g.step(0.5, { aim: true, shoot: true })
+    expect(g.held).toBeUndefined()
+    expect(g.away!.feedsContested).toBe(1)
     expect(g.referee.calls).toHaveLength(0)
   }
 })
 
-test('1414 can play either color on defense, contest live releases and leave a functioning offense', () => {
+test('1414 can play either color on defense, pressure a moving scorer and leave a functioning offense', () => {
   for (const side of sides) {
     const g = new Game2024({ side, role: 'defender', seed: side === 'blue' ? 1414 : 902 })
     const rival = g.away!
@@ -96,8 +135,11 @@ test('1414 can play either color on defense, contest live releases and leave a f
     expect(late).toBeFalse()
     expect(actions.has('Cut off pickup')).toBeTrue()
     expect(actions.has('Pressure shot')).toBeTrue()
-    expect(g.home.aimContact).toBeGreaterThan(5)
-    expect(g.home.feedsContested).toBeGreaterThan(0)
+    // A mobile scorer can now evade a feed contest. Require real pressure
+    // during aim and successful releases with a clean feed on both sides.
+    expect(g.home.aimContact).toBeGreaterThan(0)
+    const scores = rival.launches.filter((l) => l.time > 15 && l.scored === 'speaker')
+    expect(scores.length).toBeGreaterThan(g.home.feedsContested)
     expect(g.supplyPasses).toBeGreaterThan(15)
     expect(
       g.launches.some((l) => l.player === 'P1' && l.scored === 'speaker' && l.time > 15),

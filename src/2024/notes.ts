@@ -103,6 +103,8 @@ export function stagingArea(p: XZ, side: Alliance) {
   return X(side, p.x) < 3.35 && p.z > 0.62 && p.z < 4.4
 }
 
+export const ampDock = (side: Alliance) => ({ x: AMPS[side].x, z: 0.605 })
+
 // A pass targets carpet, accounting for two short bounces and rolling
 // distance. The same inverse ballistics and pivot apply to all three aims.
 export function solveShot(
@@ -124,7 +126,13 @@ export function solveShot(
   // the wall, tip the exit past vertical and slow the flywheels down.
   // Resolve the radial and tangential shaft-to-exit offsets analytically.
   if (target === 'amp' && hypot(dx, dz) < 0.82) {
-    const time = 0.24
+    // A quicker deposit reduces gravity drop and sensitivity to wheel
+    // speed error. Keep the longer arc beyond the close dock so the
+    // requested pitch stays within the arm's travel.
+    const quick = 0.17
+    const projected = hypot(dx + robot.vx * quick, dz + robot.vz * quick)
+    // Blend over the final approach to avoid a pitch jump during feeding.
+    const time = quick + 0.07 * min(1, max(0, (projected - 0.615) / 0.065))
     const u = dx + robot.vx * time,
       w = dz + robot.vz * time
     const across = hypot(u, w) - pivotX,

@@ -1,0 +1,219 @@
+import { expect, test } from 'bun:test'
+import { STEP_SECONDS } from '../shared/sim'
+import { Auto2024 } from '../src/2024/auto'
+import { Game2024 } from '../src/2024/game'
+import { opponent, wingEdge } from '../src/2024/zones'
+import { sides, LENGTH, WIDTH, STAGES, SPEAKERS, X, type Alliance } from '../src/2024/field'
+import {
+  ampDock,
+  floorNote,
+  loose,
+  release,
+  sampleExit,
+  SHOOTER,
+  solveShot,
+} from '../src/2024/notes'
+import { Match2024 } from '../src/2024/rules'
+import type { AutoView } from '../src/2024/types'
+
+function view(side: Alliance): AutoView {
+  const match = new Match2024(side)
+  match.elapsed = 30
+  match.charge = 2
+  const robot = { ...new Game2024({ side }).robot, x: X(side, 3.5), z: SPEAKERS[side].z }
+  return {
+    side,
+    time: 30,
+    seed: 1,
+    robot,
+    match,
+    notes: [],
+    peers: [],
+    held: 'held',
+    traffic: true,
+    canClimb: true,
+    autoAmplify: true,
+    ready: false,
+    passes: 0,
+    target: 'speaker',
+    margin: 0,
+    passTarget: robot,
+    solution: solveShot(robot, side),
+  }
+}
+
+test('a stalled Speaker approach can switch shoulders without waiting out a blocked task', () => {
+  for (const side of sides) {
+    const pilot = new Auto2024()
+    const v = view(side)
+    const z = v.robot.z
+    const first = pilot.command(v)
+    expect(first.target).toBe('speaker')
+    expect(pilot.path.at(-1)!.z).toBeCloseTo(z)
+    expect(Math.abs(first.vx!)).toBeGreaterThan(1.45)
+    v.peers = [{ x: X(side, 1.77), z: z + 0.5, vx: 0, vz: -2 }]
+    // No odometry progress. Wait for a stall before abandoning the lane.
+    pilot.command({ ...v, time: 30.4 })
+    expect(pilot.path.at(-1)!.z).toBeCloseTo(z)
+    const next = pilot.command({ ...v, time: 30.6 })
+    expect(next.target).toBe('speaker')
+    expect(next.aim).toBeTrue()
+    expect(next.shoot).toBeFalse()
+    expect(Math.abs(pilot.path.at(-1)!.z - z)).toBeGreaterThan(0.9)
+  }
+})
+
+test('prefer the open pickup and retry a covered one only after its cooldown', () => {
+  for (const side of sides) {
+    const v = view(side)
+    v.held = undefined
+    v.robot.z = 1.5
+    v.robot.yaw = side === 'blue' ? Math.PI : 0
+    const first = { id: 0, x: X(side, 2), z: 1.5 }
+    const second = { id: 1, x: X(side, 2.5), z: 2.98 }
+    v.notes = [first, second]
+    const pilot = new Auto2024()
+    pilot.command(v)
+    expect(pilot.action).toBe('Collect Note 1')
+    v.peers = [{ ...first, vx: 0, vz: 0 }]
+    const open = new Auto2024()
+    open.command(v)
+    expect(open.action).toBe('Collect Note 2')
+    pilot.command({ ...v, time: 30.8 })
+    expect(pilot.action).toBe('Collect Note 2')
+    v.peers = []
+    v.notes = [first]
+    pilot.command({ ...v, time: 31 })
+    expect(pilot.action).toBe('Search for Notes')
+    pilot.command({ ...v, time: 31.6 })
+    expect(pilot.action).toBe('Collect Note 1')
+  }
+})
+
+test('an expiring boost only accelerates a viable shot that can still arrive in time', () => {
+  const attempt = (margin: number, slack: number) => {
+    const v = view('blue')
+    const match = new Match2024('blue')
+    match.elapsed = 20
+    match.charge = 2
+    match.amplify()
+    match.elapsed = 30 - v.solution.time - slack
+    const pilot = new Auto2024()
+    pilot.command({ ...v, held: undefined, match, time: match.elapsed - 0.4 })
+    return pilot.command({ ...v, ready: true, margin, match, time: match.elapsed }).shoot
+  }
+  expect(attempt(4, 0.3)).toBeFalse()
+  expect(attempt(5, SHOOTER.feedSeconds / 2)).toBeFalse()
+  expect(attempt(5, 0.3)).toBeTrue()
+})
+
+test('approach presets obey arm limits and never start the feed or override Live drive', () => {
+  for (const manual of [true, false]) {
+    const g = new Game2024()
+    const p = g.home.cleanup
+    Object.assign(p.body, ampDock(g.side), { z: 1.85 })
+    const pitch = p.pitch
+    p.command = { target: 'amp' }
+    p.request()
+    p.advance(STEP_SECONDS, g.notes, manual, false, false)
+    expect(p.pitch - pitch).toBeCloseTo(manual ? 0 : SHOOTER.slew * STEP_SECONDS, 10)
+    expect(p.speed).toBeCloseTo(manual ? 0 : SHOOTER.spinUp * STEP_SECONDS, 10)
+    for (let i = 0; i < 180; i++) p.advance(STEP_SECONDS, g.notes, manual, false, false)
+    expect(p.held?.state).toBe('held')
+    expect(p.ready).toBeFalse()
+    expect(p.pitch).toBeLessThanOrEqual(SHOOTER.ampHigh)
+  }
+})
+
+test('the close Amp deposit clears the actual opening under seeded release variation', () => {
+  for (const side of sides) {
+    const b = { ...view(side).robot, ...ampDock(side) }
+    const s = solveShot(b, side, 'amp')
+    expect(s.reachable).toBeTrue()
+    expect(s.pitch).toBeLessThan(SHOOTER.ampHigh)
+    expect(solveShot({ ...b, z: 0.68 }, side, 'amp').reachable).toBeTrue()
+    b.yaw = s.yaw
+    let made = 0
+    for (let seed = 0; seed < 200; seed++) {
+      const n = floorNote(0, b)
+      release(n, b, s.pitch, s.speed, sampleExit(seed, 100000, b, 'amp', 0))
+      for (let tick = 0; tick < 90; tick++) {
+        if (loose(n, side, [], STEP_SECONDS) === 'amp') {
+          made++
+          break
+        }
+      }
+    }
+    expect(made).toBeGreaterThan(190)
+  }
+})
+
+test('a lone supplier turns back sooner and keeps its chosen carpet target through the feed', () => {
+  for (const side of sides) {
+    const g = new Game2024({ side })
+    const p = g.home.passers[1]
+    const b = p.player.body
+    Object.assign(b, { x: X(side, 12), z: 7.4 })
+    p.command(24, true, false)
+    const paired = X(side, p.path.at(-1)!.x)
+    p.command(24, true, true)
+    const single = X(side, p.path.at(-1)!.x)
+    expect(single).toBeGreaterThan(paired)
+    expect(single + b.half * Math.SQRT2).toBeLessThan(LENGTH - wingEdge)
+    const target = { ...p.player.passTarget }
+    p.player.held!.state = 'feed'
+    p.player.passes++
+    p.command(24.1, true, true)
+    expect(p.player.passTarget).toEqual(target)
+    // Both launch lanes leave room to rotate beside the protected Stage.
+    const boundary = Math.max(...STAGES[opponent(side)].zone.map((p) => p.z))
+    for (const passer of g.home.passers) {
+      Object.assign(passer.player.body, b)
+      passer.command(134)
+      const z = passer.path.at(-1)!.z
+      expect(z - b.half * Math.SQRT2).toBeGreaterThan(boundary)
+      expect(z + b.half * Math.SQRT2).toBeLessThan(WIDTH)
+    }
+  }
+})
+
+test('Full pressure cleanup scores repeatedly with a live defender and noisy releases', () => {
+  const g = new Game2024({ seed: 1414, role: 'cleanup', defense: 'press' })
+  g.step(150)
+  const shots = g.launches.filter((l) => l.target !== 'pass')
+  const teleop = g.credits.filter((t) => t > 15)
+  const pressure = g.away!.aimContact
+  expect(pressure).toBeGreaterThan(0)
+  expect(pressure).toBeLessThan(12)
+  expect(shots.filter((l) => !l.scored)).toHaveLength(g.misses)
+  expect(g.misses / shots.length).toBeLessThan(0.2)
+  expect(g.match.notePoints).toBeGreaterThan(100)
+  expect(teleop.length).toBeGreaterThan(24)
+  expect((teleop.at(-1)! - teleop[0]) / (teleop.length - 1)).toBeLessThan(5)
+  expect(g.movingGoals).toBeGreaterThan(0)
+  expect(g.match.counts.amplified).toBeGreaterThan(10)
+}, 30000)
+
+test('during endgame a passer yields to a delivered opponent beside the protected Stage', () => {
+  for (const side of sides) {
+    const game = new Game2024({ side })
+    const passer = game.home.passers[0]
+    const partner = game.home.passers[1].player
+    const rival = game.away!.cleanup
+    const enemy = opponent(side)
+    Object.assign(passer.player.body, { x: X(enemy, 5.5), z: 6.45 })
+    Object.assign(rival.body, { x: X(enemy, 6.6), z: 6.08 })
+    passer.observe(131, partner, [rival])
+    passer.command(131.07)
+    expect(passer.action).not.toBe('Yield at Stage')
+    const yieldCommand = passer.command(131.09)
+    expect(passer.action).toBe('Yield at Stage')
+    expect(yieldCommand.vz!).toBeGreaterThan(0)
+    expect(yieldCommand.vx!).toBe(0)
+    expect(yieldCommand.shoot).toBeUndefined()
+    rival.body.z = 3
+    passer.observe(131.1, partner, [rival])
+    passer.command(131.2)
+    expect(passer.action).not.toBe('Yield at Stage')
+  }
+})

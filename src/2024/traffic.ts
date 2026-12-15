@@ -2,7 +2,7 @@ import { Press, PinRelease } from './press'
 import { defaultLimits, type Body } from '../../shared/physics'
 import { cameraRange, DelayedCenters, draw } from '../../shared/sim'
 import { LENGTH, SOURCES, X, sign, type Alliance, type XZ } from './field'
-import { canFeedHome, wingEdge, markingsFor, opponent, pocket } from './zones'
+import { canFeedHome, wingEdge, markingsFor, opponent, overlaps, pocket } from './zones'
 import { SHOOTER, stagingSpots } from './notes'
 import { turn, type Player } from './robot'
 import { AUTO_SECONDS, ENDGAME_START } from './rules'
@@ -20,6 +20,7 @@ function follow(b: Body, p: XZ, yaw: number, cap = defaultLimits.maxSpeed) {
 export class Passer {
   readonly pad: XZ
   private spots
+  private outlets
   private vision = new DelayedCenters()
   private screenUntil = 0
   private stalledSince = 0
@@ -45,18 +46,29 @@ export class Passer {
     const feed = SOURCES[side].feed
     this.pad = { x: feed.x - sign(side) * (lane ? 1.05 : 0.25), z: feed.z + (lane ? 0.74 : -0.36) }
     this.spots = stagingSpots(side)
+    // Two separated Amp-side pickups and one central option. The
+    // passer remembers where it aimed even outside camera range.
+    this.outlets = [
+      [2.73, 0.97],
+      [1.78, 1.15],
+      [2.57, 2.36],
+    ].map(([x, z]) => ({ x: X(side, x), z }))
     player.passTarget = this.spots[lane]
   }
 
-  command(time: number, canScreen = true): Command2024 {
+  command(time: number, canScreen = true, soloPasser = false): Command2024 {
     this.screening = false
     const { player: a, lane: i, pad } = this
     const { side, body: b } = a
     const x = X(side, b.x),
       yaw = side === 'blue' ? 0 : PI
     // Offset opposing crossings. After midfield, fork to separate handoffs.
-    const lane = (i ? 7.42 : 6.28) + 0.1 * (draw(this.seed, 20000 + 2 * a.passes + i) - 0.5)
-    const crossLane = side === 'blue' ? 6.28 : 7.43
+    // The protected Stage extends beyond the truss feet in endgame.
+    // Shift both lanes toward the rail to preserve turning clearance.
+    const inside = time >= ENDGAME_START ? 6.44 : 6.28
+    const outside = time >= ENDGAME_START ? 7.5 : 7.42
+    const lane = (i ? outside : inside) + 0.1 * (draw(this.seed, 20000 + 2 * a.passes + i) - 0.5)
+    const crossLane = side === 'blue' ? inside : time >= ENDGAME_START ? outside : 7.43
     const ampLane = side === 'blue' ? 1.83 : 0.85
     const auto = time <= AUTO_SECONDS
     const drive = (label: string, p: XZ, heading = yaw, cap = defaultLimits.maxSpeed) => {
@@ -77,14 +89,33 @@ export class Passer {
         intake: true,
       }
     }
+    // An opponent can squeeze a returning passer against the Stage
+    // before it has room to turn. Yield toward the rail while the
+    // delayed track still overlaps the protected tape plus travel margin.
+    if (time >= ENDGAME_START && b.z > 5.75 && a.held?.state !== 'feed') {
+      const stage = markingsFor[opponent(side)].stage
+      const blocked = this.vision
+        .snapshot(time)
+        ?.centers.some(
+          (p, slot) =>
+            slot > 0 &&
+            p &&
+            p.z < b.z &&
+            distance(b, p) < 1.65 &&
+            overlaps({ ...p, yaw: 0, half: Math.SQRT2 * b.half + 0.6 }, stage),
+        )
+      if (blocked) return drive('Yield at Stage', { x: b.x, z: 7.45 }, b.yaw, 3)
+    }
     if (a.held) {
-      if (a.held.state !== 'feed') a.passTarget = this.spots[(a.passes * 2 + i) % this.spots.length]
+      // With two suppliers, keep the inner passer on the wider spread.
+      const targets = !auto && (soloPasser || i === 1) ? this.outlets : this.spots
+      if (a.held.state !== 'feed') a.passTarget = targets[(a.passes * 2 + i) % targets.length]
       // Stagger the two launch positions far enough apart for both
       // square bumpers to rotate, even with lateral lane variation.
       const edge = LENGTH - wingEdge - Math.SQRT2 * b.half
-      const p = auto
-        ? point(wingEdge - 0.14, i ? 1.1 : 6.52)
-        : point(edge - (i ? 0.95 : 0.04), lane)
+      // A lone passer can turn back sooner, still clear of the Wing.
+      const offset = !i ? 0.04 : soloPasser ? 0.55 : 0.95
+      const p = auto ? point(wingEdge - 0.14, i ? 1.1 : 6.52) : point(edge - offset, lane)
       // A passer still in the Amp lane at the horn must clear the
       // truss before merging into the two-way Source lane.
       if (!auto && b.z < 4.1 && x < 7.2) return drive('Cross midfield', point(8.9, ampLane))

@@ -45,14 +45,15 @@ export class Match2024 {
   get amplified() {
     return this.ampRemaining > 0
   }
-  get score() {
+  get notePoints() {
     const c = this.counts
+    return 5 * (c.autoSpeaker + c.amplified) + 2 * (c.autoAmp + c.speaker) + c.amp
+  }
+  get score() {
     return (
       this.foulPoints +
       2 * this.leaves +
-      5 * (c.autoSpeaker + c.amplified) +
-      2 * (c.autoAmp + c.speaker) +
-      c.amp +
+      this.notePoints +
       this.parks +
       (this.endgame === 'climb' ? 3 : 0)
     )

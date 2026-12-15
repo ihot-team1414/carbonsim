@@ -2,8 +2,9 @@ import { stop, type Body } from '../../shared/physics'
 import { cameraRange, DelayedCenters } from '../../shared/sim'
 import { robot2024 as cad } from './calibration'
 import { canFeedHome, wingEdge } from './zones'
-import { X, type Alliance, type XZ } from './field'
+import { AMPS, X, type Alliance, type XZ } from './field'
 import {
+  ampDock,
   capture,
   carried,
   clearSpeaker,
@@ -44,6 +45,7 @@ export class Player {
   ready = false
   solution
   private coast?: XZ
+  private readonly ampPreset
   constructor(
     readonly side: Alliance,
     x: number,
@@ -66,6 +68,7 @@ export class Player {
     notes.push(this.held)
     this.passTarget = stagingSpots(side)[0]
     this.solution = solveShot(this.body, side)
+    this.ampPreset = solveShot({ ...this.body, ...ampDock(side) }, side, 'amp')
   }
 
   observe(time: number, notes: Note[]) {
@@ -110,12 +113,18 @@ export class Player {
     this.impact *= Math.exp(-dt / 0.3)
     const spinning = c.aim || c.shoot || this.held?.state === 'feed'
     const sol = (this.solution = this.solve(b))
-    this.pitch = slew(
-      this.pitch,
-      climbing ? 1.72 : spinning ? sol.pitch : cad.pitch,
-      dt * SHOOTER.slew,
-    )
-    this.speed = slew(this.speed, spinning ? sol.speed : 0, dt * SHOOTER.spinUp)
+    // Raise the arm during final approach. Only the live, measured
+    // solution can authorize a feed, including the motion check below.
+    const preset =
+      !manual &&
+      !climbing &&
+      !spinning &&
+      this.held &&
+      c.target === 'amp' &&
+      hypot(b.x - AMPS[this.side].x, b.z) < 2.8
+    const setup = preset ? this.ampPreset : spinning ? sol : undefined
+    this.pitch = slew(this.pitch, climbing ? 1.72 : (setup?.pitch ?? cad.pitch), dt * SHOOTER.slew)
+    this.speed = slew(this.speed, setup?.speed ?? 0, dt * SHOOTER.spinUp)
     this.intake = slew(this.intake, c.intake || this.held?.state === 'intake' ? 1 : 0, dt * 8)
     if (!this.held && this.intake > 0.3) {
       const n = notes.find((n) => n.state === 'floor' && capture(n, b))
