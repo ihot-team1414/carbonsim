@@ -25,6 +25,7 @@ export class PassLane {
     lane: number,
     frame: ReturnType<Sight['snapshot']>,
     solo: boolean,
+    stageReserved = false,
   ): LaneChoice | undefined {
     this.options = []
     const x = X(side, b.x)
@@ -57,6 +58,13 @@ export class PassLane {
     const reserved = !solo && partner && X(side, partner.x) > 11.34 && partner.z > 3.4
     const truss = now < ENDGAME_START - 10 && x > 12.35 && !reserved && !blocked
     if (truss && guards.some((g) => g.seenX > 9.24 && g.seenZ > 5.34)) {
+      // In a split formation leave the inside approach free on the return
+      // leg too. Keep the outside line until clear of the entrance, then
+      // choose a rail edge using the latest delivered guard position.
+      if (stageReserved) {
+        this.options.push({ x: X(side, 11.53), z: 4.18, label: 'Stage reserved', chosen: false })
+        return { cut: false, lane }
+      }
       this.options.push({ x: X(side, 10), z: lane, label: 'Guarded rail', chosen: false })
       // A robot coming out to meet us can reach the diagonal while
       // we turn. A passer already leaving toward midfield rarely can.

@@ -350,7 +350,7 @@ export class CyclingPair {
           time,
           false,
           true,
-          false,
+          'solo',
           match,
           covered,
           false,

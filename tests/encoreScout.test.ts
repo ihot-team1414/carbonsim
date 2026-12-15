@@ -110,7 +110,7 @@ test('a guard chasing past midfield must enter the supply wing before counting a
   watch(s, v, 25, 27)
   expect(s.estimate).toBe('double')
   const call = s.recommendation(27.08)
-  expect(call?.plan).toBe('steal')
+  expect(call?.plan).toBe('double')
   // While the team is finishing a feed, the report goes blind. Even
   // with the last estimate displayed, it can no longer authorize a change.
   v.team.length = 0
@@ -168,7 +168,7 @@ test('live drive holds the lineup and releases control to a fresh read', () => {
     mode: 'manual',
   })
   // Give the scout evidence different from the configured opponent.
-  watch(g.scout!, view('blue', 'double'), 15, 25)
+  watch(g.scout!, view('blue', 'steal'), 15, 25)
   g.match.elapsed = 25.08
   g.held!.state = 'floor'
   g.home.lead.held = undefined
@@ -177,7 +177,7 @@ test('live drive holds the lineup and releases control to a fresh read', () => {
   expect(g.home.tactic).toBe('double')
   g.mode = 'auto'
   g.step(1 / 180)
-  expect(g.home.tactic).toBe('steal')
+  expect(g.home.tactic).toBe('single')
   expect(g.home.role).toBe('defender')
   expect(g.scout!.switches).toHaveLength(1)
   expect(new Game2024({ homeDefense: 'adaptive', traffic: false }).scout).toBeUndefined()
@@ -200,28 +200,60 @@ test('a real match begins on the fixed opening and moves the Stage passer to def
   expect(g.home.role).toBe('defender')
 }, 30000)
 
+test('a two-passer race tolerates a short deficit and a lost window while ahead', () => {
+  const s = new StrategyScout('blue')
+  const v = view('blue', 'double')
+  watch(s, v, 15, 23)
+  s.assess(23.08, 'double', 30, 31, -1)
+  watch(s, v, 23, 42)
+  s.assess(42.08, 'double', 31, 48, -17)
+  expect(s.plan).toBe('double')
+  watch(s, v, 42, 54)
+  s.assess(54.08, 'double', 56, 65, -9)
+  expect(s.plan).toBe('double')
+  watch(s, v, 54, 85)
+  s.assess(85.08, 'double', 58, 88, 1)
+  expect(s.plan).toBe('double')
+  watch(s, v, 85, 116)
+  s.assess(116.08, 'double', 82, 128, -15)
+  expect(s.plan).toBe('steal')
+  expect(s.reason).toContain('scoring race')
+})
+
+test('a stalled two-passer lineup tries the right defensive job for the observed supply', () => {
+  for (const read of ['double', 'single'] as const) {
+    const s = new StrategyScout('blue')
+    const v = view('blue', read)
+    watch(s, v, 15, 23)
+    s.assess(23.08, 'double', 31, 33, -2)
+    watch(s, v, 23, 54)
+    s.assess(54.08, 'double', 41, 53, -12)
+    expect(s.plan).toBe(read === 'double' ? 'steal' : 'single')
+    expect(s.reason).toContain('Supply')
+  }
+})
+
 test('a confirmed read can change the call after a losing run, then hold the best observed play', () => {
   const s = new StrategyScout('blue')
   const v = view('blue', 'double')
   watch(s, v, 15, 23)
-  expect(s.plan).toBe('steal')
-  s.assess(23.08, 'steal', 30, 31, -1)
-  watch(s, v, 23, 40)
-  s.assess(40.08, 'steal', 31, 45, -14)
-  expect(s.plan).toBe('steal')
-  watch(s, v, 40, 42)
-  s.assess(42.08, 'steal', 31, 48, -17)
   expect(s.plan).toBe('double')
-  expect(s.reason).toContain('Supply')
-  s.assess(42.09, 'double', 31, 48, -17)
-  watch(s, v, 42, 62)
-  s.assess(62.08, 'double', 48, 74, -26)
+  s.assess(23.08, 'double', 30, 31, -1)
+  watch(s, v, 23, 54)
+  s.assess(54.08, 'double', 49, 64, -15)
+  expect(s.plan).toBe('steal')
+  s.assess(54.09, 'steal', 49, 64, -15)
+  watch(s, v, 54, 71)
+  s.assess(71.08, 'steal', 50, 82, -32)
+  expect(s.plan).toBe('steal')
+  watch(s, v, 71, 73)
+  s.assess(73.08, 'steal', 50, 83, -33)
   expect(s.plan).toBe('single')
-  s.assess(62.09, 'single', 48, 74, -26)
-  watch(s, v, 62, 82)
-  s.assess(82.08, 'single', 50, 93, -43)
+  s.assess(73.09, 'single', 50, 83, -33)
+  watch(s, v, 73, 93)
+  s.assess(93.08, 'single', 52, 102, -50)
   expect(s.plan).toBe('double')
-  watch(s, v, 82, 110)
-  s.assess(110.08, 'double', 51, 130, -79)
+  watch(s, v, 93, 120)
+  s.assess(120.08, 'double', 53, 131, -78)
   expect(s.plan).toBe('double')
 })

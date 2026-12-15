@@ -350,7 +350,7 @@ export class Alliance2024 {
       if (guard.player !== this.lead || !manual) {
         guard.player.command =
           this.defense[i + 1].command(this.time, true) ??
-          guard.command(this.time, false, true, false, this.match)
+          guard.command(this.time, false, true, 'solo', this.match)
       }
       this.pair.decide(this.match, manual ? this.lead : undefined, this.autoAmplify)
       return
@@ -404,6 +404,10 @@ export class Alliance2024 {
     // cycler to challenge a pickup. The guard always has first refusal.
     const guard = this.designatedDefender
     const order = guard && guard === this.passers[1]?.player ? [1, 0] : [0, 1]
+    // Reserve both legs of the Stage route in our automated lineup.
+    // Live drivers can change lanes and choose their own last cycle.
+    const split = this.tactic === 'double' && !this.away && !manual
+    const routes = split ? 'split' : this.rotating || this.tactic === 'double' ? 'shared' : 'solo'
     let screening = false
     order.forEach((i) => {
       const p = this.passers[i]
@@ -417,7 +421,7 @@ export class Alliance2024 {
           this.time,
           available,
           this.soloPasser,
-          this.rotating || this.tactic === 'double',
+          routes,
           this.match,
           this.lane ? !!report?.marked : marked,
           this.lane ? !!report?.roaming : roaming,

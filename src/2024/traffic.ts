@@ -11,7 +11,7 @@ import { LENGTH, WIDTH, SOURCES, X, sign, type Alliance, type XZ } from './field
 import { canFeedHome, wingEdge, markingsFor, opponent, overlaps, pocket } from './zones'
 import { SHOOTER, stagingSpots, solveShot } from './notes'
 import { turn, type Player } from './robot'
-import { AUTO_SECONDS, ENDGAME_START } from './rules'
+import { AUTO_SECONDS, ENDGAME_START, MATCH_SECONDS } from './rules'
 import type { Command2024, Defense, Note } from './types'
 
 const { sin, cos, atan2, min, max, hypot, abs, sqrt, PI } = Math
@@ -46,8 +46,9 @@ export class Passer {
     this.cycle?.resumeAfterDefense()
   }
   get wantsSource() {
-    return !this.cycle || this.cycle.sourcing
+    return !this.parking && (!this.cycle || this.cycle.sourcing)
   }
+  private parking = false
   private throughStage = false
   private returnByRail = false
   private get relay() {
@@ -103,7 +104,7 @@ export class Passer {
     time: number,
     canScreen = true,
     soloPasser = false,
-    rotating = false,
+    routes: 'solo' | 'shared' | 'split' = 'solo',
     match?: Readonly<Match2024>,
     marked = false,
     roaming = false,
@@ -119,7 +120,9 @@ export class Passer {
     // Offset opposing crossings. After midfield, fork to separate handoffs.
     // The protected Stage extends beyond the truss feet in endgame.
     // Shift both lanes toward the rail to preserve turning clearance.
-    const relay = this.relay && (soloPasser || rotating) && time > AUTO_SECONDS
+    if (routes !== 'split') this.parking = false
+    const paired = routes !== 'solo'
+    const relay = this.relay && (soloPasser || paired) && time > AUTO_SECONDS
     const inside = time >= ENDGAME_START ? 6.88 : 6.28
     const outside = time >= ENDGAME_START ? 7.5 : 7.42
     // Draw per possession, never per frame. A driver stays committed to a
@@ -151,6 +154,22 @@ export class Passer {
         intake: true,
       }
     }
+    // Aim each preload back into its own receiving lane during the run
+    // out. The Stage passer would turn too far tracking the bearing
+    // from rest. Lead with its expected release pose, then use live aim.
+    if (auto && routes === 'split' && !a.passes && a.held) {
+      const p = point(5.82, i ? 0.84 : 7.36)
+      a.passTarget = point(i ? 2.55 : 2.38, i ? 1.05 : 3.38)
+      const preset = !i && time < 0.73
+      const heading = preset
+        ? solveShot({ ...b, ...p, vx: 0, vz: 0, omega: 0 }, side, 'pass', a.passTarget).yaw
+        : yaw
+      return {
+        ...drive('Opening relay', p, heading, 4.7),
+        aim: !preset,
+        shoot: !preset && x > 3 && canFeedHome(side, b, true, SHOOTER.feedSeconds),
+      }
+    }
     const exit = a.load.pullback(time, side, b)
     if (exit) {
       this.stalledSince = this.escape = undefined
@@ -171,9 +190,42 @@ export class Passer {
       )
       if (command) return command
     }
-    // An opponent can squeeze a returning passer against the Stage
-    // before it has room to turn. Yield toward the rail while the
-    // delayed track still overlaps the protected tape plus travel margin.
+    // Cleanup departs for the Stage with 5.6 s left. Budget flight,
+    // collection and shot time, plus a Source run if we are empty.
+    // Finish any feed before leaving and approach separate Park spots.
+    if (routes === 'split' && a.held?.state !== 'feed' && time >= MATCH_SECONDS - 11.5) {
+      this.parking ||= !a.held || time >= MATCH_SECONDS - 8.5
+      if (this.parking) {
+        const approach = i ? 4.54 : 6.89
+        if (x > 9 && b.z < 6.88) return drive('Clear Stage for Park', point(x, 7.5), yaw)
+        if (x > approach + 0.27)
+          return drive('Return for Park', point(approach, x > 9 ? 7.5 : 6.95), yaw)
+        if (time < MATCH_SECONDS - 1.55)
+          return drive('Clear climb lane', point(approach, i ? 5.98 : 4.16), yaw)
+        if (i) return drive('Park at Stage', point(4.54, 5.24), yaw)
+        return drive('Park at Stage', point(b.z > 4.55 ? approach : 6.16, 4.1), yaw)
+      }
+    }
+    // Even a guard closer to the rail can push our own bumper onto the
+    // protected tape. Anticipate lateral drift before protection begins.
+    if (
+      routes === 'split' &&
+      time >= ENDGAME_START - 1 &&
+      a.held?.state !== 'feed' &&
+      b.z > 5.25 &&
+      b.z + min(0, b.vz) * 0.32 < 6.57 &&
+      x > 8.55 &&
+      x < 13.45
+    ) {
+      const guard = this.vision
+        .snapshot(time)
+        ?.centers.find((p, k) => k > 0 && p && distance(p, b) < 2.48 && p.z > 5.3)
+      if (guard) {
+        const away = X(side, guard.x) > x ? -1 : 1
+        return drive('Yield at Stage', point(x + away * 1.22, 7.45), b.yaw, 4)
+      }
+    }
+    // Also give space to an opponent already beside the protected Stage.
     if (time >= ENDGAME_START && b.z > 5.25 && a.held?.state !== 'feed') {
       const stage = markingsFor[opponent(side)].stage
       const blocked = this.vision
@@ -196,7 +248,7 @@ export class Passer {
     if (a.held) {
       this.returnByRail = false
       if (!auto && !this.throughStage && a.held.state !== 'feed') {
-        if (rotating && this.relief && time < ENDGAME_START - 10 && x > 12.35 && b.z > 5.6)
+        if (paired && this.relief && time < ENDGAME_START - 10 && x > 12.35 && b.z > 5.6)
           this.throughStage = true
         else if (this.relay) {
           const route = this.route.choose(
@@ -206,6 +258,7 @@ export class Passer {
             lane,
             this.vision.snapshot(time),
             soloPasser,
+            routes === 'split',
           )
           if (route?.cut) {
             this.throughStage = true
@@ -313,7 +366,7 @@ export class Passer {
     this.stalledSince = this.escape = undefined
     this.wideCut = false
     this.route.reset()
-    if (this.throughStage && rotating && x < 10.46 && b.z < 6.22) {
+    if (this.throughStage && routes === 'shared' && x < 10.46 && b.z < 6.22) {
       const [loaded, ...rivals] = this.vision.snapshot(time)?.centers ?? []
       // A clear rail leaves our teammate on the outside route. Keep
       // the shorter return unless a merge is likely or already underway.
@@ -335,12 +388,23 @@ export class Passer {
     if (auto) {
       // Each passer owns its outer centre-line pickup, leaving the middle
       // open for the scorer. Never request a Source Note in Auto.
-      const id = i ? 6 : 10
+      const outerId = i ? 6 : 10
+      const innerId = i ? 7 : 9
+      const second = a.passes === 2 && (!i || routes === 'split')
+      const id = a.passes === 1 ? outerId : second ? innerId : undefined
       const n = floor.find((n) => n.id === id)
-      if (a.passes === 1 && n && X(side, n.x) <= LENGTH / 2 + 0.1 && time < 10) return collect(n)
-      const second = floor.find((n) => n.id === 9)
-      if (!i && a.passes === 2 && second && X(side, second.x) <= LENGTH / 2 + 0.1 && time < 10)
-        return collect(second)
+      if (n && X(side, n.x) <= LENGTH / 2 + 0.1 && time < 10) {
+        // Meet a still-staged Note straight on. Brake at the front roller
+        // offset. Revert to a normal pickup if it has been knocked loose.
+        if (
+          routes === 'split' &&
+          id === outerId &&
+          time < 6 &&
+          Math.abs(X(side, n.x) - LENGTH / 2) < 0.1
+        )
+          return { ...drive('Collect midfield', point(LENGTH / 2 - 0.43, n.z), yaw), intake: true }
+        return collect(n)
+      }
       if (time > 10) return drive('Stage for Source', point(7.5, i ? ampLane : crossLane))
       return drive('Stage for Source', point(7.28, i ? 1.25 : 6.54))
     }

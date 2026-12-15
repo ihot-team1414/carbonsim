@@ -6,7 +6,7 @@ import type { Strategy } from './strategy'
 
 // Matchup hypotheses, independent of the opponent's configured plan.
 export const counter: Record<Strategy, Strategy> = {
-  double: 'steal',
+  double: 'double',
   steal: 'single',
   single: 'double',
 }
@@ -84,7 +84,8 @@ export class StrategyScout {
     if (read) return this.alternative?.read === read ? this.alternative.plan : counter[read]
   }
   get reason() {
-    return this.alternative?.read === this.estimate ? (this.alternative?.reason ?? '') : ''
+    if (this.alternative?.read === this.estimate) return this.alternative?.reason ?? ''
+    return this.estimate === 'double' ? 'Race on separate lanes before committing a defender.' : ''
   }
 
   // Evaluate the initial counter using public Note points, excluding fouls.
@@ -102,9 +103,13 @@ export class StrategyScout {
       this.window = { start: now, tactic, read, own, rival }
       return
     }
+    // The launch and return legs are already separated in Double.
+    // Give two supply runs and an amplification cycle time to finish
+    // before sending a passer all the way back to defend.
+    const race = tactic === 'double'
     if (
       this.trials.size === 3 ||
-      now - w.start < 18 ||
+      now - w.start < (race ? 30 : 18) ||
       this.hold(now, margin) ||
       this.plan !== tactic
     )
@@ -112,18 +117,21 @@ export class StrategyScout {
     const scored = own - w.own,
       allowed = rival - w.rival
     this.window = { start: now, tactic, read, own, rival }
-    if (margin >= -5 || (scored >= 7 && allowed - scored < 8)) return
+    const stalled = scored < (race ? 18 : 7)
+    if (margin >= (race ? -10 : -5) || (!stalled && allowed - scored < (race ? 13 : 8))) return
     // Restore supply if two cyclers or a lone passer cannot keep pace.
-    // With both passers already active, trade one for pressure on the rail.
+    // When both teams pass, try stealing from their receiving end next.
+    // Against one supplier, put our guard on that single point of failure.
     this.trials.set(tactic, (scored - allowed) / (now - w.start))
-    const choices: Strategy[] = ['double', 'single', 'steal']
+    const choices: Strategy[] =
+      read === 'double' ? ['double', 'steal', 'single'] : ['double', 'single', 'steal']
     // Test each alternative at most once for this read, then keep the
     // lineup with the best observed differential instead of oscillating.
     const plan =
       choices.find((p) => !this.trials.has(p)) ??
       choices.sort((a, b) => this.trials.get(b)! - this.trials.get(a)!)[0]
     if (plan === tactic) return
-    const reason = scored < 7 ? 'Supply stalled.' : 'Losing the scoring race.'
+    const reason = stalled ? 'Supply stalled.' : 'Losing the scoring race.'
     this.alternative = { read, plan, reason }
   }
 

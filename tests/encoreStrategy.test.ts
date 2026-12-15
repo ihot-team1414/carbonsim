@@ -58,7 +58,7 @@ test('a cycler can steal from either wing, must clear it, and commits to one pas
     Object.assign(a.body, { x: X(side, 13), z: 1.45 })
     const n = floorNote(1, { x: X(side, 14.2), z: 1.48 })
     a.observe(24, [n])
-    const command = (t: number) => p.command(t, true, true, false, g.match)
+    const command = (t: number) => p.command(t, true, true, 'solo', g.match)
     command(24.07)
     expect(p.action).toBe('Cut off delivery')
     command(24.09)
@@ -201,7 +201,7 @@ test('the cycler can challenge a loaded scorer, break off for a better steal and
     pilot.observe(32.2, [])
     d.observe(32.2, [scorer], true)
     expect(d.command(32.3, true)).toBeUndefined()
-    expect(game.home.passers[0].command(32.3, true, true, false, game.match).shoot).toBeFalse()
+    expect(game.home.passers[0].command(32.3, true, true, 'solo', game.match).shoot).toBeFalse()
     expect(game.home.passers[0].action).toBe('Relay from midfield')
   }
 })
@@ -228,7 +228,7 @@ test('a contested delivery prompts a pickup block, a second rival opens the supp
     p.observe(34.15, g.home.passers[1].player, [scorer, guard])
     expect(d.command(34.22, true)).toBeDefined()
     expect(d.command(34.24, true)).toBeUndefined()
-    p.command(34.24, true, true, false, g.match)
+    p.command(34.24, true, true, 'solo', g.match)
     expect(p.action).toBe('Round the guard')
     expect(p.wantsSource).toBeTrue()
   }
@@ -310,21 +310,21 @@ test('cleanup can warn of a covered landing lane only after the frame arrives', 
     expect(cleanup.deliveriesCovered(38.09)).toBeTrue()
     // Point the relay closer to CRESCENDO's Amp when the landing spot is
     // occupied. A new camera frame cannot move the target mid-stroke.
-    p.command(38.09, true, true, false, g.match, cleanup.deliveriesCovered(38.09))
+    p.command(38.09, true, true, 'solo', g.match, cleanup.deliveriesCovered(38.09))
     const spot = { ...p.player.passTarget }
     expect(X(side, spot.x)).toBeCloseTo(1.86)
     p.player.held!.state = 'feed'
     cleanup.observe(38.1, [])
     expect(cleanup.deliveriesCovered(38.19)).toBeFalse()
-    p.command(38.19, true, true, false, g.match, false)
+    p.command(38.19, true, true, 'solo', g.match, false)
     expect(p.player.passTarget).toEqual(spot)
     // Decide to carry at the next pickup with an amplification bank.
     p.player.held = undefined
-    p.command(40, true, true, false, g.match, false)
+    p.command(40, true, true, 'solo', g.match, false)
     p.player.held = floorNote(22, b)
     p.player.held.state = 'intake'
     g.match.charge = 2
-    expect(p.command(41, true, true, false, g.match, true).target).toBe('speaker')
+    expect(p.command(41, true, true, 'solo', g.match, true).target).toBe('speaker')
     expect(p.action).toBe('Carry to Speaker')
   }
 })

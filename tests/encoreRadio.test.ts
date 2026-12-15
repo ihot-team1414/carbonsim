@@ -248,28 +248,31 @@ test('both rival vision settings hold their opening even while behind under pres
 }, 60000)
 
 test('changing playback batches leaves all noisy calls and the Overpowered match unchanged', () => {
-  const options = {
-    seed: 16811,
-    homeDefense: 'adaptive',
-    defense: 'double',
-    comms: 'noisy',
-    difficulty: 'overpowered',
-  } as const
-  const a = new Game2024(options),
-    b = new Game2024(options)
-  a.step(32)
-  for (let i = 0; i < 320; i++) {
-    b.step(0.017)
-    b.step(0.083)
-    void b.estimate
+  for (const defense of ['double', 'steal'] as const) {
+    const options = {
+      seed: 16811,
+      homeDefense: 'adaptive',
+      defense,
+      comms: 'noisy',
+      difficulty: 'overpowered',
+    } as const
+    const a = new Game2024(options),
+      b = new Game2024(options)
+    a.step(32)
+    for (let i = 0; i < 320; i++) {
+      b.step(0.017)
+      b.step(0.083)
+      void b.estimate
+    }
+    expect(a.home.radio!.lost).toBeGreaterThan(0)
+    if (defense === 'steal') expect(a.scout!.switches[0]?.plan).toBe('single')
+    else expect(a.scout!.switches).toHaveLength(0)
+    expect(a.home.radio).toEqual(b.home.radio)
+    expect(a.scout!.switches).toEqual(b.scout!.switches)
+    expect(a.peers).toEqual(b.peers)
+    expect(a.robot).toEqual(b.robot)
+    expect(a.launches).toEqual(b.launches)
+    expect(a.away!.launches).toEqual(b.away!.launches)
+    expect(a.notes).toEqual(b.notes)
   }
-  expect(a.home.radio!.lost).toBeGreaterThan(0)
-  expect(a.scout!.switches.length).toBeGreaterThan(0)
-  expect(a.home.radio).toEqual(b.home.radio)
-  expect(a.scout!.switches).toEqual(b.scout!.switches)
-  expect(a.peers).toEqual(b.peers)
-  expect(a.robot).toEqual(b.robot)
-  expect(a.launches).toEqual(b.launches)
-  expect(a.away!.launches).toEqual(b.away!.launches)
-  expect(a.notes).toEqual(b.notes)
 }, 30000)

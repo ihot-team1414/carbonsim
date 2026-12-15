@@ -367,9 +367,9 @@ test('teammate variation is larger, seeded and stable through a possession', () 
     // Slot zero is P1 or 1414. Compare the same landing spot and random draw.
     const p = g.home.passers[0]
     Object.assign(p.player.body, { x: 11.4, z: 7.1 })
-    p.command(55, true, false, true)
+    p.command(55, true, false, 'shared')
     const first = { ...p.player.passTarget }
-    p.command(56, true, false, true)
+    p.command(56, true, false, 'shared')
     expect(p.player.passTarget).toEqual(first)
     return first
   }
