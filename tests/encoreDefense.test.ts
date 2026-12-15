@@ -84,6 +84,9 @@ test('a real kick-plate pin counts, releases for six feet and five seconds, then
       d = p.body
     p.held!.state = 'scored'
     p.held = undefined
+    // Start the supplier in its own lane at 30 s. A fresh spawn
+    // beside the pinned robot would occupy the defender's release.
+    Object.assign(g.home.players[2].body, { x: X(side, 9.65), z: 7.4 })
     b.x = X(side, SUBWOOFER.depth + b.half)
     d.x = X(side, 2.8)
     d.z = b.z

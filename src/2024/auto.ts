@@ -1,4 +1,6 @@
+import { Transit } from './transit'
 import { rankSequences, sequences, type Sequence } from './sequence'
+import { reception, receiveDrive, type Reception } from './receive'
 import { recoveryAction } from './load'
 import { cleanupProfiles } from './strategy'
 import { draw } from '../../shared/sim'
@@ -27,7 +29,7 @@ import {
 } from './field'
 import { wingEdge, canFeedHome, opponent, pocket } from './zones'
 import { ampDock, SHOOTER, solveShot, stagingArea } from './notes'
-import type { DecisionPoint, AutoView, Command2024, Aim } from './types'
+import type { DecisionPoint, AutoView, Command2024, Aim, Landing } from './types'
 
 const { hypot, abs, sin, cos, atan2, min, max, sqrt } = Math
 const distance = (a: XZ, b: XZ) => hypot(b.x - a.x, b.z - a.z)
@@ -45,7 +47,9 @@ type Task = {
   goal?: Aim
   note?: number
   stage?: boolean
-  landing?: number
+  landing?: Landing
+  reception?: Reception
+  standby?: boolean
   sequence?: Sequence
 }
 type Route = { task: Task; waypoints: XZ[]; best: number; advanced: number }
@@ -108,6 +112,7 @@ export class Auto2024 {
   constructor(private readonly lookahead = true) {}
   path: (XZ & { plannedSpeed?: number })[] = []
   action = 'Preload'
+  readonly transit = new Transit()
   private active?: Route
   private ranked: Task[] = []
   private continuation?: Sequence
@@ -319,21 +324,31 @@ export class Auto2024 {
       }
       const landing = this.incoming(v)
       if (landing) {
-        // Face downfield with the roller mouth on the predicted drop,
-        // leaving room for a square bumper beside the wall.
-        const point = { x: X(side, max(1.58, X(side, landing.x) - 0.48)), z: max(0.71, landing.z) }
-        const intercept = {
-          key: 'intercept',
-          landing: landing.id,
-          label: 'Landing',
-          sight: landing,
-          point,
+        const plan = reception(v, landing)
+        if (plan) {
+          const intercept = {
+            key: 'intercept',
+            landing,
+            label: 'Landing',
+            sight: landing,
+            point: plan.setup,
+            reception: plan,
+          }
+          if (usable.every((n) => this.preferLanding(v, landing, n))) tasks.unshift(intercept)
+          else tasks.push(intercept)
         }
-        if (usable.every((n) => this.preferLanding(v, landing, n))) tasks.unshift(intercept)
-        else tasks.push(intercept)
       }
-      if (v.receive) tasks.push({ key: 'receive', point: v.receive })
-      else if ((m.phase !== 'auto' && !v.traffic) || roaming(v))
+      if (v.receive) {
+        const plan = this.lookahead && !v.receive.standby ? reception(v, v.receive) : undefined
+        if (plan || !this.lookahead || v.receive.standby)
+          tasks.push({
+            key: 'receive',
+            point: plan?.setup ?? v.receive,
+            sight: v.receive,
+            reception: plan,
+            standby: v.receive.standby,
+          })
+      } else if ((m.phase !== 'auto' && !v.traffic) || roaming(v))
         tasks.push({ key: 'source', point: SOURCES[side].feed })
       else {
         // From the receiving lane one camera covers both home scoring
@@ -372,7 +387,7 @@ export class Auto2024 {
         const route = shortestPath(at(b), at(p), blocks, legal)
         if (!route) continue
         let waypoints = route.slice(1).map(([x, z]) => ({ x, z }))
-        if (route.length > 2) {
+        if (!this.lookahead && route.length > 2) {
           const line = timedPath(route, blocks, {
             maxSpeed: defaultLimits.maxSpeed,
             acceleration: 5.7,
@@ -435,21 +450,28 @@ export class Auto2024 {
       if (!next || distance(next, planned.next) > 0.22 || exposure(v, next) > 0.75)
         planned.next = undefined
     }
-    const incoming = this.incoming(v)
+    // The camera drops below its speed threshold on the last bounce.
+    // Bridge only that short gap, until floor vision can take over.
+    const last = r?.task.landing
+    const incoming =
+      this.incoming(v) ??
+      (last && !v.held && last.at - time <= 0.21 && time - last.at <= 0.16 ? last : undefined)
     if (v.held || incoming || v.receive || r?.task.note !== undefined) this.drySince = undefined
     if (r && !end && !v.held) {
       const { key, point, landing } = r.task
       if (landing !== undefined) {
         if (
           !incoming ||
-          incoming.id !== landing ||
-          distance(incoming, r.task.sight!) > 0.26 ||
+          incoming.id !== landing.id ||
+          distance(incoming, r.task.sight!) > 0.045 ||
+          abs(wrap((incoming.bearing ?? 0) - (landing.bearing ?? 0))) > 0.12 ||
           this.candidates(v).some(
             (p) =>
               (this.skip.get('note' + p.id) ?? 0) <= time && !this.preferLanding(v, incoming, p),
           )
         )
           r = undefined
+        else r.task.landing = incoming
       } else if (key === 'watch' || key === 'scan') {
         if (
           incoming ||
@@ -466,7 +488,8 @@ export class Auto2024 {
     if (
       r?.task.key === 'receive' &&
       (!v.receive ||
-        distance(r.task.point, v.receive) > 0.4 ||
+        r.task.standby !== v.receive.standby ||
+        distance(r.task.sight!, v.receive) > 0.4 ||
         this.candidates(v).some((n) => (this.skip.get('note' + n.id) ?? 0) <= time))
     )
       r = undefined
@@ -507,7 +530,7 @@ export class Auto2024 {
                     X(v.side, b.x) < 7 ||
                     distance(n, SOURCES[v.side].feed) < 2),
               )
-            : notes.some((n) => distance(n, SOURCES[v.side].feed) < 2))) ||
+            : notes.some((n) => distance(n, SOURCES[v.side].feed) < 2 || distance(b, n) < 1.7))) ||
         (v.held !== 'feed' &&
           ((r.task.goal === 'amp' && (m.amplified || m.charge === 2 || v.ampOwner === false)) ||
             (r.task.goal === 'speaker' && v.ampOwner && (this.skip.get('amp') ?? 0) <= time))))
@@ -571,14 +594,34 @@ export class Auto2024 {
       return { intake: !v.held }
     }
     const { task, waypoints } = r
-    while (waypoints.length > 1 && distance(b, waypoints[0]) < 0.4) {
+    // The receiving ramp, dock, intake and aim own the final approach.
+    // Retain the raw visibility gates for a tight-clearance fallback.
+    const leg =
+      this.lookahead &&
+      !(task.reception && distance(b, task.point) < 3.5) &&
+      !(task.goal === 'amp' && task.sequence?.next && distance(b, task.point) < 3.5)
+        ? this.transit.follow(
+            time,
+            b,
+            task.sequence?.via && task.goal === 'amp' ? waypoints : [task.point],
+            defaultLimits.maxSpeed,
+            task.note !== undefined ? (task.sequence?.speed ?? 0.9) : 0,
+          )
+        : undefined
+    while (
+      waypoints.length > 1 &&
+      (distance(b, waypoints[0]) < 0.4 ||
+        (this.lookahead &&
+          !task.sequence?.via &&
+          field.clearSegment(b.x, b.z, 0.62, waypoints[1].x, waypoints[1].z, 0.62)))
+    ) {
       waypoints.shift()
       r.best = Infinity
     }
     const note = notes.find((n) => n.id === task.note)
     if (note) task.sight = note
     this.ranked = this.ranked.filter((t) => {
-      if (t.landing !== undefined) return incoming?.id === t.landing
+      if (t.landing !== undefined) return incoming?.id === t.landing.id
       if (t.note === undefined) return true
       const observed = notes.find((n) => n.id === t.note)
       if (observed) t.sight = observed
@@ -606,7 +649,8 @@ export class Auto2024 {
       task.landing !== undefined ||
       task.key === 'watch' ||
       task.key === 'scan'
-    const angle = wrap((faceLane ? (v.side === 'blue' ? 0 : Math.PI) : theta) - b.yaw)
+    const heading = task.reception?.yaw ?? (faceLane ? (v.side === 'blue' ? 0 : Math.PI) : theta)
+    const angle = wrap(heading - b.yaw)
     const approach = note && distance(b, note) < 2.35
     let gain = approach ? max(0, cos(angle)) : 1
     // Close the distance while turning, leaving room for the front rollers.
@@ -625,6 +669,14 @@ export class Auto2024 {
     if (close && d < 0.33) gain = -1
     let vx = cos(theta) * gain * speed,
       vz = sin(theta) * gain * speed
+    if (leg) {
+      vx = leg.vx * gain
+      vz = leg.vz * gain
+    } else if (final && task.reception && task.landing) {
+      const drive = receiveDrive(v, task.reception, task.landing.at, angle)
+      vx = drive.vx
+      vz = drive.vz
+    }
     for (const peer of v.peers) {
       const x = peer.x + peer.vx * 0.25 - b.x,
         z = peer.z + peer.vz * 0.25 - b.z
@@ -642,7 +694,7 @@ export class Auto2024 {
       vx *= scale
       vz *= scale
     }
-    if (goal === 'amp' && this.lookahead && final && d < 2.95 && !exposure(v, p)) {
+    if (goal === 'amp' && !leg && this.lookahead && final && d < 2.95 && !exposure(v, p)) {
       const rate = min(5, sqrt(8.2 / max(0.01, d)))
       vx = (p.x - b.x) * rate
       vz = (p.z - b.z) * rate
@@ -730,7 +782,12 @@ export class Auto2024 {
                     : note
                       ? 'Collect Note ' + (note.id + 1)
                       : 'Search for Notes'
-    this.path = [{ x: b.x, z: b.z }, ...waypoints]
+    this.path = leg?.path ?? [{ x: b.x, z: b.z }, ...waypoints]
+    if (task.reception && task.landing) {
+      const { contact, speed } = task.reception
+      if (final && distance(b, contact) < distance(task.point, contact)) this.path.pop()
+      this.path.push({ ...contact, plannedSpeed: speed })
+    }
     if (task.sequence) {
       const { release, next } = task.sequence
       if (note && this.path.length > 1) {

@@ -3,7 +3,9 @@ import type { Base, Twist } from './drive'
 // SI units. A positive yaw rotates +x toward +z. The square extends to the
 // outside of the cloth, with its mass centered on the chassis.
 export type Body = Base & Twist & { mass: number; half: number }
-export type Hit = { impulse: number; closing: number; x: number; z: number }
+// Normal points from the first body to the second, even if the solver
+// used the second body's face. It is independent of the patch location.
+export type Hit = { impulse: number; closing: number; x: number; z: number; nx: number; nz: number }
 
 const { abs, cos, sin, max, min } = Math
 // Signed distance on the most separated bumper axis (negative for overlap).
@@ -55,7 +57,11 @@ export function collide(a: Body, b: Body): Hit | undefined {
   if (first.depth < -1e-10) return
   const second = face(b, a, projection)
   if (second.depth < -1e-10) return
-  return first.depth <= second.depth ? resolve(a, b, first) : resolve(b, a, second)
+  if (first.depth <= second.depth) return resolve(a, b, first)
+  const hit = resolve(b, a, second)
+  hit.nx = -hit.nx
+  hit.nz = -hit.nz
+  return hit
 }
 
 function resolve(a: Body, b: Body, { nx, nz, depth, reach }: ReturnType<typeof face>) {
@@ -105,7 +111,7 @@ function resolve(a: Body, b: Body, { nx, nz, depth, reach }: ReturnType<typeof f
   if (!closing) t = (lo + hi) / 2
   const x = a.x + nx * a.half - nz * t,
     z = a.z + nz * a.half + nx * t
-  if (!closing) return { impulse: 0, closing, x, z }
+  if (!closing) return { impulse: 0, closing, x, z, nx, nz }
 
   const bounce = closing > reboundSpeed ? restitution : 0
   const impulse = ((1 + bounce) * closing) / inverseMass(t)
@@ -126,7 +132,7 @@ function resolve(a: Body, b: Body, { nx, nz, depth, reach }: ReturnType<typeof f
   a.vz -= ma * jz
   b.vx += mb * jx
   b.vz += mb * jz
-  return { impulse, closing, x, z }
+  return { impulse, closing, x, z, nx, nz }
 }
 
 // Keep pair order stable and reapply walls after every round of shoves.

@@ -18,7 +18,12 @@ test('the rotated robot can supply the separating axis or the contact normal', (
   expect(collide(a, b)).toBeUndefined()
   expect([a, b]).toEqual(before)
   b.x = b.z = 0.69
+  const reverse = collide({ ...b }, { ...a })!
   const hit = collide(a, b)!
+  expect(hit.nx).toBeCloseTo(Math.SQRT1_2, 10)
+  expect(hit.nz).toBeCloseTo(Math.SQRT1_2, 10)
+  expect(reverse.nx).toBeCloseTo(-hit.nx, 10)
+  expect(reverse.nz).toBeCloseTo(-hit.nz, 10)
   expect(hit.closing).toBeCloseTo(Math.SQRT2, 10)
   expect(hit.x).toBeCloseTo(hit.z, 10)
   expect(clearance(a, b, a.half)).toBeCloseTo(0, 10)

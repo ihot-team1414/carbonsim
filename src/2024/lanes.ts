@@ -27,6 +27,7 @@ export class PassLane {
     frame: ReturnType<Sight['snapshot']>,
     solo: boolean,
     stageReserved = false,
+    freeRail = false,
   ): LaneChoice | undefined {
     this.options = []
     const x = X(side, b.x)
@@ -58,7 +59,15 @@ export class PassLane {
     // before we arrive if it is already downfield of the entry post.
     const reserved = !solo && partner && X(side, partner.x) > 11.34 && partner.z > 3.4
     const truss = now < ENDGAME_START - 10 && x > 12.35 && !reserved && !blocked
-    if (truss && guards.some((g) => g.seenX > 9.24 && g.seenZ > 5.34)) {
+    // A lone supplier can use the outer edge. An opponent at the
+    // inside foot can close the Stage exit long before we cross it.
+    const holdsRail = guards.some(
+      (g) =>
+        g.seenX > 9.24 &&
+        g.seenZ > 5.34 &&
+        (!freeRail || (g.seenX > 10.1 && Math.min(g.seenZ, g.z) > 6.35)),
+    )
+    if (truss && holdsRail) {
       // In a split formation leave the inside approach free on the return
       // leg too. Keep the outside line until clear of the entrance, then
       // choose a rail edge using the latest delivered guard position.
@@ -214,7 +223,9 @@ export class SourceDuel {
       }
       if (this.around && x < 13.65) {
         const path = [point(14.38, 1.63), point(14.48, 5.78)]
-        if (x < 10 && b.z > 2.12) path.unshift(point(9.36, 1.48))
+        // A shove can carry us just past x=10 while still beside the
+        // protected foot. Retain the outside gate until we clear it.
+        if (x < 10.85 && b.z > 2.12) path.unshift(point(9.36, 1.48))
         return plan('Round pursuing guard', ...path)
       }
       if (x > 12.87 || (x > 10.2 && x < 11.63 && b.z > 5.1)) {
@@ -224,7 +235,7 @@ export class SourceDuel {
         this.options.push({ ...point(11.85, 7.4), label: 'Guarded rail', chosen: false })
         const path = [point(13.14, 6.55)]
         if (x < 11.47) path.unshift(point(12.35, 4.15))
-        if (x < 10.12 && b.z > 4.95) path.unshift(point(9.58, 4.14))
+        if (x < 10.12 && b.z > (late ? 4.35 : 4.95)) path.unshift(point(9.58, 4.14))
         return plan('Bypass rail guard', ...path)
       }
     }

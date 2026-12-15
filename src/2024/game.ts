@@ -345,6 +345,8 @@ export class Game2024 {
       dt,
       (i, j, hit) => {
         this.referee.impact(active[i], active[j])
+        active[i].evasion?.hit(-hit.nx, -hit.nz, hit.impulse)
+        active[j].evasion?.hit(hit.nx, hit.nz, hit.impulse)
         active[i].impact += hit.impulse
         active[j].impact += hit.impulse
       },

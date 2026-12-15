@@ -121,6 +121,7 @@ export class Alliance2024 {
   get actions() {
     // Match the roster order even when 1414 and P1 exchange assignments.
     return this.players.map((p) => {
+      if (p.evasion?.action) return p.evasion.action
       const cycler = this.pair?.bots.find((c) => c.player === p)
       if (cycler && this.match.phase !== 'auto')
         return cycler.defense.action || cycler.current.action
@@ -141,9 +142,11 @@ export class Alliance2024 {
     return play?.action ? play : own ? this.pilot : this.passers[0]
   }
   get path() {
-    return this.controller.path
+    return this.lead.evasion?.action ? this.lead.evasion.path : this.controller.path
   }
   get options() {
+    const dodge = this.lead.evasion
+    if (dodge?.action) return [{ ...dodge.path.at(-1)!, label: dodge.action, chosen: true }]
     const pilot = this.controller
     if (pilot instanceof Auto2024) return pilot.options
     const target = pilot.path.at(-1)
@@ -335,6 +338,10 @@ export class Alliance2024 {
     })
     if (rival) {
       const opponents = [rival.cleanup, ...rival.passers.map((p) => p.player)]
+      if (!this.away) {
+        const rivals = rival.players.map((o) => o.body)
+        for (const p of this.players) p.evasion?.observe(this.time, p.body, rivals)
+      }
       this.pair?.observe(this.time, notes, bodies, opponents)
       this.defense.forEach((d) => d.observe(this.time, opponents, rival.match.amplified))
       this.passers.forEach((p, i) =>
@@ -343,6 +350,37 @@ export class Alliance2024 {
     }
   }
   decide(manual = false, singleRunner = false) {
+    this.assign(manual, singleRunner)
+    if (!this.traffic || this.away) return
+    for (const p of this.players) this.steer(p, manual)
+  }
+  // The isolated Source exercise and full matches use the same final
+  // steering decision, including the pilot's local pressure signal.
+  steer(p: Player, manual = false) {
+    if (!p.evasion) return
+    const cycler = this.match.phase !== 'auto' && this.pair?.bots.find((c) => c.player === p)
+    const index = p === this.cleanup ? 0 : this.passers.findIndex((c) => c.player === p) + 1
+    const defense = cycler ? cycler.defense : this.defense[index]
+    const pilot = cycler ? cycler.current : index ? this.passers[index - 1] : this.pilot
+    const enabled =
+      !(manual && this.lead === p) &&
+      (!defense?.action || (p !== this.designatedDefender && defense.clearingSource)) &&
+      !(pilot instanceof Passer && pilot.screening) &&
+      p.held?.state !== 'feed' &&
+      !p.command.climb
+
+    p.command = p.evasion.apply(
+      this.time,
+      this.side,
+      p.body,
+      p.command,
+      defense?.action ? defense.path : pilot.path,
+      enabled,
+      !!defense?.action || (pilot instanceof Passer && pilot.bypass),
+    )
+    if (p.evasion.action) pilot.transit.reset()
+  }
+  private assign(manual: boolean, singleRunner: boolean) {
     const c = this.cleanup
     const busy = (slot: number) => this.defense.some((d, i) => i !== slot && d.active)
     if (manual) this.defense[c === this.lead ? 0 : 1]?.clear()

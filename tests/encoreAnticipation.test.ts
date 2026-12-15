@@ -1,9 +1,10 @@
 import { test, expect } from 'bun:test'
 import { STEP_SECONDS } from '../shared/sim'
-import { X, sides } from '../src/2024/field'
+import { robot2024 } from '../src/2024/calibration'
+import { X, sides, NOTE_RADIUS } from '../src/2024/field'
 import { FlightCamera } from '../src/2024/flights'
 import { Game2024 } from '../src/2024/game'
-import { floorNote, loose } from '../src/2024/notes'
+import { floorNote, loose, solveShot, release } from '../src/2024/notes'
 import { SupplyDefense } from '../src/2024/press'
 
 test('two delayed 3D centers predict the playable bounce and slide on both colors', () => {
@@ -125,4 +126,58 @@ test('two-pickup routes carry speed into the first intake, release first and fin
           expect(g.credits[1] - 35).toBeLessThan(target === 'amp' ? 6 : 4.5)
         }
       }
+})
+
+test('a pass meets the moving rollers, with room to run up on both alliances', () => {
+  for (const side of sides)
+    for (const [x, z, sx, sz] of [
+      [3.4, 1.5, 9, 1.5],
+      [2.66, 1.3, 8.5, 3.3],
+      [2.26, 2.33, 8.5, 1.3],
+      [3.1, 2.7, 8.8, 1.3],
+      [3.65, 1.2, 9.2, 4.8],
+      [3.15, 2.16, 9, 2.2],
+    ]) {
+      const g = new Game2024({ side, traffic: false })
+      const p = g.home.lead,
+        b = g.robot
+      p.held = undefined
+      p.passes = 3
+      Object.assign(b, { x: X(side, 1.75), z: 1.58 })
+      const passer = { ...b, x: X(side, sx), z: sz }
+      const launch = solveShot(passer, side, 'pass', { x: X(side, x), z })
+      const note = floorNote(0, passer)
+      release(note, { ...passer, yaw: launch.yaw }, launch.pitch, launch.speed)
+      g.notes.length = 0
+      g.notes.push(note)
+      g.match.elapsed = 35
+      p.observe(34.9, [])
+      const free = { ...note }
+      let checked = false,
+        delay = 0
+      for (let i = 0; i < 360 && !p.held; i++) {
+        g.step(STEP_SECONDS)
+        loose(free, side, [], STEP_SECONDS)
+        if (free.state === 'floor') delay += STEP_SECONDS
+        if (g.action === 'Meet incoming pass' && !checked) {
+          const point = g.path.at(-1)!,
+            mark = g.insight.options[0]
+          expect(mark.label).toBe('Landing')
+          expect(Math.hypot(point.x - mark.x, point.z - mark.z)).toBeCloseTo(
+            robot2024.intakeX + NOTE_RADIUS,
+            4,
+          )
+          expect('plannedSpeed' in point && point.plannedSpeed).toBeGreaterThan(0.8)
+          checked = true
+        }
+        if (free.state === 'flight')
+          expect(Math.hypot(note.x - free.x, note.z - free.z)).toBeLessThan(0.01)
+      }
+      expect(checked).toBeTrue()
+      expect(free.state).toBe('floor')
+      expect(delay).toBeLessThan(0.12)
+      expect(note.state).toBe('intake')
+      expect(Math.abs(note.caught!.z)).toBeLessThan(0.05)
+      expect(b.vx * Math.cos(b.yaw) + b.vz * Math.sin(b.yaw)).toBeGreaterThan(1)
+    }
 })

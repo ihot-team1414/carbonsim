@@ -31,13 +31,18 @@ export class FlightCamera {
       // A real wall deflection gets a new estimate on subsequent exposures.
       if (
         !p ||
+        // Two samples straddling a bounce can project a spurious early
+        // touchdown. Never replace the approach with an expired estimate.
+        p.seconds <= this.clock.latency ||
         p.x < NOTE_RADIUS ||
         p.z < NOTE_RADIUS ||
         p.x > LENGTH - NOTE_RADIUS ||
         p.z > WIDTH - NOTE_RADIUS
       )
         continue
-      targets.push({ id, x: p.x, z: p.z, at: time + p.seconds })
+      // Direction back up the measured flight, in field coordinates.
+      const bearing = Math.atan2(prior.z - z, prior.x - x)
+      targets.push({ id, x: p.x, z: p.z, at: time + p.seconds, bearing })
     }
     this.last = time
     this.previous = visible

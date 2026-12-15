@@ -42,6 +42,12 @@ console.log(robot.x, robot.vx)
 
 The package exports are listed in [package.json](package.json). For a separate project, use a local directory dependency on this folder with a TypeScript-capable bundler. The view and UI code depends on the corresponding optional peers. Some of the shared shaders and styles already know about specific piece shapes or scoreboard widgets. Extend those at the rendering boundary when a new game needs a different shape.
 
+## Follow a live route
+
+[rollingPath](planning/trajectory.ts) uses the same spatial fit and vector acceleration budget as `timedPath`. Supply `velocity: [vx, vz]` and optionally `exitSpeed` in m/s for a moving handoff. Sample `at(seconds)` up to `duration` to get `{ x, z, vx, vz }` in field coordinates. A stationary route or a rejected span returns `undefined`. Pass a `spanClear` predicate to check the complete cubic hull against obstacles and field bounds.
+
+[trackTranslation](planning/tracking.ts) combines velocity feedforward and bounded position correction. When targeting a sample one control step ahead, pass the step duration as the third argument. The game owns progress, replan timing and local overrides. A `DriveWorld` impact includes `nx, nz`, the unit normal from the first body toward the second. Use the opposite sign to unload the first body. The center of pressure can be off to one side.
+
 ## Render another season
 
 - Call [createStage](view/renderer.ts) with the field center, surface lighting shader and orbit limits. It owns the renderer, venue lights, camera, controls, station lock and final render pass. The game supplies the arena meshes, materials from [model](view/model.ts) and [fieldMaterials](view/fieldMaterials.ts), optional reflections and local lights. See [Carbon](../src/scene.ts) and [Encore](../src/2024/scene.ts).

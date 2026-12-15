@@ -5,7 +5,7 @@ import type { Alliance, XZ } from './field'
 import type { Match2024 } from './rules'
 
 export type DecisionPoint = XZ & { label: string; chosen: boolean }
-export type Landing = XZ & { id: number; at: number }
+export type Landing = XZ & { id: number; at: number; bearing?: number }
 export type Goal = 'speaker' | 'amp'
 export type Aim = Goal | 'pass'
 export type Mode2024 = 'auto' | 'manual'
@@ -40,6 +40,7 @@ export type GameOptions = {
 export type Command2024 = Partial<Twist> & {
   intake?: boolean
   aim?: boolean
+  preparePass?: Pick<ShotSolution, 'pitch' | 'speed'>
   shoot?: boolean
   target?: Aim
   amplify?: boolean
@@ -91,7 +92,7 @@ export type AutoView = {
   roam?: boolean
   ampOwner?: boolean
   waitForCharge?: boolean
-  receive?: XZ
+  receive?: XZ & { standby?: boolean }
   landings?: readonly Landing[]
   variation?: number
   time: number

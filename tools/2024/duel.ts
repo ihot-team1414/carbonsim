@@ -63,6 +63,7 @@ for (const defense of guards)
             split ? 'split' : 'solo',
             home.match,
           )
+          home.steer(home.lead)
         }
         away.decide = () => {
           guard.command = away.defense[away.players.indexOf(guard)].command(g.time, true) ?? {}

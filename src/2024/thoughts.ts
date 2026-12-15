@@ -14,7 +14,11 @@ export const sweep = (track: Track, now: number) => forecast(track, now, field)
 // Color the selected target and its distance by the recorded decision.
 // An alternative is never presented as a second instruction.
 export function actionTone(action: string) {
-  if (/^(Back off|Replan|Yield|Give |Release pin|Clear protected|Escape|Disengage)/.test(action))
+  if (
+    /^(Break contact|Dodge defender|Back off|Replan|Yield|Give |Release pin|Clear protected|Escape|Disengage)/.test(
+      action,
+    )
+  )
     return 'recover'
   if (
     /^(Cut off pass|Guard|Block|Mark|Challenge|Screen|Disrupt|Pin |Watch Source|Cover |Seal )|defense/.test(

@@ -1,3 +1,4 @@
+import { Evasion } from './evasion'
 import { DriveLoad } from './load'
 import { roster } from './performance'
 import { stop, type Body } from '../../shared/physics'
@@ -35,6 +36,7 @@ export class Player {
   }
   readonly body: Body
   private camera: Sight
+  readonly evasion?: Evasion
   readonly flights?: FlightCamera
   command: Command2024 = {}
   held?: Note
@@ -66,7 +68,10 @@ export class Player {
     readonly performance = roster[slot] ?? roster[0],
   ) {
     this.camera = new Sight(perfect)
-    if (slot < 3) this.flights = new FlightCamera()
+    if (slot < 3) {
+      this.flights = new FlightCamera()
+      this.evasion = new Evasion()
+    }
     this.body = {
       ...stop,
       x: X(side, x),
@@ -118,11 +123,13 @@ export class Player {
     // and the measured velocity through a committed feed intact.
     const speed = hypot(c.vx ?? 0, c.vz ?? 0)
     const scale = 1 + (this.performance.pace - 1) * min(1, max(0, (speed - 1.5) / 2))
-    return {
+    const request = {
       vx: this.coast?.x ?? (c.vx ?? 0) * scale,
       vz: this.coast?.z ?? (c.vz ?? 0) * scale,
       omega,
     }
+    this.evasion?.unload(request)
+    return request
   }
 
   advance(dt: number, notes: Note[], manual: boolean, climbing: boolean, auto: boolean) {
@@ -153,7 +160,9 @@ export class Player {
       this.held &&
       c.target === 'amp' &&
       hypot(b.x - AMPS[this.side].x, b.z) < 2.8
-    const setup = preset ? this.ampPreset : spinning ? sol : undefined
+    // Preparation runs in parallel with the turn. Only the measured
+    // solution below can authorize release.
+    const setup = preset ? this.ampPreset : spinning ? sol : c.preparePass
     this.pitch = slew(this.pitch, climbing ? 1.72 : (setup?.pitch ?? cad.pitch), dt * SHOOTER.slew)
     this.speed = slew(this.speed, setup?.speed ?? 0, dt * SHOOTER.spinUp)
     this.intake = slew(this.intake, c.intake || this.held?.state === 'intake' ? 1 : 0, dt * 8)

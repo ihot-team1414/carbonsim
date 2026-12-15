@@ -1,3 +1,4 @@
+import { trackTranslation } from '../shared/planning/tracking'
 import { clearance, otherHalf, type Robot, type Forecast } from './avoidance'
 import { Alliance, allianceHistory, type AllianceMemory, type AllianceWorld, type Roster } from './alliance'
 import { Match, fixedAgreement, idOf, type Placement, type TeammateScore } from './match'
@@ -88,17 +89,8 @@ function robot(p: Plan, t: number, mass: number) {
 function follow(previous: Body, goal: Body, dt: number, own: boolean, dock = false,
   roll?: Pick<BumperRoll, 'steer'>, slide = false, record?: (v: WheelRequest) => void,
 ) {
-  // Compensate for the motion between encoder samples. Otherwise a
-  // tracking controller adds an extra frame of forward speed after a tap.
-  const dx = goal.x - previous.x - (own ? (goal.vx + previous.vx) * dt * 0.5 : 0),
-    dz = goal.z - previous.z - (own ? (goal.vz + previous.vz) * dt * 0.5 : 0),
-    da = turn(goal.yaw - previous.yaw - (own ? (goal.omega + previous.omega) * dt * 0.5 : 0))
-  // On the final correction use the stopping distance, so the chassis
-  // brakes into the target instead of creeping along the last few cm.
-  const gainP = dock ? min(14, Math.sqrt(9 / max(0.001, hypot(dx, dz)))) : 4.8
-  const cap = slide ? min(3.5, Math.sqrt(9 * hypot(dx,dz))) : 2
-  let vx = goal.vx + clamp(gainP * dx, -cap, cap),
-    vz = goal.vz + clamp(gainP * dz, -cap, cap)
+  const da = turn(goal.yaw - previous.yaw - (own ? (goal.omega + previous.omega) * dt * 0.5 : 0))
+  let { vx, vz } = trackTranslation(previous, goal, own ? dt : 0, dock, slide)
   const wantX = vx, wantZ = vz
   if (roll) ({ vx, vz } = roll.steer(previous, { vx, vz }))
   const limit = min(1, defaultLimits.maxSpeed / max(0.001, hypot(vx, vz)))
@@ -331,7 +323,8 @@ class World {
         (i, j, hit, motorX, motorZ) => {
           const a = bodies[i]
           if (!i && hit.impulse > 4) {
-            const strike = { ...hit, time, index: j - 1 }
+            const { impulse, closing, x, z } = hit
+            const strike = { impulse, closing, x, z, time, index: j - 1 }
             this.strikes?.push(strike)
             if (!last || time - last.time > 0.65 || hit.impulse > last.impulse) last = strike
           }

@@ -393,7 +393,7 @@ export class CyclingPair {
       const receive = expecting
         ? partnerCall.landing
         : support
-          ? { x: X(p.side, singleRunner ? 2.22 : 4.6), z: 1.57 }
+          ? { x: X(p.side, singleRunner ? 2.22 : 4.6), z: 1.57, standby: true }
           : undefined
       p.command = c.auto.command({
         time,

@@ -119,3 +119,22 @@ test('the paired outside runner keeps clearance to turn for only this possession
     expect(launchX(30.6)).toBeCloseTo(normal)
   }
 })
+
+test('a loaded rail runner can go all the way around an occupied Stage after contact', () => {
+  for (const side of sides) {
+    const { b, rail, guard, see, drive } = fixture(side, true)
+    Object.assign(b, { x: X(side, 12.9), z: 6.9 })
+    Object.assign(guard, { x: X(side, 11.9), z: 6.9 })
+    rail.player.impact = 12
+    see(40)
+    drive(40.07)
+    expect(rail.action).not.toBe('Round rail guard')
+    drive(40.09)
+    expect(rail.action).toBe('Round rail guard')
+    expect(rail.path.some((p) => X(side, p.x) > 13 && p.z < 2)).toBeTrue()
+    expect(X(side, rail.path.at(-1)!.x)).toBeLessThan(10)
+    rail.player.held = undefined
+    drive(40.12)
+    expect(rail.action).not.toBe('Round rail guard')
+  }
+})

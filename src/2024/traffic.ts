@@ -1,3 +1,4 @@
+import { Transit } from './transit'
 import { recoveryAction } from './load'
 import { PassLane, SourceDuel } from './lanes'
 import { passProfiles, type Variant } from './strategy'
@@ -53,6 +54,7 @@ export class Passer {
   }
   private lateCut = false
   private deepRelease = false
+  private aroundStage = false
   private parking = false
   private throughStage = false
   private returnByRail = false
@@ -64,6 +66,7 @@ export class Passer {
   }
   screens = 0
   screening = false
+  bypass = false
   observe(time: number, partner: Player, opponents: Player[], notes: readonly Note[] = []) {
     this.cycle?.observe(time, notes)
     const own = this.player.body
@@ -74,6 +77,7 @@ export class Passer {
       ...opponents.map((o) => visible(o.body)),
     ])
   }
+  readonly transit = new Transit()
   path: XZ[] = []
   action = 'Preload'
   constructor(
@@ -123,10 +127,10 @@ export class Passer {
     patrol = 0,
     singleRunner = false,
   ): Command2024 {
-    this.screening = false
+    this.screening = this.bypass = false
     const { player: a, lane: i, pad } = this
     this.duel?.begin(time, !!a.held)
-    if (!a.held) this.deepRelease = false
+    if (!a.held) this.deepRelease = this.aroundStage = false
     // Keep the rejected rail visible while following the committed cut.
     if (!this.throughStage || !a.held || a.held.state === 'feed') this.route.options = []
     if (!a.held && this.lateCut) {
@@ -155,10 +159,21 @@ export class Passer {
     const crossLane = side === 'blue' ? inside : time >= ENDGAME_START ? outside : 7.43
     const ampLane = side === 'blue' ? 1.83 : 0.85
     const auto = time <= AUTO_SECONDS
-    const drive = (label: string, p: XZ, heading = yaw, cap = defaultLimits.maxSpeed) => {
+    const drive = (
+      label: string,
+      p: XZ,
+      heading = yaw,
+      cap = defaultLimits.maxSpeed,
+      gates = [p],
+    ) => {
       this.action = label
-      this.path = [{ x: b.x, z: b.z }, p]
-      return { ...follow(b, p, heading, cap), target: 'pass' as const }
+      const leg =
+        !auto && a.evasion && cap > 0 ? this.transit.follow(time, b, gates, cap) : undefined
+      this.path = leg?.path ?? [{ x: b.x, z: b.z }, ...gates]
+      const cmd = leg
+        ? { vx: leg.vx, vz: leg.vz, omega: turn(wrap(heading - b.yaw)) }
+        : follow(b, p, heading, cap)
+      return { ...cmd, target: 'pass' as const }
     }
     const point = (x: number, z: number) => ({ x: X(side, x), z })
     const collect = (p: XZ) => {
@@ -305,6 +320,35 @@ export class Passer {
         return drive('Yield at Stage', point(x + along, 7.5), b.yaw, 3)
       }
     }
+    // A loaded runner can use the opposite side of the entire Stage
+    // when the rail guard makes contact and the underpass is occupied.
+    // Commit for one possession. Leave the inside lane to the partner.
+    if (
+      a.held &&
+      this.duel &&
+      !auto &&
+      time < ENDGAME_START - 6 &&
+      a.held.state !== 'feed' &&
+      x > 11.15 &&
+      b.z > 5.9 &&
+      !this.throughStage &&
+      a.impact > 4 &&
+      guard &&
+      (reserve || occupied(9.35, 12.9, 3.2, 5.2)) &&
+      !occupied(9.2, 14.9, 0.6, 2.7) &&
+      rivals?.some((o) => o && distance(o, b) < 1.65 && X(side, o.x) < x && o.z > 5.6)
+    ) {
+      this.aroundStage = true
+      this.deepRelease = false
+    }
+    if (this.aroundStage && a.held) {
+      this.bypass = true
+      const gates = [point(9.78, 1.52)]
+      if (x > 12.6 && b.z > 2.22) gates.unshift(point(14.24, 1.65))
+      if (b.z > 4.9) gates.unshift(point(14.32, 4.58))
+      if (gates.length > 1)
+        return drive('Round rail guard', gates[0], yaw, defaultLimits.maxSpeed, gates)
+    }
     if (
       this.duel &&
       !supplying &&
@@ -335,6 +379,14 @@ export class Passer {
     ) {
       const move = this.duel.steer(time, side, b, snapshot, reserve)
       if (move) {
+        this.bypass = true
+        // Feints and bumper rolls are local steering overrides. A long
+        // bypass is one curve through all the gates in the chosen lane.
+        // At endgame the first gate is a decision point. Budget a stop
+        // there until we know whether a guard will follow onto the tape.
+        const checkStage = time >= ENDGAME_START && this.duel.cutting && x < 10.12 && b.z > 4.25
+        if (!checkStage && move.path.length > 1 && distance(b, move.path[0]) > 1.2)
+          return drive(move.label, move.path[0], yaw, defaultLimits.maxSpeed, move.path)
         const cmd = drive(move.label, move.path[0])
         this.path.push(...move.path.slice(1))
         return cmd
@@ -343,7 +395,8 @@ export class Passer {
     if (a.held) {
       this.returnByRail = false
       if (!auto && !this.throughStage && a.held.state !== 'feed') {
-        if (paired && this.relief && time < ENDGAME_START - 10 && x > 12.35 && b.z > 5.6)
+        if (this.aroundStage) lane = 1.52
+        else if (paired && this.relief && time < ENDGAME_START - 10 && x > 12.35 && b.z > 5.6)
           this.throughStage = true
         else if (this.relay) {
           const route = this.route.choose(
@@ -354,6 +407,7 @@ export class Passer {
             this.vision.snapshot(time),
             soloPasser,
             reserve,
+            !!a.evasion && soloPasser,
           )
           if (route?.cut) {
             this.throughStage = true
@@ -408,14 +462,18 @@ export class Passer {
       // Keep the extra run-out through this feed, even if sight is lost.
       if (!auto && routes === 'split' && !this.throughStage && guard && x < 12.45 && b.z > 5.7)
         this.deepRelease = true
+      // With nobody sharing this release, leave a turn's clearance
+      // inside midfield and use the full lane instead of crossing a
+      // defender to recover the last few centimetres of lateral error.
+      const solo = a.evasion && soloPasser && !auto
       const p = auto
         ? point(wingEdge - 0.14, i ? 1.1 : 6.52)
-        : point(this.deepRelease ? 8.05 : edge - offset, lane)
+        : point(this.deepRelease ? 8.05 : edge - (solo ? 0.1 : offset), lane)
       // A passer still in the Amp lane at the horn must clear the
       // truss before merging into the two-way Source lane.
       if (!auto && !this.throughStage && b.z < 4.1 && x < 7.2)
         return drive('Cross midfield', point(8.9, ampLane))
-      if (!auto && !this.throughStage && b.z < 5.7 && x < 10.8)
+      if (!auto && !this.throughStage && !this.aroundStage && b.z < 5.7 && x < 10.8)
         return drive('Change lane', point(8.9, lane))
       // Latch a relative exit once. A fixed lane coordinate may already be
       // under the chassis. Let the robot turn and feed before timing another jam.
@@ -451,9 +509,9 @@ export class Passer {
       // switch back to live velocity compensation and normal feed checks.
       const preset =
         (relay || this.relief) && !fire && distance(b, p) < 4 && hypot(b.vx, b.vz) > 1.25
-      const facing = preset
-        ? solveShot({ ...b, ...p, vx: 0, vz: 0, omega: 0 }, side, 'pass', a.passTarget).yaw
-        : yaw
+      const setup = preset
+        ? solveShot({ ...b, ...p, vx: 0, vz: 0, omega: 0 }, side, 'pass', a.passTarget)
+        : undefined
       return {
         ...drive(
           fire
@@ -463,9 +521,10 @@ export class Passer {
               : auto
                 ? 'Return to wing'
                 : 'Clear opponent wing',
-          p,
-          facing,
+          solo && fire && abs(b.z - p.z) < 0.75 ? { x: p.x, z: b.z } : p,
+          setup?.yaw ?? yaw,
         ),
+        preparePass: solo ? setup : undefined,
         aim: !preset && (fire || distance(b, p) < 3.5),
         shoot: fire,
       }
@@ -491,8 +550,16 @@ export class Passer {
       return drive('Clear for partner', point(9.45, 6.93), yaw)
     }
     if (this.throughStage && x < 13.5) {
-      if (x < 11.19 && b.z < 5)
-        return drive('Exit truss', point(12.47, 4.53), yaw + sign(side) * 0.6)
+      if (x < 11.19 && b.z < 5) {
+        const gate = point(12.47, 4.53)
+        return drive(
+          'Exit truss',
+          gate,
+          yaw + sign(side) * 0.6,
+          defaultLimits.maxSpeed,
+          a.evasion ? [gate, point(13.38, 6.87)] : [gate],
+        )
+      }
       if (b.z < 6.05) return drive('Exit truss', point(13.38, 6.87), yaw + sign(side) * 0.72, 4.5)
     }
     this.throughStage = false
@@ -549,8 +616,16 @@ export class Passer {
     if (this.relief && x < 9.4 && b.z >= 5.9) return drive('Join relay', point(10.2, 6.68))
     if (b.z < 6.03 && x < LENGTH - 3.58 && time < ENDGAME_START - 3) {
       const through = LENGTH - 4.42
-      if (x < through - 0.67 && b.z < 4.3)
-        return drive('Cross midfield', point(through, x > 9 ? 1.65 : ampLane))
+      if (x < through - 0.67 && b.z < 4.3) {
+        const gate = point(through, x > 9 ? 1.65 : ampLane)
+        return drive(
+          'Cross midfield',
+          gate,
+          yaw,
+          defaultLimits.maxSpeed,
+          a.evasion ? [gate, point(through, 4.38), point(13.24, lane)] : [gate],
+        )
+      }
       if (x > through - 0.68) return drive('Through the Stage', point(through, lane), yaw, 4.25)
     }
     if (x < 12.35) return drive('Return to Source', point(13.65, x < 10 ? crossLane : lane))
@@ -612,8 +687,10 @@ export class DefensePlay {
   }
   private release = new PinRelease()
   action = ''
+  readonly transit = new Transit()
   path: XZ[] = []
   private repositioning = false
+  clearingSource = false
   get active() {
     return !!this.action && !this.repositioning && !this.opportunity
   }
@@ -669,6 +746,7 @@ export class DefensePlay {
     )
   }
   clear() {
+    this.clearingSource = false
     this.opportunity = false
     this.action = ''
     this.path = []
@@ -688,8 +766,12 @@ export class DefensePlay {
     const point = (x: number, z: number) => ({ x: X(side, x), z })
     const drive = (label: string, p: XZ, cap = 3.85, yaw = side === 'blue' ? 0 : PI) => {
       this.action = label
-      this.path = [{ x: b.x, z: b.z }, p]
-      return follow(b, p, yaw, cap)
+      const leg =
+        a.evasion && distance(b, p) > 5 ? this.transit.follow(time, b, [p], cap) : undefined
+      this.path = leg?.path ?? [{ x: b.x, z: b.z }, p]
+      return leg
+        ? { vx: leg.vx, vz: leg.vz, omega: turn(wrap(yaw - b.yaw)) }
+        : follow(b, p, yaw, cap)
     }
     this.repositioning = true
     const frame = this.vision.snapshot(time)
@@ -723,9 +805,10 @@ export class DefensePlay {
       }
       // If returning passers have got goal-side of us, leave across the
       // lane first. Trying to push back into both passers traps us.
-      if (time < this.yieldUntil && this.mode === 'single')
+      this.clearingSource = time < this.yieldUntil
+      if (this.clearingSource && this.mode === 'single')
         return drive('Clear protected Source', point(b.z > 6.42 ? x : 4.6, 6.16), 4.5)
-      if (time < this.yieldUntil)
+      if (this.clearingSource)
         return drive('Clear protected Source', x < 2.95 ? point(2.25, 4.89) : point(4.21, 5.72), 3)
     }
     if (!available && !(contest && this.challenge)) return

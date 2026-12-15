@@ -111,8 +111,16 @@ function fairRoute(
   const ghost = (p: Point, q: Point): Point => [2 * p[0] - q[0], 2 * p[1] - q[1]]
   controls.unshift(ghost(controls[0], controls[1]))
   controls.push(ghost(controls[n + 1], controls[n]))
-  const nodes: { x: number; z: number; v: number; d: number; time: number; curvature: number }[] =
-    []
+  const nodes: {
+    x: number
+    z: number
+    v: number
+    d: number
+    time: number
+    curvature: number
+    tx: number
+    tz: number
+  }[] = []
   for (let i = 0; i < n; i++) {
     const [[a, b], [c, d], [e, f], [g, h]] = controls.slice(i, i + 4)
     const steps = Math.max(5, Math.ceil(Math.hypot(e - c, f - d) / 0.035))
@@ -131,7 +139,8 @@ function fairRoute(
       const prev = nodes.at(-1)
       const dist = prev ? Math.hypot(x - prev.x, z - prev.z) : 0
       if (prev && dist < 1e-8) continue
-      nodes.push({ x, z, v: 0, d: dist, time: 0, curvature })
+      const length = Math.max(1e-9, Math.hypot(dx, dz))
+      nodes.push({ x, z, v: 0, d: dist, time: 0, curvature, tx: dx / length, tz: dz / length })
     }
   }
   return nodes
@@ -198,41 +207,18 @@ export function driveSpline(controls: readonly Point[]) {
   return { at, speed }
 }
 
-// Budget acceleration as a vector. v² k is the normal component, leaving
-// sqrt(a² - (v² k)²) to speed up or slow down. A turn carries full speed
-// whenever its radius permits it. A tight bend uses the available traction.
-// A non-finite minTime indicates that spanClear rejected a rounded corner.
-// Without that predicate, blocks guide the solve but do not certify clearance.
-// Sample at(s) on [0, 1]. Divide speed(s) by the chosen duration for m/s.
-export function timedPath(pts: readonly Point[], blocks: Obstacles, options: PathOptions) {
-  const dt = 0.02
-  const {
-    maxSpeed,
-    acceleration: acc,
-    splineAcceleration: splineLimit = acc,
-    forwardAcceleration,
-    measureSpeed,
-    spanClear,
-  } = options
-  if (!pts.length || pts.some(([x, z]) => !Number.isFinite(x) || !Number.isFinite(z)))
-    throw new RangeError('A path requires finite waypoints.')
-  for (const limit of [maxSpeed, acc, splineLimit, options.spacing ?? 0.32])
-    if (!(limit > 0 && Number.isFinite(limit))) throw new RangeError('Invalid path limit.')
-  const nodes = fairRoute(pts, blocks, options)
-  if (nodes.length < 2) {
-    const p = pts[0]
-    const controls = [p, p, p, p]
-    const rejected = spanClear && !spanClear(p[0], p[0], p[1], p[1])
-    return {
-      ...driveSpline(controls),
-      minTime: rejected ? Infinity : 0,
-      crossing: Infinity,
-      controls,
-    }
-  }
+// Both the offline time spline and the online follower use this same
+// curvature budget and forward/backward acceleration pass.
+function profile(
+  nodes: ReturnType<typeof fairRoute>,
+  { maxSpeed, acceleration: acc, forwardAcceleration }: PathOptions,
+  entry: number,
+  exit: number,
+) {
   for (const k of nodes)
     k.v = Math.min(maxSpeed, Math.sqrt((0.94 * acc) / Math.max(1e-7, k.curvature)))
-  nodes[0].v = nodes.at(-1)!.v = 0
+  nodes[0].v = Math.min(nodes[0].v, entry)
+  nodes.at(-1)!.v = Math.min(nodes.at(-1)!.v, exit)
   function advance(i: number, j: number) {
     const p = nodes[i],
       q = nodes[j],
@@ -251,6 +237,46 @@ export function timedPath(pts: readonly Point[], blocks: Obstacles, options: Pat
   for (let i = 1; i < nodes.length; i++)
     nodes[i].time =
       nodes[i - 1].time + (2 * nodes[i].d) / Math.max(0.01, nodes[i].v + nodes[i - 1].v)
+}
+
+function validatePath(pts: readonly Point[], options: PathOptions) {
+  if (!pts.length || pts.some(([x, z]) => !Number.isFinite(x) || !Number.isFinite(z)))
+    throw new RangeError('A path requires finite waypoints.')
+  for (const limit of [options.maxSpeed, options.acceleration, options.spacing ?? 0.32])
+    if (!(limit > 0 && Number.isFinite(limit))) throw new RangeError('Invalid path limit.')
+}
+
+// Budget acceleration as a vector. v² k is the normal component, leaving
+// sqrt(a² - (v² k)²) to speed up or slow down. A turn carries full speed
+// whenever its radius permits it. A tight bend uses the available traction.
+// A non-finite minTime indicates that spanClear rejected a rounded corner.
+// Without that predicate, blocks guide the solve but do not certify clearance.
+// Sample at(s) on [0, 1]. Divide speed(s) by the chosen duration for m/s.
+export function timedPath(pts: readonly Point[], blocks: Obstacles, options: PathOptions) {
+  const dt = 0.02
+  const {
+    maxSpeed,
+    acceleration: acc,
+    splineAcceleration: splineLimit = acc,
+    measureSpeed,
+    spanClear,
+  } = options
+  validatePath(pts, options)
+  if (!(splineLimit > 0 && Number.isFinite(splineLimit)))
+    throw new RangeError('Invalid spline limit.')
+  const nodes = fairRoute(pts, blocks, options)
+  if (nodes.length < 2) {
+    const p = pts[0]
+    const controls = [p, p, p, p]
+    const rejected = spanClear && !spanClear(p[0], p[0], p[1], p[1])
+    return {
+      ...driveSpline(controls),
+      minTime: rejected ? Infinity : 0,
+      crossing: Infinity,
+      controls,
+    }
+  }
+  profile(nodes, options, 0, 0)
   let crossing = Infinity
   const finish = nodes.at(-1)!.time
   if (measureSpeed)
@@ -342,4 +368,73 @@ export function timedPath(pts: readonly Point[], blocks: Obstacles, options: Pat
     minTime = Math.max(minTime, count * Math.sqrt(Math.hypot(x - u, z - v) / splineLimit))
   }
   return { at, speed, minTime, crossing, controls }
+}
+
+// Live route. Carry the measured component along the entry tangent. The
+// final speed is an upper bound at a handoff (e.g. a moving intake).
+// Use cubic Hermite spans in time between the faired spatial knots.
+// Adjacent spans share position and the full velocity vector.
+export function rollingPath(
+  points: readonly Point[],
+  blocks: Obstacles,
+  options: PathOptions & { velocity: Point; exitSpeed?: number },
+) {
+  validatePath(points, options)
+  const { velocity, exitSpeed = 0 } = options
+  if (!velocity.every(Number.isFinite) || !Number.isFinite(exitSpeed) || exitSpeed < 0)
+    throw new RangeError('Invalid boundary velocity.')
+  const nodes = fairRoute(points, blocks, options)
+  if (nodes.length < 2) return
+  const first = nodes[0],
+    last = nodes.at(-1)!
+  const [vx, vz] = velocity
+  profile(nodes, options, Math.max(0, vx * first.tx + vz * first.tz), exitSpeed)
+  // Bound each complete Bezier hull, including overshoot between knots.
+  const clear = options.spanClear
+  if (clear)
+    for (let i = 1; i < nodes.length; i++) {
+      const a = nodes[i - 1],
+        b = nodes[i],
+        h = (b.time - a.time) / 3
+      const x = a.x + h * a.v * a.tx,
+        z = a.z + h * a.v * a.tz
+      const u = b.x - h * b.v * b.tx,
+        w = b.z - h * b.v * b.tz
+      if (
+        !clear(
+          Math.min(a.x, x, u, b.x),
+          Math.max(a.x, x, u, b.x),
+          Math.min(a.z, z, w, b.z),
+          Math.max(a.z, z, w, b.z),
+        )
+      )
+        return
+    }
+  const at = (seconds: number) => {
+    const t = Math.max(0, Math.min(seconds, last.time))
+    let lo = 0,
+      hi = nodes.length - 1
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1
+      if (nodes[mid].time < t) lo = mid
+      else hi = mid
+    }
+    const a = nodes[lo],
+      b = nodes[hi],
+      h = b.time - a.time,
+      s = (t - a.time) / h
+    const p = s * s * (3 - 2 * s),
+      q = h * s * (1 - s) ** 2,
+      r = -h * s * s * (1 - s)
+    const dp = (6 * s * (1 - s)) / h,
+      dq = 1 - 4 * s + 3 * s * s,
+      dr = s * (3 * s - 2)
+    return {
+      x: a.x + (b.x - a.x) * p + q * a.v * a.tx + r * b.v * b.tx,
+      z: a.z + (b.z - a.z) * p + q * a.v * a.tz + r * b.v * b.tz,
+      vx: (b.x - a.x) * dp + dq * a.v * a.tx + dr * b.v * b.tx,
+      vz: (b.z - a.z) * dp + dq * a.v * a.tz + dr * b.v * b.tz,
+    }
+  }
+  return { at, duration: last.time }
 }

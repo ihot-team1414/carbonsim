@@ -1,0 +1,13 @@
+seed,side,rival_strategy,prior_score,prior_rival,prior_received,prior_chosen,prior_in_stride,current_score,current_rival,current_received,current_chosen,current_in_stride
+46021,blue,double,168,171,37,25,2,182,153,39,25,19
+46021,red,double,155,146,34,24,5,162,133,36,23,17
+71993,blue,double,162,178,39,24,2,168,156,38,28,26
+71993,red,double,155,172,41,21,1,192,202,43,23,15
+46314,blue,steal,136,99,29,21,3,111,105,29,24,10
+46314,red,steal,148,84,32,15,1,104,79,22,12,6
+72286,blue,steal,172,82,33,28,1,120,96,28,18,11
+72286,red,steal,160,83,36,28,3,145,98,30,19,7
+46607,blue,single,98,78,16,8,0,95,91,21,14,12
+46607,red,single,101,74,8,1,0,88,71,19,12,12
+72579,blue,single,83,98,15,7,0,90,91,20,13,13
+72579,red,single,86,100,17,9,0,75,91,17,11,11
