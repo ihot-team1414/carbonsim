@@ -5,8 +5,8 @@ import { SHOOTER } from './notes'
 import type { Player } from './robot'
 import { ENDGAME_START, MATCH_SECONDS, type Match2024 } from './rules'
 import { cycleProfiles, type Variant } from './strategy'
-import type { Command2024, DecisionPoint, Note } from './types'
-import { canFeedHome, opponent, pocket } from './zones'
+import type { Command2024, DecisionPoint, Landing, Note } from './types'
+import { ampLength, canFeedHome, opponent, pocket } from './zones'
 
 const { hypot, atan2, min, max, cos, PI } = Math
 export type Relay = 'midfield' | 'wing'
@@ -116,6 +116,79 @@ export class Cycle {
   observe(time: number, notes: readonly Note[]) {
     this.inbound?.observe(time, this.player, notes)
   }
+  // When the only runner is contested, a missed interception can
+  // cost an entire supply trip. Leave the lane after a dry cycle.
+  private interceptDelivery(
+    time: number,
+    drive: Drive,
+    scorer: XZ | undefined,
+    lane: number,
+    drop: Landing | undefined,
+    incoming: number | undefined,
+    dry: boolean,
+  ): Command2024 | undefined {
+    const { body: b, side: s } = this.player
+    const x = X(s, b.x),
+      yaw = s === 'blue' ? 0 : PI
+    const late = time >= ENDGAME_START - 7
+    const block = scorer && X(s, scorer.x) > 11.7 && scorer.z < (late ? 2.92 : 2.12)
+    // Once the Stage is protected, the far pocket has no clear escape.
+    // Meet short deliveries on the midfield side, leaving enough space
+    // for the two square bumpers even if the opponent turns on the tape.
+    const limit = LENGTH - ampLength - 2 * Math.SQRT2 * b.half
+    const end = late
+      ? limit
+      : block
+        ? max(11.9, min(12.95, X(s, scorer.x) - 1.72))
+        : drop
+          ? max(12.32, min(14.24, X(s, drop.x) - 0.37))
+          : 13.65
+    const loose = this.player
+      .floor(time)
+      .filter(
+        (n) =>
+          X(s, n.x) > 11.62 &&
+          X(s, n.x) < 15.2 &&
+          n.z < 2.75 &&
+          n.z > 0.55 &&
+          (!block || dist(n, scorer) > 1.25),
+      )
+      .sort((u, v) => dist(u, b) - dist(v, b))[0]
+    const space = !scorer || (dist(b, scorer) > 1.42 && !block)
+    if (
+      space &&
+      x > 11.8 &&
+      loose &&
+      X(s, loose.x) < end + (late ? 0.42 : 1.28) &&
+      loose.z > 0.86 &&
+      (!late || (loose.z < 1.96 && (!scorer || dist(scorer, loose) > 2.1)))
+    ) {
+      const theta = atan2(loose.z - b.z, loose.x - b.x),
+        d = dist(loose, b)
+      const cap =
+        d < 0.34 ? -0.7 : min(3.8, Math.sqrt(max(0, (d - 0.45) * 8.6))) * max(0, cos(theta - b.yaw))
+      const steer = drive('Steal Note ' + (loose.id + 1), loose, theta, cap)
+      return { ...steer, vz: max(steer.vz ?? 0, -Math.sqrt(max(0, b.z - 1.21) * 6)), intake: true }
+    }
+    if (dry && time < ENDGAME_START - 12) return
+    const z =
+      x < 11.62
+        ? lane
+        : block
+          ? late
+            ? 1.33
+            : 1.75
+          : incoming === undefined
+            ? 1.44
+            : max(1.34, min(1.96, incoming + 0.3))
+    const action =
+      incoming !== undefined ? 'Read incoming pass' : block ? 'Give Amp room' : 'Cut off delivery'
+    return {
+      ...drive(action, { x: X(s, end), z }, yaw - sign(s) * (block ? 0 : 0.78)),
+      intake: true,
+    }
+  }
+
   command(
     time: number,
     match: Readonly<Match2024>,
@@ -125,13 +198,21 @@ export class Cycle {
     roaming = false,
     relay?: Relay,
     patrol = 0,
+    singleRunner = false,
   ): Command2024 | undefined {
     this.candidates = []
     const a = this.player,
       b = a.body,
       s = a.side,
       x = X(s, b.x)
-    const incoming = this.inbound?.predict(time, a)
+    const drop =
+      singleRunner && !a.held
+        ? a.flights
+            ?.snapshot(time)
+            .filter((p) => X(s, p.x) > 11.7 && X(s, p.x) < 15.32 && p.z < 3.4)
+            .sort((p, q) => p.at - q.at)[0]
+        : undefined
+    const incoming = drop ? drop.z : this.inbound?.predict(time, a)
     if (incoming !== undefined) this.lastIncoming = time
     const profile = cycleProfiles[this.variant]
     const point = (x: number, z: number) => ({ x: X(s, x), z })
@@ -158,7 +239,7 @@ export class Cycle {
     if (a.held || x < 9) this.arrived = undefined
     if (!a.held && !this.sourcing && x > 10.6 && b.z < 3.5) this.arrived ??= time
     const dry = time - (this.arrived ?? time)
-    const limit = patrol || profile.wait + 1.8
+    const limit = singleRunner ? 6 : patrol || profile.wait + 1.8
     const recent = time - this.lastIncoming < 0.45
     const depart = () => {
       this.sourcing = true
@@ -166,7 +247,51 @@ export class Cycle {
       this.detour = x < 11.74 && time < ENDGAME_START - 8
       this.target = this.arrived = undefined
     }
+    // Use the Stage shortcut while a lone runner is being defended.
+    // Divert to the Amp lane for a real pickup or a predicted landing.
+    const open = !others[0] || X(s, others[0].x) < 11.85 || others[0].z > 2.15
+    const available =
+      singleRunner &&
+      open &&
+      a.floor(time).some((n) => X(s, n.x) > 11.65 && X(s, n.x) < 14.72 && n.z > 0.84 && n.z < 2.6)
+    const hunt =
+      singleRunner &&
+      !a.held &&
+      x > 8.4 &&
+      x < 12.62 &&
+      b.z < 4.66 &&
+      (available || (incoming !== undefined && open))
+    if (hunt) this.sourcing = false
+    if (
+      !hunt &&
+      singleRunner &&
+      !a.held &&
+      !this.sourcing &&
+      x > 8.1 &&
+      time < ENDGAME_START - 9 &&
+      b.z > 2.35 &&
+      incoming === undefined
+    )
+      depart()
+    if (
+      singleRunner &&
+      this.sourcing &&
+      !a.held &&
+      x < 12.7 &&
+      b.z > 2.6 &&
+      time < ENDGAME_START - 7
+    ) {
+      if (x < 11.96 && b.z < 5.04) return drive('Through the Stage', point(12.37, 4.38), yaw)
+      if (b.z < 5.68) return drive('Approach Source', point(13.75, 6.43), yaw)
+    }
     if (!a.held && !this.sourcing && dry >= limit) depart()
+    // Keep reading passes down the open corridor until the last return.
+    // Never make a late supply detour through the protected Stage.
+    if (singleRunner && !a.held && time >= ENDGAME_START - 7 && b.z < 3.55) this.sourcing = false
+    if (singleRunner && !a.held && time >= MATCH_SECONDS - 6 && b.z < 3.55) {
+      if (x > 7.62) return drive('Return for Park', point(6.92, 1.16), yaw)
+      return drive('Park at Stage', point(6.17, 4.1), yaw)
+    }
     if (this.sourcing && !a.held && time >= ENDGAME_START - 6) {
       // After Stage protection begins use the open outside lane on both legs.
       if (x < 13.98 && b.z < 3.26) return drive('Round Stage foot', point(14.35, 2.25), yaw)
@@ -196,6 +321,25 @@ export class Cycle {
           return drive('Escape double coverage', point(13.88, 3.1), yaw, 4.5)
         return drive('Round the guard', point(12.16, 4.32), yaw)
       }
+    }
+    if (singleRunner && !a.held && !this.sourcing && x > 8.2 && x < 10.6 && b.z > 1.84)
+      return drive('Cross to Amp lane', point(9.45, 1.2), yaw)
+    if (hunt && !a.held && b.z > 2.1) {
+      if (x < 10.8) return drive('Cross to Amp lane', point(9.26, 1.34), yaw)
+      return drive('Cross to Amp lane', point(12.23, 1.57), yaw)
+    }
+    if (singleRunner && !this.sourcing && !a.held && x > 9 && b.z < 3.55) {
+      const cut = this.interceptDelivery(
+        time,
+        drive,
+        scorer,
+        lane,
+        drop,
+        incoming,
+        !recent && dry > 2.15,
+      )
+      if (cut) return cut
+      depart()
     }
     const descending = scorer && this.previousZ !== undefined && scorer.z < this.previousZ
     this.previousZ = scorer?.z
@@ -254,6 +398,15 @@ export class Cycle {
       // The intercept profiles return Source pickups through the Stage gap.
       if (time >= ENDGAME_START - 6 && b.z > 5.55 && x > 9.6)
         return drive('Return by rail', point(9.48, 7.12), yaw)
+      if (singleRunner && relay && b.z > 3.35 && time < ENDGAME_START - 6) {
+        if (x > 12.3 && b.z > 5.05) return drive('Return through Stage', point(11.54, 4.27), yaw)
+        if (a.held.state !== 'feed') a.passTarget = point(2.34, 1.24)
+        return {
+          ...drive('Relay through Stage', point(9.83, 4.24), yaw),
+          aim: x < 11.54,
+          shoot: clear && hypot(b.vx, b.vz) < 2.4,
+        }
+      }
       if (this.intercept && b.z > 3.5 && x > 10.6) {
         if (x > 12.18) return drive('Return through Stage', point(11.93, 4.45), yaw)
         return drive('Return through Stage', point(9.6, 4.17), yaw)

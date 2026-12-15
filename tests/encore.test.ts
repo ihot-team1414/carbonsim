@@ -404,8 +404,15 @@ test('empty-wing search leaves the sideline, then breaks off for a newly visible
 })
 
 test('wing raids return the same Note, Source pressure draws screens, offense still plays without defense', () => {
-  for (const defense of ['raid', 'source', 'off'] as const) {
-    const g = new Game2024({ seed: defense === 'raid' ? 902 : 1414, defense, equalRobots: true })
+  // A recovered relay can charge the Amp or finish at the Speaker.
+  // Require both finishes with an unbroken chain of possession.
+  for (const [defense, seed, finish] of [
+    ['raid', 902, 'amp'],
+    ['raid', 903, 'speaker'],
+    ['source', 1414],
+    ['off', 1414],
+  ] as const) {
+    const g = new Game2024({ seed, defense, equalRobots: true })
     const actions = new Set<string>()
     for (let i = 0; i < MATCH_SECONDS * 5; i++) {
       g.step(0.2)
@@ -435,7 +442,7 @@ test('wing raids return the same Note, Source pressure draws screens, offense st
                     shot.id === r.id &&
                     shot.player === 'R1' &&
                     shot.time > r.time &&
-                    shot.scored === 'speaker',
+                    shot.scored === finish,
                 ) &&
                 g.notes[l.id].scoredFor === g.away!.side,
             ),

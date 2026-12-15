@@ -225,10 +225,23 @@ export async function createScene(host: HTMLElement) {
   const decisions = host.querySelector<HTMLElement>('#decisions')!
   const pins: HTMLDivElement[] = []
   const projection = vec()
-  function showDecisions() {
+  function showDecisions(g: Frame) {
     const w = host.clientWidth,
       h = host.clientHeight
     const occupied: { x: number; y: number; half: number }[] = []
+    // Reserve the projected chassis before placing the labels. A close
+    // pickup can otherwise put its name directly across the intake.
+    const robot = projection.set(g.robot.x, 0.3, g.robot.z).project(camera)
+    const rx = (w * (1 + robot.x)) / 2,
+      ry = (h * (1 - robot.y)) / 2
+    const depth = camera.position.distanceTo(projection.set(g.robot.x, 0.3, g.robot.z))
+    const radius = min(86, (0.32 * h * camera.projectionMatrix.elements[5]) / max(0.1, depth))
+    const targets = marks
+      .filter((m) => m.kind !== 'action')
+      .map((m) => {
+        const p = projection.set(m.x, 0.04, m.z).project(camera)
+        return { x: (w * (1 + p.x)) / 2, y: (h * (1 - p.y)) / 2 }
+      })
     for (const [i, option] of marks.entries()) {
       let pin = pins[i]
       if (!pin) {
@@ -246,25 +259,36 @@ export async function createScene(host: HTMLElement) {
       const x = (w * (1 + p.x)) / 2,
         y = (h * (1 - p.y)) / 2
       pin.className = option.kind
+      pin.dataset.tone = option.tone
       const label = pin.firstElementChild as HTMLElement
       if (label.textContent !== option.label) label.textContent = option.label
-      const half = min(w / 2, 12 + option.label.length * 3.35)
-      const cx = max(half, min(w - half, x))
+      const half = min(w / 2, 15 + option.label.length * 3.45)
       // Leave room for the projected bumper below the action label in
       // high views. At driver height the anchor is already above the roof.
       const scale = (0.5 * h * camera.projectionMatrix.elements[5]) / max(0.1, distance)
       const roof = 0.64 * scale * abs(camera.matrixWorld.elements[9])
       const gap = action ? 16 + min(76, roof) : option.chosen ? 34 : 23
-      const cy = [-gap, gap, -gap - 25, gap + 25]
-        .map((d) => y + d)
-        .find(
-          (v) =>
-            v >= 12 &&
-            v <= h - 12 &&
-            !occupied.some((q) => abs(q.x - cx) < half + q.half + 3 && abs(q.y - v) < 24),
-        )
-      pin.hidden = cy === undefined
-      if (cy === undefined) continue
+      // In a cluster, try beside the ring before moving a label
+      // farther away. Keep each target and the robot itself visible.
+      const fits = (u: number, v: number) =>
+        v >= 14 &&
+        v <= h - 14 &&
+        (abs(rx - u) > half + radius || abs(ry - v) > radius + 12) &&
+        !targets.some((t) => abs(t.x - u) < half + 10 && abs(t.y - v) < 21) &&
+        !occupied.some((q) => abs(q.x - u) < half + q.half + 3 && abs(q.y - v) < 27)
+      const center = max(half, min(w - half, x))
+      const candidates = [
+        [center, y - gap],
+        [center, y + gap],
+        [x + half + gap, y],
+        [x - half - gap, y],
+      ]
+      for (const extra of [28, 56])
+        candidates.push([center, y - gap - extra], [center, y + gap + extra])
+      const position = candidates.find(([u, v]) => u >= half && u <= w - half && fits(u, v))
+      pin.hidden = !position
+      if (!position) continue
+      const [cx, cy] = position
       occupied.push({ x: cx, y: cy, half })
       pin.style.transform = 'translate(' + x + 'px,' + y + 'px)'
       label.style.transform =
@@ -394,7 +418,7 @@ export async function createScene(host: HTMLElement) {
     camera.updateMatrixWorld()
     arena(g.match, camera, b, g.away?.match, layers.zones)
     render(robot.reflect, updateRays)
-    showDecisions()
+    showDecisions(g)
     if (layers.labels) {
       orientAxes(gizmo, camera)
       const points = [vec(cad.intakeX, cad.intakeY), vec(...cad.shooterPivot), vec(-0.2, 0.2, 0.14)]

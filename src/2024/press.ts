@@ -145,6 +145,7 @@ export class SupplyDefense {
   ) {}
   private recoverUntil = 0
   private contestSince?: number
+  private runnerSince?: number
   private lanes = new Coverage()
   private tracks = [new Motion(), new Motion(), new Motion()]
   private mark?: number
@@ -159,6 +160,7 @@ export class SupplyDefense {
     drive: Drive,
     frameTime: number,
     loaded: readonly boolean[] = [],
+    singleRunner = false,
   ) {
     this.candidates = []
     if (player.held) return
@@ -201,6 +203,46 @@ export class SupplyDefense {
       const lead = clamp(time - frameTime + (dist(b, p) - 1) / 7, 0.12, 0.4)
       return [{ ...p, slot: i, tx: X(side, p.x + vx * lead), tz: p.z + vz * lead }]
     })
+    // Only follow a cut through the truss after a lone-supplier call.
+    // Keep the guard at the fork on the empty return. The two-way rail
+    // defense below still owns a second runner or a lost camera track.
+    if (
+      singleRunner &&
+      time < supplyExit - 1 &&
+      time - frameTime < 0.25 &&
+      (x > 6.32 || b.z > 5.98 || (b.z > 3.28 && x > 4.12))
+    ) {
+      const runner = passers
+        .filter((p) => X(side, p.x) < 8.46 && p.z > 3.35)
+        .sort((p, q) => Number(loaded[q.slot]) - Number(loaded[p.slot]) || q.z - p.z)[0]
+      if (runner) {
+        const inside = runner.z < 6.13 || runner.tz < 5.83
+        const carrying = loaded[runner.slot]
+        this.candidates = [{ x: runner.x, z: runner.z, label: 'Runner', chosen: false }]
+        // PinRelease has first refusal. Also break off a long shove on
+        // open carpet even if there is no count from the referee.
+        if (carrying && dist(b, runner) < 1.12 && player.impact > 5) this.runnerSince ??= time
+        else this.runnerSince = undefined
+        if (
+          this.runnerSince !== undefined &&
+          (time - this.runnerSince > 2.45 + this.style * 0.48 ||
+            (player.load.seconds > 1.2 && time >= this.recoverUntil))
+        ) {
+          this.recoverUntil = time + 0.92
+          this.runnerSince = undefined
+        }
+        if (time < this.recoverUntil)
+          return drive('Reset passing lane', point(7.42, b.z < 5.62 ? 4.17 : 6.45), 4.8)
+        if (x <= 6.43 && b.z > 5.95) return drive('Round Stage foot', point(6.89, 6.42), 5)
+        if (x <= 6.43 && b.z < 5.95 && (!inside || !carrying))
+          return drive('Round Stage foot', point(6.93, 4.17), 5)
+        if (!carrying) return drive('Guard Source exit', point(6.79, 5.85), 4.9)
+        const z = inside ? 4.19 : clamp(runner.tz, 6.37, 7.48)
+        const minX = inside && b.z < 4.72 ? 4.4 : 6.62
+        return drive('Cut off pass', point(clamp(runner.tx - 0.62, minX, 7.08), z), 5)
+      }
+    }
+    this.runnerSince = undefined
     // Chase a live inside run through the open gap. End the cut as
     // soon as the runner turns away, leaving the outer lane exposed.
     const under = passers.find(

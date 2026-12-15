@@ -254,3 +254,53 @@ test('recovering from a moving defender rechecks the pickup before a full cycle 
     expect(pilot.pickup === 0).toBe(traffic)
   }
 })
+
+test('a search holds the receiving lane, extends once and breaks for a real pass', () => {
+  for (const side of sides) {
+    const v = view(side)
+    const pilot = new Auto2024()
+    v.held = undefined
+    v.landings = []
+    pilot.command(v)
+    const lane = pilot.path.at(-1)!
+    Object.assign(v.robot, lane)
+    pilot.command({ ...v, time: 33 })
+    expect(pilot.path.at(-1)).toEqual(lane)
+    pilot.command({ ...v, time: 34.3 })
+    const midfield = pilot.path.at(-1)!
+    expect(X(side, midfield.x)).toBeGreaterThan(6)
+    Object.assign(v.robot, midfield)
+    pilot.command({ ...v, time: 39 })
+    expect(pilot.path.at(-1)).toEqual(midfield)
+    const pass = { id: 14, x: X(side, 4.41), z: 1.58, at: 39.9 }
+    v.landings = [pass]
+    const go = pilot.command({ ...v, time: 39.1 })
+    expect(go.intake).toBeTrue()
+    expect(pilot.action).toBe('Meet incoming pass')
+    expect(pilot.path.at(-1)?.z).toBeCloseTo(pass.z)
+    pilot.command({ ...v, time: 39.2, landings: [] })
+    expect(pilot.action).toBe('Search for Notes')
+    v.notes = [{ id: 13, x: X(side, 7.15), z: 3.1 }]
+    pilot.command({ ...v, time: 39.3 })
+    expect(pilot.pickup).toBe(13)
+  }
+})
+
+test('pickup lookahead cancels a teammate pickup claim or moved second Note', () => {
+  const v = view('blue')
+  v.held = undefined
+  v.landings = []
+  v.robot.x = 4.56
+  v.robot.z = 1.65
+  v.robot.yaw = Math.PI
+  const n = { id: 12, x: 3.08, z: 1.65 },
+    next = { id: 17, x: 2.42, z: 2.96 }
+  for (const notes of [[n], [n, { ...next, z: 2.54 }], [n, next]]) {
+    const pilot = new Auto2024()
+    pilot.command({ ...v, notes: [n, next] })
+    expect(pilot.options.some((p) => p.label === 'Next · Note 18')).toBeTrue()
+    const peers = notes[1] === next ? [{ ...next, vx: 0, vz: 0 }] : []
+    pilot.command({ ...v, notes, peers, time: 30.04 })
+    expect(pilot.options.some((p) => p.label.startsWith('Next'))).toBeFalse()
+  }
+})

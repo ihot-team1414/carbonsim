@@ -123,3 +123,32 @@ test('a saved plan keeps its speed samples and drive request when the pilot move
   expect(frame.path.at(-1)?.plannedSpeed).toBe(2.5)
   expect(frame.requestedSpeed).toBe(5)
 })
+
+test('action and selected label share a tone and a predicted drop has one countdown', () => {
+  const frame = capture(new Game2024({ traffic: false }), 'speaker', 1, '')
+  const drop = { x: 2.2, z: 1.44, id: 16, at: frame.time + 0.74 }
+  frame.landings = [drop]
+  frame.insight.options = [
+    { ...drop, label: 'Landing', chosen: true },
+    { x: 5, z: 3, label: 'Note 7', chosen: false },
+  ]
+  for (const [action, tone] of [
+    ['Meet incoming pass', 'collect'],
+    ['Line up · speaker', 'score'],
+    ['Cut off pass', 'defend'],
+    ['Release pin', 'recover'],
+    ['Return by rail', 'drive'],
+  ]) {
+    frame.insight.action = action
+    const marks = thoughts(frame)
+    expect(marks.filter((m) => m.label.startsWith('Landing')).map((m) => m.label)).toEqual([
+      'Landing · 0.7 s',
+    ])
+    expect(marks.find((m) => m.chosen)?.tone).toBe(tone)
+    expect(marks.find((m) => m.kind === 'action')?.tone).toBe(tone)
+    expect(marks.find((m) => m.kind === 'option')?.tone).toBe('alternative')
+  }
+  frame.insight.options = []
+  frame.landings = []
+  expect(thoughts(frame).some((m) => m.label.startsWith('Landing'))).toBeFalse()
+})

@@ -266,6 +266,20 @@ test('changing playback batches leaves all noisy calls and the Overpowered match
     }
     expect(a.home.radio!.lost).toBeGreaterThan(0)
     expect(a.scout!.estimate).toBe(defense)
+    // The lone-runner read is confirmed before the loaded passer
+    // clears its handoff. Check parity across that release as well.
+    if (defense === 'single') {
+      expect(a.home.tactic).toBe('double')
+      expect(a.scout!.switches).toEqual(b.scout!.switches)
+      expect(a.home.players.some((p) => p.held)).toBeTrue()
+      a.step(1)
+      for (let i = 0; i < 10; i++) {
+        b.step(0.017)
+        b.step(0.083)
+        void b.estimate
+      }
+      expect(a.coveringRunner).toBeTrue()
+    }
     if (defense === 'steal') expect(a.scout!.switches).toHaveLength(0)
     else expect(a.scout!.switches[0]?.plan).toBe(defense === 'double' ? 'single' : 'steal')
     expect(a.home.radio).toEqual(b.home.radio)

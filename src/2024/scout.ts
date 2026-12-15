@@ -113,10 +113,10 @@ export class StrategyScout {
     // Give two supply runs and an amplification cycle time to finish
     // before sending a passer all the way back to defend.
     const race = tactic === 'double'
-    // If their lone passer keeps scoring, reassess the two cyclers
-    // after a full rotation. Losing an entire boost is expensive here.
+    // A lone passer can still score a banked boost while we rotate.
+    // Give both cyclers time to return. Abort a truly dry start earlier.
     const hunting = tactic === 'steal' && read === 'single'
-    const interval = race ? 30 : hunting ? cooldown : 18
+    const interval = race ? 30 : hunting && own - w.own >= 7 ? 32 : 18
     if (
       this.trials.size === 3 ||
       now - w.start < interval ||
@@ -128,8 +128,8 @@ export class StrategyScout {
       allowed = rival - w.rival
     this.window = { start: now, tactic, read, own, rival }
     const stalled = scored < (race ? 18 : 7)
-    const deficit = race ? 10 : hunting ? 0 : 5
-    const lost = allowed - scored >= (race ? 13 : hunting ? 5 : 8)
+    const deficit = race || hunting ? 10 : 5
+    const lost = allowed - scored >= (race ? 13 : hunting ? 12 : 8)
     if (margin >= -deficit || (!stalled && !lost)) return
     // Restore split supply when our guard cannot make up the scoring gap.
     // If we already tried two passers, try a dedicated scorer and guard.
@@ -174,9 +174,13 @@ export class StrategyScout {
     )
     if (guard) {
       const partners = visible.filter((t) => t !== guard)
-      const raiding = partners.some(
-        (t) => t.raid > (this.estimate === 'steal' ? 0.1 : 0.35) || time - t.carry < 3,
-      )
+      // A loaded passer pushed across the inside lane can briefly look
+      // like a second cycler. Require sustained receiving-lane evidence
+      // from that jersey before dropping a confirmed lone-passer mark.
+      const raiding = partners.some((t) => {
+        if (this.estimate === 'single' && t.runner) return t.raid > 0.86
+        return t.raid > (this.estimate === 'steal' ? 0.1 : 0.35) || time - t.carry < 3
+      })
       // Both cyclers sometimes visit the Source together while the
       // third robot stays on defense. A lone supply run can be temporary.
       if (raiding || (lanes.length === 2 && guard.guard > 0.75 && this.estimate === 'steal'))

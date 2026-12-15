@@ -1,6 +1,7 @@
 import { DriveLoad } from './load'
 import { roster } from './performance'
 import { stop, type Body } from '../../shared/physics'
+import { FlightCamera } from './flights'
 import { Sight } from './vision'
 import { robot2024 as cad } from './calibration'
 import { canFeedHome, wingEdge } from './zones'
@@ -34,6 +35,7 @@ export class Player {
   }
   readonly body: Body
   private camera: Sight
+  readonly flights?: FlightCamera
   command: Command2024 = {}
   held?: Note
   target: Aim = 'speaker'
@@ -64,6 +66,7 @@ export class Player {
     readonly performance = roster[slot] ?? roster[0],
   ) {
     this.camera = new Sight(perfect)
+    if (slot < 3) this.flights = new FlightCamera()
     this.body = {
       ...stop,
       x: X(side, x),
@@ -82,6 +85,7 @@ export class Player {
   }
 
   observe(time: number, notes: Note[]) {
+    this.flights?.record(time, this.body, notes)
     this.camera.record(
       time,
       notes.map((n) => (n.state === 'floor' && this.camera.visible(this.body, n) ? n : undefined)),

@@ -451,7 +451,9 @@ function update() {
         hunter +
         ' hunts loose Notes. ' +
         third +
-        ' guards the rail.'
+        (game.singleRunner
+          ? ' guards the rail and follows their passer through the Stage.'
+          : ' guards the rail.')
       if (game.home.ampOwner) plan += ' ' + game.home.ampOwner + ' takes the Amp.'
       if (game.home.contester) plan += ' ' + game.home.contester + ' contests the shot or pickup.'
     }

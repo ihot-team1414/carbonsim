@@ -5,6 +5,7 @@ import type { Alliance, XZ } from './field'
 import type { Match2024 } from './rules'
 
 export type DecisionPoint = XZ & { label: string; chosen: boolean }
+export type Landing = XZ & { id: number; at: number }
 export type Goal = 'speaker' | 'amp'
 export type Aim = Goal | 'pass'
 export type Mode2024 = 'auto' | 'manual'
@@ -91,6 +92,7 @@ export type AutoView = {
   ampOwner?: boolean
   waitForCharge?: boolean
   receive?: XZ
+  landings?: readonly Landing[]
   variation?: number
   time: number
   side: Alliance

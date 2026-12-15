@@ -35,7 +35,14 @@ export class Game2024 {
   readonly world = new DriveWorld(FIELD)
   readonly referee: Referee
   private readonly opponentPolicy: GameOptions['opponentPolicy']
-  readonly scout?: StrategyScout
+  private readonly observer?: StrategyScout
+  private singleRunner = false
+  get coveringRunner() {
+    return this.singleRunner && this.home.tactic === 'steal'
+  }
+  get scout() {
+    return this.homeDefense === 'adaptive' ? this.observer : undefined
+  }
   private readonly openingPolicy
   readonly home: Alliance2024
   readonly away?: Alliance2024
@@ -201,8 +208,8 @@ export class Game2024 {
       this.traffic ? this.comms : 'classic',
       this.equalRobots,
     )
-    if (this.traffic && this.homeDefense === 'adaptive')
-      this.scout = new StrategyScout(this.side, this.home.radio)
+    if (this.traffic && (this.homeDefense === 'adaptive' || this.homeDefense === 'steal'))
+      this.observer = new StrategyScout(this.side, this.home.radio)
     this.openingPolicy = this.home.policy
     this.sides = [this.home]
     if (this.traffic) {
@@ -257,8 +264,8 @@ export class Game2024 {
   }
 
   private observe() {
-    if (this.scout && this.away)
-      this.scout.observe(
+    if (this.observer && this.away)
+      this.observer.observe(
         this.time,
         this.home.players.map((p) => p.body),
         this.away.players,
@@ -268,6 +275,27 @@ export class Game2024 {
       this.away?.observe(this.notes, this.bodies, this.home)
     if (this.tracker !== this.home.tracker)
       this.tracker.record(this.time, { own: this.robot, peers: this.peers })
+  }
+  private coordinate(manual: boolean) {
+    const { observer, away, home, time } = this
+    if (!observer || !away) return
+    observer.update(time)
+    const margin = this.match.score - away.match.score
+    const adaptive = this.homeDefense === 'adaptive'
+    if (adaptive && !manual && isStrategy(home.tactic))
+      observer.assess(time, home.tactic, this.match.notePoints, away.match.notePoints, margin)
+
+    // With a fixed lineup a read can change coverage only. Either
+    // instruction must still survive the same radio delay and loss.
+    const call = observer.recommendation(time, margin)
+    const request = adaptive ? call?.plan : call?.read
+    const change = adaptive ? request !== home.tactic : (request === 'single') !== this.singleRunner
+    if (!home.lineup.ready(time, !manual && change ? request : undefined) || !call) return
+    if (adaptive) {
+      if (!home.counter(call.plan)) return
+      observer.switches.push(call)
+    }
+    this.singleRunner = call.read === 'single' && home.tactic === 'steal'
   }
   step(seconds: number, input: Command2024 = {}) {
     if (!Number.isFinite(seconds) || seconds <= 0) return
@@ -284,25 +312,8 @@ export class Game2024 {
         for (const team of this.sides)
           for (const p of team.players) p.pinCount = this.referee.pinSignal(p)
         if (this.away?.perfect) this.away.observe(this.notes, this.bodies, this.home)
-        if (this.scout && this.away) {
-          this.scout.update(this.time)
-          if (!manual && isStrategy(this.home.tactic))
-            this.scout.assess(
-              this.time,
-              this.home.tactic,
-              this.match.notePoints,
-              this.away.match.notePoints,
-              this.match.score - this.away.match.score,
-            )
-          const call = this.scout.recommendation(
-            this.time,
-            this.match.score - this.away.match.score,
-          )
-          const plan = !manual && call?.plan !== this.home.tactic ? call?.plan : undefined
-          if (this.home.lineup.ready(this.time, plan) && call && this.home.counter(call.plan))
-            this.scout.switches.push(call)
-        }
-        this.home.decide(manual)
+        this.coordinate(manual)
+        this.home.decide(manual, this.singleRunner)
         this.away?.decide()
         this.action = this.home.actions[0]
       }

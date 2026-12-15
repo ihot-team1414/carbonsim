@@ -407,11 +407,25 @@ body:not(.reviewing) #reviewNotice {
 }
 #decisions > div {
   position: absolute;
-  color: #e3e7e8;
+  color: var(--mist-300);
 }
 #decisions > .chosen {
-  color: #64f4c6;
   z-index: 1;
+}
+#decisions [data-tone='collect'] {
+  color: #ffbe75;
+}
+#decisions [data-tone='score'] {
+  color: #82ebbf;
+}
+#decisions [data-tone='defend'] {
+  color: #ceafff;
+}
+#decisions [data-tone='recover'] {
+  color: #ffa6ab;
+}
+#decisions [data-tone='drive'] {
+  color: #90caff;
 }
 #decisions > div::before {
   content: '';
@@ -419,27 +433,22 @@ body:not(.reviewing) #reviewNotice {
   background: currentColor;
   width: 1px;
   height: 100%;
-  opacity: 0.68;
+  opacity: 0.58;
   transform-origin: top;
   transform: rotate(var(--bearing));
 }
 #decisions span {
   position: absolute;
-  border-radius: 6px;
-  background: #090b0ce8;
-  padding: 3px 6px;
-  font-size: 10.5px;
-  font-weight: 580;
+  border-radius: var(--round);
+  background: var(--surface);
+  padding: 5px 10px;
+  font-size: 11px;
+  line-height: 13px;
+  font-weight: 610;
   white-space: nowrap;
-}
-#decisions .chosen span {
-  background: #08372f;
-  border: 1px solid #64f4c677;
-}
-#decisions .action span {
-  color: #09291f;
-  background: #a5ffe1;
-  font-weight: 680;
+  box-shadow:
+    0 1px 4px #0004,
+    0 0 0 1px #ffffff1a;
 }
 #breakdown {
   margin: 12px 0 22px;

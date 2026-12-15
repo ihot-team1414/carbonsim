@@ -109,6 +109,8 @@ export function capture(g: Game2024, goal: Aim, matchNumber: number, lastResult:
     climb: g.climb,
     estimate: g.estimate,
     sightings: g.home.lead.floor(g.time),
+    landings: g.home.lead.flights?.snapshot(g.time).map((p) => ({ ...p })) ?? [],
+    singleRunner: g.coveringRunner,
     requestedSpeed: Math.hypot(g.home.lead.command.vx ?? 0, g.home.lead.command.vz ?? 0),
     path: g.path.map(({ x, z, plannedSpeed }: RoutePoint): RoutePoint => ({ x, z, plannedSpeed })),
     credits: g.credits.slice(),

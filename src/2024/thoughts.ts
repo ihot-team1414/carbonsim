@@ -11,10 +11,47 @@ const { hypot, sin } = Math
 const field = { ...cad, bounds: BOUNDS }
 export const sweep = (track: Track, now: number) => forecast(track, now, field)
 
+// Color the selected target and its distance by the recorded decision.
+// An alternative is never presented as a second instruction.
+export function actionTone(action: string) {
+  if (/^(Back off|Replan|Yield|Give |Release pin|Clear protected|Escape|Disengage)/.test(action))
+    return 'recover'
+  if (
+    /^(Cut off pass|Guard|Block|Mark|Challenge|Screen|Disrupt|Pin |Watch Source|Cover |Seal )|defense/.test(
+      action,
+    )
+  )
+    return 'defend'
+  if (
+    /^(Collect|Load|Steal|Search|Read incoming|Meet incoming|Cut off delivery|Watch passing)/.test(
+      action,
+    )
+  )
+    return 'collect'
+  if (
+    /^(Shoot|Line up · (amp|speaker)|Find a cleaner|Latch|Park|Stage for amplification|Ready · Amplify)/.test(
+      action,
+    )
+  )
+    return 'score'
+  return 'drive'
+}
+
 export function thoughts(g: Frame) {
   if (g.liveDrive || g.match.phase === 'done') return []
   const options = [...g.insight.options].sort((a, b) => Number(b.chosen) - Number(a.chosen))
-  const marks = options.map((p) => ({ ...p, kind: p.chosen ? 'chosen' : 'option' }))
+  const tone = actionTone(g.insight.action)
+  const marks = options.map((p) => ({
+    ...p,
+    kind: p.chosen ? 'chosen' : 'option',
+    tone: p.chosen
+      ? tone
+      : p.label.startsWith('Then ')
+        ? 'score'
+        : p.label.startsWith('Next ·')
+          ? 'collect'
+          : 'alternative',
+  }))
   // The selected object can be beyond the intended drive endpoint (a pass,
   // for example). Measure the actual remaining route, not the sight line.
   let distance = 0
@@ -33,7 +70,15 @@ export function thoughts(g: Frame) {
       chosen: false,
       label,
       kind: 'action',
+      tone,
     })
+  for (const p of g.landings) {
+    const label = 'Landing · ' + Math.max(0, p.at - g.time).toFixed(1) + ' s'
+    const close = marks.find((m) => m.kind !== 'action' && hypot(m.x - p.x, m.z - p.z) < 0.32)
+    if (close) {
+      if (close.label === 'Landing') Object.assign(close, { label, x: p.x, z: p.z })
+    } else marks.push({ ...p, kind: 'option', tone: 'collect', label, chosen: false })
+  }
   return marks
 }
 

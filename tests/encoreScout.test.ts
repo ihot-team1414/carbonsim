@@ -229,7 +229,7 @@ test('a two-passer race tolerates a short deficit and a lost window while ahead'
   expect(s.reason).toContain('scoring race')
 })
 
-test('a hunt against one supplier gets one full rotation and stays in place while ahead', () => {
+test('a hunt survives a small deficit and reconsiders a sustained loss after two rotations', () => {
   for (const margin of [-1, 1]) {
     const s = new StrategyScout('red')
     const v = view('red', 'single')
@@ -240,6 +240,12 @@ test('a hunt against one supplier gets one full rotation and stays in place whil
     expect(s.plan).toBe('steal')
     watch(s, v, 34, 36)
     s.assess(36.08, 'steal', 45, 46, margin)
+    expect(s.plan).toBe('steal')
+    watch(s, v, 36, 54)
+    s.assess(54.08, 'steal', 48, 63, margin * 15)
+    expect(s.plan).toBe('steal')
+    watch(s, v, 54, 56)
+    s.assess(56.08, 'steal', 49, 64, margin * 15)
     expect(s.plan).toBe(margin < 0 ? 'double' : 'steal')
   }
 })

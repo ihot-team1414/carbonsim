@@ -121,6 +121,7 @@ export class Passer {
     roaming = false,
     outlet?: Relay,
     patrol = 0,
+    singleRunner = false,
   ): Command2024 {
     this.screening = false
     const { player: a, lane: i, pad } = this
@@ -205,6 +206,7 @@ export class Passer {
         roaming,
         outlet,
         patrol,
+        singleRunner,
       )
       if (command) return command
     }
@@ -671,7 +673,12 @@ export class DefensePlay {
     this.action = ''
     this.path = []
   }
-  command(time: number, available: boolean, contest = false): Command2024 | undefined {
+  command(
+    time: number,
+    available: boolean,
+    contest = false,
+    singleRunner = false,
+  ): Command2024 | undefined {
     this.clear()
     const a = this.player,
       b = a.body,
@@ -732,6 +739,7 @@ export class DefensePlay {
         drive,
         frame?.time ?? time,
         cargo && [...cargo.slice(1), cargo[0]],
+        singleRunner,
       )
     }
     this.repositioning = false

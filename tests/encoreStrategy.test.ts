@@ -266,34 +266,41 @@ test('amplification expands the challenge range but Amp protection and pin relea
 })
 
 test('two cyclers leave home and finish Notes while a single teammate owns the rail', () => {
-  const g = new Game2024({ seed: 930, role: 'cycler', homeDefense: 'steal', defense: 'double' })
-  const team = g.home,
-    guard = team.designatedDefender!
-  let roaming = 0,
-    rail = 0,
-    both = 0,
-    inside = 0
-  for (let i = 0; i < 4500; i++) {
-    g.step(1 / 30)
-    if (g.time <= 15) continue
-    if (team.cleanup.body.x > 8.3) roaming++
-    if (team.defender === 'P2' && guard.body.z > 6) rail++
-    if (
-      team.defense.filter((d) => d.active).length > 1 ||
-      (team.defender && team.passers.some((p) => p.screening))
-    )
-      both++
-    if (team.actions[2] === 'Challenge inside pass' || team.actions[2] === 'Protect deliveries')
-      inside++
+  // The designated hunter can change as the pilots cross. Exercise a
+  // takeaway by each roster slot while both keep scoring.
+  for (const [seed, slot] of [
+    [930, 1],
+    [931, 0],
+  ] as const) {
+    const g = new Game2024({ seed, role: 'cycler', homeDefense: 'steal', defense: 'double' })
+    const team = g.home,
+      guard = team.designatedDefender!
+    let roaming = 0,
+      rail = 0,
+      both = 0,
+      inside = 0
+    for (let i = 0; i < 4500; i++) {
+      g.step(1 / 30)
+      if (g.time <= 15) continue
+      if (team.cleanup.body.x > 8.3) roaming++
+      if (team.defender === 'P2' && guard.body.z > 6) rail++
+      if (
+        team.defense.filter((d) => d.active).length > 1 ||
+        (team.defender && team.passers.some((p) => p.screening))
+      )
+        both++
+      if (team.actions[2] === 'Challenge inside pass' || team.actions[2] === 'Protect deliveries')
+        inside++
+    }
+    expect(both).toBe(0)
+    expect(inside).toBe(0)
+    expect(rail / 30).toBeGreaterThan(90)
+    expect(roaming / 30).toBeGreaterThan(8)
+    expect(team.takeaways[slot]).toBeGreaterThan(0)
+    for (const name of ['1414', 'P1'])
+      expect(g.launches.some((l) => l.time > 15 && l.player === name && l.scored)).toBeTrue()
+    expect(g.launches.some((l) => l.time > 15 && l.player === 'P2')).toBeFalse()
   }
-  expect(both).toBe(0)
-  expect(inside).toBe(0)
-  expect(rail / 30).toBeGreaterThan(90)
-  expect(roaming / 30).toBeGreaterThan(8)
-  expect(team.takeaways[0]).toBeGreaterThan(0)
-  for (const name of ['1414', 'P1'])
-    expect(g.launches.some((l) => l.time > 15 && l.player === name && l.scored)).toBeTrue()
-  expect(g.launches.some((l) => l.time > 15 && l.player === 'P2')).toBeFalse()
 }, 45000)
 
 test('cleanup can warn of a covered landing lane only after the frame arrives', () => {

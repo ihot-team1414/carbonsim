@@ -87,7 +87,7 @@ export class Alliance2024 {
   readonly launches: Launch[] = []
   readonly credits: number[] = []
   readonly names: Launch['player'][]
-  private pilot = new Auto2024()
+  private pilot: Auto2024
   private sources = 45
   private returns: number[] = []
   private restock = 0
@@ -182,6 +182,7 @@ export class Alliance2024 {
     readonly comms: Comms = 'classic',
     equalRobots = false,
   ) {
+    this.pilot = new Auto2024(!away)
     const radio = (this.radio = comms === 'noisy' ? new Radio(seed) : undefined)
     this.lineup = new LineupCall(radio)
     this.lane = radio?.channel(3)
@@ -323,7 +324,7 @@ export class Alliance2024 {
     ).length
   }
   resetPilot() {
-    this.pilot = new Auto2024()
+    this.pilot = new Auto2024(!this.away)
     this.pair?.reset(this.lead)
   }
   observe(notes: Note[], bodies: Body[], rival?: Alliance2024) {
@@ -341,7 +342,7 @@ export class Alliance2024 {
       )
     }
   }
-  decide(manual = false) {
+  decide(manual = false, singleRunner = false) {
     const c = this.cleanup
     const busy = (slot: number) => this.defense.some((d, i) => i !== slot && d.active)
     if (manual) this.defense[c === this.lead ? 0 : 1]?.clear()
@@ -350,10 +351,10 @@ export class Alliance2024 {
       const guard = this.passers[i]
       if (guard.player !== this.lead || !manual) {
         guard.player.command =
-          this.defense[i + 1].command(this.time, true) ??
+          this.defense[i + 1].command(this.time, true, false, singleRunner) ??
           guard.command(this.time, false, true, 'solo', this.match)
       }
-      this.pair.decide(this.match, manual ? this.lead : undefined, this.autoAmplify)
+      this.pair.decide(this.match, manual ? this.lead : undefined, this.autoAmplify, singleRunner)
       return
     }
     const roaming = this.tactic === 'steal' && X(this.side, c.body.x) > 8.25 && !c.held
@@ -388,6 +389,7 @@ export class Alliance2024 {
           canClimb: !manual,
           autoAmplify: this.autoAmplify,
           notes: c.floor(this.time),
+          landings: c.flights?.snapshot(this.time),
           peers: this.tracker.snapshot(this.time).tracks,
           held: c.held?.state,
           ready: c.ready,

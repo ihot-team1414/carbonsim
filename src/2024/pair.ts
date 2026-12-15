@@ -83,7 +83,7 @@ const profiles = [
 ] as const
 
 class Cycler {
-  auto = new Auto2024()
+  auto: Auto2024
   possession?: Note
   staged?: number
   readonly vision: ReturnType<typeof tracker>
@@ -123,6 +123,7 @@ class Cycler {
     readonly variation: number,
     seed: number,
   ) {
+    this.auto = new Auto2024(!!run.player.flights)
     this.vision = tracker(seed, run.player.perfect)
     this.current = this.auto
   }
@@ -229,7 +230,7 @@ export class CyclingPair {
   reset(p: Player) {
     const c = this.bots.find((c) => c.player === p)
     if (c) {
-      c.auto = new Auto2024()
+      c.auto = new Auto2024(!!p.flights)
       c.possession = c.staged = undefined
       c.until = 0
       c.source = false
@@ -248,7 +249,7 @@ export class CyclingPair {
   get runner() {
     return this.hunter.player
   }
-  decide(match: Match2024, manual: Player | undefined, autoAmplify: boolean) {
+  decide(match: Match2024, manual: Player | undefined, autoAmplify: boolean, singleRunner = false) {
     const time = match.elapsed
     const [a, b] = this.bots
     const other = (c: Cycler) => (a === c ? b : a)
@@ -324,7 +325,11 @@ export class CyclingPair {
       const intervention = c.defense.command(
         time,
         false,
-        !contest && !p.held && !c.run.wantsSource && time - c.run.inbound > 0.4,
+        (!singleRunner || c !== this.hunter || c.x < 10) &&
+          !contest &&
+          !p.held &&
+          !c.run.wantsSource &&
+          time - c.run.inbound > 0.4,
       )
       if (intervention) {
         contest ||= c.defense.opportunity
@@ -356,6 +361,7 @@ export class CyclingPair {
           false,
           c.relay,
           this.profile.patrol,
+          singleRunner,
         )
         c.source = c.run.wantsSource
         continue
@@ -366,8 +372,8 @@ export class CyclingPair {
         match.charge === 2 &&
         autoAmplify &&
         match.remaining > 10 &&
-        time - this.waitingSince < this.profile.wait &&
-        (!!expecting || held(mate) !== undefined) &&
+        time - this.waitingSince < (singleRunner ? 5.6 : this.profile.wait) &&
+        (singleRunner || !!expecting || held(mate) !== undefined) &&
         !notes.some((n) => stagingArea(n, p.side))
       const owner = this.queue.owner === p
       const pending = !owner && this.queue.pending(match)
@@ -377,16 +383,17 @@ export class CyclingPair {
       const support =
         mate === this.hunter &&
         (x(mate) ?? 0) > 8 &&
-        !partnerCall?.source &&
+        (singleRunner || !partnerCall?.source) &&
         held(mate) === undefined &&
         !covered &&
         match.remaining > 8 &&
-        time - this.lastPossession < (match.ampRemaining > 2 ? 4.6 : this.profile.cover) &&
+        time - this.lastPossession <
+          (singleRunner ? 12 : match.ampRemaining > 2 ? 4.6 : this.profile.cover) &&
         c.x < 8
       const receive = expecting
         ? partnerCall.landing
         : support
-          ? { x: X(p.side, 4.6), z: 1.57 }
+          ? { x: X(p.side, singleRunner ? 2.22 : 4.6), z: 1.57 }
           : undefined
       p.command = c.auto.command({
         time,
@@ -404,6 +411,7 @@ export class CyclingPair {
         robot: { ...p.body },
         held: p.held?.state,
         notes,
+        landings: p.flights?.snapshot(time).filter((n) => n.id !== reserved && n.id !== held(mate)),
         peers: c.vision.snapshot(time).tracks,
         canClimb: c === a && !manual,
         autoAmplify,
