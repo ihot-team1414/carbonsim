@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { Game2024 } from '../src/2024/game'
 import { sides, X, type Alliance } from '../src/2024/field'
-import { counter, lockAt, StrategyScout } from '../src/2024/scout'
+import { lockAt, StrategyScout } from '../src/2024/scout'
 import { rolesFor, strategies, trained, type Strategy } from '../src/2024/strategy'
 
 // Physical sightings only. Permute the jerseys and use a separate
@@ -65,7 +65,8 @@ test('scouting sees only delivered Teleop frames, with one vote per exposure and
   expect(complete.estimate).toBeUndefined()
 })
 
-test('either alliance can identify all three lineups independent of jersey order', () => {
+test('either alliance counters two passers with a guard, a lone passer with stealing and cyclers with two passers', () => {
+  const expected = { double: 'single', single: 'steal', steal: 'double' }
   for (const side of sides)
     for (const strategy of strategies)
       for (const offset of [0, 1, 2]) {
@@ -74,7 +75,7 @@ test('either alliance can identify all three lineups independent of jersey order
         v.rivals.push(...v.rivals.splice(0, offset))
         watch(s, v, 15, 23)
         expect(s.estimate).toBe(strategy)
-        expect(s.recommendation(23.08)?.plan).toBe(counter[strategy])
+        expect(s.recommendation(23.08)?.plan).toBe(expected[strategy])
       }
 })
 
@@ -91,9 +92,9 @@ test('a short supply detour keeps the raid read, a sustained change earns a new 
   expect(s.recommendation(35.08)).toBeUndefined()
   watch(s, supply, 35, 37)
   expect(s.recommendation(37.08, 10)).toBeUndefined()
-  expect(s.recommendation(37.08, 9)?.plan).toBe('double')
+  expect(s.recommendation(37.08, 9)?.plan).toBe('steal')
   watch(s, raid, 37, 46)
-  expect(s.recommendation(46.08)?.plan).toBe('single')
+  expect(s.recommendation(46.08)?.plan).toBe('double')
   watch(s, raid, 46, lockAt)
   expect(s.recommendation(lockAt + 0.08)).toBeUndefined()
 })
@@ -110,7 +111,7 @@ test('a guard chasing past midfield must enter the supply wing before counting a
   watch(s, v, 25, 27)
   expect(s.estimate).toBe('double')
   const call = s.recommendation(27.08)
-  expect(call?.plan).toBe('double')
+  expect(call?.plan).toBe('single')
   // While the team is finishing a feed, the report goes blind. Even
   // with the last estimate displayed, it can no longer authorize a change.
   v.team.length = 0
@@ -168,7 +169,7 @@ test('live drive holds the lineup and releases control to a fresh read', () => {
     mode: 'manual',
   })
   // Give the scout evidence different from the configured opponent.
-  watch(g.scout!, view('blue', 'steal'), 15, 25)
+  watch(g.scout!, view('blue', 'double'), 15, 25)
   g.match.elapsed = 25.08
   g.held!.state = 'floor'
   g.home.lead.held = undefined
@@ -184,25 +185,33 @@ test('live drive holds the lineup and releases control to a fresh read', () => {
   expect(new Game2024({ homeDefense: 'double', defense: 'adaptive' }).scout).toBeUndefined()
 })
 
-test('a real match begins on the fixed opening and moves the Stage passer to defense in Teleop', () => {
-  const options = { role: 'stage', defense: 'steal', seed: 1414 } as const
-  const g = new Game2024({ ...options, homeDefense: 'adaptive' })
-  const fixed = new Game2024({ ...options, homeDefense: 'double' })
-  for (const game of [g, fixed]) game.step(19)
-  expect(g.robot).toEqual(fixed.robot)
-  expect(g.launches).toEqual(fixed.launches)
-  expect(g.scout!.estimate).toBeUndefined()
-  g.step(14)
-  expect(g.scout!.estimate).toBe('steal')
-  expect(g.home.tactic).toBe('single')
-  expect(g.home.designatedDefender).toBe(g.home.lead)
-  expect(g.role).toBe('stage')
-  expect(g.home.role).toBe('defender')
+test('the Stage passer rotates to guard only against passing lineups after the common opening', () => {
+  for (const [defense, plan] of [
+    ['double', 'single'],
+    ['single', 'steal'],
+    ['steal', 'double'],
+  ] as const) {
+    const options = { role: 'stage', defense, seed: 1414 } as const
+    const g = new Game2024({ ...options, homeDefense: 'adaptive' })
+    const fixed = new Game2024({ ...options, homeDefense: 'double' })
+    for (const game of [g, fixed]) game.step(19)
+    expect(g.robot).toEqual(fixed.robot)
+    expect(g.launches).toEqual(fixed.launches)
+    expect(g.scout!.estimate).toBeUndefined()
+    g.step(14)
+    expect(g.scout!.estimate).toBe(defense)
+    expect(g.home.tactic).toBe(plan)
+    expect(g.away!.tactic).toBe(defense)
+    expect(g.home.designatedDefender).toBe(plan === 'double' ? undefined : g.home.lead)
+    expect(g.role).toBe('stage')
+    expect(g.home.role).toBe(plan === 'double' ? 'stage' : 'defender')
+    expect(g.scout!.switches).toHaveLength(plan === 'double' ? 0 : 1)
+  }
 }, 30000)
 
 test('a two-passer race tolerates a short deficit and a lost window while ahead', () => {
   const s = new StrategyScout('blue')
-  const v = view('blue', 'double')
+  const v = view('blue', 'steal')
   watch(s, v, 15, 23)
   s.assess(23.08, 'double', 30, 31, -1)
   watch(s, v, 23, 42)
@@ -216,42 +225,65 @@ test('a two-passer race tolerates a short deficit and a lost window while ahead'
   expect(s.plan).toBe('double')
   watch(s, v, 85, 116)
   s.assess(116.08, 'double', 82, 128, -15)
-  expect(s.plan).toBe('steal')
+  expect(s.plan).toBe('single')
   expect(s.reason).toContain('scoring race')
 })
 
-test('a stalled two-passer lineup tries the right defensive job for the observed supply', () => {
+test('a hunt against one supplier gets one full rotation and stays in place while ahead', () => {
+  for (const margin of [-1, 1]) {
+    const s = new StrategyScout('red')
+    const v = view('red', 'single')
+    watch(s, v, 15, 23)
+    s.assess(23.08, 'steal', 37, 32, 5)
+    watch(s, v, 23, 34)
+    s.assess(34.08, 'steal', 40, 42, margin)
+    expect(s.plan).toBe('steal')
+    watch(s, v, 34, 36)
+    s.assess(36.08, 'steal', 45, 46, margin)
+    expect(s.plan).toBe(margin < 0 ? 'double' : 'steal')
+  }
+})
+
+test('a stalled guard lineup restores two suppliers, then resets when the read changes', () => {
   for (const read of ['double', 'single'] as const) {
     const s = new StrategyScout('blue')
     const v = view('blue', read)
     watch(s, v, 15, 23)
-    s.assess(23.08, 'double', 31, 33, -2)
-    watch(s, v, 23, 54)
-    s.assess(54.08, 'double', 41, 53, -12)
-    expect(s.plan).toBe(read === 'double' ? 'steal' : 'single')
+    const initial = read === 'double' ? 'single' : 'steal'
+    expect(s.plan).toBe(initial)
+    s.assess(23.08, initial, 31, 33, -2)
+    watch(s, v, 23, 42)
+    s.assess(42.08, initial, 36, 48, -12)
+    expect(s.plan).toBe('double')
     expect(s.reason).toContain('Supply')
+    watch(s, view('blue', read === 'double' ? 'single' : 'double'), 42, 55)
+    s.assess(55.08, 'double', 42, 60, -18)
+    expect(s.plan).toBe(read === 'double' ? 'steal' : 'single')
+    watch(s, v, 55, 68)
+    s.assess(68.08, 'double', 50, 64, -14)
+    expect(s.plan).toBe(initial)
   }
 })
 
 test('a confirmed read can change the call after a losing run, then hold the best observed play', () => {
   const s = new StrategyScout('blue')
-  const v = view('blue', 'double')
+  const v = view('blue', 'steal')
   watch(s, v, 15, 23)
   expect(s.plan).toBe('double')
   s.assess(23.08, 'double', 30, 31, -1)
   watch(s, v, 23, 54)
   s.assess(54.08, 'double', 49, 64, -15)
-  expect(s.plan).toBe('steal')
-  s.assess(54.09, 'steal', 49, 64, -15)
-  watch(s, v, 54, 71)
-  s.assess(71.08, 'steal', 50, 82, -32)
-  expect(s.plan).toBe('steal')
-  watch(s, v, 71, 73)
-  s.assess(73.08, 'steal', 50, 83, -33)
   expect(s.plan).toBe('single')
-  s.assess(73.09, 'single', 50, 83, -33)
+  s.assess(54.09, 'single', 49, 64, -15)
+  watch(s, v, 54, 71)
+  s.assess(71.08, 'single', 50, 82, -32)
+  expect(s.plan).toBe('single')
+  watch(s, v, 71, 73)
+  s.assess(73.08, 'single', 50, 83, -33)
+  expect(s.plan).toBe('steal')
+  s.assess(73.09, 'steal', 50, 83, -33)
   watch(s, v, 73, 93)
-  s.assess(93.08, 'single', 52, 102, -50)
+  s.assess(93.08, 'steal', 52, 102, -50)
   expect(s.plan).toBe('double')
   watch(s, v, 93, 120)
   s.assess(120.08, 'double', 53, 131, -78)

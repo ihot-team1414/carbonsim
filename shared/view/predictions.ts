@@ -1,140 +1,180 @@
 import * as T from 'three'
-import { blendEstimate, framePeriod, horizon, latency, type Estimate } from '../sim'
-const clamp = T.MathUtils.clamp
-const colors = { blue: new T.Color(0x68caff), red: new T.Color(0xff7875) }
-type Roster = { alliance: keyof typeof colors }[]
-const rows = 56,
-  cap = 8,
-  across = 8,
-  stride = across + 1,
-  vertices = (rows + cap + 1) * stride
+import { framePeriod, horizon, latency, type Track, type Center as XZ } from '../sim'
 
-// One continuous translucent shape. Both the soft edge and the pool of
-// light at the forecast tip are in field units, including on a tilted deck.
-const material = () =>
-  new T.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    side: T.DoubleSide,
-    forceSinglePass: true,
-    toneMapped: false,
-    vertexShader: `
-    attribute vec4 ink;
-    attribute vec3 mark;
-    varying vec4 tint;
-    varying vec3 v;
-    void main() {
-      tint = ink;
-      v = mark;
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-    }`,
-    fragmentShader: `
-    varying vec4 tint;
-    varying vec3 v;
-    void main() {
-      float d = length(vec2(v.x, max(v.y, 0.0)));
-      float edge = max(0.035, fwidth(d));
-      float cone = 1.0 - smoothstep(0.90 - edge, 1.0 + edge, d);
-      float glow = exp(-2.7 * dot(v.xy, v.xy));
-      float alpha = cone * (0.11 + 0.22 * v.z) + 0.34 * glow;
-      vec3 color = mix(tint.rgb, vec3(1.0), 0.46 * glow);
-      gl_FragColor = vec4(color, tint.a * alpha);
-      #include <colorspace_fragment>
-    }`,
-  })
+export type ForecastField = {
+  halfWidth: number
+  halfLength: number
+  bounds: readonly [number, number, number, number]
+  decisionPeriod?: number
+}
+const { abs, atan2, cos, exp, hypot, max, sin, PI } = Math
+const mint = new T.Color(0x58ffcb),
+  white = new T.Color(0xf5ffff)
+const team = { blue: new T.Color(0x62caff), red: new T.Color(0xff7875) }
 
-// Only estimates and team colors cross this boundary. The mesh has no
-// access to the recording or the simulated robots' true positions.
-export class Predictions {
-  private readonly geometry = new T.BufferGeometry()
-  private readonly mesh = new T.Mesh(this.geometry, material())
-  private readonly positions: T.BufferAttribute
-  private readonly ink: T.BufferAttribute
-  private readonly mark: T.BufferAttribute
-  private live?: Estimate
+// Swerve can spin without steering. Fit the turn of the velocity vector
+// from measured lateral acceleration and integrate chassis yaw independently.
+export function sweep(track: Track, now: number, cad: ForecastField) {
+  const { vx, vz, omega } = track
+  const [left, right, top, bottom] = cad.bounds
+  const speed = hypot(vx, vz)
+  const turn = T.MathUtils.clamp(
+    (vx * (track.az ?? 0) - vz * (track.ax ?? 0)) / max(1, speed * speed),
+    -2.4,
+    2.4,
+  )
+  const gain = T.MathUtils.clamp(
+    1 - (now - track.seen - latency - framePeriod - (cad.decisionPeriod ?? 0)) / 0.18,
+    0,
+    1,
+  )
+  if (!gain) return []
+  const steps = 24
+  let x = track.x,
+    z = track.z
+  const points = []
+  const decay = (t: number) => (1 - exp(-2 * t)) / 2
+  const moving = !track.stationary && speed > 0.32
+  for (let i = 0; i <= steps; i++) {
+    const u = i / steps,
+      t = u * horizon,
+      mid = t - horizon / (2 * steps)
+    const heading = atan2(vz, vx) + turn * decay(t)
+    const yaw = track.yaw + omega * decay(t)
+    if (i && moving) {
+      const d = (speed * exp(-1.6 * max(0, mid - 0.65)) * horizon) / steps
+      const angle = atan2(vz, vx) + turn * decay(mid)
+      x += cos(angle) * d
+      z += sin(angle) * d
+      if (
+        x < left + cad.halfWidth ||
+        z < top + cad.halfWidth ||
+        x > right - cad.halfWidth ||
+        z > bottom - cad.halfWidth
+      )
+        break
+    }
+    const width = cad.halfWidth * abs(cos(yaw - heading)) + cad.halfLength * abs(sin(yaw - heading))
+    points.push({ x, z, yaw, heading, width, alpha: gain * (1 - u) ** 1.35 })
+    if (!moving && abs(omega) < 0.45) break
+  }
+  return points
+}
 
+// One dynamic draw for traffic and decision rings. Only the used prefix is uploaded.
+export class FieldInk {
+  private mesh: T.Mesh
+  private tilts: number[] = []
+  private geometry = new T.BufferGeometry()
+  private position = new T.BufferAttribute(new Float32Array(3 * 16384), 3).setUsage(
+    T.DynamicDrawUsage,
+  )
+  private color = new T.BufferAttribute(new Float32Array(4 * 16384), 4).setUsage(T.DynamicDrawUsage)
+  private count = 0
   constructor(
     scene: T.Scene,
-    private teams: Roster,
-    private terrainHeight: (x: number, z: number, tilts: number[]) => number = () => 0,
-    private decisionPeriod = 0.05,
-    private blend = blendEstimate,
+    private field: ForecastField,
+    private height: (x: number, z: number, tilts: number[]) => number = () => 0,
   ) {
-    const size = teams.length * vertices
-    const attribute = (name: string, count: number) => {
-      const a = new T.BufferAttribute(new Float32Array(size * count), count)
-      this.geometry.setAttribute(name, a.setUsage(T.DynamicDrawUsage))
-      return a
-    }
-    this.positions = attribute('position', 3)
-    this.ink = attribute('ink', 4)
-    this.mark = attribute('mark', 3)
-    const indices = []
-    for (let i = 0; i < size; i++) {
-      if (i % vertices < stride || i % stride === 0) continue
-      indices.push(i, i - 1, i - stride, i - stride, i - 1, i - stride - 1)
-    }
-    this.geometry.setIndex(indices)
-    this.mesh.name = 'Camera predictions'
-    this.mesh.visible = false
-    this.mesh.frustumCulled = false
-    this.mesh.renderOrder = -2
-    scene.add(this.mesh)
+    this.geometry.setAttribute('position', this.position)
+    this.geometry.setAttribute('color', this.color)
+    const mesh = (this.mesh = new T.Mesh(
+      this.geometry,
+      new T.MeshBasicMaterial({
+        vertexColors: true,
+        transparent: true,
+        side: T.DoubleSide,
+        forceSinglePass: true,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    ))
+    mesh.frustumCulled = false
+    mesh.renderOrder = -2
+    mesh.name = 'Traffic forecasts and decision rings'
+    scene.add(mesh)
+    mesh.visible = false
   }
 
-  roster(teams: Roster) {
-    this.teams = teams
-    this.live = undefined
+  private vertex(p: XZ, c: T.Color, a: number) {
+    this.position.setXYZ(this.count, p.x, this.height(p.x, p.z, this.tilts) + 0.027, p.z)
+    this.color.setXYZW(this.count++, c.r, c.g, c.b, a)
   }
-
-  show(estimate: Estimate | undefined, tilts: number[], live = false) {
-    this.mesh.visible = false
-    if (!live || !estimate?.tracks.length) this.live = undefined
-    if (!estimate?.tracks.length) return
-    // Live packets arrive at render cadence. Use simulation time so the
-    // filter responds the same way on a 60 Hz and a 120 Hz display.
-    if (live) {
-      if (this.live) {
-        const dt = estimate.time - this.live.time
-        if (dt >= 0 && dt < 0.25)
-          estimate = this.blend(this.live, estimate, estimate.time, 1 - Math.exp(-dt / 0.09))
-      }
-      this.live = estimate
-    }
-    const tips = estimate.predict(estimate.time + horizon)
-    let n = 0
-    for (const [j, track] of estimate.tracks.entries()) {
-      const tip = tips[j]
-      const dx = tip.x - track.x,
-        dz = tip.z - track.z
-      const length = Math.hypot(dx, dz)
-      // Fade low-speed noise out before it can swing a cone in place.
-      const movement = T.MathUtils.smoothstep(length, 0.48, 1.08)
-      if (!movement) continue
-      const color = colors[this.teams[track.index].alliance]
-      // A packet stays fresh until both the next exposure and the next
-      // steering tick could have delivered a replacement.
-      const stale = estimate.time - track.seen - latency - framePeriod - this.decisionPeriod
-      const gain = movement * clamp(1 - stale / 0.24, 0, 1)
-      const radius = Math.min(length * 0.28, Math.max(0.04, tip.uncertainty ?? track.uncertainty))
-      const c = dx / length,
-        s = dz / length
-      for (let i = 0; i <= rows + cap; i++) {
-        const u = Math.min(i / rows, 1)
-        const v = (u - 1) * length + (Math.max(0, i - rows) * 1.16 * radius) / cap
-        const width = radius * (0.09 + 0.91 * u)
-        for (let k = 0; k <= across; k++) {
-          const side = ((2 * k) / across - 1) * 1.16
-          const x = tip.x + c * v - s * side * width
-          const z = tip.z + s * v + c * side * width
-          this.positions.setXYZ(n, x, this.terrainHeight(x, z, tilts) + 0.023, z)
-          this.ink.setXYZW(n, color.r, color.g, color.b, gain)
-          this.mark.setXYZ(n++, side, v / radius, u)
-        }
-      }
-    }
-    this.mesh.visible = n > 0
-    this.geometry.setDrawRange(0, (n / vertices) * (rows + cap) * across * 6)
-    if (n) for (const a of [this.positions, this.ink, this.mark]) a.needsUpdate = true
+  private strip(a: XZ, b: XZ, c: XZ, d: XZ, color: T.Color, start: number, end = start) {
+    if (this.count + 6 > this.position.count) return
+    this.vertex(a, color, start)
+    this.vertex(b, color, start)
+    this.vertex(c, color, end)
+    this.vertex(b, color, start)
+    this.vertex(d, color, end)
+    this.vertex(c, color, end)
   }
+  private traffic(track: Track, time: number, color: T.Color) {
+    if (track.stationary || hypot(track.vx, track.vz) <= 0.32) return
+    const points = sweep(track, time, this.field)
+    // Share each cross-section between adjacent faces. The fade runs
+    // along the path and stays uniform across the entire bumper width.
+    const edge = (p: (typeof points)[number], k: number) =>
+      offset(p, p.heading + PI / 2, k * p.width)
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1],
+        b = points[i]
+      this.strip(
+        edge(a, 1),
+        edge(a, -1),
+        edge(b, 1),
+        edge(b, -1),
+        color,
+        a.alpha * 0.48,
+        b.alpha * 0.48,
+      )
+    }
+  }
+  show({
+    estimate,
+    roster,
+    marks = [],
+    tilts = [],
+  }: {
+    estimate?: { tracks: readonly Track[]; time: number }
+    roster: readonly { alliance: keyof typeof team }[]
+    marks?: readonly (XZ & { kind: string; chosen: boolean })[]
+    tilts?: number[]
+  }) {
+    this.count = 0
+    this.tilts = tilts
+    if (estimate)
+      for (const track of estimate.tracks)
+        this.traffic(track, estimate.time, team[roster[track.index].alliance])
+    for (const p of marks) {
+      if (p.kind === 'action') continue
+      const radius = p.chosen ? 0.42 : 0.32
+      const inner = radius - (p.chosen ? 0.065 : 0.039)
+      for (let i = 0; i < 48; i++) {
+        if (!p.chosen && i % 6 >= 4) continue
+        const angle = (i * PI) / 24,
+          end = ((i + 1) * PI) / 24
+        this.strip(
+          offset(p, angle, inner),
+          offset(p, angle, radius),
+          offset(p, end, inner),
+          offset(p, end, radius),
+          p.chosen ? mint : white,
+          1,
+        )
+      }
+    }
+    this.mesh.visible = this.count > 0
+    this.geometry.setDrawRange(0, this.count)
+    for (const a of [this.position, this.color]) {
+      a.clearUpdateRanges()
+      if (this.count) {
+        a.addUpdateRange(0, this.count * a.itemSize)
+        a.needsUpdate = true
+      }
+    }
+  }
+}
+function offset(p: XZ, angle: number, r: number) {
+  return { x: p.x + r * cos(angle), z: p.z + r * sin(angle) }
 }

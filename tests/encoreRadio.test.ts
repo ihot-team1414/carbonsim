@@ -248,7 +248,7 @@ test('both rival vision settings hold their opening even while behind under pres
 }, 60000)
 
 test('changing playback batches leaves all noisy calls and the Overpowered match unchanged', () => {
-  for (const defense of ['double', 'steal'] as const) {
+  for (const defense of ['double', 'steal', 'single'] as const) {
     const options = {
       seed: 16811,
       homeDefense: 'adaptive',
@@ -265,8 +265,9 @@ test('changing playback batches leaves all noisy calls and the Overpowered match
       void b.estimate
     }
     expect(a.home.radio!.lost).toBeGreaterThan(0)
-    if (defense === 'steal') expect(a.scout!.switches[0]?.plan).toBe('single')
-    else expect(a.scout!.switches).toHaveLength(0)
+    expect(a.scout!.estimate).toBe(defense)
+    if (defense === 'steal') expect(a.scout!.switches).toHaveLength(0)
+    else expect(a.scout!.switches[0]?.plan).toBe(defense === 'double' ? 'single' : 'steal')
     expect(a.home.radio).toEqual(b.home.radio)
     expect(a.scout!.switches).toEqual(b.scout!.switches)
     expect(a.peers).toEqual(b.peers)

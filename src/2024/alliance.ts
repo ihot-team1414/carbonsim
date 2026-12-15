@@ -281,6 +281,7 @@ export class Alliance2024 {
           p === third ? policy?.specialist : policy?.passer,
           policy?.intercept,
           !!policy?.challenge,
+          !this.away && isStrategy(tactic),
         ),
     )
     const assignment = (p: Player) => {

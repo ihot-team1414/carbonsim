@@ -1,7 +1,10 @@
+import { stations } from './stations'
+import { driveController } from '../../shared/ui/controller'
 import { FrameRate } from '../../shared/view/camera'
 import { defaultLimits } from '../../shared/physics'
 import './style.css'
 import {
+  cycleTimes,
   scoreBug,
   clockText,
   secondsText,
@@ -11,6 +14,7 @@ import {
   showStat,
 } from '../../shared/ui'
 import {
+  cameraMenu,
   cameraTools,
   closeMenus,
   installChrome,
@@ -132,7 +136,8 @@ let game = makeGame(runSeed(query)),
   amplify = false
 game.autoAmplify = query.get('timing') !== 'manual'
 const aims: Aim[] = ['speaker', 'amp', 'pass']
-const keys = new Set<string>()
+const controller = driveController('active')
+const { held, axis } = controller
 const stick = el('stick')
 let horizontal = 0,
   vertical = 0
@@ -157,23 +162,9 @@ stick.onpointerdown = (e) => {
 }
 stick.onpointermove = moveStick
 stick.onlostpointercapture = releaseStick
-const commands = document.querySelectorAll<HTMLButtonElement>('[data-key]')
-for (const btn of commands) {
-  const key = btn.dataset.key!
-  btn.onpointerdown = (e) => {
-    btn.setPointerCapture(e.pointerId)
-    keys.add(key)
-    btn.classList.add('active')
-  }
-  btn.onlostpointercapture = () => {
-    keys.delete(key)
-    btn.classList.remove('active')
-  }
-}
 function releaseKeys() {
-  keys.clear()
+  controller.clear()
   releaseStick()
-  commands.forEach((b) => b.classList.remove('active'))
 }
 const shortcuts = [
   [
@@ -194,7 +185,7 @@ const shortcuts = [
       ['Space', 'Play or pause'],
       ['← →', 'Review five seconds back or ahead'],
       ['End', 'Return to current match'],
-      ['J', '1414 decisions'],
+      ['J', '1414 thoughts'],
       ['R', 'Restart'],
       ['M', 'Manual amp timing'],
       ['B', 'Amplify'],
@@ -211,7 +202,7 @@ const shortcuts = [
       ['H', 'Follow 1414'],
       ['+ −', 'Zoom'],
       ['L', 'Mechanism labels'],
-      ['N P', 'Drive and Note paths'],
+      ['N P', 'Planned drive and Note paths'],
       ['0', 'Traffic predictions'],
       ['V', 'Match bumpers'],
       ['G', 'Rule zones'],
@@ -368,11 +359,21 @@ function update() {
   const speed = Math.hypot(game.robot.vx, game.robot.vz).toFixed(1)
   const times = game.credits,
     n = times.length
-  const avg = n > 1 ? (times[n - 1] - times[0]) / (n - 1) : undefined
-  const last = n > 1 ? times[n - 1] - times[n - 2] : undefined
-  stat('phase', { auto: 'Auto', teleop: 'Teleop', endgame: 'Endgame', done: 'Final' }[m.phase])
-  score(m.remaining, m.score, avg, last)
+  const { average: avg, last } = cycleTimes(times)
   const rival = game.away
+  score({
+    label: { auto: 'Auto', teleop: 'Teleop', endgame: 'Endgame', done: 'Final' }[m.phase],
+    remaining: m.remaining,
+    total: m.score,
+    average: avg,
+    last,
+    values: {
+      away: rival?.match.score,
+      speaker: c.speaker + c.autoSpeaker + c.amplified,
+      amp: c.amp + c.autoAmp,
+      charge: m.charge + ' / 2',
+    },
+  })
   el('wheelLoad').hidden = !rival
   if (rival && !el('telemetry').hidden)
     wheelLoad(
@@ -394,7 +395,6 @@ function update() {
   if (rival) {
     const r = rival.match,
       counts = r.counts
-    stat('awayPoints', r.score)
     const radio = game.home.radio
     const calls = radio
       ? radio.received
@@ -431,9 +431,6 @@ function update() {
       ...pressure(rival),
     )
   }
-  stat('speaker', c.speaker + c.autoSpeaker + c.amplified)
-  stat('amp', c.amp + c.autoAmp)
-  stat('charge', m.charge + ' / 2')
   const { tactic, role: jobSlot } = game.home
   const job = roleName(tactic, jobSlot)
   stat('gridLabel', '1414 · ' + job)
@@ -752,20 +749,12 @@ async function start() {
     camera = view
     scene.setView(view, watch)
     update()
-    el('view').title = view + ' · Camera, layers and help'
-    for (const button of el('views').children)
-      button.classList.toggle('on', watch !== 'roam' && button.textContent === view)
+    menu.active(watch === 'roam' ? undefined : view)
   }
-  for (const v of views) {
-    const b = document.createElement('button')
-    b.textContent = v
-    b.onclick = () => {
-      setView(v)
-      closeMenus()
-      el('view').focus()
-    }
-    el('views').append(b)
-  }
+  const menu = cameraMenu(views, stations, setView, (where) => {
+    scene.pin(where)
+    update()
+  })
   follow.onchange = () => {
     setView(follow.value === 'free' ? 'Orbit' : 'Follow', follow.value)
     follow.blur()
@@ -773,6 +762,7 @@ async function start() {
   const followSlot = scene.subjects.indexOf(query.get('follow') ?? '')
   if (game.traffic && followSlot >= 0) setView('Follow', String(followSlot))
   else setView(camera)
+  menu.activate(query.get('station'))
   scene.controls.addEventListener('start', () => {
     if (camera !== 'Orbit') setView('Orbit')
   })
@@ -860,7 +850,7 @@ async function start() {
     stat('ourSide', red ? 'Red' : 'Blue')
     stat('theirSide', red ? 'Blue' : 'Red')
     stat('rivalLabel', red ? 'Blue alliance' : 'Red alliance')
-    el('awayStat').hidden = el('rivals').hidden = !game.away
+    el('rivals').hidden = !game.away
     for (const o of follow.options)
       if (Number.isInteger(Number(o.value)) && o.value !== '1414') o.hidden = !game.traffic
     if (!game.traffic && follow.selectedOptions[0]?.hidden) setView('Follow')
@@ -1016,11 +1006,8 @@ async function start() {
       return
     }
     if (actions[e.code]) el(actions[e.code]).click()
-    if (!review) keys.add(e.code)
+    if (!review) controller.press(e.code)
   })
-  window.addEventListener('keyup', (e) => keys.delete(e.code))
-  const held = (k: string) => keys.has('Key' + k)
-  const axis = (a: string, b: string) => Number(held(a)) - Number(held(b))
   let last = performance.now()
   const fps = new FrameRate()
   function frame(now: number) {

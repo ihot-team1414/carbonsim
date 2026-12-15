@@ -416,36 +416,30 @@ body:not(.reviewing) #reviewNotice {
 #decisions > div::before {
   content: '';
   position: absolute;
-  transform: translate(-50%, -50%);
-  width: 17px;
-  height: 17px;
-  border: 1.5px dashed currentColor;
-  border-radius: 50%;
-  box-shadow: 0 0 4px #0008;
-}
-#decisions > .chosen::before {
-  width: 26px;
-  height: 26px;
-  border: 2px solid;
-  box-shadow:
-    0 0 0 4px #4bf7bb33,
-    inset 0 0 6px #4bf7bb66;
+  background: currentColor;
+  width: 1px;
+  height: 100%;
+  opacity: 0.68;
+  transform-origin: top;
+  transform: rotate(var(--bearing));
 }
 #decisions span {
   position: absolute;
-  bottom: 17px;
-  transform: translateX(-50%);
-  border-radius: 7px;
-  background: #090b0cd9;
+  border-radius: 6px;
+  background: #090b0ce8;
   padding: 3px 6px;
   font-size: 10.5px;
   font-weight: 580;
   white-space: nowrap;
 }
 #decisions .chosen span {
-  bottom: 22px;
   background: #08372f;
   border: 1px solid #64f4c677;
+}
+#decisions .action span {
+  color: #09291f;
+  background: #a5ffe1;
+  font-weight: 680;
 }
 #breakdown {
   margin: 12px 0 22px;

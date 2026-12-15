@@ -1,5 +1,5 @@
 import { fitViewport, orientAxes } from '../shared/view/camera'
-import { createRenderer } from '../shared/view/renderer'
+import { createStage } from '../shared/view/renderer'
 import { Compliance } from './compliance'
 import { roadInput } from './roadInput'
 import { FieldTour } from './camera'
@@ -36,8 +36,9 @@ import {
   matches,
 } from './motion'
 import * as T from 'three'
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import { createLighting } from './lighting'
+import type { Station } from '../shared/view/stations'
+import { floorIrradiance } from './fieldMaterials'
+import { bindRayLighting } from './rayLighting'
 import { createTerrain } from './terrainModel'
 import { terrainPose } from './terrain'
 import { FIELD_CENTER_X, FIELD_CENTER_Z, FIELD_MIN_Z } from './fieldLayout'
@@ -81,10 +82,23 @@ export type View = 'Perspective' | 'Side' | 'Top' | 'Front' | 'Intake' | 'Grid'
 export async function createScene(host: HTMLElement, runSeed = 0) {
   const flex = new Compliance(runSeed)
   let roadGain = 0
-  const scene = new T.Scene(),
-    camera = new T.PerspectiveCamera(32, 1, 0.03, 150)
-  const renderer=createRenderer(host)
-  const lights = createLighting(scene, renderer)
+  const {
+    scene,
+    camera,
+    renderer,
+    lights,
+    controls: control,
+    station,
+    render,
+  } = createStage(host, FIELD_CENTER_X, FIELD_CENTER_Z, floorIrradiance, {
+    near: 0.03,
+    far: 150,
+    dampingFactor: 0.13,
+    minDistance: 0.63,
+    maxDistance: 106,
+    maxPolarAngle: Math.PI * 0.495,
+    enablePan: true,
+  })
   const terrain = createTerrain(scene)
   const traffic = trafficModel(scene, zebraTeams)
   const predictions = new Predictions(scene, zebraTeams)
@@ -189,12 +203,16 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
     wasManual = false
   let downX = 0,
     downY = 0
-  renderer.domElement.addEventListener('pointerdown', (e) => {
-    downX = e.clientX
-    downY = e.clientY
-    dragged = !e.isPrimary || e.button !== 0
-    wasManual = manual
-  })
+  renderer.domElement.addEventListener(
+    'pointerdown',
+    (e) => {
+      downX = e.clientX
+      downY = e.clientY
+      dragged = !e.isPrimary || e.button !== 0
+      wasManual = manual
+    },
+    { capture: true },
+  )
   renderer.domElement.addEventListener('pointermove', (e) => {
     if (!e.buttons) renderer.domElement.style.cursor = hit(e) >= 0 ? 'pointer' : ''
     else if (Math.hypot(downX - e.clientX, downY - e.clientY) > 5) dragged = true
@@ -276,13 +294,6 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
     opacity: 0.72,
   })
   let compare = false
-  const control = new OrbitControls(camera, renderer.domElement)
-  control.enableDamping = true
-  control.dampingFactor = 0.13
-  control.minDistance = 0.63
-  control.maxDistance = 106
-  control.maxPolarAngle = Math.PI * 0.495
-  control.screenSpacePanning = true
   let watching: number | 'free' | 'roam' = -1
   let fieldTour: FieldTour | undefined
   let othersNow: Robot[] | undefined
@@ -319,6 +330,7 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
   let showLabels = false
   let availableAspect = 1
   function setView(v: View = 'Perspective') {
+    station.pin()
     // Drain any remaining drag inertia before restoring a preset.
     if (manual) {
       control.enableDamping = false
@@ -843,12 +855,11 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
     return pose
   }
   function draw() {
-    control.update()
+    if (!station.locked) control.update()
     if (trails.tickLive(performance.now() / 1000)) changed = true
     if (!changed) return false
     for (const m of targets) m.quaternion.copy(camera.quaternion)
-    lights.update(camera, control.target, base.position)
-    reflected(camera, () => lights.render(scene, camera))
+    render(reflected, updateRays)
     annotate()
     changed = false
     return true
@@ -872,7 +883,9 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
     ...targets,
     shade,
   ])
-  lights.bindRobot({ base, upper, lower, hand, cargo })
+  const updateRays = lights.rays
+    ? bindRayLighting({ base, upper, lower, hand, cargo }, lights.carpet, lights.carpetShadows)
+    : undefined
   function advanceTour(dt: number) {
     if (!fieldTour) return
     const shot = fieldTour.sample(dt, availableAspect)
@@ -897,7 +910,16 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
     onFree(fn: () => void) {
       onFree = fn
     },
+    pin(where: Station) {
+      watching = 'free'
+      fieldTour = undefined
+      view = 'Perspective'
+      track = false
+      manual = changed = true
+      station.pin(where)
+    },
     watch(target: number | 'free' | 'roam') {
+      station.pin()
       watching = target
       fieldTour = undefined
       if (target === 'free') {
@@ -1030,6 +1052,10 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
       changed = true
     },
     orbit: (x: number, y: number, pan: boolean) => {
+      if (station.locked) {
+        station.pin()
+        onFree()
+      }
       detach()
       const delta = camera.position.clone().sub(control.target)
       if (pan) {
@@ -1050,6 +1076,11 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
       changed = true
     },
     zoom: (s: number) => {
+      if (station.locked) {
+        station.zoom(s)
+        changed = true
+        return
+      }
       detach()
       camera.position.sub(control.target).multiplyScalar(s).add(control.target)
       control.update()

@@ -1,3 +1,6 @@
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { stageLighting } from './stage'
+import { stationCamera } from './stations'
 import * as T from 'three'
 
 export function createRenderer(host: HTMLElement) {
@@ -16,4 +19,40 @@ export function createRenderer(host: HTMLElement) {
     ),
   )
   return renderer
+}
+
+export function createStage(
+  host: HTMLElement,
+  cx: number,
+  cz: number,
+  irradiance: string,
+  options: {
+    near: number
+    far: number
+    minDistance: number
+    maxDistance: number
+    maxPolarAngle: number
+    enablePan: boolean
+    dampingFactor?: number
+  },
+) {
+  const renderer = createRenderer(host)
+  const scene = new T.Scene()
+  const { near, far, ...orbit } = options
+  const camera = new T.PerspectiveCamera(32, 1, near, far)
+  const lights = stageLighting(scene, renderer, cx, cz, irradiance)
+  const controls = new OrbitControls(camera, renderer.domElement)
+  Object.assign(controls, orbit, { enableDamping: true })
+  const station = stationCamera(camera, controls)
+  function render(
+    reflect?: (camera: T.PerspectiveCamera, beauty: () => void) => void,
+    updateRays?: () => void,
+  ) {
+    lights.update(camera, controls.target)
+    updateRays?.()
+    const beauty = () => lights.render(scene, camera)
+    if (reflect) reflect(camera, beauty)
+    else beauty()
+  }
+  return { renderer, scene, camera, lights, controls, station, render }
 }

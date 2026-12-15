@@ -83,21 +83,24 @@ test('one terrain-following mesh draws visible predictions and forgets lost trac
   expect(mesh.visible).toBeTrue()
   const geometry = mesh.geometry,
     all = geometry.drawRange.count
-  expect(Math.max(...geometry.index!.array)).toBeLessThan(geometry.attributes.position.count)
-  const ink = geometry.attributes.ink
+  // One filled quad per forecast interval. No borders or footprint boxes.
+  expect(all).toBe(24 * 6)
+  expect(all).toBeLessThanOrEqual(geometry.attributes.position.count)
+  const ink = geometry.attributes.color
   expect(ink.getZ(0)).toBeGreaterThan(ink.getX(0))
-  const marks = geometry.attributes.mark
+  for (let i = 0; i < all; i += 6) {
+    expect(ink.getW(i)).toBe(ink.getW(i + 1))
+    expect(ink.getW(i + 2)).toBe(ink.getW(i + 4))
+  }
   const at = geometry.attributes.position
-  // The cone is centered on the measured direction of travel. Its rounded
-  // cap continues past the forecast center, with no separate footprint.
-  const [tip] = forecast([moving])(horizon)
-  const count = 1 + Math.max(...geometry.index!.array.slice(0, all))
-  const center = Array.from({ length: count }, (_, i) => i).find(
-    (i) => marks.getY(i) === 0 && marks.getX(i) === 0,
-  )!
-  expect(at.getX(center)).toBeCloseTo(tip.x, 5)
-  expect(at.getZ(center)).toBeCloseTo(tip.z, 5)
-  expect(at.getX(count - 1)).toBeGreaterThan(tip.x)
+  const points = Array.from({ length: all }, (_, i) => i)
+  const lead = points.filter((i) => at.getX(i) > moving.x + 1)
+  expect(lead.length).toBeGreaterThan(0)
+  expect(lead.some((i) => ink.getW(i) === 0)).toBeTrue()
+  expect(points.some((i) => at.getZ(i) > moving.z + 0.4)).toBeTrue()
+  expect(points.some((i) => at.getZ(i) < moving.z - 0.4)).toBeTrue()
+  show([{ ...moving, x: -0.94, z: 0 }])
+  expect(at.getY(0)).toBeGreaterThan(0.1)
   show([still])
   expect(geometry.drawRange.count).toBe(0)
   expect(mesh.visible).toBeFalse()

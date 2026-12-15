@@ -2,6 +2,7 @@ import { recoveryAction } from './load'
 import type { Game2024, Aim } from './game'
 import type { Body } from '../../shared/physics'
 import type { Note } from './types'
+import type { RoutePoint } from '../../shared/view/trails'
 
 // Record display values, never controllers or references into the live physics world.
 // Resolve identity relationships before copying so camera changes work in replay.
@@ -107,7 +108,9 @@ export function capture(g: Game2024, goal: Aim, matchNumber: number, lastResult:
     solution: { ...g.solution },
     climb: g.climb,
     estimate: g.estimate,
-    path: g.path.map(({ x, z }) => ({ x, z })),
+    sightings: g.home.lead.floor(g.time),
+    requestedSpeed: Math.hypot(g.home.lead.command.vx ?? 0, g.home.lead.command.vz ?? 0),
+    path: g.path.map(({ x, z, plannedSpeed }: RoutePoint): RoutePoint => ({ x, z, plannedSpeed })),
     credits: g.credits.slice(),
     passes: g.passes,
     supplyPasses: g.supplyPasses,

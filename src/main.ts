@@ -1,4 +1,13 @@
-import { cameraTools, mountTools, closeMenus, showPanel, installChrome } from '../shared/ui/chrome'
+import { stations } from './stations'
+import { driveController } from '../shared/ui/controller'
+import {
+  cameraMenu,
+  cameraTools,
+  mountTools,
+  closeMenus,
+  showPanel,
+  installChrome,
+} from '../shared/ui/chrome'
 import { runSeed, playbackRates, scoreBug, showStat, seasonLink } from '../shared/ui'
 import './style.css'
 import { type Continuation, type observedDrive, LiveContact } from './contacts'
@@ -265,18 +274,15 @@ let completedGrid = ''
 const dropTimes = new WeakMap<Placement, number>()
 const previousCycle = $<HTMLButtonElement>('#previousCycle')
 const recentCycles: Array<() => void> = []
-const gameLabel = $('#gameLabel')
-const gamePace = $('#gamePace')
-const priorMatch = $('#priorMatch')
-const priorPieces = $('#priorPieces')
 const score = scoreBug()
 function updateGame() {
   const stats = game.read(t, landed(), cycle.settled)
-  score(stats.remaining, stats.pieces, stats.average, stats.last)
-  showStat(gameLabel, 'Match ' + stats.period)
-  showStat(gamePace, stats.pace?.toFixed(1) ?? '—')
-  if (priorMatch.hidden !== (stats.previous === undefined)) priorMatch.hidden = stats.previous === undefined
-  showStat(priorPieces, String(stats.previous ?? 0))
+  score({
+    ...stats,
+    label: 'Match ' + stats.period,
+    total: stats.pieces,
+    values: { pace: stats.pace?.toFixed(1), previous: stats.previous },
+  })
 }
 const ahead = new Lookahead()
 // An outgoing score and a new drive can coexist for part of a second.
@@ -417,7 +423,8 @@ function openField(first?: typeof cycle) {
 }
 const speedLabel = DRIVE_SPEED.toFixed(2) + ' m/s'
 $('.speed-scale span:last-child').textContent = speedLabel
-const keys = new Set<string>()
+const controller = driveController('pressed')
+const { keys } = controller
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
 let live = new URLSearchParams(location.search).get('mode') === 'live',
   busy = false,
@@ -1087,7 +1094,7 @@ function command(
   // Keep integrating a struck cube through runout before starting a
   // stationary pickup. Its measured resting face is the new target.
   if (kind !== 'score' && floorCubes.moving(next.loose)) {
-    keys.clear()
+    controller.clear()
     onStop = { run: () => command(kind, partial, snapAfterStop) }
     return
   }
@@ -1095,7 +1102,7 @@ function command(
   if (next.piece !== config.piece && !next.loose) next.distance = minReach(next.piece)
   const brake = !omega ? brakeTail(next, x, z, yaw, vx, vz, driver.held) : undefined
   if ((vx || vz || omega) && !brake) {
-    keys.clear()
+    controller.clear()
     if (kind !== 'score' && !next.loose) {
       // Keep the driver's choice through braking. Feed, route and node
       // edits update this same request. Recheck the board at launch.
@@ -1135,7 +1142,7 @@ function command(
       scene.resetPiece()
       if (!next.loose) queuedFeed = undefined
     }
-    keys.clear()
+    controller.clear()
     driver.halt()
     busy = true
     aim = { row: next.row, section: next.section, col: next.col }
@@ -1667,7 +1674,7 @@ all('[data-source]').forEach(
     }),
 )
 function useLive(value: boolean) {
-  keys.clear()
+  controller.clear()
   onStop = undefined
   if (live === value && !busy) {
     if (!live && !playing) toggle()
@@ -1845,28 +1852,9 @@ $('#preload').onclick = () => {
   dirty = true
 }
 $('#pickup').onclick = action
-all('[data-key]').forEach((b) => {
-  const key = b.dataset.key!
-  b.onpointerdown = (e) => {
-    e.preventDefault()
-    b.setPointerCapture(e.pointerId)
-    keys.add(key)
-    b.classList.add('pressed')
-  }
-  b.onlostpointercapture = () => {
-    keys.delete(key)
-    b.classList.remove('pressed')
-  }
-})
-function keyUp(code: string) {
-  keys.delete(code)
-  $('[data-key="' + code + '"]')?.classList.remove('pressed')
-}
-window.addEventListener('keyup', (e) => keyUp(e.code))
 window.addEventListener('blur', () => {
-  keys.clear()
+  controller.clear()
   driver.halt()
-  all('.pressed').forEach((b) => b.classList.remove('pressed'))
 })
 $('#play').onclick = toggle
 previousCycle.onclick = () => {
@@ -2213,7 +2201,7 @@ function layers() {
   $('#predictionLayer').hidden = tab !== 'sim' || !traffic.enabled
   $('#predictions').classList.toggle('on', input('predictionsOn').checked)
   $('#predictions').setAttribute('aria-pressed', String(input('predictionsOn').checked))
-  $('#director').hidden = tab !== 'sim'
+  $('#stationWrap').hidden = $('#director').hidden = tab !== 'sim'
   $('#traceLabel').textContent = tab === 'plan' ? 'Roller comparison' : 'Game piece path'
   $('.speed-scale').hidden = tab === 'kin' || !input('driveOn').checked
   dirty = true
@@ -2236,7 +2224,7 @@ all('[data-tab]').forEach(
     (b.onclick = () => {
       const next = b.dataset.tab!
       if (tab === next) return
-      keys.clear()
+      controller.clear()
       if (tab === 'sim') {
         suspended = { cycle, config, t, playing, busy, loop, pending }
         config = resumeSource(config)
@@ -2304,10 +2292,7 @@ function applyTracking() {
   const subject = follow.value
   const index = shownField.replay.teams.findIndex((r) => String(r.team) === subject)
   if (subject !== 'free') activeView = 'Perspective'
-  setActive(
-    '#views button',
-    (b) => subject !== 'roam' && subject !== 'free' && b.textContent === activeView,
-  )
+  menu.active(subject === 'roam' || subject === 'free' ? undefined : activeView)
   scene?.watch(subject === 'free' || subject === 'roam' ? subject : index)
   dirty = true
 }
@@ -2317,24 +2302,17 @@ function view(v: View) {
   scene?.setView(v)
   dirty = true
   activeView = v
-  $('#view').title = v + ' · Camera, layers and help'
-  setActive('#views button', (b) => b.textContent === v)
+  menu.active(v)
   closeMenus()
 }
-html(
-  '#views',
-  ['Perspective', 'Side', 'Front', 'Top', 'Intake', 'Grid']
-    .map((v) => `<button>${v}</button>`)
-    .join(''),
-)
-setActive('#views button', (b) => b.textContent === 'Perspective')
-all('#views button').forEach(
-  (b) =>
-    (b.onclick = () => {
-      const open = !$('#viewMenu').hidden
-      view(b.textContent as View)
-      if (open) $('#view').focus()
-    }),
+const menu = cameraMenu<View>(
+  ['Perspective', 'Side', 'Front', 'Top', 'Intake', 'Grid'],
+  stations,
+  view,
+  (where) => {
+    scene?.pin(where)
+    dirty = true
+  },
 )
 input('labelsOn').onchange = layers
 input('traceOn').onchange = layers
@@ -2507,7 +2485,7 @@ function routeFailure(error: unknown) {
 function showGuide(title: string, body: string, preserveMotion = false) {
   if ($('#viewMenu').contains(document.activeElement)) $('#view').focus()
   closeMenus()
-  keys.clear()
+  controller.clear()
   if (!preserveMotion) driver.halt()
   pause()
   $('#manual h1').textContent = title
@@ -2527,10 +2505,10 @@ $('#guide').onclick = () =>
  <p><b>Alliance grid</b> combines all three robots’ points and links. Partner scores are estimates. After a pickup and a sustained stop in the partner’s own column, the field chooses the compatible open node worth the most points, including any new link. Tracking data cannot confirm the piece or the score. This estimate can appear while a partner is outside 1414’s view. The driver still steers with delayed camera observations. Turn off Teammate scoring to use any column.</p>
  <p><b>1414 scored</b> counts only our settled pieces in the current 135-second period. Avg and Last measure time between our scores, including retries. After two scores, Pace predicts our period total. When all nine nodes now assigned to 1414 hold settled pieces, the next Auto loop clears the grid. Without assignments, all 27 must be full. The clock and our count carry over. After the horn, a new period starts on the same grid. In Live or with Loop off, a full grid stays in place. Use <b>Shift + R</b> or Previous cycle to step back through up to six recent Auto plans, including retries. Reset setup clears the grid and restarts the clock.</p>
  <p>Drag to orbit, scroll to zoom, and right-drag to pan. The far end has a double substation with a cone and cube on separate shelves. The low chute is on the long side wall. In Live drive, approach either charge station end-on to climb. The black cable protector beside it lifts each axle in turn. Press <b>4</b> to cycle through Auto, Bump side, Clear side and Over station. The chosen route applies to trips across the blue community. Traffic can still force a detour. Choose a piece with <b>C</b>. The shoulder can unfold on a clear approach. It waits until the rear wheels leave the charge station. If another robot closes in, the arm can pull back while the chassis keeps steering. Overhead arm transfers are locked out.</p>
- <p>Match traffic starts on. Press <b>5</b> to toggle it. Open Camera to follow a team, park the camera or roam across the field. Press <b>6</b> to cycle through those options or <b>H</b> to return to 1414. Choose a 2023 championship match and a team to replace in the driver station. Selecting a red team mirrors the field so 1414 keeps its familiar controls. The other robots have estimated headings and representative mechanisms. Their tracks run forward and backward in a loop. Passing assist estimates positions and velocities from delayed, noisy camera frames. It checks possible paths and speeds every tenth of a second. With the route set to Auto, a blocked lane can send 1414 through a different passage. Press <b>0</b> to toggle the glowing cones showing where nearby robots may travel over the next 1.6 seconds. Turns, blind spots and unexpected stops can fool it. The five replay robots follow their recorded routes. Bumper contact can push both robots off course and make them spin. With the arm tucked, the driver can roll away from sustained side contact. The wheels can keep driving while the robot corrects its heading. In Live, <b>Q/E</b> overrides that correction. The robot checks alignment before gripping or scoring. Press <b>9</b> to turn off passing assist. In Live this gives you direct control. Auto finishes the current maneuver from its measured position and still responds to physical impacts. The nearest bumper gap appears below the grid.</p>
+ <p>Match traffic starts on. Press <b>5</b> to toggle it. Open Camera to follow a team, park the camera or roam across the field. Pin to a driver station or a human player at either substation. Zoom changes the field of view while pinned. Press <b>6</b> to cycle through tracking options or <b>H</b> to return to 1414. Choose a 2023 championship match and a team to replace in the driver station. Selecting a red team mirrors the field so 1414 keeps its familiar controls. The other robots have estimated headings and representative mechanisms. Their tracks run forward and backward in a loop. Passing assist estimates positions and velocities from delayed, noisy camera frames. It checks possible paths and speeds every tenth of a second. With the route set to Auto, a blocked lane can send 1414 through a different passage. Press <b>0</b> to toggle the fading bumper tracks showing where nearby robots may turn or travel over the next 1.6 seconds. Turns, blind spots and unexpected stops can fool it. The five replay robots follow their recorded routes. Bumper contact can push both robots off course and make them spin. With the arm tucked, the driver can roll away from sustained side contact. The wheels can keep driving while the robot corrects its heading. In Live, <b>Q/E</b> overrides that correction. The robot checks alignment before gripping or scoring. Press <b>9</b> to turn off passing assist. In Live this gives you direct control. Auto finishes the current maneuver from its measured position and still responds to physical impacts. The nearest bumper gap appears below the grid.</p>
  <h3>1. Pick a target</h3><p>The high and middle rows have cone poles on both sides and a cube shelf in the center. Either piece fits a hybrid bay. When traffic blocks a scoring route in Auto, 1414 can change its destination while carrying the piece. It weighs the drive, clearance, link bonus and the next trip out. A node you select stays fixed.</p>
  <p>In Auto with traffic, the ribbon behind the wheels shows where 1414 drove. The fading tip previews up to 0.4 seconds of steering. A change of passage or scoring node can redraw a longer stretch ahead. The 3D trail follows the piece from feed to settlement and the empty intake between feeds. Both use color to show speed, from cyan at rest toward red at ${speedLabel}. Press N for the drivetrain path and T for the game piece path.</p>
- <p>In Auto cycle, open Camera and select Top. Press <b>0</b> to toggle traffic predictions. Each cone widens toward where 1414 expects a moving robot to be in 1.6 seconds. The glow fades as the robot slows or leaves view. Blind spots can hide a robot entirely. Pause and scrub to compare a prediction with what happened next.</p>
+ <p>In Auto cycle, open Camera and select Top. Press <b>0</b> to toggle traffic predictions. Each fading band shows the next 1.6 seconds of estimated motion. The band changes width as the chassis rotates relative to its direction of travel. Blind spots can hide a robot entirely. Pause and scrub to compare a prediction with what happened next.</p>
  <p>There are 27 scoring locations across the three sections. G toggles automatic selection of the closest compatible lane. Press 3 for high, 2 for mid or 1 for hybrid. P preloads a piece. I follows the intake, Y frames all nine columns and H restores the camera. Press ? for all shortcuts.</p>
  <h3>2. Try the equations</h3><p>In Kinematics, start with forward kinematics. Add up the joint angles to find tool pitch. Then switch to inverse kinematics and ask for a grip point. What would happen to stability if we took the other elbow solution?</p>
  <p>Lengths from the STEP assembly are ${num(L1)} m and ${num(L2)} m. The shoulder sits ${H.toFixed(3)} m above the carpet. X runs toward the grid, Y is up and Z crosses the lanes. Positive angles turn counterclockwise in side view.</p>
@@ -2657,8 +2635,7 @@ document.onkeydown = (e) => {
     manual() &&
     ['KeyA', 'KeyD', 'KeyW', 'KeyS', 'KeyQ', 'KeyE', 'ShiftLeft', 'ShiftRight'].includes(k)
   ) {
-    keys.add(k)
-    $('[data-key="' + k + '"]')?.classList.add('pressed')
+    controller.press(k)
     if (!k.startsWith('Shift')) e.preventDefault()
     return
   }
@@ -3006,7 +2983,7 @@ function update() {
 let last = 0
 function frame(now: number) {
   if (manual() && !dialog.open) {
-    if (onStop) keys.clear()
+    if (onStop) controller.clear()
     const dt = last ? Math.min(0.06, (now - last) / 1000) : 0
     const { vx, vz, omega } = driver.twist
     // Keep the arm ringing after the last wheel stops, even on an empty
@@ -3141,7 +3118,7 @@ createScene($('#scene'), seed)
     if (tab === 'sim') showGrid()
     s.onFree(() => {
       follow.value = 'free'
-      setActive('#views button', () => false)
+      menu.active()
     })
     if (follow.value !== '1414') applyTracking()
     s.setSelect((id) => chooseNode(nodeInfo(id)))
@@ -3156,7 +3133,8 @@ createScene($('#scene'), seed)
     })
     layers()
     if (tab === 'kin') kinematics()
-    if (tab === 'sim' && query.get('view') === 'top') view('Top')
+    if (tab === 'sim' && !menu.activate(query.get('station')) && query.get('view') === 'top')
+      view('Top')
     if (tab === 'sim' && !live && !reducedMotion.matches && !playing) toggle()
     update()
     scene.draw()

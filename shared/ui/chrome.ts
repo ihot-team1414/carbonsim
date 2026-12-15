@@ -1,3 +1,4 @@
+import type { Station } from '../view/stations'
 import { icon, type IconName } from './icons'
 import camera from './camera.html?raw'
 import rates from './rate.html?raw'
@@ -83,4 +84,61 @@ export function cameraTools(zoom: (factor: number) => void) {
     else if (document.fullscreenEnabled) await document.documentElement.requestFullscreen()
   }
   $('#fullscreen').hidden = !document.fullscreenEnabled
+}
+
+export function cameraMenu<V extends string>(
+  views: readonly V[],
+  stations: Station[],
+  choose: (v: V) => void,
+  pin: (s: Station) => void,
+) {
+  const select = document.querySelector<HTMLSelectElement>('#station')!
+  const tracking = document.querySelector<HTMLSelectElement>('#follow')!
+  for (const side of ['blue', 'red']) {
+    const group = document.createElement('optgroup')
+    const label = side === 'blue' ? 'Blue' : 'Red'
+    group.label = label + ' alliance'
+    for (const s of stations.filter((s) => s.id.startsWith(side + '-')))
+      group.append(new Option(label + ' · ' + s.name, s.id))
+    select.append(group)
+  }
+  function activate(id: string | null) {
+    const s = stations.find((s) => s.id === id)
+    if (!s) return false
+    tracking.value = 'free'
+    active()
+    select.value = s.id
+    $('#view').title = select.selectedOptions[0].text + ' · Camera, layers and help'
+    pin(s)
+    return true
+  }
+  function dismiss(open = !$('#viewMenu').hidden) {
+    closeMenus()
+    if (open) $('#view').focus()
+  }
+  select.onchange = () => {
+    if (!activate(select.value)) choose(views[0])
+    dismiss()
+  }
+  for (const v of views) {
+    const b = document.createElement('button')
+    b.textContent = v
+    b.onclick = () => {
+      const open = !$('#viewMenu').hidden
+      choose(v)
+      if (open) dismiss(true)
+    }
+    $('#views').append(b)
+  }
+  function active(v?: V) {
+    select.value = ''
+    $('#view').title = (v ? v + ' · ' : '') + 'Camera, layers and help'
+    for (const b of all('#views button')) {
+      const selected = b.textContent === v
+      b.classList.toggle('on', selected)
+      b.setAttribute('aria-pressed', String(selected))
+    }
+  }
+  active(views[0])
+  return { activate, active }
 }

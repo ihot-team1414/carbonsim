@@ -39,12 +39,12 @@
       </nav>
       <div id="scoreboard" role="group" aria-label="Team 1414 match statistics"
         title="Only 1414’s settled pieces count here. Each match lasts 135 seconds. Cycle times include every retry.">
-        <span><span id="gameLabel">Match 1</span><b id="gameTime">2:15</b></span>
+        <span><span id="gameLabel" data-clock-label>Match 1</span><b id="gameTime">2:15</b></span>
         <span title="Pieces scored by 1414 this match">1414<small> scored</small><b id="gamePieces">0</b></span>
-        <span title="Projected pieces this match, available after two scores.">Pace<small> / 135s</small><b id="gamePace">—</b></span>
+        <span title="Projected pieces this match, available after two scores.">Pace<small> / 135s</small><b id="gamePace" data-stat="pace">—</b></span>
         <span>Avg<small> cycle</small><b id="avgCycle">—</b></span>
         <span>Last<small> cycle</small><b id="lastCycle">—</b></span>
-        <span id="priorMatch" hidden>Prev<small> match</small><b id="priorPieces">0</b></span>
+        <span id="priorMatch" hidden>Prev<small> match</small><b id="priorPieces" data-stat="previous" data-optional>0</b></span>
         <button id="previousCycle" aria-label="Previous cycle" title="Previous cycle (Shift + R)" aria-keyshortcuts="Shift+R" disabled>
           <i data-icon="SkipBack"></i>
         </button>
@@ -73,7 +73,7 @@
               <label id="trafficLayer" title="Drive with five robots from the 2023 championship">
                 Match traffic <kbd>5</kbd><input id="trafficOn" type="checkbox" />
               </label>
-              <label id="predictionLayer" title="Cones show the expected motion of nearby robots over the next 1.6 seconds.">
+              <label id="predictionLayer" title="Fading bumper tracks show the expected motion of nearby robots over the next 1.6 seconds.">
                 Traffic predictions <kbd>0</kbd><input id="predictionsOn" type="checkbox" />
               </label>
               <div class="speed-scale"><span>0</span><i></i><span></span></div>
@@ -172,7 +172,7 @@
               <h3>Passing assist <kbd>9</kbd></h3>
               <button id="assist" aria-label="Passing assist" aria-pressed="true"><span class="switch"></span></button>
             </div>
-            <div class="heading trafficHeading" title="Each cone widens toward the predicted position of a moving robot.">
+            <div class="heading trafficHeading" title="Fading tracks show predicted travel, turning and bumper width.">
               <h3>Predictions <kbd>0</kbd></h3>
               <span id="predictionState"></span>
               <button id="predictions" aria-label="Show traffic predictions" aria-pressed="true"><span class="switch"></span></button>

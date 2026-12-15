@@ -1,5 +1,5 @@
 import { recoveryAction } from './load'
-import { PassLane } from './lanes'
+import { PassLane, SourceDuel } from './lanes'
 import { passProfiles, type Variant } from './strategy'
 import { Cycle, guardedLane, type Relay } from './cycle'
 import type { Match2024 } from './rules'
@@ -34,9 +34,12 @@ export class Passer {
   private separateUntil = 0
   private cycle?: Cycle
   private route = new PassLane()
+  private duel?: SourceDuel
+  private teammate?: Sight
   private wideCut = false
   get candidates() {
     if (this.action === recoveryAction) return []
+    if (this.duel?.options.length) return this.duel.options
     return this.cycle?.candidates ?? this.route.options
   }
   get inbound() {
@@ -48,6 +51,8 @@ export class Passer {
   get wantsSource() {
     return !this.parking && (!this.cycle || this.cycle.sourcing)
   }
+  private lateCut = false
+  private deepRelease = false
   private parking = false
   private throughStage = false
   private returnByRail = false
@@ -63,6 +68,7 @@ export class Passer {
     this.cycle?.observe(time, notes)
     const own = this.player.body
     const visible = (b: Body) => (this.vision.visible(own, b) ? b : undefined)
+    this.teammate?.record(time, [visible(partner.body)])
     this.vision.record(time, [
       partner.held ? visible(partner.body) : undefined,
       ...opponents.map((o) => visible(o.body)),
@@ -79,7 +85,12 @@ export class Passer {
     private variant: Variant = 0,
     intercept: Variant = 0,
     adaptive = false,
+    evade = false,
   ) {
+    if (evade && this.relay) {
+      this.duel = new SourceDuel()
+      this.teammate = new Sight(player.perfect)
+    }
     this.vision = new Sight(player.perfect)
     const { side } = player
     const feed = SOURCES[side].feed
@@ -113,6 +124,13 @@ export class Passer {
   ): Command2024 {
     this.screening = false
     const { player: a, lane: i, pad } = this
+    this.duel?.begin(time, !!a.held)
+    if (!a.held) this.deepRelease = false
+    // Keep the rejected rail visible while following the committed cut.
+    if (!this.throughStage || !a.held || a.held.state === 'feed') this.route.options = []
+    if (!a.held && this.lateCut) {
+      this.lateCut = this.throughStage = false
+    }
     const profile = passProfiles[this.variant]
     const { side, body: b } = a
     const x = X(side, b.x),
@@ -206,9 +224,49 @@ export class Passer {
         return drive('Park at Stage', point(b.z > 4.55 ? approach : 6.16, 4.1), yaw)
       }
     }
+    const observed = this.vision.snapshot(time)
+    const snapshot = observed && time - observed.time <= 0.25 ? observed : undefined
+    const mate = snapshot && this.teammate?.snapshot(time)?.centers[0]
+    const rivals = this.duel ? snapshot?.centers.slice(1) : undefined
+    const guard = rivals?.some((p) => p && p.z > 5.45 && X(side, p.x) > 9 && X(side, p.x) < 13.5)
+    // Only reuse an inside crossing late after seeing the guard stay on
+    // the rail on the way out. Look again before committing the return.
+    const occupied = (left: number, right: number, low: number, high: number) =>
+      rivals?.some(
+        (p) => p && p.z > low && p.z < high && X(side, p.x) > left && X(side, p.x) < right,
+      )
+    const free = guard && !occupied(8, 14.5, 2.65, 6.1)
+    // Give the Stage runner both legs of the gap and its inside pickup.
+    // A teammate being held out on the rail cannot reach the merge in
+    // time to use it. Take that window while the guard is occupied.
+    const mateX = mate ? X(side, mate.x) : 0
+    const insideTrip = mate && mate.z > 3.18 && (mate.z < 6.1 || mateX > 11.5)
+    const supplying = insideTrip && mateX > 10.6
+    const reserve = routes === 'split' && (!this.duel || (!!insideTrip && mateX > 8))
+    if (
+      this.duel?.canReturn &&
+      !auto &&
+      !this.throughStage &&
+      time >= ENDGAME_START &&
+      time < MATCH_SECONDS - 12 &&
+      a.held &&
+      a.held.state !== 'feed' &&
+      free &&
+      x > 13.05 &&
+      b.z > 6.1 &&
+      !reserve
+    ) {
+      this.throughStage = this.wideCut = this.lateCut = true
+    }
+    if (this.lateCut && x > 12.7 && b.z > 5.12 && (!snapshot || occupied(9, 14.4, 3.2, 5.95))) {
+      this.lateCut = this.throughStage = this.wideCut = false
+      return drive('Yield at Stage', point(13.84, 7.42), b.yaw, 4)
+    }
+    const bypass = this.lateCut || this.duel?.cutting
     // Even a guard closer to the rail can push our own bumper onto the
     // protected tape. Anticipate lateral drift before protection begins.
     if (
+      !bypass &&
       routes === 'split' &&
       time >= ENDGAME_START - 1 &&
       a.held?.state !== 'feed' &&
@@ -226,7 +284,7 @@ export class Passer {
       }
     }
     // Also give space to an opponent already beside the protected Stage.
-    if (time >= ENDGAME_START && b.z > 5.25 && a.held?.state !== 'feed') {
+    if (!bypass && time >= ENDGAME_START && b.z > 5.25 && a.held?.state !== 'feed') {
       const stage = markingsFor[opponent(side)].stage
       const blocked = this.vision
         .snapshot(time)
@@ -245,6 +303,41 @@ export class Passer {
         return drive('Yield at Stage', point(x + along, 7.5), b.yaw, 3)
       }
     }
+    if (
+      this.duel &&
+      !supplying &&
+      routes === 'split' &&
+      a.held &&
+      a.held.state !== 'feed' &&
+      !auto &&
+      !this.throughStage &&
+      time < ENDGAME_START - 10 &&
+      x > 12.3 &&
+      b.z > 5 &&
+      guard &&
+      !occupied(9, 12.8, 3.1, 5.2)
+    ) {
+      const entry = this.duel.merge(time, side, reserve)
+      if (typeof entry !== 'string') return drive(entry.label, entry.p)
+      if (entry === 'cut') {
+        this.route.options = [{ ...point(10, lane), label: 'Guarded rail', chosen: false }]
+        this.throughStage = this.wideCut = true
+      }
+    }
+    if (
+      this.duel &&
+      !auto &&
+      !this.throughStage &&
+      routes !== 'shared' &&
+      (!a.held || ((reserve || time >= ENDGAME_START - 10) && a.held.state !== 'feed'))
+    ) {
+      const move = this.duel.steer(time, side, b, snapshot, reserve)
+      if (move) {
+        const cmd = drive(move.label, move.path[0])
+        this.path.push(...move.path.slice(1))
+        return cmd
+      }
+    }
     if (a.held) {
       this.returnByRail = false
       if (!auto && !this.throughStage && a.held.state !== 'feed') {
@@ -258,7 +351,7 @@ export class Passer {
             lane,
             this.vision.snapshot(time),
             soloPasser,
-            routes === 'split',
+            reserve,
           )
           if (route?.cut) {
             this.throughStage = true
@@ -269,7 +362,12 @@ export class Passer {
       }
       // Abort a stalled crossing before Stage protection starts. Trace
       // the open gap back out before attempting the outside release.
-      if (this.throughStage && time >= ENDGAME_START - 6 && a.held.state !== 'feed') {
+      if (
+        !this.lateCut &&
+        this.throughStage &&
+        time >= ENDGAME_START - 6 &&
+        a.held.state !== 'feed'
+      ) {
         if (x < 11.19 && b.z < 5) return drive('Exit truss', point(12.47, 4.53))
         if (b.z < 6.05) return drive('Exit truss', point(13.38, 6.87))
         this.throughStage = false
@@ -303,7 +401,14 @@ export class Passer {
       const edge = LENGTH - wingEdge - Math.SQRT2 * b.half
       // A lone passer can turn back sooner, still clear of the Wing.
       const offset = relay || this.relief ? profile.depth : !i ? 0.04 : soloPasser ? 0.55 : 0.95
-      const p = auto ? point(wingEdge - 0.14, i ? 1.1 : 6.52) : point(edge - offset, lane)
+      // A guard can lean on our bumper at the ordinary launch point
+      // and prevent yaw alignment. Carry through the pressure first.
+      // Keep the extra run-out through this feed, even if sight is lost.
+      if (!auto && routes === 'split' && !this.throughStage && guard && x < 12.45 && b.z > 5.7)
+        this.deepRelease = true
+      const p = auto
+        ? point(wingEdge - 0.14, i ? 1.1 : 6.52)
+        : point(this.deepRelease ? 8.05 : edge - offset, lane)
       // A passer still in the Amp lane at the horn must clear the
       // truss before merging into the two-way Source lane.
       if (!auto && !this.throughStage && b.z < 4.1 && x < 7.2)
@@ -366,7 +471,12 @@ export class Passer {
     this.stalledSince = this.escape = undefined
     this.wideCut = false
     this.route.reset()
-    if (this.throughStage && routes === 'shared' && x < 10.46 && b.z < 6.22) {
+    if (
+      this.throughStage &&
+      (routes === 'shared' || (routes === 'split' && this.duel && reserve)) &&
+      x < 10.46 &&
+      b.z < 6.22
+    ) {
       const [loaded, ...rivals] = this.vision.snapshot(time)?.centers ?? []
       // A clear rail leaves our teammate on the outside route. Keep
       // the shorter return unless a merge is likely or already underway.

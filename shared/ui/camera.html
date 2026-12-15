@@ -17,6 +17,11 @@
         >
       </div>
       <slot name="director"></slot>
+      <div id="stationWrap" class="selectWrap">
+        <select id="station" aria-label="Pin camera to a station">
+          <option value="">Pin to a field station…</option></select
+        ><i data-icon="CaretDown"></i>
+      </div>
       <div id="views"></div>
       <div class="menu-tools">
         <button id="home" title="Reset view (H)" aria-label="Reset view">

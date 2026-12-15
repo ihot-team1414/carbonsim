@@ -1,16 +1,14 @@
-import { defaultLimits } from '../../shared/physics'
 import { bindLocalLighting } from '../../shared/view/rayLighting'
-import { stageLighting } from '../../shared/view/stage'
+import type { Station } from '../../shared/view/stations'
 import { createReflections, arenaProbe } from '../../shared/view/reflections'
 import { FieldTour, fitViewport, orientAxes } from '../../shared/view/camera'
 import { bumperCloth, bumperWeave } from '../../shared/view/cloth'
-import { Predictions } from '../../shared/view/predictions'
-import { DriveRibbon, Trail, lifetime, maxRings, type Knot } from '../../shared/view/trails'
+import { FieldInk, thoughts } from './thoughts'
+import { Trail, lifetime, maxRings, type Knot } from '../../shared/view/trails'
 import { electronics, finishes } from './trim'
 import * as T from 'three'
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import {
-  createRenderer,
+  createStage,
   group,
   physical,
   mesh,
@@ -27,7 +25,7 @@ import { lift, type Frame } from './replay'
 import { LENGTH, WIDTH, SPEAKERS, sign } from './field'
 import { release, SHOOTER } from './notes'
 
-const { sin, cos, PI, max, min } = Math
+const { sin, cos, PI, max, min, abs, hypot } = Math
 const vec = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z)
 export const views = [
   'Follow',
@@ -128,18 +126,22 @@ async function createRobot(scene: T.Scene, renderer: T.WebGLRenderer) {
 }
 
 export async function createScene(host: HTMLElement) {
-  const renderer = createRenderer(host)
-  const scene = new T.Scene(),
-    camera = new T.PerspectiveCamera(32, 1, 0.025, 350)
-  const lights = stageLighting(scene, renderer, LENGTH / 2, WIDTH / 2, floorIrradiance)
+  const { renderer, scene, camera, lights, controls, station, render } = createStage(
+    host,
+    LENGTH / 2,
+    WIDTH / 2,
+    floorIrradiance,
+    {
+      near: 0.025,
+      far: 350,
+      minDistance: 0.65,
+      maxDistance: 250,
+      maxPolarAngle: PI * 0.49,
+      enablePan: false,
+    },
+  )
   const arena = createArena(scene)
   const robot = await createRobot(scene, renderer)
-  const controls = new OrbitControls(camera, renderer.domElement)
-  controls.enableDamping = true
-  controls.maxPolarAngle = PI * 0.49
-  controls.minDistance = 0.65
-  controls.maxDistance = 250
-  controls.enablePan = false
   const notes = [createNote(scene)]
   let emitter: T.Group | undefined
   const parts = [
@@ -183,11 +185,10 @@ export async function createScene(host: HTMLElement) {
   )
   marker.rotation.x = -PI / 2
   marker.castShadow = false
-  const route = new Trail(scene, defaultLimits.maxSpeed),
-    arc = new Trail(scene, SHOOTER.maxSpeed)
+  const arc = new Trail(scene, SHOOTER.maxSpeed)
   const trails: { id: number; history: Knot[]; tube: Trail }[] = []
-  const drive = new DriveRibbon(scene, defaultLimits.maxSpeed)
-  const cones = new Predictions(scene, traffic.roster)
+  const ink = new FieldInk(scene)
+  let marks: ReturnType<typeof thoughts> = []
   const layers = {
     labels: false,
     drive: true,
@@ -224,15 +225,11 @@ export async function createScene(host: HTMLElement) {
   const decisions = host.querySelector<HTMLElement>('#decisions')!
   const pins: HTMLDivElement[] = []
   const projection = vec()
-  function showDecisions(g: Frame) {
-    const options = layers.decisions && !g.liveDrive ? g.insight.options : []
+  function showDecisions() {
     const w = host.clientWidth,
       h = host.clientHeight
-    const occupied: { x: number; z: number }[] = []
-    // Keep the selected label legible when several pickups are close together.
-    for (const [i, option] of [...options]
-      .sort((a, b) => Number(b.chosen) - Number(a.chosen))
-      .entries()) {
+    const occupied: { x: number; y: number; half: number }[] = []
+    for (const [i, option] of marks.entries()) {
       let pin = pins[i]
       if (!pin) {
         pin = document.createElement('div')
@@ -240,33 +237,48 @@ export async function createScene(host: HTMLElement) {
         decisions.append(pin)
         pins.push(pin)
       }
-      const p = projection.set(option.x, 0.07, option.z).project(camera)
+      const action = option.kind === 'action'
+      projection.set(option.x, action ? 0.66 : 0.04, option.z)
+      const distance = camera.position.distanceTo(projection)
+      const p = projection.project(camera)
       pin.hidden = Math.abs(p.z) > 1 || Math.abs(p.x) > 1 || Math.abs(p.y) > 1
       if (pin.hidden) continue
       const x = (w * (1 + p.x)) / 2,
-        z = (h * (1 - p.y)) / 2
-      pin.style.transform = 'translate(' + x + 'px,' + z + 'px)'
-      pin.classList.toggle('chosen', option.chosen)
+        y = (h * (1 - p.y)) / 2
+      pin.className = option.kind
       const label = pin.firstElementChild as HTMLElement
-      label.hidden = occupied.some((q) => Math.abs(q.x - x) < 100 && Math.abs(q.z - z) < 34)
-      if (!label.hidden) occupied.push({ x, z })
       if (label.textContent !== option.label) label.textContent = option.label
+      const half = min(w / 2, 12 + option.label.length * 3.35)
+      const cx = max(half, min(w - half, x))
+      // Leave room for the projected bumper below the action label in
+      // high views. At driver height the anchor is already above the roof.
+      const scale = (0.5 * h * camera.projectionMatrix.elements[5]) / max(0.1, distance)
+      const roof = 0.64 * scale * abs(camera.matrixWorld.elements[9])
+      const gap = action ? 16 + min(76, roof) : option.chosen ? 34 : 23
+      const cy = [-gap, gap, -gap - 25, gap + 25]
+        .map((d) => y + d)
+        .find(
+          (v) =>
+            v >= 12 &&
+            v <= h - 12 &&
+            !occupied.some((q) => abs(q.x - cx) < half + q.half + 3 && abs(q.y - v) < 24),
+        )
+      pin.hidden = cy === undefined
+      if (cy === undefined) continue
+      occupied.push({ x: cx, y: cy, half })
+      pin.style.transform = 'translate(' + x + 'px,' + y + 'px)'
+      label.style.transform =
+        'translate(' + (cx - x) + 'px,' + (cy - y) + 'px) translate(-50%,-50%)'
+      pin.style.height = max(0, hypot(cx - x, cy - y) - 10) + 'px'
+      pin.style.setProperty('--bearing', Math.atan2(x - cx, cy - y) + 'rad')
     }
-    for (let i = options.length; i < pins.length; i++) pins[i].hidden = true
+    for (let i = marks.length; i < pins.length; i++) pins[i].hidden = true
   }
   function overlays(g: Frame) {
     const b = g.robot
-    drive.point(b.x, b.z, Math.hypot(b.vx, b.vz))
-    drive.show(layers.drive, undefined, Infinity, 0.49)
-    route.show(
-      layers.drive
-        ? g.path.map((p, i) => ({ point: vec(p.x, 0.028, p.z), cargo: false, t: i }))
-        : [],
-      0,
-      true,
-    )
     traffic.update(g)
-    cones.show(layers.predictions && g.traffic ? g.estimate : undefined, [], true)
+    marks = layers.decisions ? thoughts(g) : []
+    ink.show(g, layers, traffic.roster, marks)
     // All six robots can release at once. Retain a short
     // independent history for each Note and recycle the tubes after fadeout.
     for (const entry of trails) {
@@ -331,7 +343,7 @@ export async function createScene(host: HTMLElement) {
         shade.scale.setScalar(1 / (1 + n.y * 2))
       })
     }
-    if (view !== 'Orbit' || camera.position.lengthSq() < 0.001) {
+    if (!station.locked && (view !== 'Orbit' || camera.position.lengthSq() < 0.001)) {
       const portrait = max(1, 1.24 / aspect)
       const moving = g.time > 0.02 || b !== g.robot
       target.set(b.x, 0.32 + lift(g, b) * 0.26, b.z)
@@ -376,17 +388,13 @@ export async function createScene(host: HTMLElement) {
       }
     }
     snap = false
-    controls.update()
+    if (!station.locked) controls.update()
     if (!dirty) return false
     dirty = false
     camera.updateMatrixWorld()
     arena(g.match, camera, b, g.away?.match, layers.zones)
-    lights.update(camera, controls.target)
-    updateRays?.()
-    const beauty = () => lights.render(scene, camera)
-    if (robot.reflect) robot.reflect(camera, beauty)
-    else beauty()
-    showDecisions(g)
+    render(robot.reflect, updateRays)
+    showDecisions()
     if (layers.labels) {
       orientAxes(gizmo, camera)
       const points = [vec(cad.intakeX, cad.intakeY), vec(...cad.shooterPivot), vec(-0.2, 0.2, 0.14)]
@@ -413,13 +421,24 @@ export async function createScene(host: HTMLElement) {
     refresh() {
       snap = true
     },
+    pin(where: Station) {
+      watching = 'free'
+      station.pin(where)
+      snap = dirty = true
+    },
     setView(v: View, subject: string) {
+      station.pin()
       watching = subject
       view = v
       snap = true
       zoom = 1
     },
     zoom(factor: number) {
+      if (station.locked) {
+        station.zoom(factor)
+        dirty = true
+        return
+      }
       if (view === 'Orbit')
         camera.position.sub(controls.target).multiplyScalar(factor).add(controls.target)
       else zoom = T.MathUtils.clamp(zoom * factor, 0.5, 2)
@@ -428,9 +447,7 @@ export async function createScene(host: HTMLElement) {
     reset() {
       snap = true
       previousTime = -1
-      drive.reset()
       trails.forEach((t) => (t.history.length = 0))
-      cones.show(undefined, [])
     },
     forward() {
       const p = controls.target.clone().sub(camera.position)

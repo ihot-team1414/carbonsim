@@ -278,8 +278,9 @@ export class Auto2024 {
           if (Number.isFinite(line.minTime)) {
             const count = Math.ceil(line.minTime * 7)
             waypoints = Array.from({ length: count }, (_, i) => {
-              const [x, z] = line.at((i + 1) / count)
-              return { x, z }
+              const u = (i + 1) / count
+              const [x, z] = line.at(u)
+              return { x, z, plannedSpeed: line.speed(u) / line.minTime }
             })
           }
         }

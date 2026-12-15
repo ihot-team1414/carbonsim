@@ -4,11 +4,16 @@ import { LENGTH, WING_X, X, type Alliance, type XZ } from './field'
 import { AUTO_SECONDS, ENDGAME_START } from './rules'
 import type { Strategy } from './strategy'
 
-// Matchup hypotheses, independent of the opponent's configured plan.
-export const counter: Record<Strategy, Strategy> = {
-  double: 'double',
-  steal: 'single',
-  single: 'double',
+// First choice by observed rival lineup. The scout can revise it on the scoreboard.
+export const counter: Readonly<Record<Strategy, Strategy>> = {
+  double: 'single',
+  steal: 'double',
+  single: 'steal',
+}
+const rationale: Record<Strategy, string> = {
+  double: 'Mark their rail passer and keep one supplier.',
+  steal: 'Split the supply lanes to keep Notes reaching our scorer.',
+  single: 'Pressure their lone passer and let both cyclers hunt for Notes.',
 }
 
 class Track {
@@ -84,8 +89,9 @@ export class StrategyScout {
     if (read) return this.alternative?.read === read ? this.alternative.plan : counter[read]
   }
   get reason() {
-    if (this.alternative?.read === this.estimate) return this.alternative?.reason ?? ''
-    return this.estimate === 'double' ? 'Race on separate lanes before committing a defender.' : ''
+    const read = this.estimate
+    if (!read) return ''
+    return this.alternative?.read === read ? this.alternative.reason : rationale[read]
   }
 
   // Evaluate the initial counter using public Note points, excluding fouls.
@@ -107,9 +113,13 @@ export class StrategyScout {
     // Give two supply runs and an amplification cycle time to finish
     // before sending a passer all the way back to defend.
     const race = tactic === 'double'
+    // If their lone passer keeps scoring, reassess the two cyclers
+    // after a full rotation. Losing an entire boost is expensive here.
+    const hunting = tactic === 'steal' && read === 'single'
+    const interval = race ? 30 : hunting ? cooldown : 18
     if (
       this.trials.size === 3 ||
-      now - w.start < (race ? 30 : 18) ||
+      now - w.start < interval ||
       this.hold(now, margin) ||
       this.plan !== tactic
     )
@@ -118,13 +128,13 @@ export class StrategyScout {
       allowed = rival - w.rival
     this.window = { start: now, tactic, read, own, rival }
     const stalled = scored < (race ? 18 : 7)
-    if (margin >= (race ? -10 : -5) || (!stalled && allowed - scored < (race ? 13 : 8))) return
-    // Restore supply if two cyclers or a lone passer cannot keep pace.
-    // When both teams pass, try stealing from their receiving end next.
-    // Against one supplier, put our guard on that single point of failure.
+    const deficit = race ? 10 : hunting ? 0 : 5
+    const lost = allowed - scored >= (race ? 13 : hunting ? 5 : 8)
+    if (margin >= -deficit || (!stalled && !lost)) return
+    // Restore split supply when our guard cannot make up the scoring gap.
+    // If we already tried two passers, try a dedicated scorer and guard.
     this.trials.set(tactic, (scored - allowed) / (now - w.start))
-    const choices: Strategy[] =
-      read === 'double' ? ['double', 'steal', 'single'] : ['double', 'single', 'steal']
+    const choices: Strategy[] = ['double', 'single', 'steal']
     // Test each alternative at most once for this read, then keep the
     // lineup with the best observed differential instead of oscillating.
     const plan =

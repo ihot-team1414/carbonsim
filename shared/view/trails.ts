@@ -14,6 +14,7 @@ const columns = 5
 const capRows = 4
 const vertices = (capacity + 2 * capRows) * columns
 const kernel = Array.from({ length: 11 }, (_, i) => Math.exp(-0.5 * (i / 4) ** 2))
+export type RoutePoint = { x: number; z: number; plannedSpeed?: number }
 export type DrivePoint = { x: number; z: number; speed: number }
 type Sample = DrivePoint & { manual: boolean; span?: number }
 export type Bookmark = { rows: number; remainder: number; tip?: Sample }
@@ -222,6 +223,44 @@ export class DriveRibbon {
     this.remainder = history.remainder
     this.historyRows = Math.max(0, this.samples.length - 1 + Math.round(this.remainder / spacing))
     this.dirtyFrom = 0
+  }
+  // Replace the entire forward plan on every decision or seek. Timed
+  // waypoints carry the planner's speed. For a reactive target, estimate
+  // the acceleration and stopping profile along the issued segment.
+  plan(
+    start: DrivePoint,
+    waypoints: readonly RoutePoint[],
+    acceleration: number,
+    requestedSpeed = this.limit,
+  ) {
+    this.reset()
+    let { x, z, speed } = start
+    this.point(x, z, speed, false)
+    for (const p of waypoints) {
+      const dx = p.x - x,
+        dz = p.z - z
+      const distance = Math.hypot(dx, dz)
+      if (distance < 1e-7) continue
+      if (p.plannedSpeed !== undefined) {
+        speed = p.plannedSpeed
+        this.point(p.x, p.z, speed, false)
+      } else {
+        const count = Math.max(2, Math.ceil(distance / 0.1))
+        const cap = Math.min(this.limit, requestedSpeed)
+        for (let i = 1; i <= count; i++) {
+          const u = i / count
+          const change = 2 * acceleration * distance * u
+          const cruise = Math.min(cap, Math.sqrt(speed * speed + change))
+          const brake = Math.sqrt(2 * acceleration * distance * (1 - u))
+          const reachable = Math.sqrt(Math.max(0, speed * speed - change))
+          this.point(x + dx * u, z + dz * u, Math.max(reachable, Math.min(cruise, brake)), false)
+        }
+        speed = this.tip!.speed
+      }
+      x = p.x
+      z = p.z
+    }
+    this.show(this.hasPath)
   }
   get includesHistory() {
     return this.historyRows > 0

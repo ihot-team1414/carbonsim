@@ -27,12 +27,12 @@
         </button>
       </nav>
       <div id="scoreboard" role="group" aria-label="Alliance match statistics">
-        <span><span id="phase">Auto</span><b id="gameTime">0:15</b></span>
+        <span><span id="phase" data-clock-label>Auto</span><b id="gameTime">0:15</b></span>
         <span><span id="ourSide">Blue</span><b id="gamePieces">0</b></span>
-        <span id="awayStat"><span id="theirSide">Red</span><b id="awayPoints">0</b></span>
-        <span>Speaker<b id="speaker">0</b></span>
-        <span>Amp<b id="amp">0</b></span>
-        <span id="chargeStat">Charge<b id="charge">0 / 2</b></span>
+        <span id="awayStat"><span id="theirSide">Red</span><b id="awayPoints" data-stat="away" data-optional>0</b></span>
+        <span>Speaker<b id="speaker" data-stat="speaker">0</b></span>
+        <span>Amp<b id="amp" data-stat="amp">0</b></span>
+        <span id="chargeStat">Charge<b id="charge" data-stat="charge">0 / 2</b></span>
         <span id="avgStat">Avg<small> cycle</small><b id="avgCycle">—</b></span>
       </div>
       <div id="gridTotal">
@@ -49,12 +49,12 @@
         </div>
         <div id="options">
           <label
-            >1414 decisions <kbd>J</kbd><input type="checkbox" id="decisionsOn" checked
+            >1414 thoughts <kbd>J</kbd><input type="checkbox" id="decisionsOn" checked
           /></label>
           <label>Rule zones <kbd>G</kbd><input type="checkbox" id="zonesOn" checked /></label>
           <label>Mechanism labels <kbd>L</kbd><input type="checkbox" id="labelsOn" /></label>
           <label>Note path <kbd>P</kbd><input type="checkbox" id="traceOn" checked /></label>
-          <label>Drivetrain path <kbd>N</kbd><input type="checkbox" id="driveOn" checked /></label>
+          <label>Planned path <kbd>N</kbd><input type="checkbox" id="driveOn" checked /></label>
           <label>Match bumpers <kbd>V</kbd><input type="checkbox" id="bumpersOn" checked /></label>
           <label title="Changing traffic restarts this match"
             >Match traffic <kbd>5</kbd><input type="checkbox" id="trafficOn"
@@ -105,7 +105,8 @@
                 <b id="decisionAction"></b>
               </div>
               <div id="optionsList">
-                <span id="selectedOption"></span> <span id="otherOptions"></span>
+                <span id="selectedOption"></span>
+                <span id="otherOptions"></span>
               </div>
               <div id="partners"></div>
             </div>
@@ -271,7 +272,9 @@
         </div>
       </aside>
       <div id="hands" hidden>
-        <div id="stick" class="floating" aria-label="Movement joystick"><i></i></div>
+        <div id="stick" class="floating" aria-label="Movement joystick">
+          <i></i>
+        </div>
         <div id="commands" class="floating">
           <button data-key="KeyQ" aria-label="Rotate left">
             <i data-icon="ArrowCounterClockwise"></i>

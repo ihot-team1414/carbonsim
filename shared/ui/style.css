@@ -751,7 +751,7 @@ h3 kbd {
   background: white;
 }
 #fps { font-weight:500; font-size:11px; font-variant-numeric:tabular-nums; color:var(--secondary); margin-left:auto }
-#director { margin-bottom:9px }
+#director, #stationWrap { margin-bottom:9px }
 .selectWrap { position:relative; min-width:0 }
 .routeHeading {margin:12px 0 7px}
 .routeHeading .selectWrap { width:calc(50% - 4px) }

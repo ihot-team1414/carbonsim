@@ -1,0 +1,13 @@
+seed,side,homeDefense,defense,prior_passes,prior_received,prior_hitTrips,prior_seconds,prior_score,prior_conceded,current_passes,current_received,current_hitTrips,current_seconds,current_score,current_conceded
+16811,blue,double,steal,14,13,14,28.561,155,0,15,12,14,29.972,133,10
+16811,blue,single,steal,26,21,3,3.767,102,15,26,21,2,7.583,132,5
+16811,red,double,steal,13,11,13,42.211,158,0,10,8,11,44.089,110,0
+16811,red,single,steal,25,18,4,10.467,106,0,26,19,5,9.333,107,0
+1414,blue,double,steal,14,10,13,31.167,116,0,15,14,14,34.439,157,0
+1414,blue,single,steal,25,22,4,8.672,149,0,26,23,4,7.156,120,10
+1414,red,double,steal,15,11,15,34.933,146,0,15,13,15,28.361,126,0
+1414,red,single,steal,26,19,3,8.344,124,10,26,20,3,7.728,111,0
+57839,blue,double,single,14,13,14,32.383,170,0,12,12,12,19.172,158,0
+57839,blue,single,single,26,24,14,10.844,120,10,25,23,13,11.122,119,10
+57839,red,double,single,13,13,10,36.583,138,10,9,8,6,20.65,137,0
+57839,red,single,single,26,24,11,4.867,119,0,26,25,11,6.522,121,2

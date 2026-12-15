@@ -186,9 +186,9 @@ try {
     'raid',
   )
   for (const [ours, rival, job, title] of [
-    ['double', 'single', 'stage', 'Stage passer'],
-    ['steal', 'double', 'cycler', 'Note stealer'],
-    ['single', 'steal', 'defender', 'Defender'],
+    ['double', 'steal', 'stage', 'Stage passer'],
+    ['steal', 'single', 'cycler', 'Note stealer'],
+    ['single', 'double', 'defender', 'Defender'],
   ]) {
     await page.locator('#homeDefense').selectOption(ours)
     await page.locator('#defense').selectOption(rival)
@@ -248,7 +248,7 @@ try {
   assert.equal(await read('opponentRead'), 'Starts in Teleop')
   assert.equal(await read('livePlan'), 'Double passing')
   assert.match(await read('teamPlan'), /P1 passes through the Stage/)
-  url.search = '?homeDefense=adaptive&defense=steal&role=stage&seed=1414&speed=4&view=field'
+  url.search = '?homeDefense=adaptive&defense=double&role=stage&seed=1414&speed=4&view=field'
   await page.goto(url.href)
   await page.locator('#loading').waitFor({ state: 'hidden' })
   await page.locator('#strategy').click()
@@ -258,7 +258,9 @@ try {
     { timeout: 90000 },
   )
   await page.keyboard.press('Space')
-  assert.equal(await read('opponentRead'), 'Note stealing')
+  assert.equal(await read('opponentRead'), 'Double passing')
+  assert.equal(await read('nextPlan'), 'Single + defense')
+  assert.match(await read('readDetail'), /Mark their rail passer/)
   assert.match(await read('readDetail'), /Switched at/)
   assert.match(await read('radioDetail'), /average .*ms .*lost/)
   assert.equal(await read('gridLabel'), '1414 · Defender')
