@@ -19,7 +19,7 @@ test('every matchup cycles through all three 1414 jobs without swapping the two 
           expect(g.home.players[0].body).toBe(g.robot)
           expect(g.home.cleanup === g.home.lead).toBe(role === 'cleanup')
           expect(g.home.designatedDefender === g.home.lead).toBe(role === 'defender')
-          if (role === 'passer') expect(g.robot.z).toBe(1.03)
+          if (role === 'passer' || role === 'cycler') expect(g.robot.z).toBe(1.03)
           if (role === specialist[homeDefense]) expect(g.robot.z).toBe(5.4)
           expect(g.home.passers[0].pad).not.toEqual(g.home.passers[1].pad)
           g = g.nextMatch()
@@ -60,7 +60,7 @@ test('a cycler can steal from either wing, must clear it, and commits to one pas
     a.observe(24, [n])
     const command = (t: number) => p.command(t, true, true, false, g.match)
     command(24.07)
-    expect(p.action).toBe('Watch passing lane')
+    expect(p.action).toBe('Cut off delivery')
     command(24.09)
     expect(p.action).toContain('Steal Note')
     a.held = held
@@ -77,25 +77,72 @@ test('a cycler can steal from either wing, must clear it, and commits to one pas
   }
 })
 
-test('the single defender protects deliveries only after an intruder enters its camera history', () => {
+test('the rail guard locks one delayed track and ignores both inside routes', () => {
+  for (const side of sides)
+    for (const homeDefense of ['single', 'steal'] as const) {
+      const g = new Game2024({ side, homeDefense, defense: 'double', role: 'defender' })
+      const guard = g.home.lead,
+        d = g.home.defense[1]
+      const [scorer, inner, outer] = g.away!.players
+      const at = (x: number, z: number) => ({ x: X(side, x), z })
+      guard.held = undefined
+      Object.assign(guard.body, at(5.1, 6.7))
+      Object.assign(inner.body, at(5.01, 4.16))
+      Object.assign(outer.body, at(6.1, 7.32))
+      d.observe(25, [scorer, inner, outer])
+      d.command(25.07, true)
+      expect(d.action).toBe('Watch Source lane')
+      d.command(25.09, true)
+      expect(d.action).toBe('Cut off pass')
+      const target = () => d.path.at(-1)!
+      expect(target().z).toBeCloseTo(7.32)
+      // The other passer is now closer. Follow the first one through
+      // the turn, using the second exposure only after delivery.
+      Object.assign(inner.body, at(5.12, 6.76))
+      Object.assign(outer.body, at(6.24, 7.3))
+      d.observe(25.1, [scorer, inner, outer])
+      d.command(25.17, true)
+      expect(target().z).toBeCloseTo(7.32)
+      d.command(25.19, true)
+      expect(X(side, target().x)).toBeGreaterThan(6.42)
+      expect(target().z).toBeGreaterThan(7)
+      Object.assign(inner.body, at(5.2, 4.1))
+      Object.assign(outer.body, at(4.8, 1.42))
+      d.observe(26, [scorer, inner, outer])
+      for (const t of [26.12, 31, 128, 145]) {
+        d.command(t, true)
+        expect(d.active).toBeTrue()
+        expect(d.action).toBe('Watch Source lane')
+        expect(target().z).toBeGreaterThan(6.1)
+        expect(Math.hypot(target().x - guard.body.x, target().z - guard.body.z)).toBeGreaterThan(
+          0.4,
+        )
+        Object.assign(guard.body, target())
+      }
+      d.command(146.1, true)
+      expect(d.active).toBeFalse()
+    }
+})
+
+test('Note stealing rotates two cyclers and one rail defender on either alliance', () => {
   for (const side of sides) {
-    const g = new Game2024({ side, homeDefense: 'single', defense: 'steal', role: 'defender' })
-    const guard = g.home.lead
-    const d = g.home.defense[1]
-    guard.held = undefined
-    Object.assign(guard.body, { x: X(side, 5.1), z: 6.7 })
-    const other = g.away!
-    Object.assign(other.players[1].body, { x: X(side, 4.8), z: 1.42 })
-    d.observe(25, [other.cleanup, other.players[1]])
-    d.command(25.07, true)
-    expect(d.action).toBe('Watch Source lane')
-    d.command(25.09, true)
-    expect(d.action).toBe('Cross for cover')
-    Object.assign(guard.body, { x: X(side, 4.15), z: 1.42 })
-    d.command(26, true)
-    expect(d.action).toBe('Protect deliveries')
-    d.command(128, true)
-    expect(d.active).toBeFalse()
+    const g = new Game2024({ side, homeDefense: 'steal', defense: 'steal', role: 'passer' })
+    expect(rolesFor('steal')).toEqual(['cleanup', 'cycler', 'defender'])
+    expect(g.role).toBe('cycler')
+    expect(g.nextMatch().role).toBe('defender')
+    expect(g.nextMatch().nextMatch().role).toBe('cleanup')
+    for (const t of [g.home, g.away!]) {
+      expect(t.designatedDefender).toBeDefined()
+      expect(t.designatedDefender).not.toBe(t.cleanup)
+      expect(t.passers.find((p) => p.player !== t.designatedDefender)!.wantsSource).toBeFalse()
+      t.match.elapsed = 34
+      Object.assign(t.cleanup.body, { x: X(t.side, 4.5), z: 1.6 })
+      t.cleanup.observe(33.85, [])
+      t.cleanup.held = t.designatedDefender!.held = undefined
+      t.decide()
+      expect(t.actions[t.players.indexOf(t.cleanup)]).toBe('Collect at Source')
+      expect(t.defender).toBe(t.names[t.players.indexOf(t.designatedDefender!)])
+    }
   }
 })
 
@@ -218,32 +265,35 @@ test('amplification expands the challenge range but Amp protection and pin relea
   }
 })
 
-test('an intermittent blocker makes physical contact during aim and then returns to cycling', () => {
+test('two cyclers leave home and finish Notes while a single teammate owns the rail', () => {
   const g = new Game2024({ seed: 930, role: 'cycler', homeDefense: 'steal', defense: 'double' })
-  const actions = new Set<string>()
-  let stealsAtFirstContact: number | undefined
-  let resumed = false,
-    overlap = false
+  const team = g.home,
+    guard = team.designatedDefender!
+  let roaming = 0,
+    rail = 0,
+    both = 0,
+    inside = 0
   for (let i = 0; i < 4500; i++) {
     g.step(1 / 30)
-    const active = g.home.defense.filter((p) => p.active)
-    if (active.length > 1 || (active.length > 0 && g.home.passers.some((p) => p.screening)))
-      overlap = true
-    if (g.home.defender) {
-      actions.add(g.action)
-      if (g.home.aimContact > 0) stealsAtFirstContact ??= g.home.takeaways[0]
-    } else if (
-      stealsAtFirstContact !== undefined &&
-      g.home.takeaways[0] > stealsAtFirstContact &&
-      g.action === 'Relay from midfield'
+    if (g.time <= 15) continue
+    if (team.cleanup.body.x > 8.3) roaming++
+    if (team.defender === 'P2' && guard.body.z > 6) rail++
+    if (
+      team.defense.filter((d) => d.active).length > 1 ||
+      (team.defender && team.passers.some((p) => p.screening))
     )
-      resumed = true
+      both++
+    if (team.actions[2] === 'Challenge inside pass' || team.actions[2] === 'Protect deliveries')
+      inside++
   }
-  expect(actions.has('Block pickup')).toBeTrue()
-  expect(actions.has('Disrupt shot')).toBeTrue()
-  expect(g.home.aimContact).toBeGreaterThan(0)
-  expect(resumed).toBeTrue()
-  expect(overlap).toBeFalse()
+  expect(both).toBe(0)
+  expect(inside).toBe(0)
+  expect(rail / 30).toBeGreaterThan(90)
+  expect(roaming / 30).toBeGreaterThan(8)
+  expect(team.takeaways[0]).toBeGreaterThan(0)
+  for (const name of ['1414', 'P1'])
+    expect(g.launches.some((l) => l.time > 15 && l.player === name && l.scored)).toBeTrue()
+  expect(g.launches.some((l) => l.time > 15 && l.player === 'P2')).toBeFalse()
 }, 45000)
 
 test('cleanup can warn of a covered landing lane only after the frame arrives', () => {

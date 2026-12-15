@@ -3,7 +3,7 @@ import { FieldContacts, bumperClearance } from '../shared/physics'
 import { Game2024 } from '../src/2024/game'
 import { FIELD, SUBWOOFER, TRUSS_FEET, X, sides } from '../src/2024/field'
 import { ENDGAME_START } from '../src/2024/rules'
-import { Press } from '../src/2024/press'
+import { Press, supplyExit } from '../src/2024/press'
 
 test('physical Stage feet have local contact normals and empty bounding-box corners', () => {
   const walls = new FieldContacts(FIELD)
@@ -95,7 +95,11 @@ test('a real kick-plate pin counts, releases for six feet and five seconds, then
     expect(g.away!.actions[1]).toBe('Release pin')
     expect(bumperClearance(d, b, d.half, b.half)).toBeGreaterThan(1.8288)
     expect(g.referee.pinSignal(p)?.seconds).toBe(0)
-    g.step(4.5, { aim: true })
+    const exit = { x: d.x, z: d.z }
+    g.step(2, { aim: true })
+    expect(Math.hypot(d.x - exit.x, d.z - exit.z)).toBeGreaterThan(1.1)
+    expect(g.referee.pinSignal(p)?.seconds).toBe(0)
+    g.step(2.5, { aim: true })
     expect(g.referee.pinSignal(p)?.seconds).toBe(0)
     g.step(0.5, { aim: true })
     expect(g.referee.pinSignal(p)).toBeUndefined()
@@ -223,10 +227,14 @@ test('pass defense follows the delayed lane track, backs out of a shove and yiel
     play.command(24, false)
     expect(play.action).toBe('')
     play.command(126, true)
+    expect(play.active).toBeTrue()
+    play.command(145, true)
+    expect(play.active).toBeTrue()
+    play.command(146, true)
     expect(play.action).toBe('Park at Stage')
     expect(play.active).toBeFalse()
     Object.assign(player.body, { x: X(side, 6.2), z: 4.1 })
-    play.command(145, true)
+    play.command(147, true)
     expect(play.action).toBe('Clear climb lane')
     expect(X(side, play.path.at(-1)!.x)).toBeGreaterThan(7.5)
     play.command(148.5, true)
@@ -269,7 +277,7 @@ test('one supplier keeps feeding through defense while the other slot denies pas
         team.defense.filter((d) => d.active).length + team.passers.filter((p) => p.screening).length
       multiple ||= active > 1
     }
-    if (game.time <= 15 || game.time > 126.1) outOfPeriod ||= !!home.defender
+    if (game.time <= 15 || game.time > supplyExit + 0.1) outOfPeriod ||= !!home.defender
     jobs.add(home.actions[1])
     const d = home.designatedDefender!.body,
       p = rival.players[2].body

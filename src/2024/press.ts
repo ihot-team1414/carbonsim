@@ -1,7 +1,7 @@
 import { guardProfiles, type Variant } from './strategy'
 import { cameraRange, DelayedCenters, draw } from '../../shared/sim'
 import { defaultLimits, FieldContacts } from '../../shared/physics'
-import { FIELD, SPEAKERS, X, sign, type XZ } from './field'
+import { FIELD, SPEAKERS, STAGES, X, sign, type XZ } from './field'
 import { AUTO_SECONDS, ENDGAME_START, MATCH_SECONDS } from './rules'
 import { opponent, markingsFor, pocket, protectedContact } from './zones'
 import type { Player } from './robot'
@@ -18,24 +18,41 @@ type Drive = (
 
 const walls = new FieldContacts(FIELD)
 
-// Every autonomous role hears the count. Pick one open exit from odometry
-// and delayed centers. Stay displaced through the pause, even if a new
-// scoring opportunity appears. The referee alone decides when it clears.
+// Sweep between the two ways out of a protected or temporarily empty lane.
+// Commit to a crossing until we reach it or a live target takes priority.
+class Coverage {
+  private outside = false
+  cross(b: XZ, inside: XZ, outside: XZ) {
+    if (dist(b, this.outside ? outside : inside) < 0.42) this.outside = !this.outside
+    return this.outside ? outside : inside
+  }
+}
+
+// Every autonomous role hears the count. First create separation, then
+// rotate to cover the next lane while the referee runs the reset clock.
 export class PinRelease {
   private origin?: XZ
   private started = -1
   private exit?: XZ
   private retry = 0
-  command(time: number, player: Player, visible: readonly (XZ | undefined)[], drive: Drive) {
+  private cover?: XZ
+  private paused?: number
+  command(
+    time: number,
+    player: Player,
+    visible: readonly (XZ | undefined)[],
+    drive: Drive,
+    railOnly = false,
+  ) {
     const b = player.body
     if (player.pinCount === undefined) {
-      this.origin = this.exit = undefined
+      this.origin = this.exit = this.cover = this.paused = undefined
       return
     }
     const { started, seconds } = player.pinCount
     // A different opponent can be counted before the first pause expires.
     if (started !== this.started && seconds > 0) {
-      this.origin = this.exit = undefined
+      this.origin = this.exit = this.cover = this.paused = undefined
       this.started = started
     }
     const origin = (this.origin ??= { x: b.x, z: b.z })
@@ -46,37 +63,120 @@ export class PinRelease {
       for (let i = 0; i < 24; i++) {
         const theta = (i * Math.PI) / 12
         const goal = { x: origin.x + 2.42 * Math.cos(theta), z: origin.z + 2.42 * Math.sin(theta) }
+        if (railOnly && goal.z < 6.16) continue
         if (!walls.clearExit(b, goal.x, goal.z, b.half)) continue
         if (pocket(opponent(player.side), { ...goal, yaw: 0, half: b.half * Math.SQRT2 })) continue
         const room = min(4, ...enemies.map((p) => dist(p, goal)))
-        const score = room - 0.8 * dist(b, goal)
+        const sourceRisk = railOnly && X(player.side, goal.x) < 4.35
+        const score = room - 0.8 * dist(b, goal) - (sourceRisk ? 3 : 0)
         if (score > best) {
           best = score
           this.exit = goal
         }
       }
       this.retry = time + 0.9
+      this.cover = this.paused = undefined
     }
-    if (this.exit) return drive('Release pin', this.exit, 4.45, b.yaw)
+    if (!this.exit) return
+    // A returning passer can push us back through the exit while the
+    // count is paused. Break sideways before reaching the Source tape.
+    if (
+      railOnly &&
+      X(player.side, b.x) + sign(player.side) * b.vx * 0.38 < 3.67 &&
+      b.z > 6.45 &&
+      visible.some((p) => p && X(player.side, p.x) > X(player.side, b.x) && dist(p, b) < 1.75)
+    ) {
+      this.cover = undefined
+      return drive('Release pin', { x: b.x, z: 6.16 }, 4.45, b.yaw)
+    }
+    if (seconds) {
+      this.cover = this.paused = undefined
+      return drive('Release pin', this.exit, 4.45, b.yaw)
+    }
+    const elapsed = time - (this.paused ??= time)
+    if (!this.cover && elapsed < 1.25 && dist(b, this.exit) < 0.36 && dist(b, origin) > 2.26) {
+      // A chord of at most 45 degrees at this radius stays outside the
+      // six-foot displacement circle. Keep the original heading for the
+      // swept bumper check. Turn back at a wall or occupied exit.
+      const bearing = Math.atan2(b.z - origin.z, b.x - origin.x)
+      const lane = origin.z > 4.1 ? 7.05 : 1.6
+      const direction = Math.cos(bearing) * (lane - b.z) > 0 ? 1 : -1
+      for (const step of [direction, -direction, direction / 2, -direction / 2, 0]) {
+        const t = bearing + (step * Math.PI) / 4
+        // In a narrow rail gap, extend down the lane rather than
+        // crossing the truss when neither lateral route is open.
+        const goal =
+          !step && railOnly
+            ? { x: b.x + Math.sign(b.x - origin.x) * 1.55, z: clamp(b.z, 6.31, 7.42) }
+            : { x: origin.x + 2.58 * Math.cos(t), z: origin.z + 2.58 * Math.sin(t) }
+        if (railOnly && (goal.z < 6.16 || X(player.side, goal.x) < 3.55)) continue
+        if (
+          !walls.clearExit(b, goal.x, goal.z, b.half) ||
+          visible.some((p) => p && dist(p, goal) < 1.58) ||
+          pocket(opponent(player.side), { ...goal, yaw: 0, half: b.half * Math.SQRT2 })
+        )
+          continue
+        this.cover = goal
+        break
+      }
+    }
+    // Square up for re-entry during the second half of the pause.
+    // A renewed count immediately restores the full-speed exit above.
+    const target = this.cover
+    if (!target) return drive('Release pin', this.exit, 4.45, b.yaw)
+    const cover = elapsed < 2.35 && !visible.some((p) => p && dist(p, target) < 1.35)
+    return drive('Release pin', cover ? target : this.exit, 1.06, b.yaw)
   }
 }
 
-// Leave time to cross the home Stage before the endgame. Parking on
-// the midfield side keeps both the Source lane and the center latch open.
-export const supplyExit = ENDGAME_START - 4
+// This assignment is on our own side. Opposing Stage protection does
+// not require leaving the home passing lanes at the start of endgame.
+export const supplyExit = MATCH_SECONDS - 4
+
+// Differentiate distinct delivered frames only. Two decisions can see
+// the same image, and a lost track must not contribute stale velocity.
+class Motion {
+  private last?: XZ & { time: number }
+  private vx = 0
+  private vz = 0
+  sample(p: XZ | undefined, time: number) {
+    if (!p) {
+      this.last = undefined
+      return
+    }
+    if (!this.last || time - this.last.time > 0.21) this.vx = this.vz = 0
+    else if (time > this.last.time) {
+      const dt = time - this.last.time
+      this.vx = 0.35 * this.vx + (0.65 * (p.x - this.last.x)) / dt
+      this.vz = 0.35 * this.vz + (0.65 * (p.z - this.last.z)) / dt
+    }
+    this.last = { ...p, time }
+    return { p, vx: this.vx, vz: this.vz }
+  }
+}
 
 export class SupplyDefense {
   constructor(
     private style = 0,
     private variant: Variant = 0,
+    private railOnly = false,
   ) {}
   private recoverUntil = 0
   private contestSince?: number
-  private protectUntil = 0
+  private lanes = new Coverage()
+  private tracks = [new Motion(), new Motion(), new Motion()]
+  private mark?: number
+  private lastSeen = 0
   private coverUntil = 0
   private nextCover = 0
 
-  command(time: number, player: Player, passers: readonly (XZ | undefined)[], drive: Drive) {
+  command(
+    time: number,
+    player: Player,
+    centers: readonly (XZ | undefined)[],
+    drive: Drive,
+    frameTime: number,
+  ) {
     if (player.held) return
     const { body: b, side } = player
     const x = X(side, b.x)
@@ -87,6 +187,20 @@ export class SupplyDefense {
         return drive('Stage for defense', point(7.32, 5.95), 4)
       return
     }
+    // A shove or pin release can leave us on the wall side of the
+    // Podium leg. Clear its face before turning back toward midfield.
+    const post = STAGES[side].posts[0]
+    const foot = X(side, post.x)
+    if (x < foot + 0.72 && abs(b.z - post.z) < 1.39) {
+      const z = post.z + (b.z < post.z ? -1.16 : 1.16)
+      const clear = abs(b.z - post.z) > 0.92
+      return drive(
+        'Clear Stage foot',
+        point(clear ? foot + 1.25 : x < foot ? min(x, foot - 0.89) : max(x, foot + 0.89), z),
+        3.9,
+        b.yaw,
+      )
+    }
     if (time >= supplyExit) {
       if (b.z > 4.47 && b.z < 6.05 && x > 6.2) return drive('Park at Stage', point(6.68, 4.1), 3.8)
       if (b.z > 5.01 && x > 5.08) return drive('Park at Stage', point(4.58, 6.49), 3.8)
@@ -96,85 +210,120 @@ export class SupplyDefense {
       if (time < MATCH_SECONDS - 1.55) return drive('Clear climb lane', point(7.63, 4.1), 3)
       return drive('Park at Stage', point(6.17, 4.1), 3)
     }
-    // A rival coming down the Amp lane can take our deliveries. Protect
-    // the landing area from the midfield side, leaving it open for cleanup.
-    if (this.variant && time > 19 && time < supplyExit - 3) {
-      const runner = passers.find((p) => p && p.z < 2.46 && X(side, p.x) < 6.55)
-      if (runner) this.protectUntil = time + (this.variant === 1 ? 4 : 9)
-      if (time < this.protectUntil) {
-        if (b.z > 4.94 && x < 6.55) return drive('Cross for cover', point(6.88, 6.58), 4.8)
-        if (b.z > 2.16 && x > 5) return drive('Cover Amp lane', point(6.84, 1.42), 4.8)
-        const lane = runner ? clamp(runner.z, 1.09, 1.97) : 1.42
-        return drive(
-          'Protect deliveries',
-          point(runner ? clamp(X(side, runner.x) + 0.45, 3.36, 5.15) : 4.42, lane),
-          3.9,
-        )
-      }
-    }
-    // When the supplier cuts inside, meet it at the open truss exit.
-    // Commit to one brief challenge, then release the lane. Always
-    // pass the midfield foot on the outside before crossing its line.
+    const passers = this.tracks.flatMap((motion, i) => {
+      const seen = motion.sample(centers[i], frameTime)
+      if (!seen) return []
+      const { p, vx, vz } = seen
+      const lead = clamp(time - frameTime + (dist(b, p) - 1) / 7, 0.12, 0.4)
+      return [{ ...p, slot: i, tx: X(side, p.x + vx * lead), tz: p.z + vz * lead }]
+    })
+    // Chase a live inside run through the open gap. End the cut as
+    // soon as the runner turns away, leaving the outer lane exposed.
     const under = passers.find(
-      (p) => p && X(side, p.x) > 3.1 && X(side, p.x) < 7.55 && p.z > 3.42 && p.z < 4.92,
+      (p) => X(side, p.x) > 3.1 && X(side, p.x) < 7.8 && p.z > 3.42 && p.z < 4.92,
     )
     if (
+      !this.railOnly &&
       under &&
-      time > AUTO_SECONDS + 7 &&
+      time > AUTO_SECONDS + 4 &&
       time > this.nextCover &&
       time > this.recoverUntil &&
-      time < supplyExit - 3
+      time < supplyExit - 2
     ) {
       this.coverUntil = time + guardProfiles[this.variant].duration
       this.nextCover = time + guardProfiles[this.variant].reset
     }
-    if (time < this.coverUntil) {
-      if (b.z > 5.85 && x < 6.5) return drive('Round Stage foot', point(6.96, 6.42), 4.6)
-      return drive('Challenge inside pass', point(6.65, 4.16), 4.45)
+    if (under && time < this.coverUntil) {
+      if (b.z > 5 && x < 6.5) return drive('Round Stage foot', point(6.96, 6.42), 4.8)
+      if (b.z < 3.32 && x < 6.5) return drive('Round Stage foot', point(6.96, 1.54), 4.8)
+      if (abs(b.z - 4.1) > 0.63) return drive('Challenge inside pass', point(6.79, 4.12), 4.8)
+      return drive(
+        'Challenge inside pass',
+        point(clamp(under.tx + 0.17, 4.48, 7.76), clamp(under.tz, 3.81, 4.48)),
+        4.85,
+      )
     }
-    // The second slot starts in the Amp lane. Let opening traffic cross
-    // before entering the passing lane beside the near Stage foot.
-    if (this.variant && b.z < 2.34 && x < 6.6)
-      return drive('Return to coverage', point(6.96, 1.54), 4.8)
-    if (b.z < 5.35 && x > 5.3) return drive('Cross to Source lane', point(7.65, 6.95), 4.8)
-    if (time < AUTO_SECONDS + 1.66) return drive('Watch Source lane', point(6.83, 5.56), 4.45)
-    if (time < AUTO_SECONDS + 3.42) return drive('Watch Source lane', point(5.01, 6.63), 4.45)
-    const rival = passers
-      .filter((p): p is XZ => !!p && X(side, p.x) < 8 && p.z > 5.35)
-      .sort((p, q) => dist(b, p) - dist(b, q))[0]
+    // Rejoin the outside route after a shove, an inside cut or a late preload.
+    if (b.z < 2.34 && x < 6.6) return drive('Return to coverage', point(6.96, 1.54), 4.8)
+    if (b.z >= 2.34 && b.z < 5.08 && x < 6.5)
+      return drive('Return to coverage', point(6.97, 4.1), 4.8)
+    if (this.railOnly && b.z < 6.09 && x <= 5.3)
+      return drive('Cross to Source lane', point(4.53, 6.8), 4.85)
+    if (b.z < (this.railOnly ? 6.12 : 5.35) && x > 5.3)
+      return drive('Cross to Source lane', point(7.65, 6.95), 4.8)
+    // Keep one camera slot through pickup, outbound run and the empty
+    // return. The inside supplier can cross closer without stealing the
+    // assignment. If the mark disappears, reacquire on the rail only.
+    const lane = passers.filter((p) => X(side, p.x) < 9.3 && p.z > (this.railOnly ? 6.12 : 5.35))
+    let rival = lane.sort((p, q) => dist(b, p) - dist(b, q)).at(0)
+    if (this.railOnly) {
+      rival = lane.find((p) => p.slot === this.mark)
+      if (!rival && (this.mark === undefined || time - this.lastSeen > 1.35))
+        rival = lane
+          .filter((p) => p.z > 6.81 || (p.slot === 2 && p.z > 6.18))
+          .sort((p, q) => q.z - p.z)[0]
+      if (rival) {
+        this.mark = rival.slot
+        this.lastSeen = time
+      }
+    }
     const close = rival && dist(b, rival) < 1.48
     if (close) this.contestSince ??= time
     else this.contestSince = undefined
 
     // Bound even open-floor shoves that never start a referee pin count.
     // Brake early if pushed back toward the diagonal Source wall.
-    const approaching = x < 4.22 || x + sign(side) * b.vx * 0.32 < 3.95
+    const approaching =
+      x < 4.22 || x + sign(side) * b.vx * 0.32 < (this.railOnly && rival ? 4.47 : 3.95)
     if (
       approaching ||
       (this.contestSince !== undefined && time - this.contestSince > 2.45 + this.style * 0.48)
     ) {
-      this.recoverUntil = time + 1.22
+      this.recoverUntil = time + 0.92
       this.contestSince = undefined
     }
     if (time < this.recoverUntil) {
       // When pushed past the passer, leave sideways first. A straight
       // return to our Wing here would keep pushing into the same robot.
-      if (x > 6.45 && b.z > 6.2 && close && X(side, rival.x) < x)
-        return drive('Reset passing lane', point(x, 5.42), 4.5)
-      if (x > 5.25) return drive('Reset passing lane', point(4.4, 6.58), 4.5)
-      if (b.z > 5.73 && x < 4.28) return drive('Clear Source traffic', point(4.46, 5.57), 4.35)
-      return drive('Reset passing lane', point(4.73, 5.63), 4.35)
+      if (x > 6.45 && b.z > 6.2 && rival && close && X(side, rival.x) < x)
+        return drive('Reset passing lane', point(x, this.railOnly ? 6.24 : 5.42), 4.5)
+      if (this.railOnly) {
+        // A returning passer can carry us all the way into its Source.
+        // First slip across its heading, then attack the exit from the
+        // open side. Don't brake to a stop at the recovery point.
+        if (rival && close && X(side, rival.x) > x && b.z > 6.42)
+          return drive('Reset passing lane', point(x, 6.16), 4.8)
+        const clear = point(4.72, 6.24)
+        if (dist(b, clear) < 0.36 && !close) this.recoverUntil = time
+        else return drive('Reset passing lane', clear, 4.8)
+      } else {
+        if (x > 5.25) return drive('Reset passing lane', point(4.4, 6.58), 4.5)
+        if (b.z > 5.73 && x < 4.28) return drive('Clear Source traffic', point(4.46, 5.57), 4.35)
+        return drive('Reset passing lane', point(4.73, 5.63), 4.35)
+      }
     }
-    if (!rival) return drive('Watch Source lane', point(5.1, 6.91), 4.45)
+    if (!rival)
+      return drive(
+        'Watch Source lane',
+        this.lanes.cross(b, point(4.52, 6.3), point(6.74, 7.18)),
+        4.8,
+      )
     const nx = X(side, rival.x)
-    const z = clamp(rival.z, 6.32, 7.5)
+    const z = clamp(rival.tz, 6.24, 7.53)
     const envelope = { ...rival, yaw: 0, half: b.half * Math.SQRT2 + 0.12 }
     if (nx < 3.25 || pocket(opponent(side), envelope) === 'Source')
-      return drive('Guard Source exit', point(4.92, z), 4.2)
+      return drive(
+        'Guard Source exit',
+        this.lanes.cross(b, point(4.42, this.railOnly ? 6.22 : 5.72), point(4.54, 7.33)),
+        4.45,
+      )
     return drive(
       'Cut off pass',
-      point(clamp(nx, 4.62, guardProfiles[this.variant].reach + this.style * 0.45), z),
-      4.55,
+      point(
+        clamp(rival.tx + 0.18, 4.48, guardProfiles[this.variant].reach + 1.42 + this.style * 0.45),
+        z,
+      ),
+      4.95,
     )
   }
 }
@@ -183,9 +332,7 @@ export class SupplyDefense {
 // The second slot marks a visible Note in the mechanism.
 class ScorerTrack {
   private camera = new DelayedCenters()
-  private last?: XZ & { time: number }
-  private vx = 0
-  private vz = 0
+  private motion = new Motion()
   observe(now: number, own: XZ, scorer: Player) {
     const b = dist(own, scorer.body) < cameraRange ? scorer.body : undefined
     this.camera.record(now, [b, scorer.held ? b : undefined])
@@ -193,17 +340,8 @@ class ScorerTrack {
   sample(time: number) {
     const frame = this.camera.snapshot(time)
     const [p, loaded] = frame?.centers ?? []
-    if (!p || !frame) {
-      this.last = undefined
-      return
-    }
-    if (this.last && frame.time > this.last.time) {
-      const dt = frame.time - this.last.time
-      this.vx = 0.35 * this.vx + (0.65 * (p.x - this.last.x)) / dt
-      this.vz = 0.35 * this.vz + (0.65 * (p.z - this.last.z)) / dt
-    } else if (!this.last) this.vx = this.vz = 0
-    this.last = { ...p, time: frame.time }
-    return { p, loaded: !!loaded, vx: this.vx, vz: this.vz, age: time - frame.time }
+    const track = this.motion.sample(p, frame?.time ?? time)
+    if (track && frame) return { ...track, loaded: !!loaded, age: time - frame.time }
   }
 }
 
@@ -212,6 +350,7 @@ class ScorerTrack {
 // space every command. Break off early when a better pickup opens up.
 export class Challenge {
   private track = new ScorerTrack()
+  private cover = new Coverage()
   private amplified = false
   private until = 0
   private next = 0
@@ -274,7 +413,9 @@ export class Challenge {
       )
         return
       const clear = (vz < -0.42 && p.z > 1.07) || gap < 1.36
-      const exit = point(clear ? clamp(x + 0.65, 2.25, 3.65) : 2.65, clear ? 2.62 : 1.85)
+      const exit = clear
+        ? point(clamp(x + 0.8, 2.4, 3.88), 2.64)
+        : this.cover.cross(b, point(2.42, 2.22), point(3.97, 1.83))
       return { ...drive('Cover Amp exit', exit, 3.6, sign(side) > 0 ? 0 : Math.PI), intake: true }
     }
     const pickup = notes.sort((a, b) => dist(a, future) - dist(b, future))[0]
@@ -283,7 +424,7 @@ export class Challenge {
     const active = time < this.until
     if (!active) {
       if (time < this.next) return
-      const range = (aggressive ? 2.35 : 1.8) + (this.amplified ? 0.65 : 0) + (closing ? 0.27 : 0)
+      const range = (aggressive ? 2.62 : 1.8) + (this.amplified ? 0.65 : 0) + (closing ? 0.27 : 0)
       if (gap > range || !(loaded || race || (closing && (aggressive || this.amplified)))) return
       this.until = time + (aggressive ? 2.25 : 1.24) + (this.amplified ? 0.42 : 0)
       this.next = this.until + (aggressive ? 0.33 : 0.64)
@@ -313,6 +454,7 @@ export class Challenge {
 // No future commands, shot solutions, or ground-truth scorer velocities.
 export class Press {
   private track = new ScorerTrack()
+  private cover = new Coverage()
   private nextFlank = 0
   private closingSince?: number
   private switchUntil = 0
@@ -344,7 +486,8 @@ export class Press {
       this.entered = true
     }
     const track = this.track.sample(time)
-    if (!track) return drive('Guard Speaker', away(2.32, opening))
+    if (!track)
+      return drive('Guard Speaker', this.cover.cross(b, away(2.32, opening), away(4.52, 1.76)))
     const { p, loaded, vx, vz, age } = track
     const gap = dist(b, p)
     const lead = clamp(age + gap * 0.085, 0.14, 0.42)
@@ -366,10 +509,23 @@ export class Press {
       if (pocket(enemy, envelope(future)) === 'Amp')
         return drive('Block Amp exit', away(x, 2.55), 3)
     }
-    if (pocket(enemy, envelope(p)) || min(p.z, predict.z) < 1.46 || b.z + b.vz * 0.22 < 1.24)
-      return drive('Block Amp exit', away(clamp(targetX, 1.68, 3.65), 2.55), 3)
+    if (pocket(enemy, envelope(p)) || min(p.z, predict.z) < 1.46 || b.z + b.vz * 0.22 < 1.24) {
+      // Keep a lane of stopping room. Cut across the next delivery
+      // from the Speaker side without chasing through the protected tape.
+      const inside = away(clamp(targetX, 1.62, 2.73), 2.61)
+      const outside = away(clamp(targetX + 1.62, 3.88, 4.85), 2.29)
+      return drive('Block Amp exit', this.cover.cross(b, inside, outside), 4.3)
+    }
     if (min(dist(p, pad), dist(predict, pad)) < 1.04)
-      return drive('Guard Podium exit', away(2.24, p.z < pad.z ? 2.35 : 5.65), 3)
+      return drive(
+        'Guard Podium exit',
+        this.cover.cross(
+          b,
+          away(2.24, p.z < pad.z ? 2.35 : 5.65),
+          away(1.52, p.z < pad.z ? 3.08 : 5.03),
+        ),
+        3.6,
+      )
     // Force the pickup to take a longer path. Once loaded, close across
     // the shooter's heading and maintain bumper pressure through the feed.
     const goalSide = clamp(targetX, 1.45, 5.2)

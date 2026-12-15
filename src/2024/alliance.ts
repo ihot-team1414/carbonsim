@@ -73,7 +73,7 @@ export class Alliance2024 {
   }
   private get soloPasser() {
     return (
-      (this.tactic === 'steal' || !!this.designatedDefender) &&
+      !!this.designatedDefender &&
       !this.rotating &&
       (this.tactic !== 'press' || this.time < ENDGAME_START - 2.5)
     )
@@ -119,7 +119,7 @@ export class Alliance2024 {
       new Player(side, x, z, seed, slot + (away ? 3 : 0), notes)
     const own = role === 'cleanup'
     // Keep the physical opening lanes fixed as 1414 swaps roster slots.
-    const rail = isStrategy(tactic) && role === 'passer'
+    const rail = isStrategy(tactic) && (role === 'passer' || role === 'cycler')
     this.lead = own
       ? make(1.43, SPEAKERS[side].z, 0)
       : rail
@@ -133,9 +133,10 @@ export class Alliance2024 {
       const first = own ? make(1.2, 5.4, 1) : this.lead,
         second = rail ? make(1.2, 5.4, 2) : make(1.3, 1.03, 2)
       this.players.push(own ? first : this.cleanup, second)
-      const supplyDefense = tactic === 'flex' || tactic === 'contain' || tactic === 'single'
+      const railGuard = tactic === 'single' || tactic === 'steal'
+      const supplyDefense = tactic === 'flex' || tactic === 'contain' || railGuard
       const dedicated = role === 'defender' || tactic === 'press' || supplyDefense
-      const third = role === 'passer' ? second : first
+      const third = role === 'passer' || role === 'cycler' ? second : first
       if (dedicated) this.designatedDefender = third
       if (tactic === 'flex') {
         const spread = this.variation(third)
@@ -146,8 +147,8 @@ export class Alliance2024 {
       }
       const supplyJob = (p: Player) => {
         if (!supplyDefense && !isStrategy(tactic)) return 'pair'
-        if (p !== third) return 'relay'
-        return tactic === 'steal' ? 'cycle' : 'support'
+        if (p !== third) return tactic === 'steal' ? 'cycle' : 'relay'
+        return tactic === 'steal' ? 'guard' : 'support'
       }
       this.passers = [first, second].map(
         (p, i) =>
@@ -163,10 +164,11 @@ export class Alliance2024 {
           ),
       )
       const assignment = (p: Player) => {
-        if (tactic === 'steal' && p === third && policy?.challenge) return 'steal'
+        if (tactic === 'steal' && p !== third && p !== this.cleanup && policy?.challenge)
+          return 'steal'
         if (!dedicated) return isStrategy(tactic) ? 'off' : tactic
         if (p !== this.designatedDefender) return 'off'
-        return supplyDefense ? 'contain' : 'press'
+        return railGuard ? 'single' : supplyDefense ? 'contain' : 'press'
       }
       this.defense = [this.cleanup, first, second].map(
         (p, i) =>
@@ -176,7 +178,7 @@ export class Alliance2024 {
             i,
             assignment(p),
             this.variation(p),
-            tactic === 'steal' ? policy?.challenge : policy?.specialist,
+            tactic === 'steal' && p !== third ? policy?.challenge : policy?.specialist,
           ),
       )
     }
@@ -219,6 +221,7 @@ export class Alliance2024 {
           seed: this.seed,
           variation: this.variation(c),
           cleanupVariant: this.policy?.cleanup,
+          roam: this.tactic === 'steal',
           robot: { ...c.body },
           traffic: this.traffic,
           passes: this.reserved,
@@ -238,15 +241,22 @@ export class Alliance2024 {
           match: this.match,
         })
     }
-    // Only one defensive assignment per side, including Source pressure.
+    if (!this.traffic) return
+    // The far cycler can finish the run when the cleanup robot radios
+    // that it has left to collect. No opposing pose is sent over radio.
+    const roaming = this.tactic === 'steal' && X(this.side, c.body.x) > 8.25 && !c.held
     const marked =
-      this.tactic === 'steal' &&
-      !!this.policy?.challenge &&
-      (this.defense[0]?.deliveriesCovered(this.time) ?? false)
+      this.tactic === 'steal' && (this.defense[0]?.deliveriesCovered(this.time) ?? false)
+    // Decide the rail assignment first, even when 1414 has exchanged
+    // slots with its teammate. A pin release can briefly free the other
+    // cycler to challenge a pickup. The guard always has first refusal.
+    const guard = this.designatedDefender
+    const order = guard && guard === this.passers[1]?.player ? [1, 0] : [0, 1]
     let screening = false
-    this.passers.forEach((p, i) => {
+    order.forEach((i) => {
+      const p = this.passers[i]
       if (p.player === this.lead && manual) return
-      const available = !screening && !busy(i + 1)
+      const available = p.player === guard || (!screening && !busy(i + 1))
       const play = this.defense[i + 1].command(this.time, available && !this.rotating)
       if (this.defense[i + 1].active) p.resumeAfterDefense()
       p.player.command =
@@ -258,6 +268,7 @@ export class Alliance2024 {
           this.rotating || this.tactic === 'double',
           this.match,
           marked,
+          roaming,
         )
       if (!play && p.screening) screening = true
     })
@@ -349,14 +360,21 @@ export class Alliance2024 {
         available(pad, 0.98),
     )
     const chute = SOURCES[this.side].feed
-    const feed =
-      receivers.sort((a, b) => dist(a.player.body, a.pad) - dist(b.player.body, b.pad))[0]?.pad ??
-      (!this.lead.held &&
-      (!this.traffic || manual) &&
-      dist(this.lead.body, chute) < 2.5 &&
-      available(chute, 1.6)
-        ? chute
-        : undefined)
+    const collecting =
+      this.tactic === 'steal' &&
+      !this.cleanup.held &&
+      dist(this.cleanup.body, chute) < 2.45 &&
+      available(chute, 1.25)
+    const feed = collecting
+      ? chute
+      : (receivers.sort((a, b) => dist(a.player.body, a.pad) - dist(b.player.body, b.pad))[0]
+          ?.pad ??
+        (!this.lead.held &&
+        (!this.traffic || manual) &&
+        dist(this.lead.body, chute) < 2.5 &&
+        available(chute, 1.6)
+          ? chute
+          : undefined))
     if (!feed) return
     const dx = sign(this.side) * 0.62,
       dz = 0.42

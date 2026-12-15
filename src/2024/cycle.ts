@@ -76,6 +76,7 @@ export class Cycle {
   private yieldUntil = 0
   private inbound?: Incoming
   private escapeUntil = 0
+  private sweepBack = false
   constructor(
     private player: Player,
     private variant: Variant,
@@ -98,6 +99,7 @@ export class Cycle {
     others: readonly (XZ | undefined)[],
     drive: Drive,
     marked = false,
+    roaming = false,
   ): Command2024 | undefined {
     const a = this.player,
       b = a.body,
@@ -114,7 +116,7 @@ export class Cycle {
       crossing && others.some((r) => r && r.z > 1.7 && r.z < 3.38 && dist(r, b) < 3.75)
         ? 0.84
         : 1.54
-    if (this.adaptive && !a.held && time >= MATCH_SECONDS - 6.35) {
+    if (this.adaptive && !a.held && time >= MATCH_SECONDS - 4.15) {
       if (x > 7.2) return drive('Return for Park', point(6.57, lane), yaw)
       return drive('Park at Stage', point(6.17, 3.98), yaw, 3.4)
     }
@@ -175,10 +177,11 @@ export class Cycle {
     if (a.held) {
       this.arrived = undefined
       this.target = undefined
-      if (this.sourcing) this.carry = match.ampRemaining > 3.4 || match.charge === 2
+      if (this.sourcing) this.carry = roaming || match.ampRemaining > 3.4
       this.detour = false
       this.sourcing = false
       this.carry ??=
+        roaming ||
         match.ampRemaining > profile.carry ||
         match.remaining < 5 ||
         (marked && (match.ampRemaining > 3.6 || match.charge === 2))
@@ -222,7 +225,7 @@ export class Cycle {
       return drive('Leave Stage lane', point(12.22, 1.6), yaw)
     }
     if (this.sourcing) {
-      if (time < this.sourceUntil) {
+      if (time < this.sourceUntil && time < ENDGAME_START - 6) {
         if (this.detour) {
           if (b.z < 2.5 && x > 9.62) return drive('Disengage', point(9, 1.52), yaw)
           if (b.z < 4.02) return drive('Bypass cover', point(9.25, 4.46), yaw)
@@ -279,7 +282,7 @@ export class Cycle {
             ? -0.85
             : min(4.3, Math.sqrt(max(0, (d - 0.46) * 8.6))) * max(0, cos(theta - b.yaw))
         const approach = drive('Steal Note ' + (n.id + 1), n, theta, speed)
-        const floorSpeed = Math.sqrt(5 * max(0, b.z - 1.31))
+        const floorSpeed = Math.sqrt(5 * max(0, b.z - 1.37))
         return { ...approach, vz: max(-floorSpeed, approach.vz ?? 0), intake: true }
       }
       this.skip = n.id
@@ -300,7 +303,19 @@ export class Cycle {
       this.arrived = undefined
       return
     }
-    const wait = covered ? 12.02 : LENGTH - profile.edge
+    const wait = covered ? 12.13 : LENGTH - profile.edge
+    // Sweep upfield through the rolling delivery, then work back toward
+    // the inbound lane. A visible pickup or flight preempts either leg.
+    if (this.adaptive && x > 10.32) {
+      if (x >= wait - 0.23) this.sweepBack = true
+      const intercept = covered ? 10.67 : 12.02
+      if (x < intercept + 0.26) this.sweepBack = false
+      if (this.sweepBack)
+        return {
+          ...drive('Cut off delivery', point(intercept, covered ? lane : 1.82), yaw, 3.4),
+          intake: true,
+        }
+    }
     return { ...drive('Watch passing lane', point(wait, lane), yaw), intake: true }
   }
 }

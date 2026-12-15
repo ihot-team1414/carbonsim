@@ -128,7 +128,10 @@ try {
     const jobs = await page
       .locator('#role option')
       .evaluateAll((options) => options.map((o) => o.value))
-    assert.deepEqual(jobs, ['cleanup', 'passer', job])
+    assert.deepEqual(
+      jobs,
+      ours === 'steal' ? ['cleanup', 'cycler', 'defender'] : ['cleanup', 'passer', job],
+    )
     await page.locator('#role').selectOption(job)
     assert.equal(await read('gridLabel'), '1414 · ' + title)
     assert.match(await read('teamPlan'), /1414 (passes|hunts|guards)/)
@@ -162,17 +165,15 @@ try {
   url.search = '?seed=930&role=cycler&homeDefense=steal&defense=double&view=field&speed=4'
   await page.goto(url.href)
   await page.locator('#loading').waitFor({ state: 'hidden' })
-  assert.match(await read('teamPlan'), /1414 hunts loose Notes and blocks/)
-  const challenge = await page.waitForFunction(
-    () => {
-      const action = document.querySelector('#action').textContent
-      const defender = document.querySelector('#metrics').textContent.includes('Defender1414')
-      if (defender && /Block pickup|Disrupt shot|Screen scorer/.test(action)) return action
-    },
+  assert.match(
+    await read('teamPlan'),
+    /P1 cycles from cleanup.*1414 hunts loose Notes.*P2 guards the rail/,
+  )
+  await page.waitForFunction(
+    () => document.querySelector('#metrics').textContent.includes('DefenderP2'),
     null,
     { timeout: 90000 },
   )
-  console.log('1414 interrupted cycling to defend', await challenge.jsonValue())
   await page.waitForFunction(
     () =>
       /Steal Note|Relay from midfield|Carry to Speaker/.test(
@@ -182,6 +183,19 @@ try {
     { timeout: 90000 },
   )
   assert.equal(await page.locator('#role').inputValue(), 'cycler')
+  await page.locator('#strategy').click()
+  await page.locator('#role').selectOption('defender')
+  assert.match(await read('teamPlan'), /1414 guards the rail/)
+  await page.waitForFunction(
+    () =>
+      document.querySelector('#metrics').textContent.includes('Defender1414') &&
+      /Cut off pass|Guard Source exit/.test(document.querySelector('#action').textContent),
+    null,
+    { timeout: 90000 },
+  )
+  await page.locator('#role').selectOption('cleanup')
+  assert.equal(await read('gridLabel'), '1414 · Cleanup cycler')
+  assert.match(await read('teamPlan'), /1414 cycles from cleanup/)
   assert.deepEqual(errors, [])
   console.log('Loop, replay, pause, mobile role selection and solo controls passed')
 } finally {

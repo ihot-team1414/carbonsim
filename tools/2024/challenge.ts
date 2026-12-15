@@ -37,7 +37,7 @@ function series(away: Strategy, challenge: Variant) {
         })
         const team = game.home,
           rival = game.away!
-        const slotIndex = role === 'cleanup' ? 1 : role === 'passer' ? 2 : 0
+        const slotIndex = role === 'cleanup' ? 1 : role === 'defender' ? 2 : 0
         const cycler = team.players[slotIndex]
         const name = team.names[slotIndex]
         // Count all solved contact between this pair, even if neither pilot

@@ -306,7 +306,12 @@ function update() {
   stat('charge', m.charge + ' / 2')
   const job = roleName(game.homeDefense, game.role)
   stat('gridLabel', '1414 · ' + job)
-  const third = game.role === 'cleanup' ? 'P1' : game.role === 'passer' ? 'P2' : '1414'
+  const third =
+    game.role === 'cleanup'
+      ? 'P1'
+      : game.role === 'passer' || game.role === 'cycler'
+        ? 'P2'
+        : '1414'
   const feed =
     game.role === 'passer'
       ? '1414 feeds P1'
@@ -320,9 +325,18 @@ function update() {
   if (isStrategy(game.homeDefense)) {
     if (game.homeDefense === 'double')
       plan = feed + ' from the rail. ' + third + ' passes through the Stage.'
-    if (game.homeDefense === 'steal')
-      plan = feed + '. ' + third + ' hunts loose Notes and blocks the scorer between pickups.'
-    if (game.homeDefense === 'single') plan = feed + '. ' + third + ' guards the passing lanes.'
+    if (game.homeDefense === 'steal') {
+      const cleanup = game.role === 'cleanup' ? '1414' : 'P1'
+      const hunter = game.role === 'cycler' ? '1414' : 'P2'
+      plan =
+        cleanup +
+        ' cycles from cleanup. ' +
+        hunter +
+        ' hunts loose Notes. ' +
+        third +
+        ' guards the rail.'
+    }
+    if (game.homeDefense === 'single') plan = feed + '. ' + third + ' guards the rail passer.'
   } else if (game.home.designatedDefender) {
     let action = 'defends against R1.'
     if (game.homeDefense === 'contain') action = 'cuts off passes outside the Source.'
@@ -336,8 +350,8 @@ function update() {
   }
   let opponentPlan = ''
   if (game.defense === 'double') opponentPlan = ' R2 and R3 feed R1.'
-  if (game.defense === 'steal') opponentPlan = ' R2 steals passes and pressures our scorer.'
-  if (game.defense === 'single') opponentPlan = ' R2 guards the lanes.'
+  if (game.defense === 'steal') opponentPlan = ' R1 and R3 cycle. R2 guards the rail.'
+  if (game.defense === 'single') opponentPlan = ' R2 marks our rail passer.'
   if (game.defense === 'press') opponentPlan = ' R2 pressures our scorer.'
   if (game.defense === 'contain') opponentPlan = ' R2 challenges our passer.'
   if (rival?.shift && game.time < supplyExit) {
@@ -518,22 +532,24 @@ function update() {
       : locked
         ? 'Live drive starts at Teleop. Switch traffic off for immediate solo control.'
         : game.role === 'cycler'
-          ? 'Take open Notes. Block the next pickup or challenge an amplified shot. Leave the protected Amp clear and pass from midfield.'
+          ? 'Steal deliveries, carry to the Speaker or relay from midfield. P2 defends the rail.'
           : game.role === 'stage'
             ? 'Take the inner Source pickup and pass through the Stage gap. Switch to the outside lane before endgame.'
             : game.role === 'defender'
-              ? game.homeDefense === 'single'
-                ? 'Deny passes at the Source exit. Watch the inside route and protect our deliveries when a rival breaks through.'
+              ? game.homeDefense === 'single' || game.homeDefense === 'steal'
+                ? 'Mark one passer between the Stage and the rail. Stay clear of the protected Source and release pins.'
                 : game.homeDefense === 'flex'
                   ? 'Guard the Source exit. In midmatch, join P2 as a second passer, then return to defense.'
                   : game.homeDefense === 'contain'
                     ? 'Challenge passes outside the protected Source. Back off during a pin and park clear of the climber.'
                     : 'After Auto, cut off pickups, challenge the shooter and release pins. The pilot leaves before Stage protection begins.'
-              : game.autoAmplify
-                ? game.role === 'passer'
-                  ? 'Return to the far Source for each Note. P1 collects your passes and times the boost.'
-                  : 'Score twice in the Amp. Auto waits for nearby Notes, then starts a 10-second boost for up to four Speaker shots.'
-                : 'After two Amp scores, press B anytime in Teleop. Aim for four Speaker shots in 10 seconds.',
+              : game.homeDefense === 'steal'
+                ? 'Score nearby Notes first. When the wing is empty, hunt upfield or cycle from the Source.'
+                : game.autoAmplify
+                  ? game.role === 'passer'
+                    ? 'Return to the far Source for each Note. P1 collects your passes and times the boost.'
+                    : 'Score twice in the Amp. Auto waits for nearby Notes, then starts a 10-second boost for up to four Speaker shots.'
+                  : 'After two Amp scores, press B anytime in Teleop. Aim for four Speaker shots in 10 seconds.',
   )
   metrics(
     matchNumber + ' · ' + job,

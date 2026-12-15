@@ -79,6 +79,7 @@ export type ShotSolution = {
 // No live references to the other bodies, the note inventory or their routes.
 export type AutoView = {
   cleanupVariant?: Variant
+  roam?: boolean
   variation?: number
   time: number
   side: Alliance

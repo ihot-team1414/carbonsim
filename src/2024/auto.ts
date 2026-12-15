@@ -59,6 +59,10 @@ function exposure(v: AutoView, p: XZ) {
   return risk
 }
 
+// In a two-cycler lineup there is no permanent supplier. Once the home
+// floor is clear, look for midfield scraps on the way to our own Source.
+// Leave the opposing Amp-side deliveries to the other cycler.
+const roaming = (v: AutoView) => v.traffic && v.roam && v.match.phase === 'teleop' && v.time < 121
 const inTraffic = (v: AutoView) => v.traffic && v.match.phase !== 'auto'
 function shootingLanes(v: AutoView) {
   const { robot: b, side } = v
@@ -103,7 +107,7 @@ export class Auto2024 {
         // Loose staging Notes on the way out are still fair game.
         const guard = { ...n, half: 1.28, yaw: 0 }
         return (
-          x < LENGTH / 2 + 1.2 &&
+          (x < LENGTH / 2 + 1.2 || (roaming(v) && n.z > 3.52)) &&
           !(x < 3.85 && n.z > 5.54) &&
           pocket(opponent(v.side), guard) !== 'Source'
         )
@@ -169,7 +173,8 @@ export class Auto2024 {
           },
         })
       }
-      if (m.phase !== 'auto' && !v.traffic) tasks.push({ key: 'source', point: SOURCES[side].feed })
+      if ((m.phase !== 'auto' && !v.traffic) || roaming(v))
+        tasks.push({ key: 'source', point: SOURCES[side].feed })
       else {
         // Sweep both open lanes within camera range of the landing spots,
         // looking through midfield. Reacquire immediately on a new exposure.
@@ -241,7 +246,17 @@ export class Auto2024 {
               distance(p, b) + 1 < distance(n, b) &&
               (this.skip.get('note' + p.id) ?? 0) <= time,
           )) ||
-        (r.task.key === 'source' && notes.some((n) => distance(n, SOURCES[v.side].feed) < 2)) ||
+        (r.task.key === 'source' &&
+          (v.traffic
+            ? !roaming(v) ||
+              this.candidates(v).some(
+                (n) =>
+                  (this.skip.get('note' + n.id) ?? 0) <= time &&
+                  (distance(n, b) < 5 ||
+                    X(v.side, b.x) < 7 ||
+                    distance(n, SOURCES[v.side].feed) < 2),
+              )
+            : notes.some((n) => distance(n, SOURCES[v.side].feed) < 2))) ||
         (r.task.goal === 'amp' && (m.amplified || m.charge === 2)))
     )
       r = undefined

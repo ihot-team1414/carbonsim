@@ -40,7 +40,7 @@ export class Passer {
     return this.job === 'relay'
   }
   private get relief() {
-    return this.job === 'support' || this.job === 'cycle'
+    return this.job === 'support' || this.job === 'cycle' || this.job === 'guard'
   }
   screens = 0
   screening = false
@@ -59,7 +59,7 @@ export class Passer {
     readonly player: Player,
     private lane: number,
     private seed: number,
-    private job: 'pair' | 'relay' | 'support' | 'cycle' = 'pair',
+    private job: 'pair' | 'relay' | 'support' | 'cycle' | 'guard' = 'pair',
     private variation = 0,
     private variant: Variant = 0,
     intercept: Variant = 0,
@@ -68,7 +68,8 @@ export class Passer {
     const { side } = player
     const feed = SOURCES[side].feed
     // A single supplier can use the shorter outside circuit in either roster slot.
-    const outer = !this.relief && (lane || this.relay)
+    // Leave the inner bay to a cycler crossing back through the Stage.
+    const outer = this.job === 'guard' || (!this.relief && (lane || this.relay))
     this.pad = {
       x: feed.x - sign(side) * (outer ? 1.05 : 0.25),
       z: feed.z + (outer ? 0.74 : -0.36),
@@ -90,6 +91,7 @@ export class Passer {
     rotating = false,
     match?: Readonly<Match2024>,
     marked = false,
+    roaming = false,
   ): Command2024 {
     this.screening = false
     const { player: a, lane: i, pad } = this
@@ -139,6 +141,7 @@ export class Passer {
         this.vision.snapshot(time)?.centers.slice(1) ?? [],
         drive,
         marked,
+        roaming,
       )
       if (command) return command
     }
@@ -361,8 +364,12 @@ export class DefensePlay {
   ) {
     if (mode === 'steal' && variant) this.challenge = new Challenge(variant)
     if (mode === 'press' && slot > 0) this.press = new Press(seed)
-    if (mode === 'contain' && slot > 0)
-      this.supplyDefense = new SupplyDefense(variation * (draw(seed, 64000 + slot) - 0.5), variant)
+    if ((mode === 'contain' || mode === 'single') && slot > 0)
+      this.supplyDefense = new SupplyDefense(
+        variation * (draw(seed, 64000 + slot) - 0.5),
+        variant,
+        mode === 'single',
+      )
     this.next = AUTO_SECONDS + (slot === 0 ? 2 : 7 + slot * 3) + draw(seed, 51000 + slot) * 3
   }
   observe(time: number, rivals: Player[], boosted = false) {
@@ -400,8 +407,15 @@ export class DefensePlay {
       return follow(b, p, yaw, cap)
     }
     this.repositioning = true
-    const visible = this.vision.snapshot(time)?.centers ?? []
-    const release = this.release.command(time, a, visible, drive)
+    const frame = this.vision.snapshot(time)
+    const visible = frame?.centers ?? []
+    const release = this.release.command(
+      time,
+      a,
+      visible,
+      drive,
+      this.mode === 'single' && time < supplyExit,
+    )
     if (release) return release
     const [scorer, ...others] = visible
     // Plan from delayed centers with room for the largest rotated bumper.
@@ -424,13 +438,21 @@ export class DefensePlay {
       }
       // If returning passers have got goal-side of us, leave across the
       // lane first. Trying to push back into both passers traps us.
+      if (time < this.yieldUntil && this.mode === 'single')
+        return drive('Clear protected Source', point(b.z > 6.42 ? x : 4.6, 6.16), 4.5)
       if (time < this.yieldUntil)
         return drive('Clear protected Source', x < 2.95 ? point(2.25, 4.89) : point(4.21, 5.72), 3)
     }
     if (!available) return
     if (this.supplyDefense) {
       this.repositioning = time <= AUTO_SECONDS || time >= supplyExit
-      return this.supplyDefense.command(time, a, others, drive)
+      return this.supplyDefense.command(
+        time,
+        a,
+        this.mode === 'single' ? [...others, scorer] : others,
+        drive,
+        frame?.time ?? time,
+      )
     }
     this.repositioning = false
     if (this.mode === 'steal')

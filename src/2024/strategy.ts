@@ -4,9 +4,9 @@ export const strategies = ['double', 'steal', 'single'] as const
 export type Strategy = (typeof strategies)[number]
 export const isStrategy = (mode: Defense): mode is Strategy =>
   mode === 'double' || mode === 'steal' || mode === 'single'
-export const specialist = { double: 'stage', steal: 'cycler', single: 'defender' } as const
+export const specialist = { double: 'stage', steal: 'defender', single: 'defender' } as const
 export function rolesFor(mode: Defense): readonly Role[] {
-  if (isStrategy(mode)) return ['cleanup', 'passer', specialist[mode]]
+  if (isStrategy(mode)) return ['cleanup', mode === 'steal' ? 'cycler' : 'passer', specialist[mode]]
   return mode === 'flex' || mode === 'contain' || mode === 'press'
     ? ['cleanup', 'passer', 'defender']
     : ['cleanup', 'passer']
@@ -15,9 +15,9 @@ export function rolesFor(mode: Defense): readonly Role[] {
 // A change of strategy keeps the driver in the equivalent roster slot.
 export function roleFor(mode: Defense, requested: string): Role {
   const jobs = rolesFor(mode)
-  if (requested === 'cleanup' || requested === 'passer') return requested
-  if (requested === 'defender' || requested === 'stage' || requested === 'cycler')
-    return jobs[2] ?? 'passer'
+  if (requested === 'cleanup') return requested
+  if (requested === 'passer' || requested === 'cycler') return jobs[1]
+  if (requested === 'defender' || requested === 'stage') return jobs[2] ?? 'passer'
   return 'cleanup'
 }
 export const strategyNames = {
@@ -33,7 +33,11 @@ export const roleNames = {
   defender: 'Defender',
 }
 export const roleName = (mode: Defense, role: Role) =>
-  role === 'passer' && isStrategy(mode) ? 'Rail passer' : roleNames[role]
+  mode === 'steal' && role === 'cleanup'
+    ? 'Cleanup cycler'
+    : role === 'passer' && isStrategy(mode)
+      ? 'Rail passer'
+      : roleNames[role]
 
 export const defaultHome = (role: Role): Strategy =>
   role === 'cycler' ? 'steal' : role === 'defender' ? 'single' : 'double'
@@ -61,10 +65,12 @@ export const baseline: Record<Strategy, Policy> = {
   steal: { cleanup: 0, passer: 0, specialist: 0 },
   single: { cleanup: 0, passer: 0, specialist: 1 },
 }
-// Winners of tools/2024/train.ts, followed by its --intercept round.
+// The keys follow roster order. In Note stealing, passer tunes the second
+// cycler and specialist tunes the rail guard. See docs/2024.md for the
+// earlier self-play rounds and the two-cycler lineup trials.
 export const trained: Record<Strategy, Policy> = {
   double: { cleanup: 2, passer: 0, specialist: 2 },
-  steal: { cleanup: 2, passer: 2, specialist: 2, intercept: 1, challenge: 2 },
+  steal: { cleanup: 1, passer: 1, specialist: 2, intercept: 1, challenge: 2 },
   single: { cleanup: 1, passer: 1, specialist: 2 },
 }
 export const cleanupProfiles = [
