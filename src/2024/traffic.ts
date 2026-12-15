@@ -1,7 +1,7 @@
 import { passProfiles, type Variant } from './strategy'
-import { Cycle } from './cycle'
+import { Cycle, guardedLane } from './cycle'
 import type { Match2024 } from './rules'
-import { Press, PinRelease, SupplyDefense, supplyExit } from './press'
+import { Challenge, Press, PinRelease, SupplyDefense, supplyExit } from './press'
 import { defaultLimits, type Body } from '../../shared/physics'
 import { cameraRange, DelayedCenters, draw } from '../../shared/sim'
 import { LENGTH, WIDTH, SOURCES, X, sign, type Alliance, type XZ } from './field'
@@ -29,6 +29,9 @@ export class Passer {
   private stalledSince = 0
   private separateUntil = 0
   private cycle?: Cycle
+  resumeAfterDefense() {
+    this.cycle?.resumeAfterDefense()
+  }
   get wantsSource() {
     return !this.cycle || this.cycle.sourcing
   }
@@ -60,6 +63,7 @@ export class Passer {
     private variation = 0,
     private variant: Variant = 0,
     intercept: Variant = 0,
+    adaptive = false,
   ) {
     const { side } = player
     const feed = SOURCES[side].feed
@@ -75,7 +79,7 @@ export class Passer {
     this.outlets = [[2.73, 0.97], [1.78, 1.15], this.relay ? [2.34, 1.43] : [2.57, 2.36]].map(
       ([x, z]) => ({ x: X(side, x), z }),
     )
-    if (this.job === 'cycle') this.cycle = new Cycle(player, variant, intercept)
+    if (this.job === 'cycle') this.cycle = new Cycle(player, variant, intercept, adaptive)
     player.passTarget = this.spots[lane]
   }
 
@@ -85,6 +89,7 @@ export class Passer {
     soloPasser = false,
     rotating = false,
     match?: Readonly<Match2024>,
+    marked = false,
   ): Command2024 {
     this.screening = false
     const { player: a, lane: i, pad } = this
@@ -133,6 +138,7 @@ export class Passer {
         match,
         this.vision.snapshot(time)?.centers.slice(1) ?? [],
         drive,
+        marked,
       )
       if (command) return command
     }
@@ -336,6 +342,7 @@ export class DefensePlay {
   private returning = false
   private shadow = false
   private press?: Press
+  private challenge?: Challenge
   private supplyDefense?: SupplyDefense
   private release = new PinRelease()
   action = ''
@@ -352,16 +359,27 @@ export class DefensePlay {
     variation = 0,
     variant: Variant = 0,
   ) {
+    if (mode === 'steal' && variant) this.challenge = new Challenge(variant)
     if (mode === 'press' && slot > 0) this.press = new Press(seed)
     if (mode === 'contain' && slot > 0)
       this.supplyDefense = new SupplyDefense(variation * (draw(seed, 64000 + slot) - 0.5), variant)
     this.next = AUTO_SECONDS + (slot === 0 ? 2 : 7 + slot * 3) + draw(seed, 51000 + slot) * 3
   }
-  observe(time: number, rivals: Player[]) {
+  observe(time: number, rivals: Player[], boosted = false) {
+    this.challenge?.observe(time, this.player.body, rivals[0], boosted)
     this.press?.observe(time, this.player.body, rivals[0])
     this.vision.record(
       time,
       rivals.map((p) => (distance(p.body, this.player.body) < cameraRange ? p.body : undefined)),
+    )
+  }
+  // A single radio call from cleanup. Only report defenders that have
+  // reached our usual landing area in the delivered camera frame.
+  deliveriesCovered(time: number) {
+    return (
+      this.vision
+        .snapshot(time)
+        ?.centers.some((p) => p && p.z < 3.25 && X(this.player.side, p.x) < 4.12) ?? false
     )
   }
   clear() {
@@ -415,6 +433,8 @@ export class DefensePlay {
       return this.supplyDefense.command(time, a, others, drive)
     }
     this.repositioning = false
+    if (this.mode === 'steal')
+      return guardedLane(a, others) ? undefined : this.challenge?.command(time, a, drive)
     if (this.mode === 'press') return this.press?.command(time, a, drive)
     if (
       this.mode === 'off' ||

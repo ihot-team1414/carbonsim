@@ -123,3 +123,158 @@ test('a full match can turn a stolen delivery into a legal same-Note relay and a
     g.launches.some((l) => l.time > 15 && l.player === '1414' && l.target === 'speaker'),
   ).toBeTrue()
 }, 45000)
+
+test('the cycler can challenge a loaded scorer, break off for a better steal and leave with it', () => {
+  for (const side of sides) {
+    const game = new Game2024({ side, role: 'cycler', defense: 'double', homeDefense: 'steal' })
+    const pilot = game.home.lead,
+      scorer = game.away!.cleanup
+    const d = game.home.defense[1]
+    const here = (x: number, z: number) => ({ x: X(side, x), z })
+    const held = pilot.held!
+    pilot.held = undefined
+    Object.assign(pilot.body, here(12.6, 1.8))
+    Object.assign(scorer.body, here(14.6, 2.1))
+    d.observe(32, [scorer])
+    expect(d.command(32.07, true)).toBeUndefined()
+    expect(d.command(32.09, false)).toBeUndefined()
+    const play = d.command(32.09, true)
+    expect(d.action).toBe('Disrupt shot')
+    expect(game.home.defender).toBe('1414')
+    expect(play?.intake).toBeTrue()
+    expect((side === 'blue' ? 1 : -1) * play!.vx!).toBeGreaterThan(0)
+    // The Note enters our intake corridor while the challenge is active.
+    const n = floorNote(0, here(13.18, 1.8))
+    pilot.observe(32.1, [n])
+    d.observe(32.1, [scorer])
+    expect(d.command(32.17, true)).toBeDefined()
+    expect(d.command(32.19, true)).toBeUndefined()
+    expect(game.home.defender).toBeUndefined()
+    pilot.held = held
+    pilot.observe(32.2, [])
+    d.observe(32.2, [scorer], true)
+    expect(d.command(32.3, true)).toBeUndefined()
+    expect(game.home.passers[0].command(32.3, true, true, false, game.match).shoot).toBeFalse()
+    expect(game.home.passers[0].action).toBe('Relay from midfield')
+  }
+})
+
+test('a contested delivery prompts a pickup block, a second rival opens the supply detour', () => {
+  for (const side of sides) {
+    const g = new Game2024({ side, role: 'cycler', homeDefense: 'steal', defense: 'single' })
+    const c = g.home.lead,
+      other = g.away!,
+      d = g.home.defense[1],
+      p = g.home.passers[0]
+    const guard = other.designatedDefender!,
+      scorer = other.cleanup
+    c.held = scorer.held = undefined
+    Object.assign(c.body, { x: X(side, 12.8), z: 1.76 })
+    Object.assign(scorer.body, { x: X(side, 14.7), z: 2.12 })
+    c.observe(34, [floorNote(0, { x: X(side, 14.3), z: 2.5 })])
+    d.observe(34, [scorer])
+    expect(d.command(34.1, true)?.intake).toBeTrue()
+    expect(d.action).toBe('Block pickup')
+    Object.assign(guard.body, { x: X(side, 11.7), z: 1.61 })
+    d.observe(34.1, [scorer])
+    d.observe(34.15, [scorer, guard])
+    p.observe(34.15, g.home.passers[1].player, [scorer, guard])
+    expect(d.command(34.22, true)).toBeDefined()
+    expect(d.command(34.24, true)).toBeUndefined()
+    p.command(34.24, true, true, false, g.match)
+    expect(p.action).toBe('Round the guard')
+    expect(p.wantsSource).toBeTrue()
+  }
+})
+
+test('amplification expands the challenge range but Amp protection and pin release take priority', () => {
+  for (const side of sides) {
+    const g = new Game2024({ side, role: 'cycler', homeDefense: 'steal', defense: 'double' })
+    const c = g.home.lead,
+      d = g.home.defense[1],
+      scorer = g.away!.cleanup
+    c.held = undefined
+    Object.assign(c.body, { x: X(side, 12.2), z: 1.83 })
+    Object.assign(scorer.body, { x: X(side, 14.9), z: 1.86 })
+    d.observe(35, [scorer])
+    expect(d.command(35.09, true)).toBeUndefined()
+    d.observe(35.1, [scorer], true)
+    expect(d.command(35.19, true)).toBeDefined()
+    expect(d.action).toBe('Disrupt shot')
+    c.body.x = X(side, 12.6)
+    scorer.body.z = 0.64
+    d.observe(35.2, [scorer], true)
+    d.command(35.29, true)
+    expect(d.action).toBe('Cover Amp exit')
+    expect(d.path.at(-1)!.z).toBeGreaterThan(1.7)
+    c.pinCount = { started: 32.7, seconds: 2.6 }
+    d.command(35.3, true)
+    expect(d.action).toBe('Release pin')
+    expect(d.active).toBeFalse()
+    c.pinCount = undefined
+    expect(d.command(36, true)).toBeUndefined()
+    d.observe(128, [scorer], true)
+    expect(d.command(128.09, true)).toBeUndefined()
+  }
+})
+
+test('an intermittent blocker makes physical contact during aim and then returns to cycling', () => {
+  const g = new Game2024({ seed: 930, role: 'cycler', homeDefense: 'steal', defense: 'double' })
+  const actions = new Set<string>()
+  let stealsAtFirstContact: number | undefined
+  let resumed = false,
+    overlap = false
+  for (let i = 0; i < 4500; i++) {
+    g.step(1 / 30)
+    const active = g.home.defense.filter((p) => p.active)
+    if (active.length > 1 || (active.length > 0 && g.home.passers.some((p) => p.screening)))
+      overlap = true
+    if (g.home.defender) {
+      actions.add(g.action)
+      if (g.home.aimContact > 0) stealsAtFirstContact ??= g.home.takeaways[0]
+    } else if (
+      stealsAtFirstContact !== undefined &&
+      g.home.takeaways[0] > stealsAtFirstContact &&
+      g.action === 'Relay from midfield'
+    )
+      resumed = true
+  }
+  expect(actions.has('Block pickup')).toBeTrue()
+  expect(actions.has('Disrupt shot')).toBeTrue()
+  expect(g.home.aimContact).toBeGreaterThan(0)
+  expect(resumed).toBeTrue()
+  expect(overlap).toBeFalse()
+}, 45000)
+
+test('cleanup can warn of a covered landing lane only after the frame arrives', () => {
+  for (const side of sides) {
+    const g = new Game2024({ side, role: 'cycler', homeDefense: 'steal', defense: 'steal' })
+    const p = g.home.passers[0],
+      cleanup = g.home.defense[0],
+      rival = g.away!.players[1]
+    const b = g.home.lead.body
+    Object.assign(b, { x: X(side, 9.4), z: 1.54 })
+    Object.assign(rival.body, { x: X(side, 2.59), z: 1.66 })
+    cleanup.observe(38, [rival])
+    expect(cleanup.deliveriesCovered(38.07)).toBeFalse()
+    expect(cleanup.deliveriesCovered(38.09)).toBeTrue()
+    // Point the relay closer to CRESCENDO's Amp when the landing spot is
+    // occupied. A new camera frame cannot move the target mid-stroke.
+    p.command(38.09, true, true, false, g.match, cleanup.deliveriesCovered(38.09))
+    const spot = { ...p.player.passTarget }
+    expect(X(side, spot.x)).toBeCloseTo(1.86)
+    p.player.held!.state = 'feed'
+    cleanup.observe(38.1, [])
+    expect(cleanup.deliveriesCovered(38.19)).toBeFalse()
+    p.command(38.19, true, true, false, g.match, false)
+    expect(p.player.passTarget).toEqual(spot)
+    // Decide to carry at the next pickup with an amplification bank.
+    p.player.held = undefined
+    p.command(40, true, true, false, g.match, false)
+    p.player.held = floorNote(22, b)
+    p.player.held.state = 'intake'
+    g.match.charge = 2
+    expect(p.command(41, true, true, false, g.match, true).target).toBe('speaker')
+    expect(p.action).toBe('Carry to Speaker')
+  }
+})

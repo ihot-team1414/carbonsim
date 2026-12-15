@@ -3,7 +3,7 @@ import { defaultLimits } from '../../shared/physics'
 import { X, sign, LENGTH, type XZ } from './field'
 import { SHOOTER, shotMargin } from './notes'
 import type { Player } from './robot'
-import { ENDGAME_START, type Match2024 } from './rules'
+import { ENDGAME_START, MATCH_SECONDS, type Match2024 } from './rules'
 import { cycleProfiles, type Variant } from './strategy'
 import type { Command2024, Note } from './types'
 import { canFeedHome, opponent, pocket } from './zones'
@@ -51,6 +51,15 @@ export class Incoming {
   }
 }
 
+// A second opponent between us and midfield can trap us against the
+// protected Amp. Identify the lane from delivered positions alone.
+export function guardedLane(player: Player, others: readonly (XZ | undefined)[]) {
+  const s = player.side
+  return others.some(
+    (r) => r && r.z < 2.88 && X(s, r.x) > 9.3 && X(s, r.x) < 14.2 && dist(player.body, r) < 3.5,
+  )
+}
+
 // Hunt at the landing end of the opponent's passes. Enter the Amp-side
 // corridor through midfield. Only the referee knows who last touched a Note.
 export class Cycle {
@@ -66,12 +75,19 @@ export class Cycle {
   private detour = false
   private yieldUntil = 0
   private inbound?: Incoming
+  private escapeUntil = 0
   constructor(
     private player: Player,
     private variant: Variant,
     private intercept: Variant = 0,
+    private adaptive = false,
   ) {
     if (intercept) this.inbound = new Incoming()
+  }
+  resumeAfterDefense() {
+    this.arrived = undefined
+    this.target = undefined
+    this.sourcing = this.detour = false
   }
   observe(time: number, notes: readonly Note[]) {
     this.inbound?.observe(time, this.player, notes)
@@ -81,6 +97,7 @@ export class Cycle {
     match: Readonly<Match2024>,
     others: readonly (XZ | undefined)[],
     drive: Drive,
+    marked = false,
   ): Command2024 | undefined {
     const a = this.player,
       b = a.body,
@@ -90,12 +107,47 @@ export class Cycle {
     const profile = cycleProfiles[this.variant]
     const point = (x: number, z: number) => ({ x: X(s, x), z })
     const yaw = s === 'blue' ? 0 : PI
-    const lane = 1.54
+    // Give robots approaching the protected Stage a clear lane. In the
+    // last seconds the empty cycler cannot finish another round trip.
+    const crossing = this.adaptive && time >= ENDGAME_START - 2 && x > 8.8 && x < 12.48 && b.z < 2.6
+    const lane =
+      crossing && others.some((r) => r && r.z > 1.7 && r.z < 3.38 && dist(r, b) < 3.75)
+        ? 0.84
+        : 1.54
+    if (this.adaptive && !a.held && time >= MATCH_SECONDS - 6.35) {
+      if (x > 7.2) return drive('Return for Park', point(6.57, lane), yaw)
+      return drive('Park at Stage', point(6.17, 3.98), yaw, 3.4)
+    }
+    if (
+      crossing &&
+      !a.held &&
+      others.some((r) => r && r.z > 1.74 && r.z < 3.34 && dist(r, b) < 2.8)
+    )
+      return drive('Yield at Stage', point(12.65, lane), yaw)
     const clear = canFeedHome(s, b, false, SHOOTER.feedSeconds)
     const scorer = others[0]
     const guarded = others
       .slice(1)
       .some((r) => r && r.z < 2.72 && X(s, r.x) > 10.1 && X(s, r.x) < 13.76 && dist(r, b) < 2.6)
+    // With two rivals covering the landing area, take the open return
+    // lane. Keep a loaded Note and go around the guard instead of forcing
+    // it back through the Amp. An empty robot rotates to help at Source.
+    if (this.adaptive && time < ENDGAME_START - 9 && a.held?.state !== 'feed') {
+      if (x > 9.48 && b.z < 2.94 && guardedLane(a, others.slice(1))) {
+        if (x >= 11.82) this.escapeUntil = time + 1.65
+        if (!a.held && !this.sourcing) {
+          this.sourcing = true
+          this.sourceUntil = time + 8
+          this.detour = x < 11.82
+          this.arrived = undefined
+        }
+      }
+      if (time < this.escapeUntil && x > 11.45 && b.z < 3.6) {
+        if (x > 13.3 && b.z < 2.5)
+          return drive('Escape double coverage', point(13.88, 3.1), yaw, 4.5)
+        return drive('Round the guard', point(12.16, 4.32), yaw)
+      }
+    }
     const descending = scorer && this.previousZ !== undefined && scorer.z < this.previousZ
     this.previousZ = scorer?.z
     const covered =
@@ -126,7 +178,10 @@ export class Cycle {
       if (this.sourcing) this.carry = match.ampRemaining > 3.4 || match.charge === 2
       this.detour = false
       this.sourcing = false
-      this.carry ??= match.ampRemaining > profile.carry || match.remaining < 5
+      this.carry ??=
+        match.ampRemaining > profile.carry ||
+        match.remaining < 5 ||
+        (marked && (match.ampRemaining > 3.6 || match.charge === 2))
       // Leave the Wing before feeding home. The same chassis speed, aim
       // and release checks apply to a stolen Note and a normal pickup.
       // The intercept profiles return Source pickups through the Stage gap.
@@ -155,7 +210,7 @@ export class Cycle {
           shoot: aim && clear && (quality || x < 2.95 || match.remaining < 1),
         }
       }
-      if (a.held.state !== 'feed') a.passTarget = point(2.4, 1.44)
+      if (a.held.state !== 'feed') a.passTarget = marked ? point(1.86, 0.98) : point(2.4, 1.44)
       return {
         ...drive('Relay from midfield', point(9.47, lane), yaw),
         aim: x < 11.8,

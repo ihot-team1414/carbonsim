@@ -159,15 +159,25 @@ export class Alliance2024 {
             this.variation(p),
             p === third ? policy?.specialist : policy?.passer,
             policy?.intercept,
+            !!policy?.challenge,
           ),
       )
       const assignment = (p: Player) => {
+        if (tactic === 'steal' && p === third && policy?.challenge) return 'steal'
         if (!dedicated) return isStrategy(tactic) ? 'off' : tactic
         if (p !== this.designatedDefender) return 'off'
         return supplyDefense ? 'contain' : 'press'
       }
       this.defense = [this.cleanup, first, second].map(
-        (p, i) => new DefensePlay(p, seed, i, assignment(p), this.variation(p), policy?.specialist),
+        (p, i) =>
+          new DefensePlay(
+            p,
+            seed,
+            i,
+            assignment(p),
+            this.variation(p),
+            tactic === 'steal' ? policy?.challenge : policy?.specialist,
+          ),
       )
     }
   }
@@ -187,7 +197,7 @@ export class Alliance2024 {
     })
     if (rival) {
       const opponents = [rival.cleanup, ...rival.passers.map((p) => p.player)]
-      this.defense.forEach((d) => d.observe(this.time, opponents))
+      this.defense.forEach((d) => d.observe(this.time, opponents, rival.match.amplified))
       this.passers.forEach((p, i) =>
         p.observe(this.time, this.passers[1 - i].player, opponents, notes),
       )
@@ -229,11 +239,16 @@ export class Alliance2024 {
         })
     }
     // Only one defensive assignment per side, including Source pressure.
+    const marked =
+      this.tactic === 'steal' &&
+      !!this.policy?.challenge &&
+      (this.defense[0]?.deliveriesCovered(this.time) ?? false)
     let screening = false
     this.passers.forEach((p, i) => {
       if (p.player === this.lead && manual) return
       const available = !screening && !busy(i + 1)
       const play = this.defense[i + 1].command(this.time, available && !this.rotating)
+      if (this.defense[i + 1].active) p.resumeAfterDefense()
       p.player.command =
         play ??
         p.command(
@@ -242,6 +257,7 @@ export class Alliance2024 {
           this.soloPasser,
           this.rotating || this.tactic === 'double',
           this.match,
+          marked,
         )
       if (!play && p.screening) screening = true
     })

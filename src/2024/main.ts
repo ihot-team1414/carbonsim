@@ -321,7 +321,7 @@ function update() {
     if (game.homeDefense === 'double')
       plan = feed + ' from the rail. ' + third + ' passes through the Stage.'
     if (game.homeDefense === 'steal')
-      plan = feed + '. ' + third + ' hunts loose Notes in the opposing Wing.'
+      plan = feed + '. ' + third + ' hunts loose Notes and blocks the scorer between pickups.'
     if (game.homeDefense === 'single') plan = feed + '. ' + third + ' guards the passing lanes.'
   } else if (game.home.designatedDefender) {
     let action = 'defends against R1.'
@@ -336,7 +336,7 @@ function update() {
   }
   let opponentPlan = ''
   if (game.defense === 'double') opponentPlan = ' R2 and R3 feed R1.'
-  if (game.defense === 'steal') opponentPlan = ' R2 hunts our passes.'
+  if (game.defense === 'steal') opponentPlan = ' R2 steals passes and pressures our scorer.'
   if (game.defense === 'single') opponentPlan = ' R2 guards the lanes.'
   if (game.defense === 'press') opponentPlan = ' R2 pressures our scorer.'
   if (game.defense === 'contain') opponentPlan = ' R2 challenges our passer.'
@@ -385,22 +385,15 @@ function update() {
     (m.phase === 'endgame' && overlaps(b, markingsFor[opponent(side)].stage) ? 'Stage' : undefined)
   const pin = game.referee.pinSignal(subject)
   const beyond = m.phase === 'auto' && acrossCenter(side, b)
-  const hint =
-    locked && !watching
-      ? 'Controls at Teleop'
-      : owner.designatedDefender === subject &&
-          owner.defender === owner.names[slot] &&
-          !subject.held
-        ? owner.tactic === 'contain' || owner.tactic === 'flex' || owner.tactic === 'single'
-          ? 'Deny passes'
-          : 'Guard scorer'
-        : restriction === 'G404'
-          ? 'Return to your Wing'
-          : restriction === 'G414'
-            ? live && !watching
-              ? 'Pass short or carry out'
-              : 'Carry to midfield'
-            : 'Pass or shoot'
+  const defending = owner.defender === owner.names[slot] && !subject.held
+  let hint = 'Pass or shoot'
+  if (restriction === 'G414')
+    hint = live && !watching ? 'Pass short or carry out' : 'Carry to midfield'
+  if (restriction === 'G404') hint = 'Return to your Wing'
+  if (defending && owner.designatedDefender === subject)
+    hint = owner.tactic === 'press' ? 'Guard scorer' : 'Deny passes'
+  if (defending && owner.tactic === 'steal') hint = owner.actions[slot]
+  if (locked && !watching) hint = 'Controls at Teleop'
   stat('zoneName', zone)
   stat(
     'zoneHint',
@@ -525,7 +518,7 @@ function update() {
       : locked
         ? 'Live drive starts at Teleop. Switch traffic off for immediate solo control.'
         : game.role === 'cycler'
-          ? 'Collect loose deliveries. Carry back for an amplified shot or pass from midfield. If the lane is empty, reload at the Source.'
+          ? 'Take open Notes. Block the next pickup or challenge an amplified shot. Leave the protected Amp clear and pass from midfield.'
           : game.role === 'stage'
             ? 'Take the inner Source pickup and pass through the Stage gap. Switch to the outside lane before endgame.'
             : game.role === 'defender'

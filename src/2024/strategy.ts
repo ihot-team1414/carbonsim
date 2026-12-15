@@ -53,6 +53,8 @@ export type Policy = Readonly<{
   passer: Variant
   specialist: Variant
   intercept?: Variant
+  // 0 or absent keeps the original cycler. See tools/2024/challenge.ts.
+  challenge?: Variant
 }>
 export const baseline: Record<Strategy, Policy> = {
   double: { cleanup: 0, passer: 0, specialist: 0 },
@@ -62,7 +64,7 @@ export const baseline: Record<Strategy, Policy> = {
 // Winners of tools/2024/train.ts, followed by its --intercept round.
 export const trained: Record<Strategy, Policy> = {
   double: { cleanup: 2, passer: 0, specialist: 2 },
-  steal: { cleanup: 2, passer: 2, specialist: 2, intercept: 1 },
+  steal: { cleanup: 2, passer: 2, specialist: 2, intercept: 1, challenge: 2 },
   single: { cleanup: 1, passer: 1, specialist: 2 },
 }
 export const cleanupProfiles = [

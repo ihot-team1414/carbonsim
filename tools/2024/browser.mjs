@@ -159,6 +159,29 @@ try {
   assert.equal(await page.locator('#homeDefense').inputValue(), 'double')
   assert.equal(await page.locator('#defense').inputValue(), 'steal')
   assert.match(await read('teamPlan'), /P1 passes through the Stage/)
+  url.search = '?seed=930&role=cycler&homeDefense=steal&defense=double&view=field&speed=4'
+  await page.goto(url.href)
+  await page.locator('#loading').waitFor({ state: 'hidden' })
+  assert.match(await read('teamPlan'), /1414 hunts loose Notes and blocks/)
+  const challenge = await page.waitForFunction(
+    () => {
+      const action = document.querySelector('#action').textContent
+      const defender = document.querySelector('#metrics').textContent.includes('Defender1414')
+      if (defender && /Block pickup|Disrupt shot|Screen scorer/.test(action)) return action
+    },
+    null,
+    { timeout: 90000 },
+  )
+  console.log('1414 interrupted cycling to defend', await challenge.jsonValue())
+  await page.waitForFunction(
+    () =>
+      /Steal Note|Relay from midfield|Carry to Speaker/.test(
+        document.querySelector('#action').textContent,
+      ),
+    null,
+    { timeout: 90000 },
+  )
+  assert.equal(await page.locator('#role').inputValue(), 'cycler')
   assert.deepEqual(errors, [])
   console.log('Loop, replay, pause, mobile role selection and solo controls passed')
 } finally {

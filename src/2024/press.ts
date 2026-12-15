@@ -3,7 +3,7 @@ import { cameraRange, DelayedCenters, draw } from '../../shared/sim'
 import { defaultLimits, FieldContacts } from '../../shared/physics'
 import { FIELD, SPEAKERS, X, sign, type XZ } from './field'
 import { AUTO_SECONDS, ENDGAME_START, MATCH_SECONDS } from './rules'
-import { opponent, markingsFor, pocket } from './zones'
+import { opponent, markingsFor, pocket, protectedContact } from './zones'
 import type { Player } from './robot'
 
 const { hypot, min, max, abs } = Math
@@ -179,14 +179,140 @@ export class SupplyDefense {
   }
 }
 
-// Single assignment for a whole teleoperated shift. The opposing scorer
-// is tracked through the camera, including an observed Note in its arm.
-// No future commands, shot solutions, or ground-truth scorer velocities.
-export class Press {
+// Both pressure roles use the same delayed observation of a scorer.
+// The second slot marks a visible Note in the mechanism.
+class ScorerTrack {
   private camera = new DelayedCenters()
   private last?: XZ & { time: number }
   private vx = 0
   private vz = 0
+  observe(now: number, own: XZ, scorer: Player) {
+    const b = dist(own, scorer.body) < cameraRange ? scorer.body : undefined
+    this.camera.record(now, [b, scorer.held ? b : undefined])
+  }
+  sample(time: number) {
+    const frame = this.camera.snapshot(time)
+    const [p, loaded] = frame?.centers ?? []
+    if (!p || !frame) {
+      this.last = undefined
+      return
+    }
+    if (this.last && frame.time > this.last.time) {
+      const dt = frame.time - this.last.time
+      this.vx = 0.35 * this.vx + (0.65 * (p.x - this.last.x)) / dt
+      this.vz = 0.35 * this.vz + (0.65 * (p.z - this.last.z)) / dt
+    } else if (!this.last) this.vx = this.vz = 0
+    this.last = { ...p, time: frame.time }
+    return { p, loaded: !!loaded, vx: this.vx, vz: this.vz, age: time - frame.time }
+  }
+}
+
+// An empty cycler can interrupt its normal route for a short challenge.
+// Re-evaluate possession, public amplification, pickup races and protected
+// space every command. Break off early when a better pickup opens up.
+export class Challenge {
+  private track = new ScorerTrack()
+  private amplified = false
+  private until = 0
+  private next = 0
+
+  constructor(private variant: Variant) {}
+  observe(now: number, own: XZ, scorer: Player, boosted: boolean) {
+    this.track.observe(now, own, scorer)
+    this.amplified = boosted
+  }
+  command(time: number, player: Player, drive: Drive) {
+    const seen = this.track.sample(time)
+    if (
+      !seen ||
+      seen.age > 0.21 ||
+      time <= AUTO_SECONDS ||
+      time >= ENDGAME_START - 3 ||
+      player.held
+    )
+      return
+    const { p, loaded, vx, vz, age } = seen
+    const b = player.body,
+      side = player.side,
+      enemy = opponent(side)
+    const x = X(enemy, b.x),
+      gap = dist(b, p)
+    const aggressive = this.variant === 2
+    if (x > 4.98 || b.z > 3.5 || X(enemy, p.x) > 4.35 || p.z > 3.29 || gap > 3.35) return
+    const point = (x: number, z: number) => ({ x: X(enemy, x), z })
+    const horizon = age + clamp((gap - 1) / 4, 0.12, 0.32)
+    const future = { x: p.x + vx * horizon, z: p.z + vz * horizon }
+    const footprint = (v: XZ) => ({ ...v, half: b.half * Math.SQRT2 + 0.07, yaw: 0 })
+    const brake = age + clamp(-b.vz / defaultLimits.acceleration, 0.12, 0.55)
+    const stopped = { x: b.x + b.vx * brake, z: b.z + b.vz * brake }
+    const notes = player.floor(time).filter((n) => X(enemy, n.x) < 4.55 && n.z > 0.85 && n.z < 3.45)
+    const ready = notes.some((n) => {
+      const d = dist(n, b)
+      const facing = ((n.x - b.x) * Math.cos(b.yaw) + (n.z - b.z) * Math.sin(b.yaw)) / max(0.01, d)
+      return (
+        (d < 0.95 && facing > 0.6) || (d < 1.65 && d + 0.34 * (1 - facing) < dist(n, future) - 0.15)
+      )
+    })
+    if (ready && !(loaded && this.amplified && gap < 1.55)) return
+    const now = protectedContact(enemy, footprint(p), footprint(b), false)
+    const ahead = protectedContact(enemy, footprint(future), footprint(stopped), false)
+    if (
+      now ||
+      ahead ||
+      min(p.z, future.z) < 1.26 ||
+      (vz < -0.6 && p.z < 1.96 && gap < 1.85) ||
+      min(b.z, stopped.z) < 1.21
+    ) {
+      // Cover the exit without chasing into the protected area. Keep
+      // lateral space while the scorer is travelling toward the Amp.
+      if (
+        now?.area === 'Podium' ||
+        ahead?.area === 'Podium' ||
+        x > 4.16 ||
+        X(enemy, p.x) > 3.35 ||
+        b.z > 3.14
+      )
+        return
+      const clear = (vz < -0.42 && p.z > 1.07) || gap < 1.36
+      const exit = point(clear ? clamp(x + 0.65, 2.25, 3.65) : 2.65, clear ? 2.62 : 1.85)
+      return { ...drive('Cover Amp exit', exit, 3.6, sign(side) > 0 ? 0 : Math.PI), intake: true }
+    }
+    const pickup = notes.sort((a, b) => dist(a, future) - dist(b, future))[0]
+    const race = pickup && dist(pickup, future) < 1.93
+    const closing = (b.x - p.x) * (vx - b.vx) + (b.z - p.z) * (vz - b.vz) > 0
+    const active = time < this.until
+    if (!active) {
+      if (time < this.next) return
+      const range = (aggressive ? 2.35 : 1.8) + (this.amplified ? 0.65 : 0) + (closing ? 0.27 : 0)
+      if (gap > range || !(loaded || race || (closing && (aggressive || this.amplified)))) return
+      this.until = time + (aggressive ? 2.25 : 1.24) + (this.amplified ? 0.42 : 0)
+      this.next = this.until + (aggressive ? 0.33 : 0.64)
+    }
+    // Close across the shooter's travel, or put the intake between the
+    // approaching scorer and its next pickup. Keep away from the Amp tape.
+    const cut = !loaded && pickup ? min(0.85, 0.9 / max(0.1, dist(pickup, future))) : 0
+    const tx = X(enemy, future.x) + (pickup ? cut * (X(enemy, pickup.x) - X(enemy, future.x)) : 0)
+    const tz = future.z + (pickup ? cut * (pickup.z - future.z) : 0)
+    const goal = point(clamp(tx - (loaded ? 0.23 : 0.04), 1.58, 3.95), clamp(tz - 0.09, 1.28, 2.93))
+    const target = !loaded && pickup ? pickup : p
+    const yaw = Math.atan2(target.z - b.z, target.x - b.x)
+    return {
+      ...drive(
+        loaded ? 'Disrupt shot' : race ? 'Block pickup' : 'Screen scorer',
+        goal,
+        gap < 1.44 ? 3.1 : 4.65,
+        yaw,
+      ),
+      intake: true,
+    }
+  }
+}
+
+// Single assignment for a whole teleoperated shift. The opposing scorer
+// is tracked through the camera, including an observed Note in its arm.
+// No future commands, shot solutions, or ground-truth scorer velocities.
+export class Press {
+  private track = new ScorerTrack()
   private nextFlank = 0
   private closingSince?: number
   private switchUntil = 0
@@ -197,8 +323,7 @@ export class Press {
 
   constructor(private seed: number) {}
   observe(now: number, own: XZ, scorer: Player) {
-    const b = dist(own, scorer.body) < cameraRange ? scorer.body : undefined
-    this.camera.record(now, [b, scorer.held ? b : undefined])
+    this.track.observe(now, own, scorer)
   }
   command(time: number, player: Player, drive: Drive) {
     if (time < AUTO_SECONDS) return
@@ -218,25 +343,16 @@ export class Press {
       if (x > 3.15) return drive('Cross for defense', away(2.32, b.z < 4 ? 1.46 : 6.54), 4.85)
       this.entered = true
     }
-    const frame = this.camera.snapshot(time)
-    const [p, loaded] = frame?.centers ?? []
-    if (!p || !frame) {
-      this.last = undefined
-      return drive('Guard Speaker', away(2.32, opening))
-    }
-    if (this.last && frame.time > this.last.time) {
-      const dt = frame.time - this.last.time
-      this.vx = 0.35 * this.vx + (0.65 * (p.x - this.last.x)) / dt
-      this.vz = 0.35 * this.vz + (0.65 * (p.z - this.last.z)) / dt
-    } else if (!this.last) this.vx = this.vz = 0
-    this.last = { ...p, time: frame.time }
+    const track = this.track.sample(time)
+    if (!track) return drive('Guard Speaker', away(2.32, opening))
+    const { p, loaded, vx, vz, age } = track
     const gap = dist(b, p)
-    const lead = clamp(time - frame.time + gap * 0.085, 0.14, 0.42)
-    const predict = { x: p.x + this.vx * lead, z: p.z + this.vz * lead }
+    const lead = clamp(age + gap * 0.085, 0.14, 0.42)
+    const predict = { x: p.x + vx * lead, z: p.z + vz * lead }
     const targetX = X(enemy, predict.x)
     const pad = markingsFor[enemy].podium
     const envelope = (v: XZ) => ({ ...v, half: Math.SQRT2 * b.half + 0.09, yaw: 0 })
-    const slowing = hypot(this.vx, this.vz) < 0.88
+    const slowing = hypot(vx, vz) < 0.88
     if (time > this.nextFlank && gap > 1.65) {
       this.flank = draw(this.seed, 72000 + this.episode++) < 0.5 ? -1 : 1
       this.nextFlank = time + 3
@@ -244,10 +360,9 @@ export class Press {
     // The scorer can reach the protected tape while we are braking.
     // Allow for the age of the camera frame and the time to reverse the
     // closing drive. Separate first, then track laterally across the exit.
-    if (gap < 1.75 && this.vz < 0 && p.z < 2.6) {
-      const horizon =
-        time - frame.time + min(0.6, (max(0, -b.vz) + 1.25) / defaultLimits.acceleration)
-      const future = { x: p.x + this.vx * horizon, z: max(0, p.z + this.vz * horizon) }
+    if (gap < 1.75 && vz < 0 && p.z < 2.6) {
+      const horizon = age + min(0.6, (max(0, -b.vz) + 1.25) / defaultLimits.acceleration)
+      const future = { x: p.x + vx * horizon, z: max(0, p.z + vz * horizon) }
       if (pocket(enemy, envelope(future)) === 'Amp')
         return drive('Block Amp exit', away(x, 2.55), 3)
     }
