@@ -1,5 +1,5 @@
 import { passProfiles, type Variant } from './strategy'
-import { Cycle, guardedLane } from './cycle'
+import { Cycle, guardedLane, type Relay } from './cycle'
 import type { Match2024 } from './rules'
 import { Challenge, Press, PinRelease, SupplyDefense, supplyExit } from './press'
 import { defaultLimits, type Body } from '../../shared/physics'
@@ -95,7 +95,7 @@ export class Passer {
     match?: Readonly<Match2024>,
     marked = false,
     roaming = false,
-    relayHome = false,
+    outlet?: Relay,
     patrol = 0,
   ): Command2024 {
     this.screening = false
@@ -147,7 +147,7 @@ export class Passer {
         drive,
         marked,
         roaming,
-        relayHome,
+        outlet,
         patrol,
       )
       if (command) return command

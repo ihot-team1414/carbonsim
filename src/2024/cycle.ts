@@ -9,6 +9,7 @@ import type { Command2024, Note } from './types'
 import { canFeedHome, opponent, pocket } from './zones'
 
 const { hypot, atan2, min, max, cos, PI } = Math
+export type Relay = 'midfield' | 'wing'
 type Drive = (label: string, point: XZ, yaw?: number, cap?: number) => Command2024
 const dist = (a: XZ, b: XZ) => hypot(a.x - b.x, a.z - b.z)
 
@@ -17,7 +18,18 @@ const dist = (a: XZ, b: XZ) => hypot(a.x - b.x, a.z - b.z)
 export class Incoming {
   private camera = new DelayedCenters()
   private previous?: ReturnType<DelayedCenters['snapshot']>
-  private last?: { time: number; z: number }
+  private last?: { time: number; z: number; vz: number; vx: number }
+  // Flight height is unavailable. Use the lane crossing to estimate
+  // a landing band, then drive through the drop with the rollers open.
+  approach(time: number) {
+    const track = this.last
+    if (!track || time >= track.time + 0.35) return
+    const x = track.z > 2 ? 14.08 : track.z < 1.4 ? 13.8 : 14.45
+    const z = max(1.27, min(2.78, track.z + ((x - 13.64) * track.vz) / track.vx))
+    const touchdown = track.time + (x - 13.64) / track.vx
+    const progress = max(0, min(1, (time - touchdown + 0.28) / 0.38))
+    return { x: x - 1.27 + 1.22 * progress, z: z + 0.13, turn: z < 1.48 ? -0.35 : 0 }
+  }
   observe(time: number, player: Player, notes: readonly Note[]) {
     this.camera.record(
       time,
@@ -43,7 +55,7 @@ export class Incoming {
           const z = p.z + ((p.z - q.z) / (frame.time - old.time)) * eta
           if (eta < 0 || eta >= soonest || z < 0.15 || z > 3.55) return
           soonest = eta
-          this.last = { time: frame.time + eta, z }
+          this.last = { time: frame.time + eta, z, vx, vz: (p.z - q.z) / (frame.time - old.time) }
         })
       }
     }
@@ -101,7 +113,7 @@ export class Cycle {
     drive: Drive,
     marked = false,
     roaming = false,
-    relayHome = false,
+    relay?: Relay,
     patrol = 0,
   ): Command2024 | undefined {
     const a = this.player,
@@ -130,20 +142,18 @@ export class Cycle {
       others.some((r) => r && r.z > 1.74 && r.z < 3.34 && dist(r, b) < 2.8)
     )
       return drive('Yield at Stage', point(12.65, lane), yaw)
-    // When Stage protection is about to begin, give up the far
-    // receiving pocket. Read the same inbound lane from midfield and
-    // pursue loose short passes outside the truss footprint.
-    if (patrol && time >= ENDGAME_START - 2.8 && !a.held && b.z < 3.1) {
+    // Continue taking deliveries beyond the Stage. On the way back
+    // into that pocket, check for short passes from the outside lane.
+    if (patrol && time >= ENDGAME_START - 2.8 && x < 11.7 && !a.held && b.z < 3.1) {
       const loose = a
         .floor(time)
         .filter((n) => n.z < 2.04 && X(s, n.x) > 7.75 && X(s, n.x) < 12.2)
         .sort((a, c) => dist(b, a) - dist(b, c))[0]
-      if (loose && x < 12.5)
+      if (loose)
         return {
           ...drive('Intercept short pass', loose, atan2(loose.z - b.z, loose.x - b.x), 2.6),
           intake: true,
         }
-      if (x > 12.16) this.sweepBack = true
       if (x < 10.64) this.sweepBack = false
       return {
         ...drive('Watch passing lane', point(this.sweepBack ? 10.45 : 12.32, 1.18), yaw),
@@ -187,17 +197,23 @@ export class Cycle {
     const projected = x + max(0, speed) * (0.18 + max(0, speed) / 10)
     if (
       covered &&
-      projected > X(s, scorer.x) - 1.43 &&
+      projected > X(s, scorer.x) - (patrol ? 1.68 : 1.43) &&
       x > 10 &&
       b.z < 2.8 &&
-      dist(scorer, b) < (patrol ? 2.2 : 3.4) &&
-      (!patrol || b.z < 1.72 || scorer.z > 1.15)
+      dist(scorer, b) < (patrol ? 2.4 : 3.4)
     )
       this.yieldUntil = time + 0.32
     if (time < this.yieldUntil && a.held?.state !== 'feed') {
+      if (patrol && scorer && b.z > scorer.z + 0.48 && x > 12.4)
+        return drive(
+          'Give Amp room',
+          point(x < X(s, scorer.x) - 0.32 ? 12.35 : 13.87, 2.66),
+          yaw,
+          4.2,
+        )
       if (scorer && x > X(s, scorer.x) + 0.38 && x > 13.26)
         return drive('Give Amp room', point(14.24, 2.74), yaw, 3.75)
-      return drive('Give Amp room', point(11.78, 1.8), yaw, 4.2)
+      return drive('Give Amp room', patrol ? point(11.93, 1.9) : point(11.78, 1.8), yaw, 4.2)
     }
     if (a.held) {
       this.arrived = undefined
@@ -205,6 +221,16 @@ export class Cycle {
       if (this.sourcing) this.carry = roaming || match.ampRemaining > 3.4
       this.detour = false
       this.sourcing = false
+      // The carpet target leaves 1.25 m to the Wing tape. A pass to
+      // the home end still needs a legal release at both feed boundaries.
+      if (relay === 'midfield') {
+        if (a.held.state !== 'feed') a.passTarget = point(7.16, 1.52)
+        return {
+          ...drive('Outlet to midfield', point(12.93, 1.57), yaw),
+          aim: true,
+          shoot: hypot(b.vx, b.vz) < 1.8,
+        }
+      }
       this.carry ??=
         roaming ||
         match.ampRemaining > profile.carry ||
@@ -219,9 +245,9 @@ export class Cycle {
       }
       if (this.intercept && b.z > 3.36 && x > 9.72)
         return drive('Return through Stage', point(9.32, 4.12), yaw)
-      if (this.intercept && this.carry && !relayHome && x > 7.6 && x <= 9.72 && b.z > 2.1)
+      if (this.intercept && this.carry && !relay && x > 7.6 && x <= 9.72 && b.z > 2.1)
         return drive('Clear home approach', point(8.76, 1.6), yaw)
-      if (relayHome && b.z > 2.35 && x <= 9.72) {
+      if (relay && b.z > 2.35 && x <= 9.72) {
         if (a.held.state !== 'feed') a.passTarget = point(2.4, 1.44)
         return {
           ...drive('Relay through Stage', point(9.38, 4.17), yaw),
@@ -232,7 +258,7 @@ export class Cycle {
       if (x > 12.75 && b.z > 3.12)
         return drive('Bring Note around Stage', point(14.25, 1.8), yaw, 4.6)
       if (x > 11.4 && b.z > 1.98) return drive('Clear Stage post', point(12, 1.52), yaw)
-      if (this.carry && !relayHome) {
+      if (this.carry && !relay) {
         const p = point(2.34, 2.05)
         const aim = x < 7.6
         const quality =
@@ -282,13 +308,14 @@ export class Cycle {
       this.arrived = undefined
       return drive('Disengage', point(9, 1.52), yaw)
     }
+    // Do not keep turning back for a Note behind the Stage foot.
     const floor = a
       .floor(time)
       .filter(
         (n) =>
-          X(s, n.x) > 9.85 &&
+          X(s, n.x) > (patrol && x > 11.8 ? (n.z > 1.94 ? 12.1 : 11.8) : 9.85) &&
           n.z < 3.56 &&
-          n.z > 0.74 &&
+          n.z > (patrol ? 0.85 : 0.74) &&
           X(s, n.x) < LENGTH - 1.18 &&
           !(n.id === this.skip && time < this.retry),
       )
@@ -297,12 +324,20 @@ export class Cycle {
     const options = floor
       .filter((n) => !covered || dist(n, scorer) > 1.36)
       .sort((n, m) => cost(n) - cost(m))
-    const n = options.find((p) => p.id === this.target) ?? options[0]
+    const current = options.find((p) => p.id === this.target)
+    const n = current && (!patrol || cost(current) < cost(options[0]) + 0.35) ? current : options[0]
     if (x > 11.8) this.arrived ??= time
-    if (n && x > 10.85) {
+    if (
+      n &&
+      x > 10.85 &&
+      (!patrol ||
+        incoming === undefined ||
+        dist(b, n) < 1.15 ||
+        (n.z > 1.18 && n.z < 2.94 && dist(b, n) < 1.7))
+    ) {
       if (this.target !== n.id) {
         this.target = n.id
-        this.until = time + 1.4 + dist(n, b) * 0.4
+        this.until = time + (patrol ? 1.12 : 1.4) + dist(n, b) * (patrol ? 0.35 : 0.4)
       }
       if (time < this.until) {
         const theta = atan2(n.z - b.z, n.x - b.x),
@@ -315,19 +350,27 @@ export class Cycle {
             ? -0.85
             : min(4.3, Math.sqrt(max(0, (d - 0.46) * 8.6))) * max(0, cos(theta - b.yaw))
         const approach = drive('Steal Note ' + (n.id + 1), n, theta, speed)
-        const floorSpeed = Math.sqrt(5 * max(0, b.z - (patrol && !covered ? 1.12 : 1.37)))
+        const floorSpeed = patrol
+          ? Math.sqrt(6 * max(0, b.z - (!covered ? 1.35 : 1.59)))
+          : Math.sqrt(5 * max(0, b.z - 1.37))
         return { ...approach, vz: max(-floorSpeed, approach.vz ?? 0), intake: true }
       }
       this.skip = n.id
-      this.retry = time + 1.8
+      this.retry = time + (patrol ? 4.8 : 1.8)
     }
     this.target = undefined
     if (incoming !== undefined && x > 10.8 && !guarded) {
-      const z = max(1.36, min(2.45, incoming))
+      const cut = this.inbound?.approach(time)
+      if (cut && patrol && x > 11.8 && (!covered || dist(b, scorer) > 2.5))
+        return {
+          ...drive('Read incoming pass', point(cut.x, cut.z), yaw + sign(s) * cut.turn, 3.65),
+          intake: true,
+        }
+      const z = max(patrol ? 1.5 : 1.36, min(2.45, incoming))
       const receive = patrol
         ? covered
           ? 12.88
-          : 13.26
+          : 13.47
         : covered
           ? 12.28
           : this.intercept === 1

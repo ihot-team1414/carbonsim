@@ -16,7 +16,13 @@ const plans = {
 } as Record<string, Policy>
 const training = [24509, 75313, 88237]
 const fixtures = mode === '--fit' ? training : [37003, 81031, 66343]
-const seeds = mode === '--repeat' ? [6427, 10589, 50611] : undefined
+// Cross every evaluation seed with every job on both alliances.
+const seeds =
+  mode === '--relay'
+    ? [19207, 38453, 47917, 57467, 72559, 95021]
+    : mode === '--repeat'
+      ? [6427, 10589, 50611]
+      : undefined
 // Rank only complete matched sets. Never include held-out games or
 // reward the policy for attracting fouls during profile selection.
 if (mode === '--rank') {
@@ -60,11 +66,13 @@ if (mode === '--rank') {
   process.exit(0)
 }
 if (
-  !['--fit', '--evaluate', '--repeat'].includes(mode) ||
+  !['--fit', '--evaluate', '--repeat', '--relay'].includes(mode) ||
   !['double', 'steal', 'single', 'adaptive'].includes(opponent) ||
   !Object.hasOwn(plans, which)
 )
-  throw Error('Expected --fit|--evaluate|--repeat double|steal|single|adaptive old|installed|0|1|2')
+  throw Error(
+    'Expected --fit|--evaluate|--repeat|--relay double|steal|single|adaptive old|installed|0|1|2',
+  )
 for (const [i, role] of rolesFor('steal').entries())
   for (const seed of seeds ?? [fixtures[i]])
     for (const side of sides) {
@@ -105,12 +113,27 @@ for (const [i, role] of rolesFor('steal').entries())
           other++
         intents.add(away.tactic)
       }
+      // Link by Note, order and owner. Stop at the next release so a
+      // later recovery cannot turn a broken handoff into a conversion.
+      const events = [...home.launches, ...away.launches].sort((a, b) => a.time - b.time)
+      const next = (l: (typeof events)[number]) =>
+        events.find((e) => e.id === l.id && e.time > l.time)
       const [ours, theirs] = [home, away].map((t, i) => {
         const m = t.match,
           c = m.counts
         if (m.phase !== 'done') throw Error('Incomplete match')
         const shots = t.launches.filter((l) => l.time > AUTO_SECONDS)
         const passes = shots.filter((l) => l.target === 'pass')
+        const deliveries = passes.filter(
+          (l) => l.receivedBy && l.receivedBy !== l.player && !l.intercepted,
+        )
+        const stolen = (i ? home : away).launches.filter(
+          (l) => l.time > AUTO_SECONDS && l.intercepted,
+        )
+        const follow = stolen.flatMap((l) => {
+          const n = next(l)
+          return n && n.player === l.receivedBy ? [n] : []
+        })
         return {
           score: m.score,
           earned: m.score - m.foulPoints,
@@ -124,6 +147,18 @@ for (const [i, role] of rolesFor('steal').entries())
           received: passes.filter((l) => l.receivedBy && !l.intercepted).length,
           intercepted: passes.filter((l) => l.intercepted).length,
           steals: t.steals,
+          neutral: passes.filter((l) => l.zone === 'Opponent wing').length,
+          handoffs: deliveries.length,
+          afterSteal: {
+            relayed: follow.filter((l) => l.target === 'pass').length,
+            finished: follow.filter((l) => l.scored).length,
+            assisted: follow.filter((l) => {
+              const n = next(l)
+              return deliveries.includes(l) && n?.player === l.receivedBy && n?.scored
+            }).length,
+          },
+          transfers: game.referee.calls.filter((c) => c.side === t.side && c.rule === 'G414')
+            .length,
           roles: t.names.map((name) => {
             const own = shots.filter((l) => l.player === name)
             return {

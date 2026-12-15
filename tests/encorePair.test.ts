@@ -188,3 +188,118 @@ test('a ready Speaker shot waits for the second Amp crossing and manual timing s
     }
   }
 })
+
+test('a cycler can recover the relay after coverage clears and lock a neutral drop through feed', () => {
+  for (const side of sides) {
+    const game = new Game2024({ side, role: 'cycler', homeDefense: 'steal', defense: 'double' })
+    const { home, match } = game
+    const hunter = home.lead,
+      mate = home.cleanup
+    const rival = game.away!.cleanup
+    const at = (x: number, z = 1.52) => ({ x: X(side, x), z })
+    mate.held = undefined
+    Object.assign(hunter.body, at(13))
+    Object.assign(mate.body, at(2.3))
+    Object.assign(rival.body, at(3.1))
+    const command = (t: number) => {
+      match.elapsed = t
+      home.decide()
+      return hunter.command
+    }
+    mate.observe(39.9, [])
+    // A deep receiver needs the hunter to leave the far Wing first.
+    home.defense[0].observe(40, [rival])
+    expect(command(40.07).target).toBe('pass')
+    expect(hunter.passTarget).toEqual(at(2.4, 1.44))
+    expect(hunter.command.shoot).toBeFalse()
+    expect(command(40.09).target).toBe('amp')
+    Object.assign(mate.body, at(6))
+    Object.assign(rival.body, at(7, 5))
+    home.defense[0].observe(40.1, [rival])
+    expect(command(40.17).target).toBe('amp')
+    const outlet = command(40.19)
+    expect(outlet.target).toBe('pass')
+    expect(outlet.aim && outlet.shoot).toBeTrue()
+    const landing = { ...hunter.passTarget }
+    expect(X(side, landing.x)).toBeGreaterThan(7)
+    expect(X(side, landing.x)).toBeLessThan(8)
+    expect(home.actions).toContain('Meet relay')
+    // The receiver changes direction and coverage returns mid-stroke.
+    hunter.held!.state = 'feed'
+    hunter.target = 'pass'
+    Object.assign(mate.body, at(2))
+    Object.assign(rival.body, at(3.1))
+    home.defense[0].observe(40.2, [rival])
+    expect(command(40.29).target).toBe('pass')
+    expect(hunter.passTarget).toEqual(landing)
+  }
+})
+
+test('a busy receiver and a closing boost favor parallel finishes, with time to score', () => {
+  for (const side of sides) {
+    const game = new Game2024({ side, role: 'cycler', homeDefense: 'steal', defense: 'double' })
+    const { home, match } = game
+    const hunter = home.lead,
+      mate = home.cleanup
+    Object.assign(hunter.body, { x: X(side, 13), z: 1.65 })
+    Object.assign(mate.body, { x: X(side, 3.2), z: 2.1 })
+    match.elapsed = 42
+    match.charge = 2
+    expect(match.amplify()).toBeTrue()
+    home.decide()
+    expect(hunter.command.target).toBe('pass')
+    match.elapsed = 47.7
+    home.decide()
+    expect(hunter.command.target).toBe('speaker')
+    // Carry remains committed after the partner releases.
+    mate.held = undefined
+    match.elapsed += 0.3
+    home.decide()
+    expect(hunter.command.target).toBe('speaker')
+  }
+})
+
+test('a far-wing pass is picked up in midfield before entering the home wing on both colors', () => {
+  for (const side of sides) {
+    const g = new Game2024({ side, role: 'cycler', homeDefense: 'steal', defense: 'double' })
+    const { lead, cleanup } = g.home
+    g.match.elapsed = g.away!.match.elapsed = 40
+    for (const n of g.notes) if (n.state === 'floor' || n === cleanup.held) n.state = 'scored'
+    cleanup.held = undefined
+    Object.assign(lead.body, { x: X(side, 12.93), z: 1.57 })
+    Object.assign(cleanup.body, { x: X(side, 6.62), z: 1.52 })
+    const id = lead.held!.id
+    let pickup: number | undefined
+    for (let j = 0; j < 120; j++) {
+      g.step(1 / 30)
+      if (cleanup.held?.id === id) {
+        pickup = X(side, cleanup.body.x)
+        break
+      }
+    }
+    const pass = g.home.launches.find((l) => l.id === id)
+    expect(pass?.target).toBe('pass')
+    expect(pass?.zone).toBe('Opponent wing')
+    expect(pass?.receivedBy).toBe('P1')
+    expect(pickup).toBeGreaterThan(6)
+    expect(pickup).toBeLessThan(8)
+    expect(g.referee.calls.filter((c) => c.rule === 'G414')).toEqual([])
+  }
+})
+
+test('two loaded midfield cyclers never call for simultaneous handoffs in any profile', () => {
+  for (const coordination of [0, 1, 2] as const) {
+    const g = new Game2024({
+      role: 'cycler',
+      homeDefense: 'steal',
+      defense: 'double',
+      policy: { ...trained.steal, coordination },
+    })
+    g.match.elapsed = 32
+    Object.assign(g.home.lead.body, { x: 8.8, z: 1.5 })
+    Object.assign(g.home.cleanup.body, { x: 9.1, z: 3.9 })
+    g.home.decide()
+    expect(g.home.lead.command.target).not.toBe('pass')
+    expect(g.home.cleanup.command.target).not.toBe('pass')
+  }
+})

@@ -286,6 +286,32 @@ export class SupplyDefense {
         this.lastSeen = time
       }
     }
+    // On a coordinated steal, hold the gap for the loaded crossing.
+    // Move across the lane to reset when an empty robot comes back.
+    // The normal Source escape below still owns the last few metres.
+    if (this.switchMarks && x >= 4.15) {
+      if (!rival)
+        return drive(
+          'Watch Source lane',
+          this.lanes.cross(b, point(6.02, 6.98), point(6.21, 7.49)),
+          4.85,
+        )
+      if (!loaded[rival.slot]) {
+        if (X(side, rival.x) > x && dist(b, rival) < 1.95)
+          return drive('Reset passing lane', point(x, b.z < rival.z ? 6.22 : 7.55), 4.6)
+        return drive('Guard Source exit', point(6.02, clamp(rival.tz, 6.31, 7.48)), 4.85)
+      }
+      return drive(
+        'Cut off pass',
+        point(
+          x < 5.45 && X(side, rival.x) > x
+            ? clamp(rival.tx + 0.18, 4.67, 7.36)
+            : clamp(rival.tx - 0.8, 4.67, 6.25),
+          clamp(rival.tz, 6.24, 7.53),
+        ),
+        defaultLimits.maxSpeed,
+      )
+    }
     const close = rival && dist(b, rival) < 1.48
     if (close) this.contestSince ??= time
     else this.contestSince = undefined
