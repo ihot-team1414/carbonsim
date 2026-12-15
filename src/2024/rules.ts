@@ -1,9 +1,11 @@
 import { periodAt } from '../../shared/sim'
-import { START_X, X, inStage, type Alliance, type XZ } from './field'
+import { overlaps, reach } from './zones'
+import { START_X, X, STAGES, type Alliance, type XZ } from './field'
 import type { Goal } from './types'
 export const AUTO_SECONDS = 15,
   TELEOP_SECONDS = 135,
-  MATCH_SECONDS = AUTO_SECONDS + TELEOP_SECONDS
+  MATCH_SECONDS = AUTO_SECONDS + TELEOP_SECONDS,
+  ENDGAME_START = MATCH_SECONDS - 20
 export class Match2024 {
   elapsed = 0
   left = false
@@ -11,6 +13,9 @@ export class Match2024 {
   get leaves() {
     return Number(this.left) + this.otherLeaves.size
   }
+  parks = 0
+  foulPoints = 0
+  ensembleAwarded = false
   charge = 0
   private until = 0
   // Seconds from the human player's button press to each aperture crossing.
@@ -24,7 +29,7 @@ export class Match2024 {
   get phase() {
     if (this.elapsed >= MATCH_SECONDS) return 'done'
     if (this.elapsed <= AUTO_SECONDS) return 'auto'
-    return this.elapsed >= MATCH_SECONDS - 20 ? 'endgame' : 'teleop'
+    return this.elapsed >= ENDGAME_START ? 'endgame' : 'teleop'
   }
   get remaining() {
     return this.phase === 'auto'
@@ -43,11 +48,13 @@ export class Match2024 {
   get score() {
     const c = this.counts
     return (
+      this.foulPoints +
       2 * this.leaves +
       5 * (c.autoSpeaker + c.amplified) +
       2 * (c.autoAmp + c.speaker) +
       c.amp +
-      (this.endgame === 'climb' ? 3 : this.endgame === 'park' ? 1 : 0)
+      this.parks +
+      (this.endgame === 'climb' ? 3 : 0)
     )
   }
   amplify() {
@@ -85,22 +92,23 @@ export class Match2024 {
   ) {
     if (this.phase === 'done') return
     this.elapsed = Math.min(MATCH_SECONDS, this.elapsed + dt)
-    for (const edge of [AUTO_SECONDS, MATCH_SECONDS - 20, MATCH_SECONDS])
+    for (const edge of [AUTO_SECONDS, ENDGAME_START, MATCH_SECONDS])
       if (Math.abs(this.elapsed - edge) < 1e-8) this.elapsed = edge
     if (this.elapsed <= AUTO_SECONDS) {
-      const left = (b: typeof robot) =>
-        X(this.side, b.x) - b.half * (Math.abs(Math.sin(b.yaw)) + Math.abs(Math.cos(b.yaw))) >
-        START_X
+      const left = (b: typeof robot) => X(this.side, b.x) - reach(b) > START_X
       if (left(robot)) this.left = true
       others.forEach((b, i) => {
         if (left(b)) this.otherLeaves.add(i)
       })
     }
-    if (
-      this.elapsed === MATCH_SECONDS &&
-      this.endgame === 'none' &&
-      inStage(this.side, parkRobot, parkRobot.half)
-    )
-      this.endgame = 'park'
+    if (this.elapsed === MATCH_SECONDS) {
+      // A partner parked under the Stage also earns a point. Do not
+      // credit the same bumper for both Park and Onstage.
+      this.parks = [robot, ...others].filter(
+        (b) =>
+          !(this.endgame === 'climb' && b === parkRobot) && overlaps(b, STAGES[this.side].zone),
+      ).length
+      if (this.parks && this.endgame === 'none') this.endgame = 'park'
+    }
   }
 }

@@ -187,7 +187,14 @@ export async function createScene(host: HTMLElement) {
   const trails: { id: number; history: Knot[]; tube: Trail }[] = []
   const drive = new DriveRibbon(scene, defaultLimits.maxSpeed)
   const cones = new Predictions(scene, traffic.roster)
-  const layers = { labels: false, drive: true, trace: true, predictions: true, bumpers: true }
+  const layers = {
+    labels: false,
+    drive: true,
+    trace: true,
+    predictions: true,
+    bumpers: true,
+    zones: true,
+  }
   const labels = host.querySelectorAll<HTMLElement>('.joint')
   const gizmo = host.querySelector<SVGSVGElement>('#xyz')!
   let view: View = 'Follow',
@@ -271,7 +278,7 @@ export async function createScene(host: HTMLElement) {
       previousTime = g.time
       robot.update(g)
       robot.bumpers.visible = layers.bumpers
-      marker.visible = layers.trace && (g.mode === 'auto' ? g.target : goal) === 'pass'
+      marker.visible = layers.trace && (g.liveDrive ? goal : g.target) === 'pass'
       marker.position.set(g.passTarget.x, 0.023, g.passTarget.z)
       overlays(g)
       const visible = g.notes.filter((n) => n.state !== 'scored')
@@ -338,7 +345,7 @@ export async function createScene(host: HTMLElement) {
     if (!dirty) return false
     dirty = false
     camera.updateMatrixWorld()
-    arena(g.match, camera, b, g.away?.match)
+    arena(g.match, camera, b, g.away?.match, layers.zones)
     lights.update(camera, controls.target)
     updateRays?.()
     const beauty = () => lights.render(scene, camera)

@@ -17,6 +17,16 @@ import {
   showPanel,
 } from '../../shared/ui/chrome'
 import { icon } from '../../shared/ui/icons'
+import {
+  acrossCenter,
+  fieldZone,
+  transferRule,
+  pocket,
+  onPodium,
+  overlaps,
+  markingsFor,
+  opponent,
+} from './zones'
 import { Game2024, type Aim, type Defense } from './game'
 import { createScene, views, type View } from './scene'
 
@@ -44,15 +54,17 @@ const play = el<HTMLButtonElement>('play'),
   setup = el<HTMLDialogElement>('setup')
 alliance.value = query.get('side') === 'red' ? 'red' : 'blue'
 traffic.checked = query.get('traffic') !== '0'
-role.value = query.get('role') === 'passer' ? 'passer' : 'cleanup'
-defense.value = query.get('defense') ?? 'mixed'
-if (!defense.value) defense.value = 'mixed'
+const roleNames = { cleanup: 'Cleanup', passer: 'Passer', defender: 'Defender' }
+role.value = query.get('role') ?? 'cleanup'
+if (!role.value) role.value = 'cleanup'
+defense.value = query.get('defense') ?? 'press'
+if (!defense.value) defense.value = 'press'
 stat('speedLimit', defaultLimits.maxSpeed + ' m/s')
 const makeGame = (seed: number) =>
   new Game2024({
     seed,
     defense: defense.value as Defense,
-    role: role.value === 'passer' ? 'passer' : 'cleanup',
+    role: role.value as keyof typeof roleNames,
     side: alliance.value === 'red' ? 'red' : 'blue',
     mode: query.get('mode') === 'manual' ? 'manual' : 'auto',
     traffic: traffic.checked,
@@ -144,6 +156,7 @@ const shortcuts = [
       ['N P', 'Drive and Note paths'],
       ['0', 'Traffic predictions'],
       ['V', 'Match bumpers'],
+      ['G', 'Rule zones'],
       ['Shift F', 'Fullscreen'],
     ],
   ],
@@ -171,6 +184,10 @@ const metricRows = (id: string, labels: string[]) => {
 const metrics = metricRows('metrics', [
   'Match',
   'Last result',
+  'Foul points received',
+  'Defender',
+  'Contact during aim',
+  'Feeds contested',
   'Alliance Notes',
   'Boosted Speaker',
   'Amplified runs',
@@ -195,8 +212,12 @@ const rivalStats = metricRows('rivalStats', [
   'Passes',
   'Notes stolen',
   'R1 · Cleanup',
-  'R2 · Passer',
-  'R3 · Passer',
+  'R2',
+  'R3',
+  'Foul points received',
+  'Defender',
+  'Contact during aim',
+  'Feeds contested',
 ])
 const readings = metricRows('readings', [
   'Drivetrain',
@@ -213,7 +234,8 @@ const targets = document.querySelectorAll<HTMLButtonElement>('[data-aim]')
 function update() {
   const m = game.match,
     c = m.counts,
-    live = game.mode === 'manual',
+    live = game.liveDrive,
+    locked = game.mode === 'manual' && !live,
     done = m.phase === 'done'
   const look = game.look
   const speed = Math.hypot(game.robot.vx, game.robot.vz).toFixed(1)
@@ -224,6 +246,11 @@ function update() {
   stat('phase', { auto: 'Auto', teleop: 'Teleop', endgame: 'Endgame', done: 'Final' }[m.phase])
   score(m.remaining, m.score, avg, last)
   const rival = game.away
+  const pressure = (team: typeof game.home) => [
+    team.defender ?? '—',
+    team.aimContact.toFixed(1) + ' s',
+    team.feedsContested,
+  ]
   if (rival) {
     const r = rival.match,
       counts = r.counts
@@ -238,21 +265,31 @@ function update() {
       rival.passes,
       rival.steals,
       ...rival.actions,
+      r.foulPoints,
+      ...pressure(rival),
     )
   }
   stat('speaker', c.speaker + c.autoSpeaker + c.amplified)
   stat('amp', c.amp + c.autoAmp)
   stat('charge', m.charge + ' / 2')
-  const job = game.role === 'cleanup' ? 'Cleanup' : 'Passer'
+  const job = roleNames[game.role]
   stat('gridLabel', '1414 · ' + job)
   stat(
     'teamPlan',
     !game.traffic
       ? 'Solo practice. Collect at the Source and stage your own passes.'
-      : (game.role === 'passer'
-          ? '1414 and P2 supply P1 at the Speaker.'
-          : 'P1 and P2 send Notes to 1414.') +
-          ' R2 and R3 feed R1. Defense applies to both sides. Roles alternate each match.',
+      : (game.role === 'defender'
+          ? '1414 defends against R1. P2 feeds P1. This role stays on for repeat matches.'
+          : game.defense === 'press'
+            ? game.role === 'passer'
+              ? '1414 feeds P1. P2 defends against R1.'
+              : 'P2 feeds 1414. P1 defends against R1.'
+            : game.role === 'passer'
+              ? '1414 and P2 supply P1 at the Speaker.'
+              : 'P1 and P2 send Notes to 1414.') +
+          (game.defense === 'press'
+            ? ' R2 pressures our scorer while R3 feeds R1.'
+            : ' Each side can assign one defender.'),
   )
   stat(
     'gridPoints',
@@ -272,6 +309,101 @@ function update() {
   const subject = watching ?? game.home.lead
   const owner = subject.side === game.side ? game.home : game.away!
   const slot = owner.players.indexOf(subject)
+  const b = subject.body,
+    side = subject.side
+  const zone = fieldZone(side, b)
+  const restriction = transferRule(side, b, m.phase === 'auto')
+  const safe =
+    pocket(side, b) ??
+    (m.phase === 'endgame' || (owner.climb > 0 && subject === owner.climber)
+      ? overlaps(b, markingsFor[side].stage)
+        ? 'Stage'
+        : undefined
+      : onPodium(side, b)
+        ? 'Podium'
+        : undefined)
+  const avoid =
+    pocket(opponent(side), b) ??
+    (m.phase === 'endgame' && overlaps(b, markingsFor[opponent(side)].stage) ? 'Stage' : undefined)
+  const pin = game.referee.pinSignal(subject)
+  const beyond = m.phase === 'auto' && acrossCenter(side, b)
+  const hint =
+    locked && !watching
+      ? 'Controls at Teleop'
+      : owner.designatedDefender === subject &&
+          owner.defender === owner.names[slot] &&
+          !subject.held
+        ? 'Guard scorer'
+        : restriction === 'G404'
+          ? 'Return to your Wing'
+          : restriction === 'G414'
+            ? live && !watching
+              ? 'Pass short or carry out'
+              : 'Carry to midfield'
+            : 'Pass or shoot'
+  stat('zoneName', zone)
+  stat(
+    'zoneHint',
+    pin
+      ? pin.seconds > 0
+        ? 'Pin ' + pin.seconds.toFixed(1) + 's · Back away'
+        : 'Pin paused · Stay clear'
+      : beyond
+        ? 'Auto · Avoid opponents'
+        : avoid
+          ? 'Avoid contact · ' + avoid
+          : safe
+            ? safe + ' protected · ' + hint
+            : hint,
+  )
+  el('zoneStrip').style.setProperty(
+    '--zone-color',
+    zone === 'Midfield'
+      ? 'var(--mist-200)'
+      : (zone === 'Home wing') === (side === 'blue')
+        ? '#74bcff'
+        : '#ff9caa',
+  )
+  el('zoneStrip').classList.toggle('hold', !!restriction || !!avoid || !!pin)
+  el('zoneStrip').hidden = !input('zonesOn').checked
+  const calls = game.referee.calls,
+    latest = calls.at(-1)
+  el('foulBanner').hidden = !latest || game.time - latest.time > 3
+  if (latest)
+    stat(
+      'foulBanner',
+      latest.player +
+        ' · ' +
+        latest.rule +
+        ' ' +
+        latest.detail +
+        ' · +' +
+        latest.points +
+        ' ' +
+        latest.awarded,
+    )
+  const log = el('callLog')
+  if (log.childElementCount !== calls.length) {
+    log.replaceChildren()
+    if (!calls.length) log.textContent = 'No penalties'
+    for (const c of calls.slice().reverse()) {
+      const row = document.createElement('div'),
+        points = document.createElement('b')
+      row.className = 'row'
+      row.textContent =
+        c.time.toFixed(1) +
+        's · ' +
+        c.player +
+        (c.other ? ' / ' + c.other : '') +
+        ' · ' +
+        c.rule +
+        ' ' +
+        c.detail
+      points.textContent = '+' + c.points + ' ' + c.awarded
+      row.append(points)
+      log.append(row)
+    }
+  }
   const action = watching
     ? owner.names[slot] + ' · ' + owner.actions[slot]
     : !game.time
@@ -307,11 +439,18 @@ function update() {
   if (boost.disabled !== unavailable) boost.disabled = unavailable
   const target = live ? goal : game.target
   stat('target', goal[0].toUpperCase() + goal.slice(1))
-  stat('shoot', goal === 'pass' ? 'Pass' : 'Shoot')
-  stat('intent', live ? 'Live · T' : 'Auto')
+  stat(
+    'shoot',
+    goal === 'pass'
+      ? fieldZone(game.side, game.robot) === 'Opponent wing' && m.phase !== 'auto'
+        ? 'Relay'
+        : 'Pass'
+      : 'Shoot',
+  )
+  stat('intent', locked ? 'Live at Teleop' : live ? 'Live · T' : 'Auto')
   targets.forEach((btn) => btn.classList.toggle('on', btn.dataset.aim === target))
-  pressed('liveMode', live)
-  pressed('auto', !live)
+  pressed('liveMode', live || locked)
+  pressed('auto', !live && !locked)
   pressed('timing', !game.autoAmplify)
   pressed('trafficToggle', game.traffic)
   stat(
@@ -319,19 +458,25 @@ function update() {
     live
       ? 'Hold F to collect. Hold X to ' +
           (goal === 'pass'
-            ? 'pass to the marked staging spot.'
+            ? 'pass to the marker. In the opposing Wing, relay to midfield or drive out for a longer pass.'
             : goal === 'speaker'
               ? 'lead a Speaker shot while driving.'
               : 'aim and score in the Amp.')
-      : game.autoAmplify
-        ? game.role === 'passer'
-          ? 'Return to the far Source for each Note. P1 collects your passes and times the boost.'
-          : 'Score twice in the Amp. Auto waits for nearby Notes, then starts a 10-second boost for up to four Speaker shots.'
-        : 'After two Amp scores, press B anytime in Teleop. Aim for four Speaker shots in 10 seconds.',
+      : locked
+        ? 'Live drive starts at Teleop. Switch traffic off for immediate solo control.'
+        : game.role === 'defender'
+          ? 'After Auto, cut off pickups, challenge the shooter and release pins. The pilot leaves before Stage protection begins.'
+          : game.autoAmplify
+            ? game.role === 'passer'
+              ? 'Return to the far Source for each Note. P1 collects your passes and times the boost.'
+              : 'Score twice in the Amp. Auto waits for nearby Notes, then starts a 10-second boost for up to four Speaker shots.'
+            : 'After two Amp scores, press B anytime in Teleop. Aim for four Speaker shots in 10 seconds.',
   )
   metrics(
     matchNumber + ' · ' + job,
     lastResult,
+    m.foulPoints,
+    ...pressure(game.home),
     n,
     c.amplified,
     m.windows.map((w) => w.shots.length).join(' · ') || '—',
@@ -346,7 +491,7 @@ function update() {
     game.staged,
     secondsText(last),
     secondsText(avg),
-    m.endgame,
+    m.parks ? m.parks + ' parked' + (m.endgame === 'climb' ? ' · 1 climb' : '') : m.endgame,
   )
   readings(
     speed + ' / ' + defaultLimits.maxSpeed + ' m/s',
@@ -415,11 +560,13 @@ async function start() {
   el('strategy').onclick = () => panel(true)
   el('stats').onclick = () => panel(true, 'telemetry')
   el('simulator').onclick = () => panel(false)
+  input('zonesOn').checked = query.get('zones') !== '0'
   input('bumpersOn').checked = query.get('bumpers') !== '0'
   for (const key of Object.keys(scene.layers) as (keyof typeof scene.layers)[]) {
     const control = input(key + 'On')
     const sync = () => {
       scene.layers[key] = control.checked
+      if (key === 'zones') el('zoneStrip').hidden = !control.checked
       el('labels').hidden = !scene.layers.labels
       document.body.classList.toggle('lab', scene.layers.labels)
       scene.refresh()
@@ -445,6 +592,8 @@ async function start() {
     amplify = false
     releaseKeys()
     role.value = game.role
+    stat('defenseLabel', game.role === 'defender' ? 'Opponent defense' : 'Defense')
+    defense.ariaLabel = game.role === 'defender' ? 'Opponent defense' : 'Defense for both alliances'
     el('roleRow').hidden = el('defenseRow').hidden = !game.traffic
     goal = game.role === 'passer' ? 'pass' : 'speaker'
     const red = game.side === 'red'
@@ -469,6 +618,7 @@ async function start() {
     )
   for (const select of [role, defense])
     select.onchange = () => {
+      if (select === role && role.value === 'defender') game.mode = 'auto'
       reset()
       select.blur()
     }
@@ -548,6 +698,7 @@ async function start() {
     KeyP: 'traceOn',
     KeyN: 'driveOn',
     KeyV: 'bumpersOn',
+    KeyG: 'zonesOn',
     Digit5: 'trafficOn',
     Digit0: 'predictionsOn',
     Equal: 'plus',
@@ -601,7 +752,7 @@ async function start() {
       if (game.time > before) amplify = false
       if (game.match.phase === 'done') {
         lastResult =
-          (game.role === 'passer' ? 'Passer' : 'Cleanup') +
+          roleNames[game.role] +
           ' · ' +
           game.match.score +
           (game.away ? '–' + game.away.match.score : ' pts')

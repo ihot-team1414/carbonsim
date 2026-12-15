@@ -1,5 +1,7 @@
 import { DriveWorld, type Body } from '../../shared/physics'
 import { draw, nextSeed, Perception, STEP_SECONDS as dt } from '../../shared/sim'
+import { Referee } from './referee'
+import { AUTO_SECONDS } from './rules'
 import { Alliance2024 } from './alliance'
 import { FIELD, LENGTH, START_NOTES, X } from './field'
 import { floorNote, loose, separateNotes, shotMargin } from './notes'
@@ -17,17 +19,21 @@ export class Game2024 {
   readonly peerPlayers
   readonly notes: Note[]
   readonly world = new DriveWorld(FIELD)
+  readonly referee: Referee
   readonly home: Alliance2024
   readonly away?: Alliance2024
   private sides: Alliance2024[]
   private bodies: Body[]
   private player
   private tracker: Perception
-  private lastMode: Mode2024
+  private lastManual = false
   private ticks = 0
   private accrued = 0
   private latest = new Map<number, { team: Alliance2024; launch: Launch }>()
   mode: Mode2024
+  get liveDrive() {
+    return this.mode === 'manual' && (!this.traffic || this.time >= AUTO_SECONDS)
+  }
   get match() {
     return this.home.match
   }
@@ -44,7 +50,7 @@ export class Game2024 {
         l.receivedBy &&
         !l.intercepted &&
         l.receivedBy !== l.player &&
-        (this.role === 'passer' ? l.player === '1414' : l.receivedBy === '1414'),
+        (this.role !== 'cleanup' ? l.player === '1414' : l.receivedBy === '1414'),
     ).length
   }
   get autoAmplify() {
@@ -126,14 +132,14 @@ export class Game2024 {
     return this.match.elapsed
   }
   get path() {
-    return this.mode === 'auto' ? this.home.path : []
+    return !this.lastManual ? this.home.path : []
   }
   constructor(options: GameOptions = {}) {
     this.seed = options.seed ?? 1414
     this.side = options.side ?? 'blue'
-    this.mode = this.lastMode = options.mode ?? 'auto'
+    this.mode = options.mode ?? 'auto'
     this.traffic = options.traffic ?? true
-    this.defense = options.defense ?? 'mixed'
+    this.defense = options.defense ?? 'press'
     this.role = this.traffic ? (options.role ?? 'cleanup') : 'cleanup'
     this.notes = START_NOTES.map((p, id) => floorNote(id, p))
     this.home = new Alliance2024(
@@ -158,6 +164,7 @@ export class Game2024 {
       )
       this.sides.push(this.away)
     }
+    this.referee = new Referee(this.sides)
     this.player = this.home.lead
     this.robot = this.player.body
     this.peerPlayers = this.sides.flatMap((t) => t.players).slice(1)
@@ -175,7 +182,7 @@ export class Game2024 {
       defense: this.defense,
       mode: this.mode,
       traffic: this.traffic,
-      role: this.role === 'cleanup' ? 'passer' : 'cleanup',
+      role: this.role === 'defender' ? 'defender' : this.role === 'cleanup' ? 'passer' : 'cleanup',
     })
     next.autoAmplify = this.autoAmplify
     return next
@@ -192,11 +199,13 @@ export class Game2024 {
     this.accrued += seconds
     while (this.accrued + 1e-10 >= dt && this.match.phase !== 'done') {
       this.accrued -= dt
-      const changed = this.mode !== this.lastMode,
-        manual = this.mode === 'manual'
+      const manual = this.liveDrive
+      const changed = manual !== this.lastManual
       if (changed && this.role === 'cleanup') this.home.resetPilot()
-      this.lastMode = this.mode
+      this.lastManual = manual
       if (changed || this.ticks % 6 === 0) {
+        for (const team of this.sides)
+          for (const p of team.players) p.pinCount = this.referee.pinSignal(p)
         this.home.decide(manual)
         this.away?.decide()
         this.action = this.home.actions[0]
@@ -228,6 +237,7 @@ export class Game2024 {
       active.map((p) => p.request()),
       dt,
       (i, j, hit) => {
+        this.referee.impact(active[i], active[j])
         active[i].impact += hit.impulse
         active[j].impact += hit.impulse
       },
@@ -236,12 +246,13 @@ export class Game2024 {
       team.tick()
       team.supply(this.notes, manual && team === this.home)
     }
+    this.referee.contacts(dt)
     // A Note belongs to neither alliance. Resolve one flight once and
     // credit the opening it actually crosses, even on an errant pass.
     for (const n of this.notes) {
       if (n.state !== 'floor' && n.state !== 'flight') continue
       const team = this.away && X(this.side, n.x) > LENGTH / 2 ? this.away : this.home
-      const score = loose(n, team.side, this.bodies, dt, this.bodies.length)
+      const score = loose(n, team.side, this.bodies, dt, this.bodies.length, this.referee.touch)
       if (score && team.credit(n, score)) {
         const entry = this.latest.get(n.id)
         if (entry) entry.launch.scored = score
@@ -254,10 +265,18 @@ export class Game2024 {
       const team = this.sides[(j + first) % this.sides.length]
       team.players.forEach((p, i) => {
         const before = p.held
-        p.advance(dt, this.notes, p === this.player && manual, p === team.climber && team.climb > 0)
+        p.advance(
+          dt,
+          this.notes,
+          p === this.player && manual,
+          p === team.climber && team.climb > 0,
+          this.time <= AUTO_SECONDS,
+        )
         if (before && !p.held) {
+          this.referee.release(before, p.body)
           this.latest.set(before.id, { team, launch: team.launch(i, p, before) })
         } else if (!before && p.held) {
+          this.referee.touch(p.held, p.body)
           const previous = this.latest.get(p.held.id)
           if (previous && previous.team !== team) {
             team.steals++
@@ -267,7 +286,8 @@ export class Game2024 {
         }
       })
     }
-    separateNotes(this.notes)
+    separateNotes(this.notes, this.referee.push)
+    this.referee.checkNotes()
     if (this.ticks % 9 === 8) this.observe()
     if (this.match.phase === 'done') this.action = 'Match complete'
   }

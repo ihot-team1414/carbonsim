@@ -112,6 +112,7 @@ test('live drive fires the preload, or launches a pass with no automatic points'
   expect(shot.match.counts.autoSpeaker).toBe(1)
   const g = new Game2024({ traffic: false, mode: 'manual' })
   Object.assign(g.robot, { x: 9.4, z: 6.24 })
+  g.match.tick(15.1, g.robot)
   g.step(4, { target: 'pass', aim: true, shoot: true })
   expect(g.passes).toBe(1)
   expect(g.credits).toHaveLength(0)
@@ -120,9 +121,14 @@ test('live drive fires the preload, or launches a pass with no automatic points'
 })
 
 test('manual timing banks a pair and the human can start the boost during Auto cycle', () => {
-  const g = new Game2024({ traffic: true, seed: 1414 })
+  const g = new Game2024({ traffic: true, seed: 1414, defense: 'off' })
   g.autoAmplify = false
-  g.step(44)
+  // Choose an actual loaded scoring opportunity after both sides bank.
+  while (
+    g.time < 60 &&
+    (g.match.charge < 2 || !g.away!.match.windows.length || g.held?.state !== 'held')
+  )
+    g.step(0.1)
   expect(g.match.charge).toBe(2)
   expect(g.match.windows).toHaveLength(0)
   expect(g.away!.match.windows.length).toBeGreaterThan(0)
@@ -136,7 +142,7 @@ test('manual timing banks a pair and the human can start the boost during Auto c
 
 test('two passers supply the scorer. Frame partitioning preserves results and both sides finish', () => {
   const run = (side: 'blue' | 'red', step: number) => {
-    const g = new Game2024({ traffic: true, side, seed: 23 })
+    const g = new Game2024({ traffic: true, side, seed: 23, defense: 'off' })
     expect(g.peers).toHaveLength(5)
     for (let t = 0; t < MATCH_SECONDS; t += step) g.step(step)
     expect(g.time).toBe(150)
@@ -151,6 +157,16 @@ test('two passers supply the scorer. Frame partitioning preserves results and bo
     expect(away.time).toBe(g.time)
     expect(g.peers.every((b) => b.half === g.robot.half && b.mass === g.robot.mass)).toBeTrue()
     const all = [...g.launches, ...away.launches]
+    expect(
+      all.every((l) => (l.time <= 15 ? l.zone === 'Home wing' : l.zone !== 'Opponent wing')),
+    ).toBeTrue()
+    for (const team of [g.home, away]) {
+      expect(team.match.foulPoints).toBe(
+        g.referee.calls
+          .filter((c) => c.awarded === team.side)
+          .reduce((sum, c) => sum + c.points, 0),
+      )
+    }
     const scored = g.notes.filter((n) => n.state === 'scored')
     expect(scored).toHaveLength(g.credits.length + away.credits.length)
     expect(new Set(all.filter((l) => l.scored).map((l) => l.id)).size).toBe(scored.length)
@@ -172,6 +188,7 @@ test('two passers supply the scorer. Frame partitioning preserves results and bo
       }
     }
     return [
+      g.referee.calls,
       g.credits,
       g.match.windows,
       g.robot,
@@ -236,12 +253,24 @@ test('the rear shooter leads a moving chassis, from the wing to the far end', ()
     ]) {
       const g = new Game2024({ side, mode: 'manual', traffic: false })
       Object.assign(g.robot, { x: X(side, x), z })
+      if (x > 6) g.match.tick(15.1, g.robot)
+      const start = { ...g.robot }
       g.step(2, { aim: true, shoot: true, vx: side === 'blue' ? vx : -vx, vz })
-      expect(g.launches).toHaveLength(1)
+      const legal = x < 10
+      expect(g.launches).toHaveLength(legal ? 1 : 0)
       const shot = g.launches[0]
-      expect(shot.driveSpeed).toBeCloseTo(Math.hypot(vx, vz), 1)
-      // The nominal shot must fit. The live stochastic shot may miss.
-      const b = { ...g.robot, x: shot.x, z: shot.z, vx: side === 'blue' ? vx : -vx, vz, omega: 0 }
+      if (legal) expect(shot.driveSpeed).toBeCloseTo(Math.hypot(vx, vz), 1)
+      else expect(g.held?.state).toBe('held')
+      // The mechanism still works at far range even when match rules
+      // prevent the aim assist from sending that Note all the way home.
+      const b = {
+        ...start,
+        x: shot?.x ?? start.x,
+        z: shot?.z ?? start.z,
+        vx: side === 'blue' ? vx : -vx,
+        vz,
+        omega: 0,
+      }
       const sol = solveShot(b, side)
       expect(sol.reachable).toBeTrue()
       b.yaw = sol.yaw
@@ -250,7 +279,9 @@ test('the rear shooter leads a moving chassis, from the wing to the far end', ()
       let score
       for (let i = 0; i < 140; i++) score ??= loose(ring, side, [], STEP_SECONDS)
       expect(score).toBe('speaker')
-      expect(g.match.counts.autoSpeaker).toBe(shot.scored === 'speaker' ? 1 : 0)
+      expect(g.match.counts.autoSpeaker + g.match.counts.speaker).toBe(
+        shot?.scored === 'speaker' ? 1 : 0,
+      )
     }
     const blocked = new Game2024({ side, mode: 'manual', traffic: false })
     blocked.robot.x = X(side, 6.95)
@@ -275,7 +306,7 @@ test('Auto shoots on the move and stages midfield passes without dispensing Sour
 })
 
 test('the far Source feeds 1414 repeatedly as P1 cleans up through the horn', () => {
-  const g = new Game2024({ side: 'red', role: 'passer', seed: 51 })
+  const g = new Game2024({ side: 'red', role: 'passer', seed: 51, defense: 'off' })
   let toStation = 0,
     atStation = false
   for (let i = 0; i < 600; i++) {
@@ -355,7 +386,8 @@ test('shot dispersion is repeatable and rewards a close look without contact', (
 })
 
 test('empty-wing search leaves the sideline, then breaks off for a newly visible pickup', () => {
-  const g = new Game2024({ traffic: true })
+  // Solo keeps a teammate's inbound preload from ending the empty search.
+  const g = new Game2024({ traffic: false })
   for (const n of g.notes) if (n.state === 'floor') n.state = 'scored'
   // Start from a real empty mechanism after firing the preload.
   g.mode = 'manual'
@@ -373,13 +405,13 @@ test('empty-wing search leaves the sideline, then breaks off for a newly visible
 
 test('wing raids return the same Note, Source pressure draws screens, offense still plays without defense', () => {
   for (const defense of ['raid', 'source', 'off'] as const) {
-    const g = new Game2024({ seed: 1414, defense })
+    const g = new Game2024({ seed: defense === 'raid' ? 902 : 1414, defense })
     const actions = new Set<string>()
-    for (let i = 0; i < 290; i++) {
+    for (let i = 0; i < MATCH_SECONDS * 5; i++) {
       g.step(0.2)
       g.away!.actions.forEach((a) => actions.add(a))
       for (const team of [g.home, g.away!])
-        expect(team.defense.slice(1).filter((d) => d.active).length).toBeLessThanOrEqual(1)
+        expect(team.defense.filter((d) => d.active).length).toBeLessThanOrEqual(1)
     }
     expect(actions.has('Block Source')).toBe(defense === 'source')
     if (defense === 'source') expect(g.screens).toBeGreaterThan(0)

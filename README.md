@@ -4,7 +4,9 @@ Open [Encore · 2024](https://carbon.ihot1414.com/2024/?seed=51) or [Carbon · 2
 
 ## Encore · CRESCENDO
 
-Both alliances play continuously. Each has two passers and a scorer, with the same drivetrain, intake and shooter on all six robots. With traffic on, 1414 alternates between cleanup at the Speaker and passing from the far Source. **Space** pauses or resumes. Open **Strategy** to select the role or practice [Source pressure](https://carbon.ihot1414.com/2024/?role=passer&defense=source) and [wing raids](https://carbon.ihot1414.com/2024/?role=cleanup&defense=raid). In Live drive, hold **X** while moving to lead a shot. **M** selects manual amplification and **B** spends the charge. Follow any robot from the camera menu, [watch the opposing scorer](https://carbon.ihot1414.com/2024/?seed=51&follow=R1) or press **H** to return to 1414.
+[Play Defender](https://carbon.ihot1414.com/2024/?role=defender&seed=1414&view=field) or [run cleanup under pressure](https://carbon.ihot1414.com/2024/?role=cleanup&defense=press&seed=51). Each side starts with three identical mechanisms. In the default **Full pressure** game, one robot supplies Notes, one scores and one contests the opposing scorer in Teleop. Select 1414’s role under **Strategy**. Defender repeats every match. Cleanup and Passer alternate.
+
+**G** toggles rule zones on the [CAD-based field](docs/field2024.md). **Statistics** shows contact during aim, contested feeds and the referee log. Follow any robot from the camera menu and press **H** to return to 1414. In Live drive, hold **X** to lead moving shots. **M** selects manual amplification and **B** spends the charge. **Space** pauses or resumes.
 
 [Controls, field model and match footage](docs/2024.md) · [Run the scorer without graphics](tools/2024/game.ts) · [Add another season](shared/README.md)
 

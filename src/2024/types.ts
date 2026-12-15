@@ -1,3 +1,4 @@
+import type { fieldZone } from './zones'
 import type { Body, Twist } from '../../shared/physics'
 import type { Alliance, XZ } from './field'
 import type { Match2024 } from './rules'
@@ -6,8 +7,8 @@ export type Goal = 'speaker' | 'amp'
 export type Aim = Goal | 'pass'
 export type Mode2024 = 'auto' | 'manual'
 
-export type Defense = 'mixed' | 'source' | 'raid' | 'off'
-export type Role = 'cleanup' | 'passer'
+export type Defense = 'press' | 'mixed' | 'source' | 'raid' | 'off'
+export type Role = 'cleanup' | 'passer' | 'defender'
 
 export type GameOptions = {
   role?: Role
@@ -34,6 +35,7 @@ export type Launch = XZ & {
   id: number
   target: Aim
   time: number
+  zone: ReturnType<typeof fieldZone>
   driveSpeed: number
   scored?: Goal
   intercepted?: boolean

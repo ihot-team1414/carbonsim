@@ -1,0 +1,173 @@
+import { cameraRange, DelayedCenters, draw } from '../../shared/sim'
+import { FieldContacts } from '../../shared/physics'
+import { FIELD, SPEAKERS, X, sign, type XZ } from './field'
+import { AUTO_SECONDS, ENDGAME_START } from './rules'
+import { opponent, markingsFor, pocket } from './zones'
+import type { Player } from './robot'
+
+const { hypot, min, max, abs } = Math
+const dist = (a: XZ, b: XZ) => hypot(a.x - b.x, a.z - b.z)
+const clamp = (v: number, lo: number, hi: number) => min(hi, max(lo, v))
+type Drive = (
+  label: string,
+  point: XZ,
+  cap?: number,
+  yaw?: number,
+) => { vx: number; vz: number; omega: number }
+
+const walls = new FieldContacts(FIELD)
+
+// Every autonomous role hears the count. Pick one open exit from odometry
+// and delayed centers. Stay displaced through the pause, even if a new
+// scoring opportunity appears. The referee alone decides when it clears.
+export class PinRelease {
+  private origin?: XZ
+  private started = -1
+  private exit?: XZ
+  private retry = 0
+  command(time: number, player: Player, visible: readonly (XZ | undefined)[], drive: Drive) {
+    const b = player.body
+    if (player.pinCount === undefined) {
+      this.origin = this.exit = undefined
+      return
+    }
+    const { started, seconds } = player.pinCount
+    // A different opponent can be counted before the first pause expires.
+    if (started !== this.started && seconds > 0) {
+      this.origin = this.exit = undefined
+      this.started = started
+    }
+    const origin = (this.origin ??= { x: b.x, z: b.z })
+    if (!this.exit && seconds < 2.45) return
+    if (!this.exit || (time > this.retry && seconds > 0)) {
+      let best = -Infinity
+      const enemies = visible.filter((p): p is XZ => !!p)
+      for (let i = 0; i < 24; i++) {
+        const theta = (i * Math.PI) / 12
+        const goal = { x: origin.x + 2.42 * Math.cos(theta), z: origin.z + 2.42 * Math.sin(theta) }
+        if (!walls.clearExit(b, goal.x, goal.z, b.half)) continue
+        if (pocket(opponent(player.side), { ...goal, yaw: 0, half: b.half * Math.SQRT2 })) continue
+        const room = min(4, ...enemies.map((p) => dist(p, goal)))
+        const score = room - 0.8 * dist(b, goal)
+        if (score > best) {
+          best = score
+          this.exit = goal
+        }
+      }
+      this.retry = time + 0.9
+    }
+    if (this.exit) return drive('Release pin', this.exit, 4.45, b.yaw)
+  }
+}
+
+// Single assignment for a whole teleoperated shift. The opposing scorer
+// is tracked through the camera, including an observed Note in its arm.
+// No future commands, shot solutions, or ground-truth scorer velocities.
+export class Press {
+  private camera = new DelayedCenters()
+  private last?: XZ & { time: number }
+  private vx = 0
+  private vz = 0
+  private nextFlank = 0
+  private closingSince?: number
+  private switchUntil = 0
+  private flankGoal?: XZ
+  private entered = false
+  private flank = 1
+  private episode = 0
+
+  constructor(private seed: number) {}
+  observe(now: number, own: XZ, scorer: Player) {
+    const b = dist(own, scorer.body) < cameraRange ? scorer.body : undefined
+    this.camera.record(now, [b, scorer.held ? b : undefined])
+  }
+  command(time: number, player: Player, drive: Drive) {
+    if (time < AUTO_SECONDS) return
+    const b = player.body,
+      enemy = opponent(player.side)
+    const away = (x: number, z: number) => ({ x: X(enemy, x), z })
+    const x = X(enemy, b.x)
+    const opening = SPEAKERS[enemy].z
+    if (time >= ENDGAME_START - 2.5) {
+      if (this.entered && x < 4.5 && b.z < 5.85) return drive('Leave the Stage', away(2.26, 6.45))
+      this.entered = false
+      return
+    }
+    if (!this.entered) {
+      // Clear the nearest truss leg before cutting into the scoring lane.
+      if (player.held) return
+      if (x > 3.15) return drive('Cross for defense', away(2.32, b.z < 4 ? 1.46 : 6.54), 4.85)
+      this.entered = true
+    }
+    const frame = this.camera.snapshot(time)
+    const [p, loaded] = frame?.centers ?? []
+    if (!p || !frame) {
+      this.last = undefined
+      return drive('Guard Speaker', away(2.32, opening))
+    }
+    if (this.last && frame.time > this.last.time) {
+      const dt = frame.time - this.last.time
+      this.vx = 0.35 * this.vx + (0.65 * (p.x - this.last.x)) / dt
+      this.vz = 0.35 * this.vz + (0.65 * (p.z - this.last.z)) / dt
+    } else if (!this.last) this.vx = this.vz = 0
+    this.last = { ...p, time: frame.time }
+    const gap = dist(b, p)
+    const lead = clamp(time - frame.time + gap * 0.085, 0.14, 0.42)
+    const predict = { x: p.x + this.vx * lead, z: p.z + this.vz * lead }
+    const targetX = X(enemy, predict.x)
+    const pad = markingsFor[enemy].podium
+    const envelope = (v: XZ) => ({ ...v, half: Math.SQRT2 * b.half + 0.09, yaw: 0 })
+    const slowing = hypot(this.vx, this.vz) < 0.88
+    if (time > this.nextFlank && gap > 1.65) {
+      this.flank = draw(this.seed, 72000 + this.episode++) < 0.5 ? -1 : 1
+      this.nextFlank = time + 3
+    }
+    if (pocket(enemy, envelope(p)) || min(p.z, predict.z) < 1.46 || b.z + b.vz * 0.22 < 1.24)
+      return drive('Block Amp exit', away(clamp(targetX, 1.68, 3.65), 2.55), 3)
+    if (min(dist(p, pad), dist(predict, pad)) < 1.04)
+      return drive('Guard Podium exit', away(2.24, p.z < pad.z ? 2.35 : 5.65), 3)
+    // Force the pickup to take a longer path. Once loaded, close across
+    // the shooter's heading and maintain bumper pressure through the feed.
+    const goalSide = clamp(targetX, 1.45, 5.2)
+    const wallSide = X(enemy, p.x) < 2.85 && abs(p.z - opening) < 1.18
+    const close = gap < 1.58
+    const behind = x - X(enemy, p.x)
+    // Approach from midfield and square up before driving the scorer
+    // into the kick plate. Otherwise cut across the pickup or shot.
+    const pin =
+      wallSide && behind > 0.5 && abs(b.z - p.z) < 0.75 && (slowing || loaded || player.impact > 8)
+    if (wallSide && !close && behind < 0.55 && !loaded)
+      return drive('Seal the outside', away(min(3.72, targetX + 1), clamp(p.z, 1.9, 2.99)), 4.2)
+    // If neither drive can win an open-floor shoving match, change
+    // approach angle. Use the last delivered position for the whole cut.
+    if (!close || player.impact < 5) this.closingSince = undefined
+    else this.closingSince ??= time
+    if (this.closingSince && time - this.closingSince > 2.85 && (!loaded || slowing)) {
+      this.closingSince = undefined
+      this.switchUntil = time + 1.22
+      this.flankGoal = away(clamp(targetX + 1.08, 2.05, 2.4), p.z < 3.4 ? 4.95 : 2.05)
+      this.flank *= -1
+    }
+    if (this.flankGoal && time < this.switchUntil)
+      return drive('Switch blocking side', this.flankGoal, 3.7)
+    if (pin)
+      return drive('Pin at Speaker', away(1.32, clamp(p.z + 0.3 * (p.z - b.z), 2.17, 3.13)), 2.9)
+    const near = player
+      .floor(time)
+      .filter((n) => X(enemy, n.x) < 4.4 && n.z > 1.45 && n.z < 4.2)
+      .sort((a, c) => dist(a, p) - dist(c, p))[0]
+    const cut = !loaded && near ? min(0.78, 0.92 / max(0.1, dist(near, p))) : 0
+    const aimX = goalSide + (near ? cut * (X(enemy, near.x) - goalSide) : 0)
+    const aimZ = predict.z + (near ? cut * (near.z - predict.z) : 0)
+    let point = away(
+      clamp(aimX - (loaded ? 0.32 : 0.16), 1.42, 5.05),
+      clamp(aimZ + (loaded ? this.flank * 0.12 : 0), 1.68, 5.85),
+    )
+    if (point.z > 3.07 && point.z < 5.35 && (X(enemy, point.x) < 3.62 || x < 3.4))
+      point.x = X(enemy, 2.42)
+    if (x > 3 && b.z < 3.25 && point.z > 3.2) point = away(2.37, 2.58)
+    if (x < 3 && b.z > 3.45 && X(enemy, point.x) > 3.32) point = away(2.37, 2.64)
+    const label = loaded ? 'Pressure shot' : near ? 'Cut off pickup' : 'Block scoring lane'
+    return drive(label, point, close ? 3.2 : 4.4, sign(player.side) > 0 ? 0 : Math.PI)
+  }
+}

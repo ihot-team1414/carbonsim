@@ -11,7 +11,8 @@ export const LENGTH = 651.223 * inch,
 export const NOTE_RADIUS = 7 * inch,
   NOTE_HEIGHT = 2 * inch,
   NOTE_INNER_RADIUS = 5 * inch
-export const WING_X = 229.201 * inch,
+export const tape = 2 * inch
+export const WING_X = 230.201 * inch,
   START_X = 76.125 * inch
 export const BOUNDS: Box = [0, LENGTH, 0, WIDTH]
 export const X = (side: Alliance, x: number) => (side === 'blue' ? x : LENGTH - x)
@@ -45,52 +46,80 @@ export const START_NOTES = [
   ...[-2, -1, 0, 1, 2].map((i) => ({ x: LENGTH / 2, z: WIDTH / 2 + i * 66 * inch })),
 ]
 export const STAGES = pair((side) => {
-  const center = { x: X(side, 4.89), z: WIDTH / 2 }
+  // FE-2024 STEP, FE-01003-01 truss centers relative to the home
+  // alliance wall and carpet seam. Both rear posts are rotated 30°.
+  const center = { x: X(side, ((133 + 2 * 220.955) / 3) * inch), z: WIDTH / 2 }
   const posts = [
-    [-1.47, 0],
-    [0.735, -1.273],
-    [0.735, 1.273],
-  ].map(([x, z]) => ({ x: center.x + sign(side) * x, z: center.z + z }))
-  // The tape trims the three corners of the triangle.
-  const zone = posts.flatMap((p, i) =>
-    [0.09, 0.91].map((t) => {
-      const q = posts[(i + 1) % 3]
-      return {
-        x: center.x + 1.25 * ((1 - t) * p.x + t * q.x - center.x),
-        z: center.z + 1.25 * ((1 - t) * p.z + t * q.z - center.z),
-      }
-    }),
-  )
+    [133, 0],
+    [220.955, -50.781],
+    [220.955, 50.781],
+  ].map(([x, z]) => ({ x: X(side, x * inch), z: center.z + z * inch }))
+  // Approximate the outer edge of the six tape runs (manual Fig. 5-5)
+  // from the truss feet. The long rear edge meets the Wing boundary.
+  const front = X(side, 125.01 * inch)
+  const back = X(side, WING_X + tape / 2)
+  const bevel = back - sign(side) * 12 * inch
+  const zone = [
+    { x: front, z: center.z - 0.19 },
+    { x: bevel, z: center.z - 61.31 * inch },
+    { x: back, z: center.z - 55.31 * inch },
+    { x: back, z: center.z + 55.31 * inch },
+    { x: bevel, z: center.z + 61.31 * inch },
+    { x: front, z: center.z + 0.19 },
+  ]
   return { center, posts, zone }
 })
-export function inStage(side: Alliance, p: XZ, margin = 0) {
-  const zone = STAGES[side].zone
-  return zone.every((a, i) => {
-    const b = zone[(i + 1) % zone.length],
-      x = b.x - a.x,
-      z = b.z - a.z
-    return sign(side) * (x * (p.z - a.z) - z * (p.x - a.x)) >= -margin * Math.hypot(x, z)
+// Measured physical faces. Keep the planner's axis-aligned reservations
+// separate from the rotated feet and the three kick plates on each goal.
+export const POST_HALF = 6.25 * inch
+export const TRUSS_FEET = sides.flatMap((side) => {
+  const { center, posts } = STAGES[side]
+  return posts.map(({ x, z }, i) => {
+    const yaw = i === 0 ? 0 : Math.atan2(z - center.z, x - center.x)
+    return { x, z, yaw, half: POST_HALF, c: Math.cos(yaw), s: Math.sin(yaw) }
   })
+})
+export const SUBWOOFER = {
+  depth: 36.125 * inch,
+  front: 20.5 * inch,
+  lip: 8.375 * inch,
+  top: 37 * inch,
+  back: (20.5 + 36.125 / Math.sqrt(3)) * inch,
 }
-export const SOLIDS: Box[] = sides.flatMap((side) => {
+const KICK_PLATES = sides.flatMap((side) => {
   const { z } = SPEAKERS[side]
-  const base: Box =
-    side === 'blue' ? [0, 0.91, z - 0.95, z + 0.95] : [LENGTH - 0.91, LENGTH, z - 0.95, z + 0.95]
+  const { depth, front, back } = SUBWOOFER
+  const face = X(side, depth),
+    wall = X(side, 0)
   return [
-    base,
-    ...STAGES[side].posts.map(({ x, z }): Box => [x - 0.155, x + 0.155, z - 0.155, z + 0.155]),
-  ]
+    [face, z - front, face, z + front],
+    [wall, z - back, face, z - front],
+    [wall, z + back, face, z + front],
+  ] as const
 })
 export const FIELD = {
   bounds: BOUNDS,
-  obstacles: SOLIDS,
-  segments: sides.map((side) => {
-    const { a, b } = SOURCES[side]
-    return [a.x, a.z, b.x, b.z] as const
-  }),
+  oriented: TRUSS_FEET,
+  segments: [
+    ...sides.map((side) => {
+      const { a, b } = SOURCES[side]
+      return [a.x, a.z, b.x, b.z] as const
+    }),
+    ...KICK_PLATES,
+  ],
 }
 export const OBSTACLES: Box[] = [
-  ...SOLIDS,
+  ...TRUSS_FEET.map(({ x, z, half, c, s }): Box => {
+    const r = half * (Math.abs(c) + Math.abs(s))
+    return [x - r, x + r, z - r, z + r]
+  }),
+  ...sides.map((side): Box => {
+    const { depth, back } = SUBWOOFER
+    const { z } = SPEAKERS[side]
+    return side === 'blue'
+      ? [0, depth, z - back, z + back]
+      : [LENGTH - depth, LENGTH, z - back, z + back]
+  }),
   ...sides.flatMap((side) =>
     [1, 2, 3, 4].map((i): Box => {
       const x = X(side, LENGTH - (1.785 * i) / 4)

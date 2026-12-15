@@ -9,6 +9,7 @@ export type Field = {
   bounds: Box
   obstacles?: readonly Box[]
   segments?: readonly Segment[]
+  oriented?: readonly (Base & { half: number })[]
 }
 
 const { abs, cos, sin, min, max, hypot } = Math
@@ -36,7 +37,12 @@ function segment([a, b, c, d]: Segment): Wall {
     frame: { x: (a + c) / 2, z: (b + d) / 2, yaw, c: cos(yaw), s: sin(yaw) },
   }
 }
-function walls({ bounds: [x0, x1, z0, z1], obstacles = [], segments = [] }: Field): Wall[] {
+function walls({
+  bounds: [x0, x1, z0, z1],
+  obstacles = [],
+  segments = [],
+  oriented = [],
+}: Field): Wall[] {
   return [
     { x: x0, z: 0, w: 0, d: 0, rail: 0 },
     { x: x1, z: 0, w: 0, d: 0, rail: 1 },
@@ -44,6 +50,13 @@ function walls({ bounds: [x0, x1, z0, z1], obstacles = [], segments = [] }: Fiel
     { z: z1, x: 0, w: 0, d: 0, rail: 3 },
     ...obstacles.map(box),
     ...segments.map(segment),
+    ...oriented.map(({ x, z, yaw, half }) => ({
+      x: 0,
+      z: 0,
+      w: half,
+      d: half,
+      frame: { x, z, yaw, c: cos(yaw), s: sin(yaw) },
+    })),
   ]
 }
 
@@ -274,6 +287,21 @@ export class FieldContacts {
     private readonly recover?: (b: Bumper, radius: number) => void,
   ) {
     this.barriers = walls(field)
+  }
+
+  // Test support in a specific direction using the same face normals as
+  // the solver. A tangent wall or the empty side of a corner cannot back a push.
+  backed(b: Bumper, dx: number, dz: number, margin: number, minCosine: number) {
+    const pose = footprint(b.x, b.z, b.yaw, b.half)
+    const threshold = hypot(dx, dz) * minCosine
+    for (const wall of this.barriers) {
+      const axes = gaps(pose, wall)
+      const gap = max(...axes)
+      if (gap > margin) continue
+      const { nx, nz } = patch(pose, wall, wall.rail ?? axes.indexOf(gap))
+      if (dx * nx + dz * nz < -threshold) return true
+    }
+    return false
   }
 
   // A caller storing only a straight chord needs a clear chord. The

@@ -6,7 +6,9 @@ import {
   LENGTH,
   NOTE_HEIGHT,
   NOTE_RADIUS,
-  SOLIDS,
+  TRUSS_FEET,
+  SUBWOOFER,
+  sign,
   X,
   SOURCES,
   SPEAKERS,
@@ -290,7 +292,7 @@ export function release(note: Note, robot: Body, pitch: number, speed: number, e
 // For a small offset d from the centre, its crossing is displaced by
 // d - velocity * dot(normal,d) / dot(normal,velocity). The two in-plane
 // unit vectors of the ring and the tube radius give the two edge margins.
-function extent(note: Note, x: number, y: number, z: number) {
+export function extent(note: Note, x: number, y: number, z: number) {
   const along = x * cos(note.yaw) + z * sin(note.yaw)
   const across = z * cos(note.yaw) - x * sin(note.yaw)
   return (
@@ -320,20 +322,19 @@ export function clearSpeaker(
     z = shot.z + t * shot.vz
   if (!fitsSpeaker(shot, side, x, z, sqrt(disc), 0.006)) return false
   // Reject the solid Stage posts along the flight, including the ring radius.
-  for (const [x0, x1, z0, z1] of SOLIDS) {
-    if (x0 === 0 || x1 === LENGTH) continue
+  for (const foot of TRUSS_FEET) {
     const u = max(
       0,
       min(
         t,
-        ((x0 + x1 - 2 * shot.x) * shot.vx + (z0 + z1 - 2 * shot.z) * shot.vz) /
+        (2 * (foot.x - shot.x) * shot.vx + 2 * (foot.z - shot.z) * shot.vz) /
           (2 * (shot.vx ** 2 + shot.vz ** 2)),
       ),
     )
     if (shot.y + shot.vy * u - (g * u * u) / 2 > 1.85 + NOTE_RADIUS) continue
     const px = shot.x + u * shot.vx,
       pz = shot.z + u * shot.vz
-    if (hypot(px - max(x0, min(x1, px)), pz - max(z0, min(z1, pz))) < NOTE_RADIUS) return false
+    if (footContact(foot, px, pz)) return false
   }
   return true
 }
@@ -435,6 +436,7 @@ function bumper(n: Note, b: Body, open: boolean) {
   const push = max(0, nx * (b.vx - n.vx) + nz * (b.vz - n.vz)) * 1.12
   n.vx += nx * push
   n.vz += nz * push
+  return true
 }
 function wall(n: Note, nx: number, nz: number, depth: number) {
   if (depth <= 0) return
@@ -444,7 +446,14 @@ function wall(n: Note, nx: number, nz: number, depth: number) {
   n.vx += bounce * nx
   n.vz += bounce * nz
 }
-export function loose(n: Note, side: Alliance, bodies: Body[], dt: number, openIntakes = 1) {
+export function loose(
+  n: Note,
+  side: Alliance,
+  bodies: Body[],
+  dt: number,
+  openIntakes = 1,
+  onTouch?: (n: Note, b: Body) => void,
+) {
   const old = { x: n.x, y: n.y, z: n.z }
   n.x += n.vx * dt
   n.z += n.vz * dt
@@ -487,19 +496,66 @@ export function loose(n: Note, side: Alliance, bodies: Body[], dt: number, openI
       nz = -abs(b.x - a.x) / scale
     wall(n, nx, nz, r - (n.x - a.x) * nx - (n.z - a.z) * nz)
   }
-  if (n.y < 0.35) bodies.forEach((b, i) => bumper(n, b, i < openIntakes))
-  for (const [x0, x1, z0, z1] of SOLIDS) {
-    if (n.y > (x0 === 0 || x1 === LENGTH ? 0.57 : 1.85)) continue
-    const dx = n.x - max(x0, min(x1, n.x)),
-      dz = n.z - max(z0, min(z1, n.z)),
-      d = hypot(dx, dz)
-    if (d > 0) wall(n, dx / d, dz / d, NOTE_RADIUS - d)
+  if (n.y < 0.35)
+    bodies.forEach((b, i) => {
+      if (bumper(n, b, i < openIntakes)) onTouch?.(n, b)
+    })
+  if (n.y <= 1.85 + NOTE_HEIGHT / 2) {
+    for (const foot of TRUSS_FEET) footContact(foot, n.x, n.z, n)
   }
+  if (n.y <= SUBWOOFER.top + tube && min(n.x, LENGTH - n.x) < SUBWOOFER.depth + NOTE_RADIUS)
+    subwooferContact(n, n.x < LENGTH / 2 ? 'blue' : 'red')
+}
+
+// A horizontal section of the three sloped panels shrinks to the dial
+// ridge. Resolve against its nearest face even when a miss lands on top.
+function subwooferContact(n: Note, side: Alliance) {
+  const { depth, top, lip, front, back } = SUBWOOFER
+  const x = X(side, n.x),
+    z = n.z - SPEAKERS[side].z
+  if (abs(z) >= back + NOTE_RADIUS) return
+  const scale = min(1, max(0, (top + tube - n.y) / (top - lip)))
+  const d = depth * scale,
+    w = front * scale + 0.118 * (1 - scale)
+  const dx = x - d,
+    dz = abs(z) - w
+  const slope = (back - front) / depth
+  const span = 1 + slope * slope
+  const t = max(-d, min(0, (dx - slope * dz) / span))
+  const u = dx - t,
+    v = dz + slope * t
+  const gap = (slope * dx + dz) / sqrt(span)
+  const sx = sign(side),
+    sz = z < 0 ? -1 : 1
+  if (dx <= 0 && gap <= 0) {
+    if (dx >= gap) wall(n, sx, 0, NOTE_RADIUS - dx)
+    else wall(n, (sx * slope) / sqrt(span), sz / sqrt(span), NOTE_RADIUS - gap)
+  } else if (dx >= 0 && dz <= 0) wall(n, sx, 0, NOTE_RADIUS - dx)
+  else {
+    const dist = hypot(u, v)
+    if (dist > 0) wall(n, (sx * u) / dist, (sz * v) / dist, NOTE_RADIUS - dist)
+  }
+}
+
+function footContact(
+  { x, z, c, s, half }: (typeof TRUSS_FEET)[number],
+  px: number,
+  pz: number,
+  n?: Note,
+) {
+  const u = (px - x) * c + (pz - z) * s,
+    v = (pz - z) * c - (px - x) * s
+  const dx = u - max(-half, min(half, u)),
+    dz = v - max(-half, min(half, v))
+  const d = hypot(dx, dz)
+  if (d >= NOTE_RADIUS) return false
+  if (n && d > 0) wall(n, (dx * c - dz * s) / d, (dx * s + dz * c) / d, NOTE_RADIUS - d)
+  return true
 }
 
 // A second pass cannot occupy the same patch of carpet. Resolve equal
 // masses symmetrically. Only closing motion contributes a bounce.
-export function separateNotes(notes: Note[]) {
+export function separateNotes(notes: Note[], onPush?: (from: Note, to: Note) => void) {
   const floor = notes.filter((n) => n.state === 'floor')
   for (let i = 1; i < floor.length; i++)
     for (let j = 0; j < i; j++) {
@@ -510,6 +566,12 @@ export function separateNotes(notes: Note[]) {
       if (d >= 2 * NOTE_RADIUS) continue
       const nx = d ? (a.x - b.x) / d : 1,
         nz = d ? (a.z - b.z) / d : 0
+      const approachA = -(a.vx * nx + a.vz * nz),
+        approachB = b.vx * nx + b.vz * nz
+      if (onPush && approachA + approachB > 0) {
+        if (approachA > 0) onPush(a, b)
+        if (approachB > 0) onPush(b, a)
+      }
       const depth = NOTE_RADIUS - d / 2
       a.x += nx * depth
       a.z += nz * depth

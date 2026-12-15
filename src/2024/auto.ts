@@ -21,7 +21,8 @@ import {
   X,
   type XZ,
 } from './field'
-import { solveShot, stagingArea } from './notes'
+import { wingEdge, canFeedHome, opponent, pocket } from './zones'
+import { SHOOTER, solveShot, stagingArea } from './notes'
 import type { AutoView, Command2024, Aim } from './types'
 
 const { hypot, abs, sin, cos, atan2, min, max, sqrt } = Math
@@ -49,7 +50,16 @@ export class Auto2024 {
     return v.notes.filter((n) => {
       const x = X(v.side, n.x)
       if (v.match.phase === 'auto') return x < LENGTH / 2 + 0.04
-      if (v.traffic) return x < LENGTH / 2 + 1.2
+      if (v.traffic) {
+        // Leave room for a full opposing chassis sitting in the Source.
+        // Loose staging Notes on the way out are still fair game.
+        const guard = { ...n, half: 1.28, yaw: 0 }
+        return (
+          x < LENGTH / 2 + 1.2 &&
+          !(x < 3.85 && n.z > 5.54) &&
+          pocket(opponent(v.side), guard) !== 'Source'
+        )
+      }
       if (v.match.charge === 2 && v.passes < 3 && v.match.remaining > 21 && stagingArea(n, v.side))
         return false
       return x < LENGTH / 2 + 0.5 || distance(n, SOURCES[v.side].feed) < 2
@@ -84,7 +94,13 @@ export class Auto2024 {
         distance(b, v.passTarget) > 3.6 &&
         solveShot(b, side, 'pass', v.passTarget).reachable
       )
-        tasks.push({ key: 'pass', goal: 'pass', point: here })
+        tasks.push({
+          key: 'pass',
+          goal: 'pass',
+          point: canFeedHome(side, b, false, SHOOTER.feedSeconds)
+            ? here
+            : { x: X(side, LENGTH - wingEdge - 0.85), z: 6.7 },
+        })
       tasks.push({ key: 'speaker', goal: 'speaker', point: aim })
       tasks.push({ key: 'speaker', goal: 'speaker', point: { x: X(side, 2.09), z: sp.z } })
     } else {
@@ -162,7 +178,8 @@ export class Auto2024 {
       } else if (this.candidates(v).some((n) => (this.skip.get('note' + n.id) ?? 0) <= time))
         r = undefined
     }
-    const n = notes.find((n) => n.id === r?.task.note)
+    const n =
+      r?.task.note === undefined ? undefined : this.candidates(v).find((n) => n.id === r?.task.note)
     if (
       r &&
       (!!r.task.stage !== end ||
@@ -255,9 +272,11 @@ export class Auto2024 {
     const deadline = m.amplified ? m.ampRemaining : m.remaining
     const urgent = deadline < v.solution.time + 0.75
     const goodLook = v.margin >= 7 || (v.margin >= 5 && time - this.loadedSince > 1.35) || urgent
-    const fire = speaker
-      ? v.solution.reachable && v.target === goal && goodLook
-      : aim && distance(b, task.point) < 0.085 && hypot(b.vx, b.vz) < 0.14
+    const fire =
+      canFeedHome(v.side, b, m.phase === 'auto', SHOOTER.feedSeconds) &&
+      (speaker
+        ? v.solution.reachable && v.target === goal && goodLook
+        : aim && distance(b, task.point) < 0.085 && hypot(b.vx, b.vz) < 0.14)
     // Leave yaw to the tracker. Keep a smooth translation while it slews,
     // then the feeder holds the measured field velocity through release.
     if (speaker && final && speed > 1.45) {

@@ -45,6 +45,7 @@
           ><i data-icon="CaretDown"></i>
         </div>
         <div id="options">
+          <label>Rule zones <kbd>G</kbd><input type="checkbox" id="zonesOn" checked /></label>
           <label>Mechanism labels <kbd>L</kbd><input type="checkbox" id="labelsOn" /></label>
           <label>Note path <kbd>P</kbd><input type="checkbox" id="traceOn" checked /></label>
           <label>Drivetrain path <kbd>N</kbd><input type="checkbox" id="driveOn" checked /></label>
@@ -111,14 +112,16 @@
               <div class="selectWrap">
                 <select id="role" aria-label="1414 role">
                   <option value="cleanup">Cleanup</option>
-                  <option value="passer">Passer</option></select
+                  <option value="passer">Passer</option>
+                  <option value="defender">Defender</option></select
                 ><i data-icon="CaretDown"></i>
               </div>
             </div>
             <div class="heading" id="defenseRow">
-              <h3>Defense</h3>
+              <h3 id="defenseLabel">Defense</h3>
               <div class="selectWrap">
                 <select id="defense" aria-label="Defense for both alliances">
+                  <option value="press">Full pressure</option>
                   <option value="mixed">Mixed</option>
                   <option value="source">Source pressure</option>
                   <option value="raid">Wing raids</option>
@@ -156,7 +159,9 @@
               <h2 id="rivalLabel">Red alliance</h2>
               <div id="rivalStats"></div>
             </div>
-            <h2>Mechanisms</h2>
+            <h2>Referee</h2>
+            <div id="callLog">No penalties</div>
+            <h2>Mechanisms · 1414</h2>
             <div id="readings"></div>
           </section>
         </div>
@@ -176,6 +181,10 @@
         </div>
       </div>
       <div class="transport floating" role="group" aria-label="Playback">
+        <div id="zoneStrip">
+          <span id="zoneName"></span><span id="zoneHint"></span>
+        </div>
+        <div id="foulBanner" role="status" hidden></div>
         <div class="scrub">
           <button id="play" aria-label="Play match" title="Play or pause (Space)" disabled>
             <i data-icon="Play"></i>
@@ -199,9 +208,14 @@
         Speaker and passing from the far Source. Changing roles restarts this match. Collect
         from the front and shoot from the rear. Hold X while driving to lead a Speaker shot.
         Range, rotation and contact increase the chance of a miss. Use Strategy to practice against
-        Source pressure or wing raids. Both alliances use the same robots, with one scorer and two passers each. Follow R1, R2 or R3 from the camera menu.
+        Full pressure, Source pressure or wing raids. Choose Defender to run 1414 against the opposing scorer. Each side assigns up to one defender. Follow R1, R2 or R3 from the camera menu.
       </p>
       <div id="article"></div>
+      <p>
+        In Auto, keep part of your bumper in your Wing before sending Notes home. In Teleop, clear
+        the opponent’s Wing first. Avoid contact at the protected Amp, Source and Podium.
+        In the last 20 seconds, give the entire opposing Stage space. Press G to toggle the markings.
+      </p>
       <p>
         Two Amp scores charge a boost. During teleop, amplify for up to ten seconds or four Speaker
         scores. With manual timing, Auto waits for your signal. Hold Climb while stopped underneath

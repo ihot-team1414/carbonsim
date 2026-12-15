@@ -13,6 +13,7 @@ import {
   START_NOTES,
   WIDTH,
   WING_X,
+  tape,
   START_X,
   X,
   sides,
@@ -22,8 +23,10 @@ import {
 } from './field'
 import type { Game2024 } from './game'
 import { robot2024 as cad } from './calibration'
+import { markingsFor, ampDepth, ampLength, podiumWidth } from './zones'
 import type { Match2024 } from './rules'
 
+import { fieldModels } from './fieldModels'
 import { fieldSurfaces } from '../../shared/view/fieldMaterials'
 export const { fieldMaterial, floorIrradiance } = fieldSurfaces(
   LENGTH / 2,
@@ -64,35 +67,60 @@ function batch(g: T.Group) {
 
 export function createArena(scene: T.Scene) {
   const g = group(scene)
-  const white = fieldMaterial('tape'),
-    carbon = fieldMaterial('plastic')
+  const zones = group(scene)
+  zones.name = 'Rule overlays'
+  function tint(points: XZ[], color: number, opacity: number) {
+    const outline = new T.Shape(points.map((p) => new T.Vector2(p.x, -p.z)))
+    const geometry = new T.ShapeGeometry(outline).rotateX(-Math.PI / 2)
+    const mat = new T.MeshBasicMaterial({
+      color,
+      side: T.DoubleSide,
+      transparent: true,
+      opacity,
+      depthWrite: false,
+    })
+    const overlay = new T.Mesh(geometry, mat)
+    overlay.position.y = 0.001
+    zones.add(overlay)
+    return overlay
+  }
+  const models = fieldModels(fieldMaterial)
+  const white = fieldMaterial('tape')
   const glass = fieldMaterial('glass')
   const structures: { root: T.Group; bounds: T.Box3[] }[] = []
   const volume = (x: number, y: number, z: number, w: number, h: number, d: number) =>
     new T.Box3().setFromCenterAndSize(new T.Vector3(x, y, z), new T.Vector3(w, h, d))
   let parent = g
-  function line(a: XZ, b: XZ, m: T.Material, y = 0.002, w = 0.05, h = 0.002) {
+  function line(a: XZ, b: XZ, m: T.Material, y = 0.002, w = tape, h = 0.002) {
     const dx = b.x - a.x,
       dz = b.z - a.z
     const o = box(parent, m, (a.x + b.x) / 2, y, (a.z + b.z) / 2, Math.hypot(dx, dz), h, w)
     o.rotation.y = -Math.atan2(dz, dx)
     return o
   }
-  function beam(a: T.Vector3, b: T.Vector3, r: number, m: T.Material = steel) {
-    const v = b.clone().sub(a),
-      mid = a.clone().lerp(b, 0.5)
-    const o = mesh(parent, new T.CylinderGeometry(r, r, v.length(), 8), m, mid.x, mid.y, mid.z)
-    o.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), v.normalize())
-  }
   line({ x: LENGTH / 2, z: 0 }, { x: LENGTH / 2, z: WIDTH }, white)
-  for (const { x, z } of START_NOTES) box(parent, black, x, 0.004, z, 0.33, 0.002, 0.05)
+  for (const { x, z } of START_NOTES)
+    box(parent, black, x, 0.004, z, 0.33, 0.002, x === LENGTH / 2 ? 0.009 : tape)
+  // Rails stop at each opening rather than passing through the AMP.
   for (const z of [0, WIDTH]) {
-    const start = z === 0 ? 0 : 1.785
-    const span = LENGTH - 2 * start
-    box(parent, glass, LENGTH / 2, 0.25, z, span, 0.5, 0.014)
-    for (const y of [0.028, 0.493]) box(parent, steel, LENGTH / 2, y, z, span, 0.04, 0.055)
-    for (let i = 0; i <= 12; i++)
-      box(parent, steel, start + (span * i) / 12, 0.26, z, 0.038, 0.5, 0.036)
+    const edge = AMPS.blue.x - 0.584
+    for (const [start, end] of z === 0
+      ? [
+          [0, edge],
+          [edge + 1.168, LENGTH - edge - 1.168],
+          [LENGTH - edge, LENGTH],
+        ]
+      : [[SOURCES.red.b.x, SOURCES.blue.b.x]]) {
+      const span = end - start,
+        count = Math.ceil(span / 1.83)
+      box(parent, glass, start + span / 2, 0.252, z, span, 0.504, 0.012)
+      for (const y of [0.025, 0.489]) box(parent, steel, start + span / 2, y, z, span, 0.039, 0.051)
+      for (let i = 0; i <= count; i++) {
+        const x = start + (span * i) / count
+        box(parent, steel, x, 0.255, z, 0.035, 0.505, 0.038)
+        box(parent, black, x, 0.012, z === 0 ? -0.055 : z + 0.055, 0.145, 0.024, 0.154)
+      }
+    }
   }
   const indicators: ((home: Match2024, away?: Match2024) => void)[] = []
   function station(side: Alliance) {
@@ -103,18 +131,56 @@ export function createArena(scene: T.Scene) {
       amp = AMPS[side],
       src = SOURCES[side],
       stage = STAGES[side]
-    const accent = new T.MeshBasicMaterial({ color: team[side] })
-    const led = new T.MeshBasicMaterial({ color: team[side] })
     const indicate = (update: (m?: Match2024) => void) =>
       indicators.push((home, away) => update(home.side === side ? home : away))
-    indicate((m) => {
-      led.color.set(m?.amplified ? 0xffb120 : team[side])
-    })
-    box(parent, mat, x(WING_X), 0.002, WIDTH / 2, 0.05, 0.002, WIDTH)
-    box(parent, black, x(START_X), 0.002, 3.8, 0.05, 0.002, 6.68)
-    box(parent, mat, x(1.65), 0.003, 0.45, 3.3, 0.002, 0.05)
-    for (const [i, a] of stage.zone.entries()) line(a, stage.zone[(i + 1) % 6], mat, 0.004)
+    const markings = markingsFor[side]
+    const [a, b, c, d] = markings.source
+    tint(
+      [
+        { x: x(0), z: 0 },
+        { x: x(WING_X + tape / 2), z: 0 },
+        { x: x(WING_X + tape / 2), z: WIDTH },
+        { x: x(1.785), z: WIDTH },
+        { x: x(0), z: WIDTH - 1.03 },
+      ],
+      team[side],
+      0.065,
+    )
+    tint(markings.amp, team[side], 0.32)
+    tint(markings.source, team[side], 0.32)
+    const stageTint = tint(markings.stage, team[side], 0.1)
+    // Stage protection expands to grounded robots at the endgame horn.
+    indicators.push(
+      (home) => (stageTint.material.opacity = home.phase === 'endgame' ? 0.31 : 0.055),
+    )
+    box(parent, mat, x(WING_X), 0.002, WIDTH / 2, tape, 0.002, WIDTH)
+    box(parent, black, x(START_X - tape / 2), 0.002, 3.8, tape, 0.002, 6.68)
+    box(parent, mat, x(ampLength / 2), 0.003, ampDepth - tape / 2, ampLength, 0.002, tape)
+    box(parent, mat, x(ampLength - tape / 2), 0.003, ampDepth / 2, tape, 0.002, ampDepth)
+    const inset = ((tape / 2) * Math.hypot(a.x - b.x, a.z - b.z)) / Math.abs(a.x - b.x)
+    line({ x: c.x, z: c.z + inset }, { x: d.x, z: d.z + inset }, mat, 0.004, tape)
+    line({ x: b.x + (s * tape) / 2, z: b.z }, { x: c.x + (s * tape) / 2, z: c.z }, mat, 0.004, tape)
+    for (const [i, a] of stage.zone.entries()) {
+      const b = stage.zone[(i + 1) % stage.zone.length]
+      const dx = b.x - a.x,
+        dz = b.z - a.z
+      const f = (s * tape) / (2 * Math.hypot(dx, dz))
+      const insetPoint = (p: XZ) => ({ x: p.x - f * dz, z: p.z + f * dx })
+      if (a.x !== b.x || a.x !== x(WING_X + tape / 2))
+        line(insetPoint(a), insetPoint(b), mat, 0.004)
+    }
     parent = group(scene)
+    const pad = markings.podium
+    box(
+      parent,
+      mat,
+      pad.x + s * 0.003175,
+      8.98 * 0.0254,
+      pad.z,
+      0.00635,
+      17.75 * 0.0254,
+      podiumWidth,
+    )
     // Test continuous volumes so a moving camera cannot strobe between
     // adjacent lattice bars or individual links of a chain.
     const spans: T.Box3[] = []
@@ -129,97 +195,28 @@ export function createArena(scene: T.Scene) {
         const p = point((j + 0.5) / 7, 1.34)
         spans.push(volume(p.x, p.y, p.z, 1.05, 1.61, 1.05))
       }
-      box(parent, black, a.x, 0.05, a.z, 0.37, 0.1, 0.37)
-      for (const u of [-1, 1])
-        for (const v of [-1, 1])
-          beam(
-            new T.Vector3(a.x + 0.12 * u, 0, a.z + 0.12 * v),
-            new T.Vector3(a.x + 0.12 * u, 1.92, a.z + 0.12 * v),
-            0.024,
-          )
-      for (let j = 0; j < 8; j++)
-        for (const axis of [-1, 1]) {
-          const y = j * 0.225
-          beam(
-            new T.Vector3(a.x - 0.12, y, a.z + axis * 0.12),
-            new T.Vector3(a.x + 0.12, y + 0.225, a.z + axis * 0.12),
-            0.012,
-          )
-          beam(
-            new T.Vector3(a.x + axis * 0.12, y, a.z + 0.12),
-            new T.Vector3(a.x + axis * 0.12, y + 0.225, a.z - 0.12),
-            0.012,
-          )
-        }
-      for (const y of [1.74, 1.96]) beam(point(0, y), point(1, y), 0.033)
-      for (let j = 0; j < 12; j++)
-        beam(point(j / 12, j % 2 ? 1.96 : 1.74), point((j + 1) / 12, j % 2 ? 1.74 : 1.96), 0.017)
-      line(point(0.37, 0), point(0.63, 0), carbon, 1.56, 0.16, 0.65)
-      line(point(0.38, 0), point(0.62, 0), mat, 1.25, 0.19, 0.08)
-      // Sagging chain with alternating link planes.
-      for (let j = 0; j < 37; j++) {
-        const t = (j + 0.5) / 37
-        const p = point(t, 0.72 + 1.04 * (t - 0.5) ** 2)
-        const o = mesh(parent, new T.TorusGeometry(0.022, 0.0055, 5, 10), steel, p.x, p.y, p.z)
-        o.scale.x = 1.94
-        o.rotation.order = 'YXZ'
-        o.rotation.y = -Math.atan2(b.z - a.z, b.x - a.x)
-        if (j % 2) o.rotation.x = Math.PI / 2
-      }
     }
+    spans.push(volume(stage.center.x, 1.38, stage.center.z, 1.42, 1.4, 1.42))
+    models.stage(parent, side)
     batch(parent)
     parent = group(scene)
     structures.push({
       root: parent,
       bounds: [
-        volume(x(-0.08), 1, WIDTH / 2, 0.42, 2.25, WIDTH),
-        volume(x(0.34), 1.52, sp.z, 1.03, 3.04, 1.79),
-        volume(amp.x, 0.71, 0, 1.48, 1.52, 0.3),
-        volume((src.a.x + src.b.x) / 2, 0.59, (src.a.z + src.b.z) / 2, 1.82, 1.29, 1.05),
+        volume(x(-0.11), 1, WIDTH / 2, 0.48, 2.05, WIDTH - 1.8),
+        volume(x(-0.28), 1.56, sp.z, 1.56, 1.92, 1.58),
+        volume(x(0.46), 0.38, sp.z, 0.92, 0.76, 1.7),
+        volume(amp.x, 0.74, -0.16, 1.21, 1.5, 0.35),
       ],
     })
-    // Driver station kick plate, sight glass and work shelf.
-    const end = WIDTH - 1.03
-    box(parent, carbon, x(-0.055), 0.5, end / 2, 0.105, 1, end)
-    box(parent, glass, x(-0.025), 1.49, end / 2, 0.025, 0.98, end)
-    box(parent, steel, x(-0.19), 1, end / 2, 0.38, 0.039, end)
-    box(parent, steel, x(-0.03), 1.98, end / 2, 0.07, 0.044, end)
-    for (let j = 0; j <= 6; j++) box(parent, steel, x(-0.028), 1, (j * end) / 6, 0.07, 2, 0.06)
-    for (let j = 0; j < 3; j++) {
-      const z = (end * (j + 0.5)) / 3
-      box(parent, mat, x(0.006), 0.67, z, 0.025, 0.45, 2.26)
-      box(parent, carbon, x(-0.12), 1.15, z, 0.05, 0.28, 0.48)
-      box(parent, accent, x(0.02), 0.9, z, 0.012, 0.025, 2.26)
-    }
-    line(src.a, src.b, carbon, 0.59, 0.085, 1.18)
-    line(src.a, src.b, physical(0xfdb224), 1.2, 0.09, 0.07)
-    line(src.a, src.b, mat, 0.82, 0.104, 0.2)
-    // The low front base and overhanging, sloped speaker opening.
-    box(parent, carbon, x(0.45), 0.275, sp.z, 0.9, 0.55, 1.9)
-    box(parent, led, x(0.905), 0.31, sp.z, 0.015, 0.16, 1.84)
-    box(parent, steel, x(0.46), 0.56, sp.z, 0.93, 0.05, 1.92)
-    box(parent, carbon, x(-0.05), 1.75, sp.z, 0.17, 2.46, 1.28)
-    box(parent, black, x(0.29), 2.51, sp.z, 0.76, 0.8, 1.24)
-    for (const k of [-1, 1]) {
-      box(parent, mat, x(0.31), 2.51, sp.z + k * 0.643, 0.77, 0.83, 0.07)
-      box(parent, steel, x(0.19), 1.54, sp.z + k * 0.56, 0.38, 1.97, 0.052)
-      box(parent, led, x(0.4), 1.37, sp.z + k * 0.56, 0.042, 1.55, 0.044)
-    }
-    box(parent, mat, x(0.675), 2.53, sp.z, 0.042, 0.74, 1.26)
-    for (let j = 0; j < 6; j++)
-      box(parent, carbon, x(0.701), 2.32 + j * 0.09, sp.z, 0.018, 0.021, 1.14)
-    box(parent, black, x(0.235), 2.05, sp.z, 0.46, 0.04, 1.05).rotation.z = s * 0.264
-    box(parent, white, x(0.48), 2.115, sp.z, 0.058, 0.048, 1.14)
-    box(parent, accent, x(0.62), 2.946, sp.z, 0.16, 0.054, 1.32)
-    box(parent, carbon, amp.x, 0.69, -0.06, 1.17, 1.38, 0.12)
-    box(parent, mat, amp.x, amp.y, 0.012, amp.width + 0.22, amp.height + 0.22, 0.055)
-    box(parent, black, amp.x, amp.y, 0.04, amp.width, amp.height, 0.04)
-    box(parent, white, amp.x, amp.y - amp.height / 2, 0.046, amp.width, 0.026, 0.084)
-    for (let j = 0; j < 2; j++) {
-      const lamp = new T.MeshBasicMaterial()
-      box(parent, lamp, amp.x + (j - 0.5) * 0.18, 1.4, 0, 0.14, 0.076, 0.08)
-      indicate((m) => lamp.color.set(m && m.charge > j ? 0xffc329 : 0x444958))
-    }
+    indicate(models.wall(parent, side, mat))
+    batch(parent)
+    parent = group(scene)
+    structures.push({
+      root: parent,
+      bounds: [volume((src.a.x + src.b.x) / 2, 0.84, (src.a.z + src.b.z) / 2, 1.82, 1.7, 1.05)],
+    })
+    models.source(parent, side)
     batch(parent)
     parent = g
   }
@@ -252,7 +249,8 @@ export function createArena(scene: T.Scene) {
       for (const { o, solid, ghost } of pieces) o.material = blocked ? ghost : solid
     }
   })
-  return (m: Match2024, camera: T.Camera, b: XZ, away?: Match2024) => {
+  return (m: Match2024, camera: T.Camera, b: XZ, away?: Match2024, showZones = true) => {
+    zones.visible = showZones
     indicators.forEach((fn) => fn(m, away))
     focus.set(b.x, 0.28, b.z)
     ray.origin.copy(camera.position)

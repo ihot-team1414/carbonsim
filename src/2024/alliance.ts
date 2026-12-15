@@ -3,9 +3,10 @@ import { Perception, STEP_SECONDS as dt } from '../../shared/sim'
 import { Auto2024 } from './auto'
 import { DefensePlay, Passer } from './traffic'
 import { Player } from './robot'
-import { SPEAKERS, SOURCES, STAGES, sign, type Alliance, type XZ } from './field'
+import { SPEAKERS, SOURCES, STAGES, LENGTH, X, sign, type Alliance, type XZ } from './field'
 import { floorNote, stagingArea, stagingSpots, shotMargin } from './notes'
-import { Match2024 } from './rules'
+import { fieldZone } from './zones'
+import { ENDGAME_START, Match2024 } from './rules'
 import type { Role, Launch, Note, Defense } from './types'
 const { hypot, min } = Math
 const dist = (a: XZ, b: XZ) => hypot(a.x - b.x, a.z - b.z)
@@ -19,6 +20,28 @@ export class Alliance2024 {
   readonly cleanup: Player
   readonly passers: Passer[]
   readonly defense: DefensePlay[]
+  readonly designatedDefender?: Player
+  get defender() {
+    const slot = this.defense.findIndex((d) => d.active)
+    if (slot < 0) return
+    const p = slot === 0 ? this.cleanup : this.passers[slot - 1].player
+    return this.names[this.players.indexOf(p)]
+  }
+  aimContact = 0
+  feedsContested = 0
+  private lastContested = -1
+  // Accumulate observations once per physics step, regardless of how
+  // many collision iterations were needed to resolve the same pair.
+  recordPressure(scorer: Player) {
+    if (!scorer.held || scorer.target !== 'speaker') return
+    if (scorer.command.aim) this.aimContact += dt
+    // A missed Note can be picked up and fed again. Each stroke counts
+    // once even if contact breaks and resumes during the same stroke.
+    if (scorer.held.state === 'feed' && this.lastContested !== scorer.releases) {
+      this.feedsContested++
+      this.lastContested = scorer.releases
+    }
+  }
   readonly tracker: Perception
   readonly launches: Launch[] = []
   readonly credits: number[] = []
@@ -50,7 +73,7 @@ export class Alliance2024 {
   get path() {
     const own = this.lead === this.cleanup
     const play = this.defense[own ? 0 : 1]
-    return play?.active ? play.path : own ? this.pilot.path : this.passers[0].path
+    return play?.action ? play.path : own ? this.pilot.path : this.passers[0].path
   }
   get climber() {
     return this.manualClimb ? this.lead : this.cleanup
@@ -81,8 +104,16 @@ export class Alliance2024 {
         second = make(1.3, 1.03, 2)
       this.players.push(own ? first : this.cleanup, second)
       this.passers = [new Passer(first, 0, seed), new Passer(second, 1, seed)]
+      const dedicated = role === 'defender' || defense === 'press'
+      if (dedicated) this.designatedDefender = role === 'passer' ? second : first
       this.defense = [this.cleanup, first, second].map(
-        (p, i) => new DefensePlay(p, seed, i, defense),
+        (p, i) =>
+          new DefensePlay(
+            p,
+            seed,
+            i,
+            dedicated ? (p === this.designatedDefender ? 'press' : 'off') : defense,
+          ),
       )
     }
   }
@@ -108,9 +139,14 @@ export class Alliance2024 {
   }
   decide(manual = false) {
     const c = this.cleanup
+    const busy = (slot: number) => this.defense.some((d, i) => i !== slot && d.active)
+    if (manual) this.defense[c === this.lead ? 0 : 1]?.clear()
     if (c !== this.lead || !manual) {
       c.command =
-        this.defense[0]?.command(this.time, !this.match.amplified && this.match.charge < 2) ??
+        this.defense[0]?.command(
+          this.time,
+          !busy(0) && !this.match.amplified && this.match.charge < 2,
+        ) ??
         this.pilot.command({
           time: this.time,
           side: this.side,
@@ -134,20 +170,29 @@ export class Alliance2024 {
           match: this.match,
         })
     }
-    // At most one passer can leave the supply route on a raid.
+    // Only one defensive assignment per side, including Source pressure.
+    let screening = false
     this.passers.forEach((p, i) => {
-      if (p.player !== this.lead || !manual)
-        p.player.command =
-          this.defense[i + 1].command(this.time, !this.defense[2 - i].active) ??
-          p.command(this.time)
+      if (p.player === this.lead && manual) return
+      const available = !screening && !busy(i + 1)
+      const play = this.defense[i + 1].command(this.time, available)
+      p.player.command = play ?? p.command(this.time, available)
+      if (!play && p.screening) screening = true
     })
   }
   prepare(manual: boolean) {
     if (this.autoAmplify && (!manual || this.cleanup !== this.lead) && this.cleanup.command.amplify)
       this.match.amplify()
     if (this.match.amplified) this.reserved = 0
-    if (this.lead === this.cleanup || manual)
-      this.lead.passTarget = this.spots[this.reserved % this.spots.length]
+    if ((this.lead === this.cleanup || manual) && this.lead.held?.state !== 'feed') {
+      const b = this.lead.body
+      // In Live drive the marker offers a short, legal relay from the far
+      // Wing. Hold the selected landing point through the entire feed.
+      this.lead.passTarget =
+        manual && this.match.phase !== 'auto' && fieldZone(this.side, b) === 'Opponent wing'
+          ? { x: X(this.side, LENGTH / 2), z: b.z > 4.1 ? 6.67 : 1.54 }
+          : this.spots[this.reserved % this.spots.length]
+    }
     if (this.match.endgame !== 'climb' && this.manualClimb !== manual) {
       this.climb = 0
       this.manualClimb = manual
@@ -192,6 +237,7 @@ export class Alliance2024 {
       time: this.time,
       x,
       z,
+      zone: fieldZone(this.side, p.body),
       driveSpeed: hypot(vx, vz),
     }
     this.launches.push(launch)
@@ -211,7 +257,13 @@ export class Alliance2024 {
       !notes.some((n) => n.state === 'floor' && dist(n, p) < r)
     // Dispatch down one shared chute while the empty passer is approaching.
     const receivers = this.passers.filter(
-      ({ player, pad }) => !player.held && dist(player.body, pad) < 2.05 && available(pad, 0.98),
+      ({ player, pad }) =>
+        (player !== this.designatedDefender ||
+          this.time > ENDGAME_START - 2.5 ||
+          (player === this.lead && manual)) &&
+        !player.held &&
+        dist(player.body, pad) < 2.05 &&
+        available(pad, 0.98),
     )
     const chute = SOURCES[this.side].feed
     const feed =

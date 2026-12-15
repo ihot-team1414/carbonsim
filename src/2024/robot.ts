@@ -1,6 +1,7 @@
 import { stop, type Body } from '../../shared/physics'
 import { cameraRange, DelayedCenters } from '../../shared/sim'
 import { robot2024 as cad } from './calibration'
+import { canFeedHome, wingEdge } from './zones'
 import { X, type Alliance, type XZ } from './field'
 import {
   capture,
@@ -32,7 +33,11 @@ export class Player {
   passTarget: XZ
   passes = 0
   impact = 0
+  pinCount?: { started: number; seconds: number } // public count, zero while paused, absent once clear
   private serial = 0
+  get releases() {
+    return this.serial
+  }
   pitch = cad.pitch
   speed = 0
   intake = 0
@@ -99,7 +104,7 @@ export class Player {
     return { vx: this.coast?.x ?? c.vx ?? 0, vz: this.coast?.z ?? c.vz ?? 0, omega }
   }
 
-  advance(dt: number, notes: Note[], manual: boolean, climbing: boolean) {
+  advance(dt: number, notes: Note[], manual: boolean, climbing: boolean, auto: boolean) {
     const c = this.command,
       b = this.body
     this.impact *= Math.exp(-dt / 0.3)
@@ -126,6 +131,8 @@ export class Player {
       n?.state === 'held' &&
       spun &&
       sol.reachable &&
+      ((this.target === 'pass' && X(this.side, this.passTarget.x) > wingEdge) ||
+        canFeedHome(this.side, b, auto, SHOOTER.feedSeconds)) &&
       (this.target === 'speaker'
         ? this.clearAtRelease()
         : abs(angle(sol.yaw - b.yaw)) < 0.017 && abs(b.omega) < 0.16)

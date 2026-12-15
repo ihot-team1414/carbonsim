@@ -15,8 +15,14 @@ for (const seed of seeds.length ? seeds : [1414]) {
         ? 'raid'
         : args.includes('--open')
           ? 'off'
-          : 'mixed',
-    role: args.includes('--passer') ? 'passer' : 'cleanup',
+          : args.includes('--mixed')
+            ? 'mixed'
+            : 'press',
+    role: args.includes('--defender')
+      ? 'defender'
+      : args.includes('--passer')
+        ? 'passer'
+        : 'cleanup',
     traffic: !args.includes('--solo'),
     side: args.includes('--red') ? 'red' : 'blue',
   })
@@ -45,10 +51,21 @@ for (const seed of seeds.length ? seeds : [1414]) {
       side: game.side,
       role: game.role,
       defense: game.defense,
+      aimContact: round(game.home.aimContact),
+      feedsContested: game.home.feedsContested,
+      foulPoints: game.match.foulPoints,
+      parks: game.match.parks,
+      ensembleAwarded: game.match.ensembleAwarded,
+      calls: game.referee.calls.map((c) => ({ ...c, time: round(c.time) })),
       steals: game.home.steals,
       opponent: rival && {
         side: rival.side,
         score: rival.match.score,
+        aimContact: round(rival.aimContact),
+        feedsContested: rival.feedsContested,
+        foulPoints: rival.match.foulPoints,
+        parks: rival.match.parks,
+        ensembleAwarded: rival.match.ensembleAwarded,
         counts: rival.match.counts,
         passes: rival.passes,
         credits: rival.credits.map(round),

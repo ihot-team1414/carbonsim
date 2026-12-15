@@ -236,3 +236,58 @@
     column-gap: 2px;
   }
 }
+
+#zoneStrip,
+#foulBanner {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(100% + 8px);
+  white-space: nowrap;
+  border-radius: var(--round);
+  background: var(--surface);
+  box-shadow: var(--ring);
+  padding: 6px 12px;
+  font-size: 11px;
+  font-weight: 540;
+  pointer-events: none;
+}
+#zoneName {
+  color: var(--zone-color);
+  border-right: 1px solid var(--line);
+  padding-right: 9px;
+  margin-right: 6px;
+}
+#zoneStrip.hold #zoneHint,
+#foulBanner {
+  color: #ffbe75;
+}
+#foulBanner {
+  bottom: calc(100% + 42px);
+}
+#callLog {
+  display: grid;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--secondary);
+  margin-block: 14px 22px;
+}
+#callLog b {
+  font-weight: 570;
+  color: #ffbe75;
+}
+@media (max-width: 530px) {
+  #zoneStrip,
+  #foulBanner {
+    font-size: 10.5px;
+    padding: 5px 10px;
+  }
+}
+@media (max-width: 1090px) {
+  #hands:not([hidden]) ~ .transport #zoneStrip {
+    bottom: calc(100% + 146px);
+  }
+  #hands:not([hidden]) ~ .transport #foulBanner {
+    bottom: calc(100% + 176px);
+  }
+}
