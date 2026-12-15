@@ -1,8 +1,8 @@
 # Can two cyclers beat two passers?
 
-This study describes revision `7c9d46d`. See the [follow-up with midfield handoffs](relay2024.md) for the current matchup.
+This study describes revision `7c9d46d`. See the [follow-up with midfield handoffs](relay2024.md) for the next experiment and [the current match checks](2024.md#checking-recovery-and-passing) for the latest roster.
 
-[Play the matchup](https://carbon.ihot1414.com/2024/?homeDefense=steal&defense=double&role=cycler&seed=81031&view=field) · [Face an adaptive opponent](https://carbon.ihot1414.com/2024/?homeDefense=steal&defense=adaptive&role=cleanup&seed=37003&view=field) · [All 42 matched results](coordination2024.csv) · [How the pilots work](2024.md#how-the-cyclers-decide)
+[Play the matchup](https://carbon.ihot1414.com/2024/?homeDefense=steal&defense=double&role=cycler&seed=81031&view=field) · [Draw a fixed opponent](https://carbon.ihot1414.com/2024/?homeDefense=steal&defense=random&role=cleanup&seed=37003&view=field) · [All 42 matched results](coordination2024.csv) · [How the pilots work](2024.md#how-the-cyclers-decide)
 
 **The cyclers took more passes away, but Double passing still won most games.** In the original 18 games, the new pilots intercepted 220 of 695 opposing Teleop passes (31.7%), up from 142 of 709 (20.0%). Opponent Teleop Note points fell from 101.4 to 80.7. Ours also fell, from 54.1 to 43.6. We conceded 20.2 penalty points per game, up from 7.6. The extra penalties erased the improvement in the scoring gap.
 

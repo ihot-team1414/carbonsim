@@ -238,8 +238,9 @@ function speakerShot(b: Body, side: Alliance, range: number): ShotSolution {
 // Range magnifies even a constant error. Turning, motion and recent bumper
 // impulse add variation before the Note ever reaches an aperture.
 type Error3 = { yaw: number; pitch: number; speed: number }
-function spread(b: Body, target: Aim, impact: number): Error3 {
-  const motion = 1 + 0.15 * hypot(b.vx, b.vz) + 0.26 * abs(b.omega) + min(1.5, impact / 28)
+function spread(b: Body, target: Aim, impact: number, precision: number): Error3 {
+  const motion =
+    (1 + 0.15 * hypot(b.vx, b.vz) + 0.26 * abs(b.omega) + min(1.5, impact / 28)) / precision
   const [yaw, pitch, speed] =
     target === 'speaker'
       ? [0.031, 0.022, 0.032]
@@ -251,8 +252,15 @@ function spread(b: Body, target: Aim, impact: number): Error3 {
 
 // Independent deterministic draws per player and release. Aiming, rendering
 // and the frame rate cannot inspect or advance this sequence.
-export function sampleExit(seed: number, channel: number, b: Body, target: Aim, impact: number) {
-  const sigma = spread(b, target, impact)
+export function sampleExit(
+  seed: number,
+  channel: number,
+  b: Body,
+  target: Aim,
+  impact: number,
+  precision = 1,
+) {
+  const sigma = spread(b, target, impact, precision)
   const normal = (offset: number) => {
     const r = sqrt(-2 * Math.log(1 - draw(seed, channel + offset)))
     return max(-3, min(3, r * cos(2 * PI * draw(seed, channel + offset + 1))))
@@ -266,9 +274,15 @@ export function sampleExit(seed: number, channel: number, b: Body, target: Aim, 
 
 // Eight perturbed trajectories give the controller a margin test, never
 // access to the release draw. This is a robustness count, not a probability.
-export function shotMargin(b: Body, side: Alliance, sol: ShotSolution, impact: number) {
+export function shotMargin(
+  b: Body,
+  side: Alliance,
+  sol: ShotSolution,
+  impact: number,
+  precision = 1,
+) {
   if (!sol.reachable) return 0
-  const sigma = spread(b, 'speaker', impact)
+  const sigma = spread(b, 'speaker', impact, precision)
   const aligned = { ...b, yaw: sol.yaw }
   let clear = 0
   for (let i = 0; i < 8; i++) {

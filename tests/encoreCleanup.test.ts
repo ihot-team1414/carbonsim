@@ -217,3 +217,40 @@ test('during endgame a passer yields to a delivered opponent beside the protecte
     expect(passer.action).not.toBe('Yield at Stage')
   }
 })
+
+test('a failed corner pickup waits for observed Note motion before a retry', () => {
+  for (const side of sides) {
+    const v = view(side)
+    const corner = { id: 53, x: X(side, 0.22), z: 0.22 }
+    const pilot = new Auto2024()
+    Object.assign(v, { held: undefined, notes: [corner] })
+    Object.assign(v.robot, { x: X(side, 1.45), z: 1.2 })
+    pilot.command(v)
+    expect(pilot.pickup).toBe(53)
+    pilot.command({ ...v, time: 30.4, pullback: { x: X(side, 1.9), z: 1.6 } })
+    expect(pilot.options[0].chosen).toBeTrue()
+    pilot.command({ ...v, time: 42 })
+    expect(pilot.pickup).toBeUndefined()
+    pilot.command({ ...v, time: 42.1, notes: [{ ...corner, x: X(side, 1.02), z: 0.84 }] })
+    expect(pilot.pickup).toBe(53)
+  }
+})
+
+test('recovering from a moving defender rechecks the pickup before a full cycle elapses', () => {
+  for (const traffic of [true, false]) {
+    const v = view('blue')
+    const pilot = new Auto2024()
+    const note = { x: 2, z: 1.5, id: 0 }
+    v.robot.z = 1.5
+    v.held = undefined
+    v.notes = [note]
+    pilot.command(v)
+    expect(pilot.pickup).toBe(0)
+    const peers = traffic ? [{ x: 2.35, z: 1.5, vx: 0, vz: 1 }] : []
+    pilot.command({ ...v, time: 30.5, peers, pullback: { x: 4.3, z: 1.5 } })
+    pilot.command({ ...v, time: 31.2 })
+    expect(pilot.pickup).toBeUndefined()
+    pilot.command({ ...v, time: 31.8 })
+    expect(pilot.pickup === 0).toBe(traffic)
+  }
+})

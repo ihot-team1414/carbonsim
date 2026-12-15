@@ -311,3 +311,259 @@
     bottom: calc(100% + 176px);
   }
 }
+
+.transport {
+  width: min(540px, calc(100vw - var(--rail) - 2 * var(--edge)));
+  border-radius: 23px;
+  padding: 6px 10px 8px;
+}
+#review {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--secondary);
+  padding: 0 2px 4px;
+}
+#review button {
+  padding-inline: 6px;
+  min-height: 29px;
+  color: var(--mist-200);
+}
+#elapsed {
+  color: var(--mist-100);
+}
+#review #seek {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+}
+#review #goLive {
+  background: var(--raised);
+  color: #64e1bb;
+  padding-inline: 10px;
+}
+#review #goLive:disabled {
+  opacity: 1;
+}
+#goLive::before {
+  content: '';
+  background: currentColor;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.reviewing #review #goLive {
+  color: var(--mist-100);
+}
+#replayTag,
+#reviewNotice {
+  color: #ffbe75;
+}
+.reviewing #seek {
+  --c: #ec9e4c;
+}
+.reviewing #lineup,
+body:not(.reviewing) #reviewNotice {
+  display: none;
+}
+#commands,
+#stick {
+  bottom: calc(var(--edge) + 108px);
+}
+#decisionSummary,
+#partners,
+#matchId,
+#events,
+.plotKey {
+  font-size: 12px;
+  color: var(--secondary);
+}
+#decisionSummary h3 {
+  margin: 0;
+}
+#decisionAction {
+  color: #64e1bb;
+  font-weight: 580;
+}
+#optionsList {
+  white-space: pre-wrap;
+  line-height: 1.65;
+  margin-block: 5px;
+}
+#partners .row {
+  margin-top: 6px;
+}
+#partners b {
+  color: var(--mist-200);
+  font-weight: 500;
+}
+#decisions {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+}
+#decisions > div {
+  position: absolute;
+  color: #e3e7e8;
+}
+#decisions > .chosen {
+  color: #64f4c6;
+  z-index: 1;
+}
+#decisions > div::before {
+  content: '';
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 17px;
+  height: 17px;
+  border: 1.5px dashed currentColor;
+  border-radius: 50%;
+  box-shadow: 0 0 4px #0008;
+}
+#decisions > .chosen::before {
+  width: 26px;
+  height: 26px;
+  border: 2px solid;
+  box-shadow:
+    0 0 0 4px #4bf7bb33,
+    inset 0 0 6px #4bf7bb66;
+}
+#decisions span {
+  position: absolute;
+  bottom: 17px;
+  transform: translateX(-50%);
+  border-radius: 7px;
+  background: #090b0cd9;
+  padding: 3px 6px;
+  font-size: 10.5px;
+  font-weight: 580;
+  white-space: nowrap;
+}
+#decisions .chosen span {
+  bottom: 22px;
+  background: #08372f;
+  border: 1px solid #64f4c677;
+}
+#breakdown {
+  margin: 12px 0 22px;
+  color: var(--secondary);
+  font-size: 12px;
+}
+#breakdown > div {
+  display: grid;
+  grid-template-columns: 1fr 56px 56px;
+  align-items: center;
+  padding: 7px 0;
+}
+#breakdown b {
+  text-align: right;
+  font-weight: 560;
+  color: var(--mist-100);
+  text-transform: capitalize;
+}
+#breakdown > div:nth-child(2) {
+  border-block: 1px solid var(--line);
+  margin-bottom: 5px;
+  color: var(--mist-100);
+  font-size: 14px;
+}
+#breakdown > div:nth-child(2) b {
+  font-size: 22px;
+  font-weight: 660;
+}
+#telemetry {
+  --opponent: #ff9caa;
+}
+.red #telemetry {
+  --opponent: #74bcff;
+}
+#breakdown > div:nth-child(-n + 2) b {
+  color: var(--accent-text);
+}
+#breakdown > div:nth-child(-n + 2) b:last-child {
+  color: var(--opponent);
+}
+#scorePlot {
+  width: 100%;
+  margin-top: 12px;
+  fill: none;
+}
+#homeLine,
+#awayLine {
+  stroke-width: 2;
+  stroke: var(--accent-text);
+  stroke-linejoin: round;
+}
+#awayLine {
+  stroke: var(--opponent);
+}
+#events {
+  margin: 8px 0 20px;
+}
+#events button,
+#previousMatch {
+  justify-content: flex-start;
+  white-space: normal;
+  text-align: left;
+  font-size: 12px;
+  padding: 9px;
+  width: 100%;
+  border-radius: 9px;
+  text-transform: capitalize;
+}
+#previousMatch {
+  color: var(--accent-text);
+  background: var(--tint);
+  margin-bottom: 12px;
+  text-transform: none;
+}
+#events span {
+  color: var(--accent-text);
+  min-width: 37px;
+}
+@media (max-width: 800px) {
+  aside {
+    bottom: calc(var(--edge) + 101px);
+    max-height: calc(100dvh - 235px);
+  }
+  body:not(.quiet) #zoneStrip {
+    display: none;
+  }
+  #review {
+    gap: 3px;
+  }
+}
+@media (max-width: 530px) {
+  aside {
+    max-height: calc(100dvh - 263px);
+  }
+  #review button {
+    padding-inline: 4px;
+  }
+  #review #goLive {
+    padding-inline: 6px;
+    gap: 4px;
+  }
+  #review {
+    font-size: 10px;
+  }
+}
+#selectedOption {
+  color: #64e1bb;
+}
+#partners button {
+  color: var(--accent-text);
+  font-size: 12px;
+  padding: 5px 8px;
+  background: var(--tint);
+}
+#statViews {
+  position: sticky;
+  top: 8px;
+  z-index: 1;
+  margin-top: 20px;
+  box-shadow: 0 0 0 8px var(--surface);
+}

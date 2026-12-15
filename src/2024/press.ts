@@ -1,10 +1,11 @@
 import { guardProfiles, type Variant } from './strategy'
-import { Sight } from './vision'
+import { Motion, Sight } from './vision'
 import { draw } from '../../shared/sim'
 import { defaultLimits, FieldContacts } from '../../shared/physics'
 import { FIELD, SPEAKERS, STAGES, X, sign, type XZ } from './field'
 import { AUTO_SECONDS, ENDGAME_START, MATCH_SECONDS } from './rules'
 import { opponent, markingsFor, pocket, protectedContact } from './zones'
+import type { DecisionPoint } from './types'
 import type { Player } from './robot'
 
 const { hypot, min, max, abs } = Math
@@ -134,30 +135,8 @@ export class PinRelease {
 // not require leaving the home passing lanes at the start of endgame.
 export const supplyExit = MATCH_SECONDS - 4
 
-// Differentiate distinct delivered frames only. Two decisions can see
-// the same image, and a lost track must not contribute stale velocity.
-class Motion {
-  private last?: XZ & { time: number }
-  private vx = 0
-  private vz = 0
-  sample(p: (XZ & { vx?: number; vz?: number }) | undefined, time: number) {
-    if (!p) {
-      this.last = undefined
-      return
-    }
-    if (p.vx !== undefined && p.vz !== undefined) return { p, vx: p.vx, vz: p.vz }
-    if (!this.last || time - this.last.time > 0.21) this.vx = this.vz = 0
-    else if (time > this.last.time) {
-      const dt = time - this.last.time
-      this.vx = 0.35 * this.vx + (0.65 * (p.x - this.last.x)) / dt
-      this.vz = 0.35 * this.vz + (0.65 * (p.z - this.last.z)) / dt
-    }
-    this.last = { ...p, time }
-    return { p, vx: this.vx, vz: this.vz }
-  }
-}
-
 export class SupplyDefense {
+  candidates: DecisionPoint[] = []
   constructor(
     private style = 0,
     private variant: Variant = 0,
@@ -181,6 +160,7 @@ export class SupplyDefense {
     frameTime: number,
     loaded: readonly boolean[] = [],
   ) {
+    this.candidates = []
     if (player.held) return
     const { body: b, side } = player
     const x = X(side, b.x)
@@ -288,42 +268,23 @@ export class SupplyDefense {
         this.lastSeen = time
       }
     }
-    // On a coordinated steal, hold the gap for the loaded crossing.
-    // Move across the lane to reset when an empty robot comes back.
-    // The normal Source escape below still owns the last few metres.
-    if (this.switchMarks && x >= 4.15) {
-      if (!rival)
-        return drive(
-          'Watch Source lane',
-          this.lanes.cross(b, point(6.02, 6.98), point(6.21, 7.49)),
-          4.85,
-        )
-      if (!loaded[rival.slot]) {
-        if (X(side, rival.x) > x && dist(b, rival) < 1.95)
-          return drive('Reset passing lane', point(x, b.z < rival.z ? 6.22 : 7.55), 4.6)
-        return drive('Guard Source exit', point(6.02, clamp(rival.tz, 6.31, 7.48)), 4.85)
-      }
-      return drive(
-        'Cut off pass',
-        point(
-          x < 5.45 && X(side, rival.x) > x
-            ? clamp(rival.tx + 0.18, 4.67, 7.36)
-            : clamp(rival.tx - 0.8, 4.67, 6.25),
-          clamp(rival.tz, 6.24, 7.53),
-        ),
-        defaultLimits.maxSpeed,
-      )
-    }
     const close = rival && dist(b, rival) < 1.48
     if (close) this.contestSince ??= time
     else this.contestSince = undefined
 
+    this.candidates = lane.map((p) => ({
+      x: p.x,
+      z: p.z,
+      label: p === rival ? 'Mark' : 'Runner',
+      chosen: false,
+    }))
     // Bound even open-floor shoves that never start a referee pin count.
     // Brake early if pushed back toward the diagonal Source wall.
     const approaching =
       x < 4.22 || x + sign(side) * b.vx * 0.32 < (this.railOnly && rival ? 4.47 : 3.95)
     if (
       approaching ||
+      (close && player.load.seconds > 1.2 && time >= this.recoverUntil) ||
       (this.contestSince !== undefined && time - this.contestSince > 2.45 + this.style * 0.48)
     ) {
       this.recoverUntil = time + 0.92
@@ -348,6 +309,32 @@ export class SupplyDefense {
         if (b.z > 5.73 && x < 4.28) return drive('Clear Source traffic', point(4.46, 5.57), 4.35)
         return drive('Reset passing lane', point(4.73, 5.63), 4.35)
       }
+    }
+    // On a coordinated steal, hold the gap for the loaded crossing.
+    // Move across the lane to reset when an empty robot comes back.
+    // Apply the same open-floor contest limit before either rail policy.
+    if (this.switchMarks && x >= 4.15) {
+      if (!rival)
+        return drive(
+          'Watch Source lane',
+          this.lanes.cross(b, point(6.02, 6.98), point(6.21, 7.49)),
+          4.85,
+        )
+      if (!loaded[rival.slot]) {
+        if (X(side, rival.x) > x && dist(b, rival) < 1.95)
+          return drive('Reset passing lane', point(x, b.z < rival.z ? 6.22 : 7.55), 4.6)
+        return drive('Guard Source exit', point(6.02, clamp(rival.tz, 6.31, 7.48)), 4.85)
+      }
+      return drive(
+        'Cut off pass',
+        point(
+          x < 5.45 && X(side, rival.x) > x
+            ? clamp(rival.tx + 0.18, 4.67, 7.36)
+            : clamp(rival.tx - 0.8, 4.67, 6.25),
+          clamp(rival.tz, 6.24, 7.53),
+        ),
+        defaultLimits.maxSpeed,
+      )
     }
     if (!rival)
       return drive(

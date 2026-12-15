@@ -21,10 +21,10 @@ import {
   type Alliance,
   type XZ,
 } from './field'
-import type { Game2024 } from './game'
+import { lift, type Frame } from './replay'
 import { robot2024 as cad } from './calibration'
 import { markingsFor, ampDepth, ampLength, podiumWidth } from './zones'
-import type { Match2024 } from './rules'
+type Match2024 = Frame['match']
 
 import { fieldModels } from './fieldModels'
 import { fieldSurfaces } from '../../shared/view/fieldMaterials'
@@ -320,7 +320,7 @@ export function createTraffic(scene: T.Scene) {
   let side: Alliance | undefined
   return {
     roster,
-    update(g: Game2024) {
+    update(g: Frame) {
       if (side !== g.side) {
         side = g.side
         roster.forEach((r, i) => (r.alliance = i < 2 ? g.side : g.side === 'blue' ? 'red' : 'blue'))
@@ -330,7 +330,7 @@ export function createTraffic(scene: T.Scene) {
       if (g.traffic) {
         models.update(g.peers)
         models.group.children.forEach((robot, i) => {
-          robot.position.y = g.lift(g.peers[i]) * 0.26
+          robot.position.y = lift(g, g.peers[i]) * 0.26
           arms[i].rotation.z = cad.pitch - g.peerPlayers[i].pitch
         })
       }

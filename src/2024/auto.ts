@@ -1,3 +1,4 @@
+import { recoveryAction } from './load'
 import { cleanupProfiles } from './strategy'
 import { draw } from '../../shared/sim'
 import { defaultLimits, FieldContacts } from '../../shared/physics'
@@ -25,7 +26,7 @@ import {
 } from './field'
 import { wingEdge, canFeedHome, opponent, pocket } from './zones'
 import { ampDock, SHOOTER, solveShot, stagingArea } from './notes'
-import type { AutoView, Command2024, Aim } from './types'
+import type { DecisionPoint, AutoView, Command2024, Aim } from './types'
 
 const { hypot, abs, sin, cos, atan2, min, max, sqrt } = Math
 const distance = (a: XZ, b: XZ) => hypot(b.x - a.x, b.z - a.z)
@@ -35,7 +36,15 @@ const legal = (x: number, z: number) =>
   x >= 0.59 && z >= 0.59 && x <= LENGTH - 0.59 && z <= WIDTH - 0.59
 const walls = new FieldContacts(FIELD)
 const field = createField(BOUNDS, OBSTACLES)
-type Task = { key: string; point: XZ; goal?: Aim; note?: number; stage?: boolean }
+type Task = {
+  key: string
+  point: XZ
+  sight?: XZ
+  label?: string
+  goal?: Aim
+  note?: number
+  stage?: boolean
+}
 type Route = { task: Task; waypoints: XZ[]; best: number; advanced: number }
 
 // Estimate interception along the approach as well as at the destination.
@@ -94,16 +103,49 @@ export class Auto2024 {
   path: XZ[] = []
   action = 'Preload'
   private active?: Route
+  private ranked: Task[] = []
+  get options(): DecisionPoint[] {
+    const selected = this.active?.task
+    if (!this.path.length) return []
+    if (!selected)
+      return this.action === recoveryAction
+        ? [{ ...this.path.at(-1)!, label: this.action, chosen: true }]
+        : []
+    const alternatives = this.ranked.filter((t) => t !== selected && !t.key.startsWith('search'))
+    return [selected, ...alternatives.slice(0, 3)].map((t) => {
+      const label =
+        t.note !== undefined
+          ? 'Note ' + (t.note + 1)
+          : (t.label ??
+            (t.goal === 'amp'
+              ? 'Amp'
+              : t.goal === 'pass'
+                ? 'Pass'
+                : t.stage
+                  ? 'Stage'
+                  : t.key === 'source'
+                    ? 'Source'
+                    : t.key === 'receive'
+                      ? 'Relay'
+                      : 'Search'))
+      const { x, z } = t.sight ?? t.point
+      return { x, z, label, chosen: t === selected }
+    })
+  }
   get pickup() {
     return this.active?.task.note
   }
   private skip = new Map<string, number>()
+  private wedged = new Map<number, XZ>()
   private waitSince = 0
   private sweep = 0
   private loadedSince = 0
   private candidates(v: AutoView) {
     return v.notes.filter((n) => {
       const x = X(v.side, n.x)
+      const corner = this.wedged.get(n.id)
+      if (corner && distance(corner, n) < 0.18) return false
+      if (corner) this.wedged.delete(n.id)
       if (v.match.phase === 'auto') return x < LENGTH / 2 + 0.04
       if (v.traffic) {
         // Leave room for a full opposing chassis sitting in the Source.
@@ -149,7 +191,21 @@ export class Auto2024 {
             ? { x: b.x, z: b.z }
             : { x: X(side, LENGTH - wingEdge - 0.85), z: 6.7 },
         })
-      for (const point of shootingLanes(v)) tasks.push({ key: 'speaker', goal: 'speaker', point })
+      for (const point of shootingLanes(v)) {
+        const dz = point.z - SPEAKERS[side].z
+        const label = !inTraffic(v)
+          ? dz === 0
+            ? 'Center shot'
+            : 'Moving shot'
+          : dz < 0
+            ? 'Amp side'
+            : dz > 0
+              ? 'Stage side'
+              : X(side, point.x) > 2
+                ? 'Deep center'
+                : 'Close center'
+        tasks.push({ key: 'speaker', goal: 'speaker', point, label })
+      }
     } else {
       const collect = this.candidates(v)
       const ranked = rankByRate(
@@ -176,6 +232,7 @@ export class Auto2024 {
         tasks.push({
           key: 'note' + n.id,
           note: n.id,
+          sight: n,
           point: {
             x: n.x + ((b.x - n.x) * offset) / max(0.001, d),
             z: n.z + ((b.z - n.z) * offset) / max(0.001, d),
@@ -201,8 +258,10 @@ export class Auto2024 {
         }
       }
     }
-    return firstFeasible(tasks, (task) => {
-      if ((this.skip.get(task.key) ?? 0) > time) return
+    // Keep the actual shortlist from this planning instant. Display code
+    // must not re-run ranking using newer sensors or the live inventory.
+    this.ranked = tasks.filter((t) => (this.skip.get(t.key) ?? 0) <= time)
+    return firstFeasible(this.ranked, (task) => {
       const p = task.point
       for (const margin of [0.68, 0.54, 0.46]) {
         const blocks = OBSTACLES.map((o) => expandBox(o, margin))
@@ -230,6 +289,26 @@ export class Auto2024 {
   }
   command(v: AutoView): Command2024 {
     const { robot: b, notes, time, match: m } = v
+    if (v.pullback) {
+      // A Note wedged against both walls was still winning every replan.
+      // Retry it after visible displacement. A nearby robot can move
+      // away during the retreat, so recheck those approaches sooner.
+      const failed = this.active?.task
+      if (failed?.note !== undefined) {
+        const note = notes.find((n) => n.id === failed.note)
+        if (note && min(note.x, LENGTH - note.x) < b.half && min(note.z, WIDTH - note.z) < b.half)
+          this.wedged.set(note.id, { x: note.x, z: note.z })
+        else {
+          const traffic = v.peers.some((p) => distance(b, p) < 1.55)
+          this.skip.set(failed.key, time + (traffic ? 1.2 : 5))
+        }
+      }
+      this.action = recoveryAction
+      this.active = undefined
+      this.path = [{ x: b.x, z: b.z }, v.pullback]
+      const k = min(4.5, 2.3 / max(0.001, distance(b, v.pullback)))
+      return { vx: (v.pullback.x - b.x) * k, vz: (v.pullback.z - b.z) * k }
+    }
     const end = v.canClimb && m.phase === 'endgame' && m.remaining < 5.6
     if (!v.held) this.loadedSince = time
     let r = this.active
@@ -328,6 +407,13 @@ export class Auto2024 {
       r.best = Infinity
     }
     const note = notes.find((n) => n.id === task.note)
+    if (note) task.sight = note
+    this.ranked = this.ranked.filter((t) => {
+      if (t.note === undefined) return true
+      const observed = notes.find((n) => n.id === t.note)
+      if (observed) t.sight = observed
+      return !!observed
+    })
     const close = note && distance(note, b) < 1.28
     const p = close ? note : (waypoints[0] ?? task.point)
     const d = distance(b, p)

@@ -1,0 +1,55 @@
+version,side,seed,role,defense,homeDefense,home,away,slowRail,emptyPocket,switches
+c6144b8,blue,16811,cleanup,double,adaptive,91,104,93.6,12.4,24.6=steal
+c6144b8,blue,1414,cycler,double,steal,102,93,88.9,12.5,
+c6144b8,blue,930,cycler,double,steal,88,92,79.9,35.1,
+c6144b8,blue,31723,stage,double,adaptive,113,119,13.4,17.4,22.3=steal
+c6144b8,blue,57839,passer,double,adaptive,99,109,88.8,22.6,21=steal
+c6144b8,blue,1414,stage,steal,adaptive,50,61,92.4,1.1,25.2=single
+c6144b8,blue,51,cleanup,single,adaptive,192,160,3.2,1,
+c6144b8,blue,16811,cleanup,steal,adaptive,45,74,109.1,1,22.2=single
+c6144b8,blue,57839,passer,single,adaptive,193,147,4.5,1.2,
+c6144b8,red,16811,cleanup,double,adaptive,87,102,86,13.3,20.7=steal
+c6144b8,red,1414,cycler,double,steal,132,81,86.8,18.5,
+c6144b8,red,930,cycler,double,steal,109,105,13.9,13.2,
+c6144b8,red,31723,stage,double,adaptive,87,108,19,18,21.1=steal
+c6144b8,red,57839,passer,double,adaptive,93,128,33.9,16.3,21=steal
+c6144b8,red,1414,stage,steal,adaptive,117,64,11,1.1,21.9=single
+c6144b8,red,51,cleanup,single,adaptive,197,143,2.2,1,
+c6144b8,red,16811,cleanup,steal,adaptive,114,69,5.1,0.9,22.2=single
+c6144b8,red,57839,passer,single,adaptive,161,116,1.6,1,31.3=single 44=double
+equal,blue,16811,cleanup,double,adaptive,147,175,0.6,4.9,23.9=steal 61.8=double
+equal,blue,1414,cycler,double,steal,114,107,1.2,5.6,
+equal,blue,930,cycler,double,steal,92,125,1.6,5.7,
+equal,blue,31723,stage,double,adaptive,107,141,0.3,5.5,22.1=steal 108.2=double
+equal,blue,57839,passer,double,adaptive,122,131,2.9,6.2,21=steal 116.6=double
+equal,blue,1414,stage,steal,adaptive,118,104,0.3,1,31.6=single
+equal,blue,51,cleanup,single,adaptive,157,146,1,1,
+equal,blue,16811,cleanup,steal,adaptive,109,110,1.9,3.5,22.2=single 90.4=steal
+equal,blue,57839,passer,single,adaptive,122,130,4.1,1.2,77.4=single
+equal,red,16811,cleanup,double,adaptive,121,151,0.6,5.5,20.7=steal 101.1=double
+equal,red,1414,cycler,double,steal,118,134,0.7,5.8,
+equal,red,930,cycler,double,steal,117,124,3.9,5.5,
+equal,red,31723,stage,double,adaptive,128,96,0.7,4.9,21.1=steal
+equal,red,57839,passer,double,adaptive,119,113,0.7,5.4,21=steal
+equal,red,1414,stage,steal,adaptive,138,78,0.5,1.1,27.8=single
+equal,red,51,cleanup,single,adaptive,137,96,0.8,1,24=single
+equal,red,16811,cleanup,steal,adaptive,113,88,1.7,0.9,21.4=single
+equal,red,57839,passer,single,adaptive,153,147,0.7,1,
+practice,blue,16811,cleanup,double,adaptive,98,160,0.8,3.7,20.5=steal 38.9=double 57.3=single 75.8=steal
+practice,blue,1414,cycler,double,steal,123,148,0.7,6.3,
+practice,blue,930,cycler,double,steal,130,156,0.9,6,
+practice,blue,31723,stage,double,adaptive,129,182,0.4,5.5,20.7=steal 57.5=double 95.3=single
+practice,blue,57839,passer,double,adaptive,172,173,0.4,5.7,20.8=steal 57.1=double 111.9=single
+practice,blue,1414,stage,steal,adaptive,92,89,1.3,2.9,27.3=single 45.6=double 65=steal 87.2=double
+practice,blue,51,cleanup,single,adaptive,79,154,0.4,6.3,47.1=single 65.5=steal
+practice,blue,16811,cleanup,steal,adaptive,119,140,0.9,1.4,23.2=single 41.6=double 66.6=single 85.1=double
+practice,blue,57839,passer,single,adaptive,87,124,0.9,3.9,41.8=single 61.8=steal
+practice,red,16811,cleanup,double,adaptive,104,158,1.1,6.1,20.9=steal 116.2=double
+practice,red,1414,cycler,double,steal,135,147,0.7,5.8,
+practice,red,930,cycler,double,steal,124,179,0.8,6.5,
+practice,red,31723,stage,double,adaptive,96,150,0.4,4.4,29.3=steal 83.9=double 102.2=single
+practice,red,57839,passer,double,adaptive,160,195,1,4,21.2=steal 39.6=double 111.9=single
+practice,red,1414,stage,steal,adaptive,100,96,0.5,1.1,29.6=single
+practice,red,51,cleanup,single,adaptive,116,147,1.7,1.1,60.2=single
+practice,red,16811,cleanup,steal,adaptive,119,98,1.7,1.1,20.5=single 38.9=double
+practice,red,57839,passer,single,adaptive,110,144,1,1.1,59.1=single

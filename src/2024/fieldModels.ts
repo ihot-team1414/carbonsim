@@ -3,7 +3,8 @@ import { box, group, mesh } from '../../shared/view'
 import type { fieldSurfaces } from '../../shared/view/fieldMaterials'
 import { AMPS, SOURCES, SUBWOOFER, SPEAKERS, STAGES, X, sign, type Alliance } from './field'
 import { fieldGraphics, treadRelief } from './fieldGraphics'
-import type { Match2024 } from './rules'
+import type { Frame } from './replay'
+type Match2024 = Frame['match']
 
 const inch = 0.0254,
   both = [-1, 1]

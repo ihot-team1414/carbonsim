@@ -22,6 +22,13 @@ try {
   const read = (id) => page.locator('#' + id).textContent()
   const seed = async () =>
     new URL(await page.locator('#repeatRun').getAttribute('href')).searchParams.get('seed')
+  const capture = async (name) => {
+    if (process.env.ENCORE_SCREENSHOT)
+      await page.screenshot({
+        path: process.env.ENCORE_SCREENSHOT.replace(/\.png$/, '-' + name + '.png'),
+      })
+  }
+  const elapsed = () => page.locator('#seek').evaluate((input) => input.valueAsNumber)
   const playing = () => page.locator('#play').getAttribute('aria-label')
   assert.equal(await playing(), 'Pause match')
   assert.equal(await read('gridLabel'), '1414 · Cleanup')
@@ -64,6 +71,53 @@ try {
     null,
     { timeout: 60000 },
   )
+  await page.keyboard.press('Space')
+  const liveTime = await elapsed()
+  const liveScore = await read('gamePieces')
+  await page.locator('#stats').click()
+  await page.locator('#breakdown').waitFor()
+  assert.equal(
+    await page.locator('#breakdown > div:nth-child(2) b').first().textContent(),
+    liveScore,
+  )
+  assert.match(await page.locator('#homeLine').getAttribute('d'), /V/)
+  await page.waitForTimeout(400)
+  await capture('stats')
+  await page.locator('[data-page="totals"]').click()
+  await page.waitForFunction(
+    () =>
+      document.querySelectorAll('#allWheels b').length === 6 &&
+      [...document.querySelectorAll('#allWheels b')].every((v) => v.textContent.includes('N·m')),
+  )
+  await page.locator('[data-page="robotData"]').click()
+  assert.match(
+    await read('readings'),
+    /Mean wheel torque.*Mean motor current.*Pushing without progress/,
+  )
+  await page.locator('[data-page="plays"]').click()
+  await page.locator('#events button').first().click()
+  assert.ok((await elapsed()) <= liveTime - 2.99)
+  assert.ok(await page.locator('#replayTag').isVisible())
+  assert.ok(await page.locator('#homeDefense').isDisabled())
+  await page.keyboard.press('End')
+  assert.ok(Math.abs((await elapsed()) - liveTime) < 0.01)
+  assert.equal(await read('gamePieces'), liveScore)
+  await page.locator('#simulator').click()
+  await page.locator('#back5').click()
+  assert.ok(Math.abs((await elapsed()) - liveTime + 5) < 0.01)
+  await page.locator('#ahead5').click()
+  assert.equal(await page.locator('#goLive').isDisabled(), true)
+  await page.locator('#seek').fill('10')
+  assert.ok(Math.abs((await elapsed()) - 10) < 0.01)
+  await page.waitForFunction(() => !!document.querySelector('#decisions > .chosen:not([hidden])'))
+  await page.waitForTimeout(400)
+  await capture('review')
+  await page.keyboard.press('j')
+  await page.waitForFunction(() => !document.querySelector('#decisions > div:not([hidden])'))
+  await page.keyboard.press('j')
+  await page.locator('#goLive').click()
+  assert.equal(await read('gamePieces'), liveScore)
+  await page.keyboard.press('Space')
   await page.waitForFunction(() => document.querySelector('#role').value === 'passer', null, {
     timeout: 180000,
   })
@@ -81,6 +135,17 @@ try {
   assert.match(summary, /2 · Passer/)
   assert.match(summary, /Cleanup · \d+–\d+/)
   console.log('After horn', current, summary)
+  await page.locator('#stats').click()
+  await page.locator('#previousMatch').click()
+  await page.waitForTimeout(400)
+  await capture('previous')
+  assert.equal(await read('phase'), 'Final')
+  assert.equal(await elapsed(), 150)
+  await page.keyboard.press('ArrowLeft')
+  assert.equal(await elapsed(), 145)
+  await page.locator('#goLive').click()
+  assert.equal(await read('gameTime'), clock)
+  await page.locator('#simulator').click()
   await page.locator('#view').click()
   await page.locator('#follow').selectOption({ label: 'Follow R1' })
   assert.match(await read('action'), /^R1 · /)
@@ -144,14 +209,12 @@ try {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)
   }
   assert.equal(await page.locator('#homeDefense option[value="adaptive"]').count(), 1)
-  await page.locator('#defense').selectOption('adaptive')
-  assert.match(
-    await read('teamPlan'),
-    /Adaptive · (Double passing|Note stealing|Single \+ defense)/,
-  )
+  assert.equal(await page.locator('#defense option[value="adaptive"]').count(), 0)
+  await page.locator('#defense').selectOption('random')
+  assert.match(await read('teamPlan'), /(Double passing|Note stealing|Single \+ defense)/)
   assert.equal(
     new URL(await page.locator('#repeatRun').getAttribute('href')).searchParams.get('defense'),
-    'adaptive',
+    'random',
   )
   await page.locator('#difficulty').selectOption('overpowered')
   await page.locator('#comms').selectOption('instant')
@@ -181,7 +244,7 @@ try {
   await page.goto(url.href)
   await page.locator('#loading').waitFor({ state: 'hidden' })
   assert.equal(await page.locator('#homeDefense').inputValue(), 'adaptive')
-  assert.equal(await page.locator('#defense').inputValue(), 'steal')
+  assert.equal(await page.locator('#defense').inputValue(), 'random')
   assert.equal(await read('opponentRead'), 'Starts in Teleop')
   assert.equal(await read('livePlan'), 'Double passing')
   assert.match(await read('teamPlan'), /P1 passes through the Stage/)
@@ -261,6 +324,7 @@ try {
     { timeout: 90000 },
   )
   await page.keyboard.press('Space')
+  assert.equal(await page.locator('#defense').inputValue(), 'random')
   assert.equal(await page.locator('#difficulty').inputValue(), 'overpowered')
   assert.match(await read('radioDetail'), /whole field/)
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)

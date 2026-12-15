@@ -1,3 +1,5 @@
+import { recoveryAction } from './load'
+import { PassLane } from './lanes'
 import { passProfiles, type Variant } from './strategy'
 import { Cycle, guardedLane, type Relay } from './cycle'
 import type { Match2024 } from './rules'
@@ -27,9 +29,16 @@ export class Passer {
   private outlets
   private vision: Sight
   private screenUntil = 0
-  private stalledSince = 0
+  private stalledSince?: number
+  private escape?: XZ
   private separateUntil = 0
   private cycle?: Cycle
+  private route = new PassLane()
+  private wideCut = false
+  get candidates() {
+    if (this.action === recoveryAction) return []
+    return this.cycle?.candidates ?? this.route.options
+  }
   get inbound() {
     return this.cycle?.lastIncoming ?? -Infinity
   }
@@ -40,6 +49,7 @@ export class Passer {
     return !this.cycle || this.cycle.sourcing
   }
   private throughStage = false
+  private returnByRail = false
   private get relay() {
     return this.job === 'relay'
   }
@@ -110,7 +120,7 @@ export class Passer {
     // The protected Stage extends beyond the truss feet in endgame.
     // Shift both lanes toward the rail to preserve turning clearance.
     const relay = this.relay && (soloPasser || rotating) && time > AUTO_SECONDS
-    const inside = time >= ENDGAME_START ? 6.44 : 6.28
+    const inside = time >= ENDGAME_START ? 6.88 : 6.28
     const outside = time >= ENDGAME_START ? 7.5 : 7.42
     // Draw per possession, never per frame. A driver stays committed to a
     // landing point and its release checks even when another route opens.
@@ -141,6 +151,13 @@ export class Passer {
         intake: true,
       }
     }
+    const exit = a.load.pullback(time, side, b)
+    if (exit) {
+      this.stalledSince = this.escape = undefined
+      this.separateUntil = time
+      if (this.throughStage && x > 13.1) this.wideCut = true
+      return drive(recoveryAction, exit, b.yaw, 2.3)
+    }
     if (!auto && this.cycle && match) {
       const command = this.cycle.command(
         time,
@@ -157,7 +174,7 @@ export class Passer {
     // An opponent can squeeze a returning passer against the Stage
     // before it has room to turn. Yield toward the rail while the
     // delayed track still overlaps the protected tape plus travel margin.
-    if (time >= ENDGAME_START && b.z > 5.75 && a.held?.state !== 'feed') {
+    if (time >= ENDGAME_START && b.z > 5.25 && a.held?.state !== 'feed') {
       const stage = markingsFor[opponent(side)].stage
       const blocked = this.vision
         .snapshot(time)
@@ -166,24 +183,36 @@ export class Passer {
             slot > 0 &&
             p &&
             p.z < b.z &&
-            distance(b, p) < 1.65 &&
+            distance(b, p) < 2.15 &&
             overlaps({ ...p, yaw: 0, half: Math.SQRT2 * b.half + 0.6 }, stage),
         )
-      if (blocked) return drive('Yield at Stage', { x: b.x, z: 7.45 }, b.yaw, 3)
+      if (blocked) {
+        // Once outside the protected footprint, keep going along the rail.
+        // Holding the current x indefinitely traps both robots side by side.
+        const along = b.z > 7.32 ? (a.held ? -1 : 1) : 0
+        return drive('Yield at Stage', point(x + along, 7.5), b.yaw, 3)
+      }
     }
     if (a.held) {
-      // The guard sits across the rail lane. Commit at pickup using
-      // delivered tracks, then take the gap between the two Stage feet.
-      // With two passers the support robot owns that gap exclusively.
-      if (!auto && time < ENDGAME_START - 10 && x > 12.35 && b.z > 5.6 && !this.throughStage) {
-        const rivals = this.vision.snapshot(time)?.centers.slice(1) ?? []
-        const guarded = rivals.some(
-          (p) => p && p.z > 5.52 && X(side, p.x) > 9.24 && X(side, p.x) < x,
-        )
-        const trussBlocked = rivals.some(
-          (p) => p && p.z > 3.38 && p.z < 4.86 && X(side, p.x) > 9.2 && X(side, p.x) < 12.45,
-        )
-        this.throughStage = (rotating && this.relief) || (soloPasser && guarded && !trussBlocked)
+      this.returnByRail = false
+      if (!auto && !this.throughStage && a.held.state !== 'feed') {
+        if (rotating && this.relief && time < ENDGAME_START - 10 && x > 12.35 && b.z > 5.6)
+          this.throughStage = true
+        else if (this.relay) {
+          const route = this.route.choose(
+            time,
+            side,
+            b,
+            lane,
+            this.vision.snapshot(time),
+            soloPasser,
+          )
+          if (route?.cut) {
+            this.throughStage = true
+            this.wideCut = route.wide
+          }
+          if (route) lane = route.lane
+        }
       }
       // Abort a stalled crossing before Stage protection starts. Trace
       // the open gap back out before attempting the outside release.
@@ -193,6 +222,15 @@ export class Passer {
         this.throughStage = false
       }
       if (this.throughStage) {
+        // Start the cut on the Source side of the guard. Clear its front
+        // corner before moving across, holding above the Podium post.
+        if (this.wideCut && b.z > 6.12 && x > 12.35)
+          return drive('Cut under Stage', point(13.48, 5.04), yaw, 4.4)
+        if (this.wideCut && x > 13.3 && b.z < 4.95)
+          return drive('Round Stage foot', point(14.08, 5.38), yaw, 3.5)
+        if (this.wideCut && x > 12.52)
+          return drive('Clear rail guard', point(11.84, 5.08), yaw, 4.15)
+        this.wideCut = false
         if (x > 11.65 && b.z > 5.025) return drive('Cut under Stage', point(11.53, 4.18), yaw, 4.9)
         lane = 4.22 + jitter(0) * 0.055
       }
@@ -219,15 +257,31 @@ export class Passer {
         return drive('Cross midfield', point(8.9, ampLane))
       if (!auto && !this.throughStage && b.z < 5.7 && x < 10.8)
         return drive('Change lane', point(8.9, lane))
-      if (a.impact < 8 || hypot(b.vx, b.vz) > 0.25 || a.held.state !== 'held')
-        this.stalledSince = time
-      if (!auto && time - this.stalledSince > 0.55) {
+      // Latch a relative exit once. A fixed lane coordinate may already be
+      // under the chassis. Let the robot turn and feed before timing another jam.
+      if (auto || a.held.state !== 'held') this.escape = undefined
+      const stalled = !auto && a.held.state === 'held' && a.impact >= 8 && hypot(b.vx, b.vz) <= 0.25
+      if (stalled && time >= this.separateUntil + 0.65) this.stalledSince ??= time
+      else this.stalledSince = undefined
+      if (this.stalledSince !== undefined && time - this.stalledSince > 0.55) {
+        const blocker = this.vision
+          .snapshot(time)
+          ?.centers.filter((r): r is XZ => !!r && distance(r, b) < 1.55)
+          .sort((u, v) => distance(u, b) - distance(v, b))[0]
+        const away = blocker ? Math.sign(x - X(side, blocker.x)) : i ? -1 : 1
+        const z = this.throughStage ? lane : b.z > 6.9 ? 6.32 : 7.48
+        this.escape = point(x + 0.76 * away, z)
         this.separateUntil = time + 0.68
-        this.stalledSince = time
+        this.stalledSince = undefined
       }
-      if (!auto && time < this.separateUntil) {
-        // Disengage in opposite directions with yaw held, then reacquire.
-        return drive('Make room to turn', point(i ? 9.36 : 11.15, lane), b.yaw, 2)
+      if (this.escape && time < this.separateUntil) {
+        const stepBack = time < this.separateUntil - 0.44
+        return drive(
+          'Make room to turn',
+          stepBack ? { x: this.escape.x, z: b.z } : this.escape,
+          b.yaw,
+          2.8,
+        )
       }
       if (auto && !i && x < 2.3 && b.z < 6.15) return drive('Clear wing', point(2, 6.55))
       // Do not wait for a pinned chassis to reach a fixed firing point.
@@ -256,7 +310,21 @@ export class Passer {
         shoot: fire,
       }
     }
-    this.stalledSince = time
+    this.stalledSince = this.escape = undefined
+    this.wideCut = false
+    this.route.reset()
+    if (this.throughStage && rotating && x < 10.46 && b.z < 6.22) {
+      const [loaded, ...rivals] = this.vision.snapshot(time)?.centers ?? []
+      // A clear rail leaves our teammate on the outside route. Keep
+      // the shorter return unless a merge is likely or already underway.
+      this.returnByRail ||=
+        this.relay || !!loaded || rivals.some((p) => p && p.z > 5.4 && X(side, p.x) > 9.24)
+    }
+    if (this.throughStage && this.returnByRail && x < 10.46 && b.z < 6.22) {
+      // Empty robots loop around the midfield foot of the truss. Keep
+      // the gap one-way so the next loaded teammate can use it at speed.
+      return drive('Clear for partner', point(9.45, 6.93), yaw)
+    }
     if (this.throughStage && x < 13.5) {
       if (x < 11.19 && b.z < 5)
         return drive('Exit truss', point(12.47, 4.53), yaw + sign(side) * 0.6)
@@ -279,7 +347,7 @@ export class Passer {
     // Briefly screen an opponent closing the exit on our loaded partner.
     // Both bodies still use normal motor limits and bumper response.
     const [partner, ...opponents] = this.vision.snapshot(time)?.centers ?? []
-    if (canScreen && partner && x > 10 && X(side, partner.x) > 12) {
+    if (time < ENDGAME_START - 1 && canScreen && partner && x > 10 && X(side, partner.x) > 12) {
       const block = opponents.find(
         (p) =>
           p &&
@@ -320,9 +388,12 @@ export class Passer {
       )
     }
     if (b.z < 5.45) return drive('Approach Source', point(13.45, lane))
+    // Coordinated cyclers receive at the common chute, including loose
+    // Notes which already suppress a new delivery there.
+    const pickup = this.cycle && patrol ? SOURCES[side].feed : pad
     const n = floor
-      .filter((n) => distance(n, pad) < 0.98)
-      .sort((u, v) => distance(u, pad) - distance(v, pad))[0]
+      .filter((n) => distance(n, pickup) < (pickup === pad ? 0.98 : 1.25))
+      .sort((u, v) => distance(u, pickup) - distance(v, pickup))[0]
     if (n && (soloPasser || this.job !== 'pair') && distance(n, b) < 2.3 && distance(n, b) > 0.39) {
       const theta = atan2(n.z - b.z, n.x - b.x)
       return {
@@ -358,6 +429,11 @@ export class DefensePlay {
   private cargo: Sight
   opportunity = false
   private supplyDefense?: SupplyDefense
+  get candidates() {
+    return this.action === 'Cut off pass' || this.action === 'Guard Source exit'
+      ? (this.supplyDefense?.candidates ?? [])
+      : []
+  }
   private release = new PinRelease()
   action = ''
   path: XZ[] = []

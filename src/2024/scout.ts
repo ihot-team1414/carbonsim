@@ -76,6 +76,56 @@ export class StrategyScout {
   private confirmed = -Infinity
   estimate?: Strategy
   readonly switches: Switch[] = []
+  private window?: { start: number; tactic: Strategy; read: Strategy; own: number; rival: number }
+  private trials = new Map<Strategy, number>()
+  private alternative?: { read: Strategy; plan: Strategy; reason: string }
+  get plan() {
+    const read = this.estimate
+    if (read) return this.alternative?.read === read ? this.alternative.plan : counter[read]
+  }
+  get reason() {
+    return this.alternative?.read === this.estimate ? (this.alternative?.reason ?? '') : ''
+  }
+
+  // Evaluate the initial counter using public Note points, excluding fouls.
+  // Keep a successful adjustment through gaps in vision. A different
+  // confirmed lineup starts a fresh trial. Never consult the rival policy.
+  assess(now: number, tactic: Strategy, own: number, rival: number, margin: number) {
+    const read = this.estimate
+    if (!read || now >= lockAt) return
+    const w = this.window
+    if (w && w.read !== read) {
+      this.trials.clear()
+      this.alternative = undefined
+    }
+    if (!w || read !== w.read || tactic !== w.tactic) {
+      this.window = { start: now, tactic, read, own, rival }
+      return
+    }
+    if (
+      this.trials.size === 3 ||
+      now - w.start < 18 ||
+      this.hold(now, margin) ||
+      this.plan !== tactic
+    )
+      return
+    const scored = own - w.own,
+      allowed = rival - w.rival
+    this.window = { start: now, tactic, read, own, rival }
+    if (margin >= -5 || (scored >= 7 && allowed - scored < 8)) return
+    // Restore supply if two cyclers or a lone passer cannot keep pace.
+    // With both passers already active, trade one for pressure on the rail.
+    this.trials.set(tactic, (scored - allowed) / (now - w.start))
+    const choices: Strategy[] = ['double', 'single', 'steal']
+    // Test each alternative at most once for this read, then keep the
+    // lineup with the best observed differential instead of oscillating.
+    const plan =
+      choices.find((p) => !this.trials.has(p)) ??
+      choices.sort((a, b) => this.trials.get(b)! - this.trials.get(a)!)[0]
+    if (plan === tactic) return
+    const reason = scored < 7 ? 'Supply stalled.' : 'Losing the scoring race.'
+    this.alternative = { read, plan, reason }
+  }
 
   constructor(
     private side: Alliance,
@@ -199,6 +249,7 @@ export class StrategyScout {
   // Recheck at handoff. A blocked switch never queues a stale counter.
   recommendation(now: number, margin = 0) {
     const read = this.estimate
-    if (read && !this.hold(now, margin)) return { at: now, read, plan: counter[read] }
+    const plan = this.plan
+    if (read && plan && !this.hold(now, margin)) return { at: now, read, plan }
   }
 }

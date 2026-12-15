@@ -293,7 +293,7 @@ test('the rear shooter leads a moving chassis, from the wing to the far end', ()
 })
 
 test('Auto shoots on the move and stages midfield passes without dispensing Source Notes', () => {
-  const g = new Game2024({ seed: 51 })
+  const g = new Game2024({ seed: 51, homeDefense: 'double', defense: 'steal', equalRobots: true })
   g.step(15)
   expect(g.notes).toHaveLength(11 + 6)
   expect(
@@ -405,7 +405,7 @@ test('empty-wing search leaves the sideline, then breaks off for a newly visible
 
 test('wing raids return the same Note, Source pressure draws screens, offense still plays without defense', () => {
   for (const defense of ['raid', 'source', 'off'] as const) {
-    const g = new Game2024({ seed: defense === 'raid' ? 902 : 1414, defense })
+    const g = new Game2024({ seed: defense === 'raid' ? 902 : 1414, defense, equalRobots: true })
     const actions = new Set<string>()
     for (let i = 0; i < MATCH_SECONDS * 5; i++) {
       g.step(0.2)

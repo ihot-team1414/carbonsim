@@ -1,6 +1,6 @@
+import { roster } from './performance'
 import { LineupCall, Radio, Channel } from './radio'
 import { CyclingPair } from './pair'
-import type { RivalCoach } from './adaptive'
 import { stop, type Body } from '../../shared/physics'
 import { tracker } from './vision'
 import { draw, STEP_SECONDS as dt } from '../../shared/sim'
@@ -9,7 +9,7 @@ import { Auto2024 } from './auto'
 import { DefensePlay, Passer } from './traffic'
 import { Player } from './robot'
 import { SPEAKERS, SOURCES, STAGES, LENGTH, X, sign, type Alliance, type XZ } from './field'
-import { floorNote, stagingArea, stagingSpots, shotMargin } from './notes'
+import { floorNote, stagingArea, stagingSpots } from './notes'
 import { fieldZone } from './zones'
 import { ENDGAME_START, Match2024 } from './rules'
 import type { Role, Launch, Note, Defense, Rotation, Comms } from './types'
@@ -38,12 +38,10 @@ export class Alliance2024 {
   readonly lineup: LineupCall
   private lane?: Channel<{ marked: boolean; roaming: boolean; passes: number }>
   private deliveries: Channel<XZ>[] = []
-  private coachCover?: Channel<boolean>
   clearCalls() {
     this.pair?.clearCalls()
     this.lane?.clear()
     this.deliveries.forEach((link) => link.clear())
-    this.coachCover?.clear()
   }
   get ampOwner() {
     const p = this.pair?.queue.owner
@@ -134,13 +132,38 @@ export class Alliance2024 {
   get passes() {
     return this.players.reduce((sum, p) => sum + p.passes, 0)
   }
-  get path() {
+  private get controller() {
     const cycler = this.pair?.bots.find((c) => c.player === this.lead)
     if (cycler && this.match.phase !== 'auto')
-      return cycler.defense.action ? cycler.defense.path : cycler.current.path
+      return cycler.defense.action ? cycler.defense : cycler.current
     const own = this.lead === this.cleanup
     const play = this.defense[own ? 0 : 1]
-    return play?.action ? play.path : own ? this.pilot.path : this.passers[0].path
+    return play?.action ? play : own ? this.pilot : this.passers[0]
+  }
+  get path() {
+    return this.controller.path
+  }
+  get options() {
+    const pilot = this.controller
+    if (pilot instanceof Auto2024) return pilot.options
+    const target = pilot.path.at(-1)
+    if (!target) return []
+    const { x, z } = target
+    const chosen = { x, z, label: pilot.action, chosen: true }
+    const others = pilot.candidates.filter((p) => dist(p, target) > 0.2)
+    if (
+      pilot instanceof Passer &&
+      this.lead.held &&
+      this.lead.command.aim &&
+      this.lead.command.target === 'pass'
+    ) {
+      const { x, z } = this.lead.passTarget
+      return [
+        { x, z, label: 'Pass', chosen: true },
+        { ...chosen, chosen: false },
+      ]
+    }
+    return [chosen, ...others.slice(0, 3)]
   }
   get climber() {
     return this.manualClimb ? this.lead : this.cleanup
@@ -157,11 +180,11 @@ export class Alliance2024 {
     public policy: Policy | undefined = isStrategy(tactic) ? trained[tactic] : undefined,
     readonly perfect = false,
     readonly comms: Comms = 'classic',
+    equalRobots = false,
   ) {
     const radio = (this.radio = comms === 'noisy' ? new Radio(seed) : undefined)
     this.lineup = new LineupCall(radio)
     this.lane = radio?.channel(3)
-    this.coachCover = radio?.channel(4)
     if (comms !== 'classic')
       this.deliveries = [5, 6].map((id) => radio?.channel<XZ>(id) ?? new Channel<XZ>())
     const role = this.openingRole
@@ -170,7 +193,16 @@ export class Alliance2024 {
     this.tracker = tracker(seed, perfect)
     this.spots = stagingSpots(side)
     const make = (x: number, z: number, slot: number) =>
-      new Player(side, x, z, seed, slot + (away ? 3 : 0), notes, perfect)
+      new Player(
+        side,
+        x,
+        z,
+        seed,
+        slot + (away ? 3 : 0),
+        notes,
+        perfect,
+        equalRobots ? roster[0] : undefined,
+      )
     const own = role === 'cleanup'
     // Keep the physical opening lanes fixed as 1414 swaps roster slots.
     const rail = isStrategy(tactic) && this.onRail
@@ -189,22 +221,6 @@ export class Alliance2024 {
       this.players.push(own ? first : this.cleanup, second)
       this.configure(role, first, second, rail)
     }
-  }
-  adapt(coach: RivalCoach, rival: Match2024) {
-    if (!this.away || !isStrategy(this.tactic)) return
-    const first = this.passers[0].player
-    const marked = this.defense[0].deliveriesCovered(this.time)
-    this.coachCover?.send(this.time, () => marked)
-    const next = coach.update(
-      this.match,
-      rival,
-      this.tactic,
-      this.coachCover ? !!this.coachCover.read(this.time) : marked,
-      !first.held && this.players.every((p) => p.held?.state !== 'feed' && !p.pinCount?.seconds),
-      this.lineup,
-    )
-    if (!next || next === this.tactic) return
-    this.changePlan(next, coach.policy(next))
   }
   private get onRail() {
     return this.openingRole === 'passer' || this.openingRole === 'cycler'
@@ -362,6 +378,7 @@ export class Alliance2024 {
           variation: this.variation(c),
           cleanupVariant: this.policy?.cleanup,
           roam: this.tactic === 'steal',
+          pullback: c.load.pullback(this.time, c.side, c.body),
           robot: { ...c.body },
           traffic: this.traffic,
           passes: this.lane && c !== this.lead ? (report?.passes ?? 0) : this.reserved,
@@ -375,10 +392,7 @@ export class Alliance2024 {
           ready: c.ready,
           target: c.target,
           solution: c.solution,
-          margin:
-            c.held && c.target === 'speaker'
-              ? shotMargin(c.body, this.side, c.solution, c.impact)
-              : 0,
+          margin: c.held && c.target === 'speaker' ? c.margin : 0,
           match: this.match,
         })
     }

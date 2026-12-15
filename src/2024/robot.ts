@@ -1,3 +1,5 @@
+import { DriveLoad } from './load'
+import { roster } from './performance'
 import { stop, type Body } from '../../shared/physics'
 import { Sight } from './vision'
 import { robot2024 as cad } from './calibration'
@@ -11,6 +13,7 @@ import {
   floorNote,
   release,
   sampleExit,
+  shotMargin,
   SHOOTER,
   solveShot,
   stagingSpots,
@@ -26,6 +29,9 @@ export const turn = (error: number) => Math.sign(error) * min(abs(error) * 7, sq
 // Independent sensors, actuators and possession. The same mechanism runs
 // on the pilot, driver and teammates regardless of their current jobs.
 export class Player {
+  get margin() {
+    return shotMargin(this.body, this.side, this.solution, this.impact, this.performance.precision)
+  }
   readonly body: Body
   private camera: Sight
   command: Command2024 = {}
@@ -33,6 +39,7 @@ export class Player {
   target: Aim = 'speaker'
   passTarget: XZ
   passes = 0
+  readonly load = new DriveLoad()
   impact = 0
   pinCount?: { started: number; seconds: number } // public count, zero while paused, absent once clear
   private serial = 0
@@ -54,6 +61,7 @@ export class Player {
     private slot: number,
     notes: Note[],
     readonly perfect = false,
+    readonly performance = roster[slot] ?? roster[0],
   ) {
     this.camera = new Sight(perfect)
     this.body = {
@@ -102,12 +110,33 @@ export class Player {
         omega += angle(next.yaw - sol.yaw) / dt
       }
     }
-    return { vx: this.coast?.x ?? c.vx ?? 0, vz: this.coast?.z ?? c.vz ?? 0, omega }
+    // Scale cruising commands, leaving fine alignment, velocity compensation
+    // and the measured velocity through a committed feed intact.
+    const speed = hypot(c.vx ?? 0, c.vz ?? 0)
+    const scale = 1 + (this.performance.pace - 1) * min(1, max(0, (speed - 1.5) / 2))
+    return {
+      vx: this.coast?.x ?? (c.vx ?? 0) * scale,
+      vz: this.coast?.z ?? (c.vz ?? 0) * scale,
+      omega,
+    }
   }
 
   advance(dt: number, notes: Note[], manual: boolean, climbing: boolean, auto: boolean) {
     const c = this.command,
       b = this.body
+    if (climbing) this.load.current = this.load.torque = 0
+    this.load.observe(
+      b,
+      c,
+      dt,
+      this.performance.pace,
+      !auto &&
+        !manual &&
+        !climbing &&
+        !this.pinCount &&
+        this.held?.state !== 'feed' &&
+        this.held?.state !== 'intake',
+    )
     this.impact *= Math.exp(-dt / 0.3)
     const spinning = c.aim || c.shoot || this.held?.state === 'feed'
     const sol = (this.solution = this.solve(b))
@@ -165,7 +194,7 @@ export class Player {
         b,
         this.pitch,
         this.speed,
-        sampleExit(this.seed, channel, b, this.target, this.impact),
+        sampleExit(this.seed, channel, b, this.target, this.impact, this.performance.precision),
       )
       if (this.target === 'pass') this.passes++
       this.held = undefined

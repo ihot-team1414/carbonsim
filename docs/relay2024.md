@@ -1,5 +1,7 @@
 # Note stealing against Double passing
 
+This historical study uses the roster at `dd757d2`. See [current recovery and passing checks](2024.md#checking-recovery-and-passing) for the updated practice settings.
+
 [Watch 1414 cycle on red](https://carbon.ihot1414.com/2024/?role=cycler&homeDefense=steal&defense=double&seed=47917&side=red&view=field) · [All paired games](relay2024.csv) · [Controller guide](2024.md#how-the-cyclers-decide)
 
 **Note stealing won 26 of 36 fresh games, lost nine and tied one.** The previous version won seven. Mean margin moved from −24.6 to +13.7 points and improved in 29 pairs. With 1414 starting as the Note stealer, its alliance went 11–1. Each of the six seeds produced at least four wins across the six combinations of role and color.
@@ -50,7 +52,7 @@ The previous revision is `7c9d46d`. Each row uses the same seed, color, 1414 sta
 
 The pilots are hand-written decision rules. We tried combinations of receiver positions, support time, pickup prioritization, return timing and guard positioning on development seeds 24509, 75313, 88237, 13099 and 44641. We selected a version that won 14 of 18 development games and passed the existing role and handoff checks. The installed coordination profile stayed at index 1. The six fresh seeds were reserved before tuning. Each seed appears with three jobs and both colors. These are correlated simulations, and the ratings apply to this opponent and runtime.
 
-Run from the repository root with Bun 1.3.14. The runner adds after-match accounting to both versions. Use a separate directory for the previous source.
+Run from the repository root at revision `dd757d2` with Bun 1.3.14. The runner adds after-match accounting to both versions. Use a separate directory for the previous source.
 
 ```sh
 previous=$(mktemp -d)

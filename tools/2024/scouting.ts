@@ -7,7 +7,7 @@ import { rolesFor, strategies } from '../../src/2024/strategy'
 const [mode, color] = process.argv.slice(2)
 if ((mode !== 'adaptive' && mode !== 'double') || (color && !sides.some((s) => s === color)))
   throw Error('Expected double|adaptive [blue|red]')
-for (const defense of [...strategies, 'adaptive'] as const)
+for (const defense of [...strategies, 'random'] as const)
   for (const [i, role] of rolesFor('double').entries())
     // Two fresh seeds per role, balanced across the rival coach's openings.
     for (const seed of [

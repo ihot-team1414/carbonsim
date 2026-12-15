@@ -3,6 +3,7 @@ import { defaultLimits } from '../../shared/physics'
 import './style.css'
 import {
   scoreBug,
+  clockText,
   secondsText,
   playbackRates,
   runSeed,
@@ -42,7 +43,9 @@ import {
 import { Game2024, type Aim, type Comms, type Defense, type Role } from './game'
 import { createScene, views, type View } from './scene'
 import { supplyExit } from './press'
-import { counter, lockAt } from './scout'
+import { lockAt } from './scout'
+import { capture, Recording, interval } from './replay'
+import { statistics } from './stats'
 
 mountTools()
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
@@ -76,22 +79,26 @@ if (!comms.value) comms.value = 'noisy'
 difficulty.value = query.get('difficulty') === 'overpowered' ? 'overpowered' : 'standard'
 const requestedRole = query.get('role') as Role | null
 for (const mode of strategies) el('matchStrategies').append(new Option(strategyNames[mode], mode))
-el('matchStrategies').append(new Option('Adaptive', 'adaptive'))
+
 for (const group of defense.children) {
   const copy = group.cloneNode(true) as HTMLElement
   copy.removeAttribute('id')
   homeDefense.append(copy)
 }
+homeDefense.querySelector('optgroup')!.prepend(new Option('Adaptive', 'adaptive'))
+el('matchStrategies').prepend(new Option('Random · fixed', 'random'))
 defense.value = query.get('defense') ?? defaultRival
 if (!defense.value) defense.value = defaultRival
+const rivalChoice = () => defense.value as Defense | 'random'
+const rival = rivalChoice()
 homeDefense.value =
   query.get('homeDefense') ??
-  (query.has('defense') && defense.value !== 'adaptive'
-    ? defense.value
-    : requestedRole || query.has('defense')
+  (rival !== 'random' && !isStrategy(rival)
+    ? rival
+    : requestedRole === 'cycler' || requestedRole === 'defender' || !traffic.checked
       ? defaultHome(requestedRole ?? 'cleanup')
       : 'adaptive')
-if (!homeDefense.value) homeDefense.value = defaultHome('cleanup')
+if (!homeDefense.value) homeDefense.value = 'adaptive'
 // Legacy Defender links against a non-defending drill still assign 1414
 // to Full pressure while keeping the requested opponent.
 const homeChoice = () => homeDefense.value as Defense | 'adaptive'
@@ -108,7 +115,7 @@ stat('speedLimit', defaultLimits.maxSpeed + ' m/s')
 const makeGame = (seed: number) =>
   new Game2024({
     seed,
-    defense: defense.value as Defense | 'adaptive',
+    defense: rivalChoice(),
     homeDefense: homeChoice(),
     comms: comms.value as Comms,
     difficulty: difficulty.value === 'overpowered' ? 'overpowered' : 'standard',
@@ -185,6 +192,9 @@ const shortcuts = [
     'Match',
     [
       ['Space', 'Play or pause'],
+      ['← →', 'Review five seconds back or ahead'],
+      ['End', 'Return to current match'],
+      ['J', '1414 decisions'],
       ['R', 'Restart'],
       ['M', 'Manual amp timing'],
       ['B', 'Amplify'],
@@ -229,6 +239,7 @@ const metricRows = (id: string, labels: string[]) => {
   return (...data: (string | number)[]) =>
     data.forEach((value, i) => showStat(values[i], String(value)))
 }
+const wheelLoad = metricRows('allWheels', ['1414', 'P1', 'P2', 'R1', 'R2', 'R3'])
 const metrics = metricRows('metrics', [
   'Match',
   'Last result',
@@ -274,6 +285,9 @@ const rivalStats = metricRows('rivalStats', [
 const readings = metricRows('readings', [
   'Drivetrain',
   'Yaw rate',
+  'Mean wheel torque',
+  'Mean motor current',
+  'Pushing without progress',
   'Shooter pitch',
   'Exit speed',
   'Flight time',
@@ -283,7 +297,68 @@ const readings = metricRows('readings', [
 const score = scoreBug()
 const follow = el<HTMLSelectElement>('follow')
 const targets = document.querySelectorAll<HTMLButtonElement>('[data-aim]')
+const snapshot = () => capture(game, goal, matchNumber, lastResult)
+let current = new Recording(snapshot())
+let previous: Recording | undefined
+let review: Recording | undefined
+let cursor = 0
+const displayed = () => (review ? review.at(cursor) : current.head)
+const seek = input('seek')
+const previousMatch = el<HTMLButtonElement>('previousMatch')
+const partners = metricRows('partners', ['P1', 'P2'])
+let lastCall: ReturnType<typeof snapshot>['calls'][number] | undefined
+const showStatistics = statistics((time) => jump(time))
+let jump: (time: number, tape?: Recording) => void
+const driveControls = document.querySelectorAll<HTMLButtonElement | HTMLSelectElement>(
+  '#controlMode button, #lineup button, #lineup select, #trafficOn',
+)
 function update() {
+  const game = displayed()
+  const { goal, matchNumber, lastResult } = game
+  const tape = review ?? current
+  const reviewing = !!review
+  document.body.classList.toggle('reviewing', reviewing)
+  el('replayTag').hidden = !reviewing
+  for (const control of driveControls)
+    if (control.disabled !== reviewing) control.disabled = reviewing
+  seek.max = String(tape.head.time)
+  seek.value = String(review ? cursor : game.time)
+  seek.style.setProperty('--progress', (100 * Number(seek.value)) / (tape.head.time || 1) + '%')
+  const stamp = clockText(Math.floor((review ? cursor : game.time) + 1e-8))
+  stat('elapsed', stamp)
+  seek.setAttribute('aria-valuetext', stamp + ' of ' + clockText(Math.floor(tape.head.time)))
+  stat('goLive', reviewing ? 'Go live' : 'Live')
+  el<HTMLButtonElement>('goLive').disabled = !reviewing
+  el<HTMLButtonElement>('ahead5').disabled = !reviewing || cursor >= tape.head.time
+  el<HTMLButtonElement>('back5').disabled = game.time <= 0
+  previousMatch.hidden = !previous
+  if (previous)
+    stat(
+      'previousMatch',
+      review === previous
+        ? 'Return to current match'
+        : 'Review match ' + previous.head.matchNumber + ' · ' + current.head.lastResult,
+    )
+  if (!el('telemetry').hidden) showStatistics(game, tape)
+  stat('decisionAction', game.liveDrive ? game.action : game.insight.action || game.action)
+  const choices = game.liveDrive ? [] : game.insight.options
+  stat(
+    'selectedOption',
+    choices
+      .filter((o) => o.chosen)
+      .map((o) => '● ' + o.label)
+      .join(' · '),
+  )
+  stat(
+    'otherOptions',
+    choices
+      .filter((o) => !o.chosen)
+      .map((o) => '○ ' + o.label)
+      .join('   '),
+  )
+  el('partners').hidden = !game.traffic
+  if (game.traffic) partners(...game.home.actions.slice(1))
+
   const m = game.match,
     c = m.counts,
     live = game.liveDrive,
@@ -298,6 +373,19 @@ function update() {
   stat('phase', { auto: 'Auto', teleop: 'Teleop', endgame: 'Endgame', done: 'Final' }[m.phase])
   score(m.remaining, m.score, avg, last)
   const rival = game.away
+  el('wheelLoad').hidden = !rival
+  if (rival && !el('telemetry').hidden)
+    wheelLoad(
+      ...[...game.home.players, ...rival.players].map(
+        (p) =>
+          p.torque.toFixed(2) +
+          ' N·m · ' +
+          p.current.toFixed(1) +
+          ' A · ' +
+          p.strain.toFixed(2) +
+          ' s',
+      ),
+    )
   const pressure = (team: typeof game.home) => [
     team.defender ?? '—',
     team.aimContact.toFixed(1) + ' s',
@@ -327,7 +415,7 @@ function update() {
         ' ' +
         (rival.perfect
           ? 'Rivals see the whole field and call instantly.'
-          : 'Rivals use the same settings.'),
+          : 'Rivals use our call setting.'),
     )
     rivalStats(
       counts.autoSpeaker + counts.speaker + counts.amplified,
@@ -386,27 +474,26 @@ function update() {
   let opponentPlan = ''
   if (scout && rival && isStrategy(tactic)) {
     const read = scout.estimate
-    const change = scout.switches.at(-1)
+    const change = scout.change
     const label = read ? strategyNames[read] : m.phase === 'auto' ? 'Starts in Teleop' : 'Watching…'
     stat('opponentRead', label)
     stat('livePlan', strategyNames[tactic])
+    stat('nextPlan', scout.plan ? strategyNames[scout.plan] : 'Watching…')
     const evidence = {
       double: 'Two robots running the supply lanes.',
       single: 'A loaded runner and a rail guard.',
       steal: 'A rail guard with a roaming cycler.',
     }
     const reason = read ? evidence[read] : 'Watching the Source, rail and receiving lane.'
-    let call = change ? 'Switched at ' + secondsText(change.at) + ' elapsed.' : ''
+    let call = change ? 'Switched at ' + secondsText(change) + ' elapsed.' : ''
     if (live) call = 'Live drive holds the lineup.'
     else if (game.time >= lockAt) call = 'Lineup locked for endgame.'
-    else if (read && counter[read] !== tactic)
-      call =
-        scout.hold(game.time, m.score - rival.match.score) ??
-        'Preparing ' + strategyNames[counter[read]] + '.'
-    stat('readDetail', [reason, call].filter(Boolean).join(' '))
+    else if (scout.plan && scout.plan !== tactic)
+      call = scout.hold ?? 'Preparing ' + strategyNames[scout.plan] + '.'
+    stat('readDetail', [reason, scout.reason, call].filter(Boolean).join(' '))
   } else {
-    if (game.defense === 'adaptive' && rival && isStrategy(rival.tactic))
-      opponentPlan = ' Adaptive · ' + strategyNames[rival.tactic] + '.'
+    if (game.defense === 'random' && rival && isStrategy(rival.tactic))
+      opponentPlan = ' Rival · ' + strategyNames[rival.tactic] + ' (fixed).'
     if (game.defense === 'double') opponentPlan = ' R2 and R3 feed R1.'
     if (game.defense === 'steal') opponentPlan = ' R1 and R3 cycle. R2 guards the rail.'
     if (game.defense === 'single') opponentPlan = ' R2 marks our rail passer.'
@@ -446,7 +533,7 @@ function update() {
   const restriction = transferRule(side, b, m.phase === 'auto')
   const safe =
     pocket(side, b) ??
-    (m.phase === 'endgame' || (owner.climb > 0 && subject === owner.climber)
+    (m.phase === 'endgame' || (owner.climb > 0 && subject.climber)
       ? overlaps(b, markingsFor[side].stage)
         ? 'Stage'
         : undefined
@@ -456,14 +543,14 @@ function update() {
   const avoid =
     pocket(opponent(side), b) ??
     (m.phase === 'endgame' && overlaps(b, markingsFor[opponent(side)].stage) ? 'Stage' : undefined)
-  const pin = game.referee.pinSignal(subject)
+  const pin = subject.pin
   const beyond = m.phase === 'auto' && acrossCenter(side, b)
   const defending = owner.defender === owner.names[slot] && !subject.held
   let hint = 'Pass or shoot'
   if (restriction === 'G414')
     hint = live && !watching ? 'Pass short or carry out' : 'Carry to midfield'
   if (restriction === 'G404') hint = 'Return to your Wing'
-  if (defending && owner.designatedDefender === subject)
+  if (defending && subject.designated)
     hint = owner.tactic === 'press' ? 'Guard scorer' : 'Deny passes'
   if ((defending || owner.contester === owner.names[slot]) && owner.tactic === 'steal')
     hint = owner.actions[slot]
@@ -493,7 +580,7 @@ function update() {
   )
   el('zoneStrip').classList.toggle('hold', !!restriction || !!avoid || !!pin)
   el('zoneStrip').hidden = !input('zonesOn').checked
-  const calls = game.referee.calls,
+  const calls = game.calls,
     latest = calls.at(-1)
   el('foulBanner').hidden = !latest || game.time - latest.time > 3
   if (latest)
@@ -510,7 +597,8 @@ function update() {
         latest.awarded,
     )
   const log = el('callLog')
-  if (log.childElementCount !== calls.length) {
+  if (lastCall !== latest || log.childElementCount !== calls.length) {
+    lastCall = latest
     log.replaceChildren()
     if (!calls.length) log.textContent = 'No penalties'
     for (const c of calls.slice().reverse()) {
@@ -561,8 +649,9 @@ function update() {
     play.ariaLabel = title
     play.innerHTML = icon(playing ? 'Pause' : 'Play')
   }
-  if (el('hands').hidden !== (done || !live)) el('hands').hidden = done || !live
-  const unavailable = m.charge < 2 || m.phase === 'auto' || done || m.amplified
+  if (el('hands').hidden !== (done || reviewing || !live))
+    el('hands').hidden = done || reviewing || !live
+  const unavailable = reviewing || m.charge < 2 || m.phase === 'auto' || done || m.amplified
   if (boost.disabled !== unavailable) boost.disabled = unavailable
   const target = live ? goal : game.target
   stat('target', goal[0].toUpperCase() + goal.slice(1))
@@ -641,6 +730,9 @@ function update() {
   readings(
     speed + ' / ' + defaultLimits.maxSpeed + ' m/s',
     (Math.round(game.robot.omega * 10) / 10).toFixed(1) + ' / ' + defaultLimits.maxOmega + ' rad/s',
+    game.home.lead.torque.toFixed(2) + ' N·m',
+    game.home.lead.current.toFixed(1) + ' A',
+    game.home.lead.strain.toFixed(2) + ' s',
     Math.round((game.pitch * 180) / Math.PI) + '°',
     game.speed.toFixed(1) + ' m/s',
     game.solution.time.toFixed(2) + 's',
@@ -688,6 +780,9 @@ async function start() {
   cameraTools(scene.zoom)
   el('fullscreen').title = 'Fullscreen (Shift + F)'
   function panel(open: boolean, section = 'sim') {
+    el('sim').hidden = section !== 'sim'
+    el('telemetry').hidden = section !== 'telemetry'
+    update()
     showPanel(open)
     scene.panel(open, matchMedia('(prefers-reduced-motion:reduce)').matches)
     document
@@ -698,13 +793,21 @@ async function start() {
           b.id === (open ? (section === 'sim' ? 'strategy' : 'stats') : 'simulator'),
         ),
       )
-    el('controls').querySelector('.panelBody')!.scrollTop =
-      section === 'sim' ? 0 : el(section).offsetTop
+    el('controls').querySelector('.panelBody')!.scrollTop = 0
   }
+  el('telemetry').hidden = true
   el('panelToggle').onclick = () => panel(document.body.classList.contains('quiet'))
   el('strategy').onclick = () => panel(true)
   el('stats').onclick = () => panel(true, 'telemetry')
+  for (const [i, row] of Array.from(el('partners').children).entries()) {
+    const button = document.createElement('button')
+    button.textContent = 'P' + (i + 1)
+    button.title = 'Follow P' + (i + 1)
+    button.onclick = () => setView('Follow', String(i))
+    row.firstElementChild!.replaceWith(button)
+  }
   el('simulator').onclick = () => panel(false)
+  input('decisionsOn').checked = query.get('decisions') !== '0'
   input('zonesOn').checked = query.get('zones') !== '0'
   input('bumpersOn').checked = query.get('bumpers') !== '0'
   for (const key of Object.keys(scene.layers) as (keyof typeof scene.layers)[]) {
@@ -735,7 +838,9 @@ async function start() {
     url.searchParams.delete('seed')
     el<HTMLAnchorElement>('shuffleRun').href = url.href
   }
-  const startMatch = (next: Game2024) => {
+  const startMatch = (next: Game2024, loop = false) => {
+    previous = loop ? current : undefined
+    review = undefined
     game = next
     amplify = false
     releaseKeys()
@@ -749,6 +854,7 @@ async function start() {
     for (const id of ['roleRow', 'homeDefenseRow', 'defenseRow', 'information'])
       el(id).hidden = !game.traffic
     goal = game.role === 'passer' || game.role === 'stage' ? 'pass' : 'speaker'
+    current = new Recording(snapshot())
     const red = game.side === 'red'
     document.body.classList.toggle('red', red)
     stat('ourSide', red ? 'Red' : 'Blue')
@@ -783,12 +889,17 @@ async function start() {
   }
   el('trafficToggle').onclick = () => traffic.click()
   el('reset').onclick = reset
+  const refresh = () => {
+    current.record(snapshot())
+    scene.refresh()
+    update()
+  }
   const mode = (live: boolean) => {
+    if (review) return
     game.mode = live ? 'manual' : 'auto'
     releaseKeys()
     setupLinks()
-    scene.refresh()
-    update()
+    refresh()
     if (live && follow.value !== '1414' && follow.value !== 'free') setView('Follow')
     if (live && innerWidth <= 800) panel(false)
   }
@@ -801,25 +912,49 @@ async function start() {
         mode(true)
       }),
   )
+  jump = (time, tape = review ?? current) => {
+    playing = false
+    releaseKeys()
+    amplify = false
+    cursor = Math.max(0, Math.min(tape.head.time, time))
+    review = tape === current && cursor >= tape.head.time ? undefined : tape
+    scene.reset()
+    update()
+  }
+  const returnLive = () => jump(current.head.time, current)
+  seek.onpointerdown = () => {
+    playing = false
+    releaseKeys()
+    update()
+  }
+  seek.oninput = () => jump(Number(seek.value))
+  el('back5').onclick = () => jump((review ? cursor : current.head.time) - 5)
+  el('ahead5').onclick = () => jump(cursor + 5)
+  el('goLive').onclick = returnLive
+  previousMatch.onclick = () => {
+    if (previous && review !== previous) jump(previous.head.time, previous)
+    else returnLive()
+  }
   const toggle = () => {
+    if (review && cursor >= review.head.time) jump(0)
     playing = !playing
     update()
   }
   play.onclick = toggle
   el('scene').ondblclick = toggle
   el('target').onclick = () => {
+    if (review) return
     const live = game.mode === 'manual'
     goal = aims[(aims.indexOf(live ? goal : game.target) + 1) % aims.length]
     if (!live) mode(true)
     else {
-      scene.refresh()
-      update()
+      refresh()
     }
   }
   el('timing').onclick = () => {
     game.autoAmplify = !game.autoAmplify
     setupLinks()
-    update()
+    refresh()
   }
   boost.onclick = () => {
     amplify = true
@@ -843,6 +978,10 @@ async function start() {
   const actions: Record<string, string> = {
     Space: 'play',
     KeyR: 'reset',
+    ArrowLeft: 'back5',
+    ArrowRight: 'ahead5',
+    End: 'goLive',
+    KeyJ: 'decisionsOn',
     KeyT: 'target',
     KeyB: 'boost',
     KeyM: 'timing',
@@ -862,7 +1001,8 @@ async function start() {
   window.addEventListener('keydown', (e) => {
     if (setup.open || e.ctrlKey || e.metaKey || e.altKey || e.target instanceof HTMLSelectElement)
       return
-    if (e.code === 'Space') e.preventDefault()
+    if (e.target === seek && e.code === 'Home') return
+    if (['Space', 'ArrowLeft', 'ArrowRight', 'End'].includes(e.code)) e.preventDefault()
     if (e.repeat) return
     if (e.code === 'Escape') {
       closeMenus()
@@ -876,7 +1016,7 @@ async function start() {
       return
     }
     if (actions[e.code]) el(actions[e.code]).click()
-    keys.add(e.code)
+    if (!review) keys.add(e.code)
   })
   window.addEventListener('keyup', (e) => keys.delete(e.code))
   const held = (k: string) => keys.has('Key' + k)
@@ -886,13 +1026,19 @@ async function start() {
   function frame(now: number) {
     const dt = Math.max(0, Math.min((now - last) / 1000, 0.12))
     last = now
-    if (playing) {
+    if (playing && review) {
+      cursor = Math.min(cursor + dt * rate, review.head.time)
+      if (cursor >= review.head.time) {
+        playing = false
+        if (review === current) review = undefined
+      }
+      update()
+    } else if (playing) {
       const u = axis('W', 'S') + vertical,
         w = axis('D', 'A') + horizontal
       const { x, z } = scene.forward()
       const speed = defaultLimits.maxSpeed / Math.max(1, Math.hypot(u, w))
-      const before = game.time
-      game.step(dt * rate, {
+      const command = {
         vx: (u * x - w * z) * speed,
         vz: (u * z + w * x) * speed,
         omega: axis('E', 'Q') * defaultLimits.maxOmega,
@@ -902,8 +1048,16 @@ async function start() {
         intake: held('F'),
         amplify,
         climb: held('C'),
-      })
-      if (game.time > before) amplify = false
+      }
+      for (let remaining = dt * rate; remaining > 1e-9; remaining -= interval) {
+        const before = game.time
+        game.step(Math.min(interval, remaining), command)
+        if (game.time > before) {
+          amplify = command.amplify = false
+          current.record(snapshot())
+        }
+        if (game.match.phase === 'done') break
+      }
       if (game.match.phase === 'done') {
         lastResult =
           roleName(game.home.tactic, game.home.role) +
@@ -911,10 +1065,11 @@ async function start() {
           game.match.score +
           (game.away ? '–' + game.away.match.score : ' pts')
         matchNumber++
-        startMatch(game.nextMatch())
+        startMatch(game.nextMatch(), true)
       } else update()
     }
-    const rateText = fps.sample(now, scene.draw(game, dt, goal))
+    const visible = displayed()
+    const rateText = fps.sample(now, scene.draw(visible, dt, visible.goal))
     if (rateText) stat('fps', rateText)
     requestAnimationFrame(frame)
   }

@@ -22,7 +22,8 @@ import {
 } from '../../shared/view'
 import { createArena, createNote, createTraffic, floorIrradiance } from './arena'
 import { robot2024 as cad } from './calibration'
-import type { Game2024, Aim } from './game'
+import type { Aim } from './game'
+import { lift, type Frame } from './replay'
 import { LENGTH, WIDTH, SPEAKERS, sign } from './field'
 import { release, SHOOTER } from './notes'
 
@@ -105,7 +106,7 @@ async function createRobot(scene: T.Scene, renderer: T.WebGLRenderer) {
     bumpers,
     shooter,
     cloth,
-    update(g: Game2024) {
+    update(g: Frame) {
       const b = g.robot
       root.position.set(b.x, g.climb * 0.26, b.z)
       root.rotation.y = -b.yaw
@@ -194,6 +195,7 @@ export async function createScene(host: HTMLElement) {
     predictions: true,
     bumpers: true,
     zones: true,
+    decisions: true,
   }
   const labels = host.querySelectorAll<HTMLElement>('.joint')
   const gizmo = host.querySelector<SVGSVGElement>('#xyz')!
@@ -216,10 +218,43 @@ export async function createScene(host: HTMLElement) {
       aspect = a
       dirty = snap = true
     },
-    92,
+    127,
   )
   controls.addEventListener('change', () => (dirty = true))
-  function overlays(g: Game2024) {
+  const decisions = host.querySelector<HTMLElement>('#decisions')!
+  const pins: HTMLDivElement[] = []
+  const projection = vec()
+  function showDecisions(g: Frame) {
+    const options = layers.decisions && !g.liveDrive ? g.insight.options : []
+    const w = host.clientWidth,
+      h = host.clientHeight
+    const occupied: { x: number; z: number }[] = []
+    // Keep the selected label legible when several pickups are close together.
+    for (const [i, option] of [...options]
+      .sort((a, b) => Number(b.chosen) - Number(a.chosen))
+      .entries()) {
+      let pin = pins[i]
+      if (!pin) {
+        pin = document.createElement('div')
+        pin.append(document.createElement('span'))
+        decisions.append(pin)
+        pins.push(pin)
+      }
+      const p = projection.set(option.x, 0.07, option.z).project(camera)
+      pin.hidden = Math.abs(p.z) > 1 || Math.abs(p.x) > 1 || Math.abs(p.y) > 1
+      if (pin.hidden) continue
+      const x = (w * (1 + p.x)) / 2,
+        z = (h * (1 - p.y)) / 2
+      pin.style.transform = 'translate(' + x + 'px,' + z + 'px)'
+      pin.classList.toggle('chosen', option.chosen)
+      const label = pin.firstElementChild as HTMLElement
+      label.hidden = occupied.some((q) => Math.abs(q.x - x) < 100 && Math.abs(q.z - z) < 34)
+      if (!label.hidden) occupied.push({ x, z })
+      if (label.textContent !== option.label) label.textContent = option.label
+    }
+    for (let i = options.length; i < pins.length; i++) pins[i].hidden = true
+  }
+  function overlays(g: Frame) {
     const b = g.robot
     drive.point(b.x, b.z, Math.hypot(b.vx, b.vz))
     drive.show(layers.drive, undefined, Infinity, 0.49)
@@ -246,7 +281,7 @@ export async function createScene(host: HTMLElement) {
         trails.push(entry)
       }
       entry.id = note.id
-      const point = vec(note.x, note.y + g.noteLift(note) * 0.26, note.z)
+      const point = vec(note.x, note.y + note.lift * 0.26, note.z)
       if (entry.history.at(-1)?.t !== g.time) entry.history.push({ t: g.time, point, cargo: true })
     }
     for (const { tube, history } of trails) tube.show(layers.trace ? history : [], g.time, false)
@@ -269,7 +304,7 @@ export async function createScene(host: HTMLElement) {
     }
     arc.show(points, 0, true)
   }
-  const draw = (g: Game2024, seconds: number, goal: Aim) => {
+  const draw = (g: Frame, seconds: number, goal: Aim) => {
     const b = g.peers[Number(watching)] ?? g.robot,
       s = sign(g.side)
     const elapsed = previousTime < 0 ? 0 : max(0, g.time - previousTime)
@@ -281,7 +316,7 @@ export async function createScene(host: HTMLElement) {
       marker.visible = layers.trace && (g.liveDrive ? goal : g.target) === 'pass'
       marker.position.set(g.passTarget.x, 0.023, g.passTarget.z)
       overlays(g)
-      const visible = g.notes.filter((n) => n.state !== 'scored')
+      const visible = g.notes
       while (notes.length < visible.length) notes.push(createNote(scene))
       emitter = undefined
       notes.forEach(({ g: obj, shade }, i) => {
@@ -289,7 +324,7 @@ export async function createScene(host: HTMLElement) {
         shade.visible = obj.visible = !!n
         if (!n) return
         if (n === g.held) emitter = obj
-        obj.position.set(n.x, n.y + g.noteLift(n) * 0.26, n.z)
+        obj.position.set(n.x, n.y + n.lift * 0.26, n.z)
         obj.rotation.set(0, -n.yaw, n.pitch, 'YZX')
         obj.rotateY(n.spin)
         shade.position.set(n.x, 0.007, n.z)
@@ -299,7 +334,7 @@ export async function createScene(host: HTMLElement) {
     if (view !== 'Orbit' || camera.position.lengthSq() < 0.001) {
       const portrait = max(1, 1.24 / aspect)
       const moving = g.time > 0.02 || b !== g.robot
-      target.set(b.x, 0.32 + g.lift(b) * 0.26, b.z)
+      target.set(b.x, 0.32 + lift(g, b) * 0.26, b.z)
       if (watching === 'roam') {
         const shot = tour.sample(elapsed, aspect)
         target.set(shot.x, 0.46, shot.z)
@@ -351,6 +386,7 @@ export async function createScene(host: HTMLElement) {
     const beauty = () => lights.render(scene, camera)
     if (robot.reflect) robot.reflect(camera, beauty)
     else beauty()
+    showDecisions(g)
     if (layers.labels) {
       orientAxes(gizmo, camera)
       const points = [vec(cad.intakeX, cad.intakeY), vec(...cad.shooterPivot), vec(-0.2, 0.2, 0.14)]

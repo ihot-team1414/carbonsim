@@ -31,7 +31,7 @@ if (mode === '--rank') {
     .split('\n')
     .map((line) => JSON.parse(line))
   const expected = new Set(
-    ['adaptive', 'double'].flatMap((away) =>
+    ['random', 'double'].flatMap((away) =>
       rolesFor('steal').flatMap((role, i) =>
         sides.map((side) => [away, role, training[i], side].join('/')),
       ),
@@ -67,11 +67,11 @@ if (mode === '--rank') {
 }
 if (
   !['--fit', '--evaluate', '--repeat', '--relay'].includes(mode) ||
-  !['double', 'steal', 'single', 'adaptive'].includes(opponent) ||
+  !['double', 'steal', 'single', 'random'].includes(opponent) ||
   !Object.hasOwn(plans, which)
 )
   throw Error(
-    'Expected --fit|--evaluate|--repeat|--relay double|steal|single|adaptive old|installed|0|1|2',
+    'Expected --fit|--evaluate|--repeat|--relay double|steal|single|random old|installed|0|1|2',
   )
 for (const [i, role] of rolesFor('steal').entries())
   for (const seed of seeds ?? [fixtures[i]])
@@ -83,7 +83,7 @@ for (const [i, role] of rolesFor('steal').entries())
         opponentPolicy:
           opponent === 'steal'
             ? old
-            : mode === '--fit' && opponent === 'adaptive'
+            : mode === '--fit' && opponent === 'random'
               ? plans['1']
               : undefined,
         side,

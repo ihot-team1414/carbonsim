@@ -77,7 +77,7 @@ test('brake for a fast Amp entry using the delivered second frame, then guard th
 
 test('a real kick-plate pin counts, releases for six feet and five seconds, then re-engages', () => {
   for (const side of sides) {
-    const g = new Game2024({ side, mode: 'manual', defense: 'press' })
+    const g = new Game2024({ side, mode: 'manual', defense: 'press', equalRobots: true })
     g.home.match.elapsed = g.away!.match.elapsed = 30
     const b = g.robot,
       p = g.away!.designatedDefender!,
@@ -262,7 +262,12 @@ test('both alliances can deny passes independently and role rotation preserves t
 })
 
 test('one supplier keeps feeding through defense while the other slot denies passes and parks', () => {
-  const game = new Game2024({ seed: 1414, homeDefense: 'contain', defense: 'press' })
+  const game = new Game2024({
+    seed: 1414,
+    homeDefense: 'contain',
+    defense: 'press',
+    equalRobots: true,
+  })
   const rival = game.away!
   const jobs = new Set<string>()
   let multiple = false,

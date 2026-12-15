@@ -7,14 +7,14 @@ import {
   roleFor,
   defaultHome,
   defaultRival,
+  rivalOpening,
 } from './strategy'
 import { StrategyScout } from './scout'
-import { RivalCoach } from './adaptive'
 import { Referee } from './referee'
 import { AUTO_SECONDS } from './rules'
 import { Alliance2024 } from './alliance'
 import { FIELD, LENGTH, START_NOTES, X } from './field'
-import { floorNote, loose, separateNotes, shotMargin } from './notes'
+import { floorNote, loose, separateNotes } from './notes'
 import type { Command2024, GameOptions, Note, Mode2024, Role, Launch } from './types'
 export type * from './types'
 
@@ -23,6 +23,7 @@ export class Game2024 {
   readonly seed
   readonly traffic
   readonly comms
+  readonly equalRobots
   readonly difficulty
   readonly defense
   readonly homeDefense
@@ -33,7 +34,7 @@ export class Game2024 {
   readonly notes: Note[]
   readonly world = new DriveWorld(FIELD)
   readonly referee: Referee
-  private coach?: RivalCoach
+  private readonly opponentPolicy: GameOptions['opponentPolicy']
   readonly scout?: StrategyScout
   private readonly openingPolicy
   readonly home: Alliance2024
@@ -103,7 +104,7 @@ export class Game2024 {
   get look() {
     if (!this.held || this.target !== 'speaker') return '—'
     if (!this.solution.reachable) return 'Blocked'
-    const margin = shotMargin(this.robot, this.side, this.solution, this.player.impact)
+    const margin = this.player.margin
     return margin >= 7 ? 'Clear' : margin >= 5 ? 'Tight' : 'Risky'
   }
   get movingGoals() {
@@ -147,6 +148,12 @@ export class Game2024 {
   get time() {
     return this.match.elapsed
   }
+  get insight() {
+    return {
+      action: this.action,
+      options: this.lastManual || this.match.phase === 'done' ? [] : this.home.options,
+    }
+  }
   get path() {
     return !this.lastManual ? this.home.path : []
   }
@@ -155,15 +162,20 @@ export class Game2024 {
     this.side = options.side ?? 'blue'
     this.mode = options.mode ?? 'auto'
     this.traffic = options.traffic ?? true
+    this.equalRobots = options.equalRobots ?? false
     this.comms = options.comms ?? 'classic'
     this.difficulty = options.difficulty ?? 'standard'
-    this.defense = options.defense ?? defaultRival
+    this.defense = options.defense === 'adaptive' ? 'random' : (options.defense ?? defaultRival)
+    this.opponentPolicy = options.opponentPolicy
     const requested = this.traffic ? (options.role ?? 'cleanup') : 'cleanup'
-    // Preserve symmetric legacy links. An explicit strategy owns its third job.
+    // Keep practice drills symmetric and explicit specialist starts intact.
     const home =
       options.homeDefense ??
-      (options.defense === 'adaptive' ? defaultHome(requested) : options.defense) ??
-      defaultHome(requested)
+      (this.defense !== 'random' && !isStrategy(this.defense)
+        ? this.defense
+        : requested === 'cycler' || requested === 'defender' || !this.traffic
+          ? defaultHome(requested)
+          : 'adaptive')
     this.homeDefense =
       requested === 'defender' &&
       home !== 'adaptive' &&
@@ -187,16 +199,14 @@ export class Game2024 {
       options.policy,
       false,
       this.traffic ? this.comms : 'classic',
+      this.equalRobots,
     )
     if (this.traffic && this.homeDefense === 'adaptive')
       this.scout = new StrategyScout(this.side, this.home.radio)
     this.openingPolicy = this.home.policy
     this.sides = [this.home]
     if (this.traffic) {
-      const tactic =
-        this.defense === 'adaptive'
-          ? (this.coach = new RivalCoach(this.seed, options.opponentPolicy)).opening()
-          : this.defense
+      const tactic = this.defense === 'random' ? rivalOpening(this.seed) : this.defense
       this.away = new Alliance2024(
         this.side === 'blue' ? 'red' : 'blue',
         this.seed ^ 0x4ac97,
@@ -206,9 +216,10 @@ export class Game2024 {
         true,
         this.notes,
         options.opponentRotation,
-        this.coach && isStrategy(tactic) ? this.coach.policy(tactic) : options.opponentPolicy,
+        this.defense !== 'random' || tactic === 'steal' ? this.opponentPolicy : undefined,
         this.difficulty === 'overpowered',
         this.difficulty === 'overpowered' ? 'instant' : this.comms,
+        this.equalRobots,
       )
       this.sides.push(this.away)
     }
@@ -218,6 +229,7 @@ export class Game2024 {
     this.peerPlayers = this.sides.flatMap((t) => t.players).slice(1)
     this.peers = this.peerPlayers.map((p) => p.body)
     this.bodies = [this.robot, ...this.peers]
+    for (const p of [this.player, ...this.peerPlayers]) this.world.setDrive(p.body, p.performance)
     this.tracker = this.role === 'cleanup' ? this.home.tracker : new Perception(this.seed)
     this.observe()
   }
@@ -230,12 +242,13 @@ export class Game2024 {
       defense: this.defense,
       homeDefense: this.homeDefense,
       policy: this.openingPolicy,
-      opponentPolicy: this.coach ? this.coach.steal : this.away?.policy,
+      opponentPolicy: this.opponentPolicy,
       rotation: this.home.rotation,
       opponentRotation: this.away?.rotation,
       mode: this.mode,
       traffic: this.traffic,
       comms: this.comms,
+      equalRobots: this.equalRobots,
       difficulty: this.difficulty,
       role: nextRole(openingStrategy(this.homeDefense), this.role),
     })
@@ -271,14 +284,16 @@ export class Game2024 {
         for (const team of this.sides)
           for (const p of team.players) p.pinCount = this.referee.pinSignal(p)
         if (this.away?.perfect) this.away.observe(this.notes, this.bodies, this.home)
-        if (this.coach && this.away) {
-          const before = this.away.tactic
-          this.away.adapt(this.coach, this.home.match)
-          if (this.away.perfect && this.away.tactic !== before)
-            this.away.observe(this.notes, this.bodies, this.home)
-        }
         if (this.scout && this.away) {
           this.scout.update(this.time)
+          if (!manual && isStrategy(this.home.tactic))
+            this.scout.assess(
+              this.time,
+              this.home.tactic,
+              this.match.notePoints,
+              this.away.match.notePoints,
+              this.match.score - this.away.match.score,
+            )
           const call = this.scout.recommendation(
             this.time,
             this.match.score - this.away.match.score,
@@ -322,6 +337,7 @@ export class Game2024 {
         active[i].impact += hit.impulse
         active[j].impact += hit.impulse
       },
+      (index, motors) => active[index].load.sample(motors),
     )
     for (const team of this.sides) {
       team.tick()

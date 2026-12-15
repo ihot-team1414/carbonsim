@@ -3,7 +3,7 @@ import { tracker } from './vision'
 import type { Body } from '../../shared/physics'
 import { Auto2024 } from './auto'
 import { Passer, type DefensePlay } from './traffic'
-import { ampDock, shotMargin, stagingArea } from './notes'
+import { ampDock, stagingArea } from './notes'
 import { X, type XZ } from './field'
 import type { Player } from './robot'
 import type { Match2024 } from './rules'
@@ -400,6 +400,7 @@ export class CyclingPair {
         receive,
         ampOwner: owner,
         waitForCharge: wait || (pending && (c.staged === undefined || time - c.staged < 2)),
+        pullback: p.load.pullback(time, p.side, p.body),
         robot: { ...p.body },
         held: p.held?.state,
         notes,
@@ -411,8 +412,7 @@ export class CyclingPair {
         passes: p.passes,
         target: p.target,
         solution: p.solution,
-        margin:
-          p.held && p.target === 'speaker' ? shotMargin(p.body, p.side, p.solution, p.impact) : 0,
+        margin: p.held && p.target === 'speaker' ? p.margin : 0,
       })
       claim = c.auto.pickup
       c.source = !p.held

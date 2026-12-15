@@ -1,3 +1,4 @@
+import { draw } from '../../shared/sim'
 import type { Defense, Role } from './types'
 
 export const strategies = ['double', 'steal', 'single'] as const
@@ -44,7 +45,9 @@ export const openingStrategy = (mode: Defense | 'adaptive'): Defense =>
 
 export const defaultHome = (role: Role): Strategy =>
   role === 'cycler' ? 'steal' : role === 'defender' ? 'single' : 'double'
-export const defaultRival: Strategy = 'steal'
+export const defaultRival = 'random'
+export const rivalOpening = (seed: number) =>
+  (['double', 'single', 'steal'] as const)[Math.floor(3 * draw(seed, 71200))]
 export function nextRole(mode: Defense, role: Role): Role {
   if (!isStrategy(mode))
     return role === 'defender' ? role : role === 'cleanup' ? 'passer' : 'cleanup'

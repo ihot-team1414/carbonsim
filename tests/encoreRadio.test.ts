@@ -222,32 +222,30 @@ test('a distant pass can be intercepted on the first exact frame, without waitin
   }
 })
 
-test('Overpowered rotation gives the new lineup a current frame, while a noisy coach waits for the call', () => {
+test('both rival vision settings hold their opening even while behind under pressure', () => {
   for (const difficulty of ['standard', 'overpowered'] as const) {
     const game = new Game2024({
       difficulty,
       comms: 'noisy',
-      defense: 'adaptive',
+      defense: 'random',
       homeDefense: 'double',
     })
     const away = game.away!
     const initial = away.tactic
     game.match.elapsed = away.match.elapsed = 33
     away.passers[0].player.held = undefined
+    for (let i = 0; i < 8; i++) game.match.scoreNote('speaker')
     Object.assign(game.robot, { x: X(away.side, 3.8), z: 1.8 })
     game.step(STEP_SECONDS)
-    if (difficulty === 'overpowered') {
-      expect(away.tactic).not.toBe(initial)
+    if (difficulty === 'overpowered')
       expect(away.defense.every((d) => d.deliveriesCovered(game.time))).toBeTrue()
-    } else {
+    for (let i = 0; i < 12; i++) {
+      game.step(10)
       expect(away.tactic).toBe(initial)
-      game.step(0.13)
-      expect(away.tactic).toBe(initial)
-      game.step(0.9)
-      expect(away.tactic).not.toBe(initial)
     }
+    expect(away.match.phase).toBe('done')
   }
-})
+}, 60000)
 
 test('changing playback batches leaves all noisy calls and the Overpowered match unchanged', () => {
   const options = {

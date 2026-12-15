@@ -1,11 +1,11 @@
 import { Sight } from './vision'
 import { defaultLimits } from '../../shared/physics'
 import { X, sign, LENGTH, type XZ } from './field'
-import { SHOOTER, shotMargin } from './notes'
+import { SHOOTER } from './notes'
 import type { Player } from './robot'
 import { ENDGAME_START, MATCH_SECONDS, type Match2024 } from './rules'
 import { cycleProfiles, type Variant } from './strategy'
-import type { Command2024, Note } from './types'
+import type { Command2024, DecisionPoint, Note } from './types'
 import { canFeedHome, opponent, pocket } from './zones'
 
 const { hypot, atan2, min, max, cos, PI } = Math
@@ -82,6 +82,7 @@ export function guardedLane(player: Player, others: readonly (XZ | undefined)[])
 // Hunt at the landing end of the opponent's passes. Enter the Amp-side
 // corridor through midfield. Only the referee knows who last touched a Note.
 export class Cycle {
+  candidates: DecisionPoint[] = []
   sourcing = false
   private arrived?: number
   private target?: number
@@ -96,7 +97,6 @@ export class Cycle {
   private inbound?: Incoming
   lastIncoming = -Infinity
   private escapeUntil = 0
-  private sweepBack = false
   constructor(
     private player: Player,
     private variant: Variant,
@@ -106,9 +106,12 @@ export class Cycle {
     if (intercept) this.inbound = new Incoming(player.perfect)
   }
   resumeAfterDefense() {
-    this.arrived = undefined
     this.target = undefined
-    this.sourcing = this.detour = false
+    // A brief screen or yielding the Amp is not a successful pickup.
+    if (this.player.held || X(this.player.side, this.player.body.x) < 9) {
+      this.arrived = undefined
+      this.sourcing = this.detour = false
+    }
   }
   observe(time: number, notes: readonly Note[]) {
     this.inbound?.observe(time, this.player, notes)
@@ -123,6 +126,7 @@ export class Cycle {
     relay?: Relay,
     patrol = 0,
   ): Command2024 | undefined {
+    this.candidates = []
     const a = this.player,
       b = a.body,
       s = a.side,
@@ -149,23 +153,25 @@ export class Cycle {
       others.some((r) => r && r.z > 1.74 && r.z < 3.34 && dist(r, b) < 2.8)
     )
       return drive('Yield at Stage', point(12.65, lane), yaw)
-    // Continue taking deliveries beyond the Stage. On the way back
-    // into that pocket, check for short passes from the outside lane.
-    if (patrol && time >= ENDGAME_START - 2.8 && x < 11.7 && !a.held && b.z < 3.1) {
-      const loose = a
-        .floor(time)
-        .filter((n) => n.z < 2.04 && X(s, n.x) > 7.75 && X(s, n.x) < 12.2)
-        .sort((a, c) => dist(b, a) - dist(b, c))[0]
-      if (loose)
-        return {
-          ...drive('Intercept short pass', loose, atan2(loose.z - b.z, loose.x - b.x), 2.6),
-          intake: true,
-        }
-      if (x < 10.64) this.sweepBack = false
-      return {
-        ...drive('Watch passing lane', point(this.sweepBack ? 10.45 : 12.32, 1.18), yaw),
-        intake: true,
-      }
+    // Budget one interception, including time spent backing off the Amp.
+    // An observed flight can justify a short extension, never a new budget.
+    if (a.held || x < 9) this.arrived = undefined
+    if (!a.held && !this.sourcing && x > 10.6 && b.z < 3.5) this.arrived ??= time
+    const dry = time - (this.arrived ?? time)
+    const limit = patrol || profile.wait + 1.8
+    const recent = time - this.lastIncoming < 0.45
+    const depart = () => {
+      this.sourcing = true
+      this.sourceUntil = time + 8
+      this.detour = x < 11.74 && time < ENDGAME_START - 8
+      this.target = this.arrived = undefined
+    }
+    if (!a.held && !this.sourcing && dry >= limit) depart()
+    if (this.sourcing && !a.held && time >= ENDGAME_START - 6) {
+      // After Stage protection begins use the open outside lane on both legs.
+      if (x < 13.98 && b.z < 3.26) return drive('Round Stage foot', point(14.35, 2.25), yaw)
+      if (b.z < 5.55) return drive('Cross for supply', point(14.32, 6.1), yaw)
+      return
     }
     const clear = canFeedHome(s, b, false, SHOOTER.feedSeconds)
     const scorer = others[0]
@@ -210,7 +216,7 @@ export class Cycle {
       dist(scorer, b) < (patrol ? 2.4 : 3.4)
     )
       this.yieldUntil = time + 0.32
-    if (time < this.yieldUntil && a.held?.state !== 'feed') {
+    if (!this.sourcing && time < this.yieldUntil && a.held?.state !== 'feed') {
       if (patrol && scorer && b.z > scorer.z + 0.48 && x > 12.4)
         return drive(
           'Give Amp room',
@@ -246,6 +252,8 @@ export class Cycle {
       // Leave the Wing before feeding home. The same chassis speed, aim
       // and release checks apply to a stolen Note and a normal pickup.
       // The intercept profiles return Source pickups through the Stage gap.
+      if (time >= ENDGAME_START - 6 && b.z > 5.55 && x > 9.6)
+        return drive('Return by rail', point(9.48, 7.12), yaw)
       if (this.intercept && b.z > 3.5 && x > 10.6) {
         if (x > 12.18) return drive('Return through Stage', point(11.93, 4.45), yaw)
         return drive('Return through Stage', point(9.6, 4.17), yaw)
@@ -268,10 +276,7 @@ export class Cycle {
       if (this.carry && !relay) {
         const p = point(2.34, 2.05)
         const aim = x < 7.6
-        const quality =
-          a.target === 'speaker' &&
-          a.solution.reachable &&
-          shotMargin(b, s, a.solution, a.impact) >= 6
+        const quality = a.target === 'speaker' && a.solution.reachable && a.margin >= 6
         return {
           ...drive('Carry to Speaker', p, yaw, x < 4 ? 2 : defaultLimits.maxSpeed),
           target: 'speaker',
@@ -331,9 +336,11 @@ export class Cycle {
     const options = floor
       .filter((n) => !covered || dist(n, scorer) > 1.36)
       .sort((n, m) => cost(n) - cost(m))
+    this.candidates = options
+      .slice(0, 4)
+      .map(({ x, z, id }) => ({ x, z, label: 'Note ' + (id + 1), chosen: false }))
     const current = options.find((p) => p.id === this.target)
     const n = current && (!patrol || cost(current) < cost(options[0]) + 0.35) ? current : options[0]
-    if (x > 11.8) this.arrived ??= time
     if (
       n &&
       x > 10.85 &&
@@ -388,41 +395,19 @@ export class Cycle {
         intake: true,
       }
     }
-    if (
-      this.arrived &&
-      time - this.arrived > (patrol || profile.wait) &&
-      (!patrol || time - this.lastIncoming > 4.8) &&
-      time < ENDGAME_START - 13
-    ) {
-      this.sourcing = true
-      this.sourceUntil = time + 7
-      this.arrived = undefined
-      return
+    if (!recent && dry >= min(1.75, patrol ? patrol * 0.35 : profile.wait)) {
+      depart()
+      return this.detour
+        ? drive('Disengage', point(9, 1.52), yaw)
+        : drive('Cross for supply', point(time >= ENDGAME_START - 6 ? 14.35 : 12.27, 2.55), yaw)
     }
-    if (patrol && x > 10.6) {
-      // Stay between the passer and the receiver. Sweep the width of
-      // the landing lane until the next exposure gives a better cut.
-      if (b.z < 1.49) this.sweepBack = true
-      if (b.z > 2.11) this.sweepBack = false
-      const intercept = point(
-        covered ? 12.94 : 13.27,
-        x < 11.8 ? 1.54 : this.sweepBack ? 2.19 : 1.38,
-      )
-      return { ...drive('Cut off delivery', intercept, yaw, 3.65), intake: true }
-    }
+    // Make a single approach to the receiving lane. Only a new sighting
+    // can move the intercept across it. Never orbit an empty pocket.
     const wait = covered ? 12.13 : LENGTH - profile.edge
-    // Sweep upfield through the rolling delivery, then work back toward
-    // the inbound lane. A visible pickup or flight preempts either leg.
-    if (this.adaptive && x > 10.32) {
-      if (x >= wait - 0.23) this.sweepBack = true
-      const intercept = covered ? 10.67 : 12.02
-      if (x < intercept + 0.26) this.sweepBack = false
-      if (this.sweepBack)
-        return {
-          ...drive('Cut off delivery', point(intercept, covered ? lane : 1.82), yaw, 3.4),
-          intake: true,
-        }
+    const intercept = point(patrol ? (covered ? 12.94 : 13.27) : wait, x < 11.8 ? lane : 1.76)
+    return {
+      ...drive(x > 10.6 ? 'Cut off delivery' : 'Watch passing lane', intercept, yaw, 3.65),
+      intake: true,
     }
-    return { ...drive('Watch passing lane', point(wait, lane), yaw), intake: true }
   }
 }

@@ -1,6 +1,5 @@
 import { expect, test } from 'bun:test'
 import { Game2024 } from '../src/2024/game'
-import { RivalCoach } from '../src/2024/adaptive'
 import { AmpQueue } from '../src/2024/pair'
 import { ampDock, floorNote, solveShot } from '../src/2024/notes'
 import { X, sides } from '../src/2024/field'
@@ -123,36 +122,24 @@ test('one empty cycler can contest a shot while the guard stays on the rail', ()
   expect(d.opportunity).toBeFalse()
 })
 
-test('the adaptive opponent defers a switch through a feed and keeps the same match and robots', () => {
-  const g = new Game2024({ defense: 'adaptive', role: 'cycler' })
-  expect(g.homeDefense).toBe('steal')
-  const away = g.away!,
-    coach = new RivalCoach(g.seed)
-  const opening = away.tactic
-  const roster = away.players.slice(),
-    bodies = away.players.map((p) => p.body),
-    m = away.match
-  const [cleanup, guard, scorer] = roster
-  guard.held = undefined
-  const held = scorer.held
-  m.elapsed = 33
-  m.charge = 1
-  cleanup.held!.state = 'feed'
-  away.adapt(coach, g.match)
-  expect(away.tactic).toBe(opening)
-  cleanup.held = undefined
-  m.elapsed += 0.3
-  away.adapt(coach, g.match)
-  expect(away.tactic).toBe(opening === 'double' ? 'steal' : 'double')
-  expect(away.match).toBe(m)
-  expect(m.charge).toBe(1)
-  expect(scorer.held).toBe(held)
-  roster.forEach((p, i) => {
-    expect(away.players[i]).toBe(p)
-    expect(p.body).toBe(bodies[i])
-  })
-  expect(g.nextMatch().defense).toBe('adaptive')
-  expect(g.nextMatch().home.policy).toEqual(trained.steal)
+test('random rivals make one seeded choice, even with legacy links and new match rotations', () => {
+  const openings = new Set()
+  for (let seed = 1; seed <= 30; seed++) {
+    const g = new Game2024({ seed, defense: 'adaptive', role: 'cycler' })
+    const away = g.away!
+    const replay = new Game2024({ seed, defense: 'random' })
+    expect(g.homeDefense).toBe('steal')
+    expect(replay.homeDefense).toBe('adaptive')
+    expect(away.tactic).toBe(replay.away!.tactic)
+    openings.add(away.tactic)
+    away.players.forEach((p) => (p.held = undefined))
+    expect(away.counter(away.tactic === 'double' ? 'single' : 'double')).toBeFalse()
+    const next = g.nextMatch()
+    expect(next.defense).toBe('random')
+    expect(next.away!.tactic).toBe(new Game2024({ seed: next.seed }).away!.tactic)
+    expect(next.home.policy).toEqual(trained.steal)
+  }
+  expect(openings).toEqual(new Set(['steal', 'double', 'single']))
 })
 
 test('a ready Speaker shot waits for the second Amp crossing and manual timing still owns the button', () => {

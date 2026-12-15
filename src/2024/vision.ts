@@ -56,3 +56,26 @@ class FieldTracker {
 
 export const tracker = (seed: number, perfect: boolean) =>
   perfect ? new FieldTracker() : new Perception(seed)
+
+// Differentiate distinct delivered frames only. Two decisions can see
+// the same image, and a lost track must not contribute stale velocity.
+export class Motion {
+  private last?: XZ & { time: number }
+  private vx = 0
+  private vz = 0
+  sample(p: (XZ & { vx?: number; vz?: number }) | undefined, time: number) {
+    if (!p) {
+      this.last = undefined
+      return
+    }
+    if (p.vx !== undefined && p.vz !== undefined) return { p, vx: p.vx, vz: p.vz }
+    if (!this.last || time - this.last.time > 0.21) this.vx = this.vz = 0
+    else if (time > this.last.time) {
+      const dt = time - this.last.time
+      this.vx = 0.35 * this.vx + (0.65 * (p.x - this.last.x)) / dt
+      this.vz = 0.35 * this.vz + (0.65 * (p.z - this.last.z)) / dt
+    }
+    this.last = { ...p, time }
+    return { p, vx: this.vx, vz: this.vz }
+  }
+}

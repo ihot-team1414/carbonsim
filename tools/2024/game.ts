@@ -24,12 +24,14 @@ const homeDefense = selection('--')
 const role =
   (Object.keys(roleNames) as (keyof typeof roleNames)[]).find((r) => args.includes('--' + r)) ??
   'cleanup'
-const defense = args.includes('--rival-adaptive')
-  ? 'adaptive'
-  : (selection('--rival-') ?? homeDefense ?? defaultRival)
+const defense =
+  args.includes('--rival-random') || args.includes('--rival-adaptive')
+    ? 'random'
+    : (selection('--rival-') ?? homeDefense ?? defaultRival)
 for (const seed of seeds.length ? seeds : [1414]) {
   const game = new Game2024({
     seed,
+    equalRobots: args.includes('--equal'),
     comms: args.includes('--noisy') ? 'noisy' : args.includes('--instant') ? 'instant' : 'classic',
     difficulty: args.includes('--overpowered') ? 'overpowered' : 'standard',
     defense,
@@ -68,6 +70,7 @@ for (const seed of seeds.length ? seeds : [1414]) {
       side: game.side,
       role: game.role,
       comms: game.comms,
+      equalRobots: game.equalRobots,
       difficulty: game.difficulty,
       radio: game.home.radio && {
         sent: game.home.radio.sent,

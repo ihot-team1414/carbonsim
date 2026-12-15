@@ -5,7 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#090b0c" />
     <link rel="icon" href="../src/ihot.png?inline" />
-    <meta name="description" content="Drive Team 1414’s Encore, collect passes and time four Speaker shots in an amplified 2024 match." />
+    <meta
+      name="description"
+      content="Drive Team 1414’s Encore, collect passes and time four Speaker shots in an amplified 2024 match."
+    />
     <link rel="canonical" href="https://carbon.ihot1414.com/2024/" />
     <title>Encore · Team 1414 · Crescendo 2024</title>
   </head>
@@ -45,6 +48,9 @@
           ><i data-icon="CaretDown"></i>
         </div>
         <div id="options">
+          <label
+            >1414 decisions <kbd>J</kbd><input type="checkbox" id="decisionsOn" checked
+          /></label>
           <label>Rule zones <kbd>G</kbd><input type="checkbox" id="zonesOn" checked /></label>
           <label>Mechanism labels <kbd>L</kbd><input type="checkbox" id="labelsOn" /></label>
           <label>Note path <kbd>P</kbd><input type="checkbox" id="traceOn" checked /></label>
@@ -67,6 +73,7 @@
       <div class="stage">
         <div id="scene" aria-label="Crescendo field">
           <div id="loading" role="status"><span></span>Loading Encore assembly…</div>
+          <div id="decisions" aria-hidden="true"></div>
           <div id="labels" hidden>
             <div class="joint" style="--c: #59afff"><b></b><span>Intake</span></div>
             <div class="joint" style="--c: #ffa464"><b></b><span>Sector gear</span></div>
@@ -92,111 +99,174 @@
               <button id="liveMode"><i data-icon="GameController"></i>Live drive</button>
               <button id="auto"><i data-icon="Path"></i>Auto cycle</button>
             </div>
-            <div class="heading">
-              <h3>Alliance</h3>
-              <div class="selectWrap">
-                <select id="alliance" aria-label="Alliance">
-                  <option value="blue">Blue</option>
-                  <option value="red">Red</option></select
-                ><i data-icon="CaretDown"></i>
+            <div id="decisionSummary">
+              <div class="row">
+                <h3>1414</h3>
+                <b id="decisionAction"></b>
               </div>
-            </div>
-            <div class="heading trafficHeading">
-              <h3>Match traffic <kbd>5</kbd></h3>
-              <button id="trafficToggle" aria-label="Match traffic">
-                <span class="switch"></span>
-              </button>
-            </div>
-            <div class="heading" id="homeDefenseRow">
-              <h3>Our strategy</h3>
-              <div class="selectWrap">
-                <select id="homeDefense" aria-label="Our strategy"></select><i data-icon="CaretDown"></i>
+              <div id="optionsList">
+                <span id="selectedOption"></span> <span id="otherOptions"></span>
               </div>
-            </div>
-            <div class="heading" id="roleRow">
-              <h3 id="roleLabel">1414 role</h3>
-              <div class="selectWrap">
-                <select id="role" aria-label="1414 role"></select><i data-icon="CaretDown"></i>
-              </div>
-            </div>
-            <div class="heading" id="defenseRow">
-              <h3 id="defenseLabel">Opponent</h3>
-              <div class="selectWrap">
-                <select id="defense" aria-label="Opponent strategy">
-                  <optgroup label="Match strategies" id="matchStrategies"></optgroup>
-                  <optgroup label="Practice drills">
-                    <option value="flex">Rotate &amp; deny</option>
-                    <option value="contain">Deny passes</option>
-                    <option value="press">Full pressure</option>
-                    <option value="mixed">Mixed</option>
-                    <option value="source">Source pressure</option>
-                    <option value="raid">Wing raids</option>
-                    <option value="off">Offense only</option>
-                  </optgroup>
-                </select><i data-icon="CaretDown"></i>
-              </div>
-            </div>
-            <div id="information">
-              <div class="heading">
-                <h3>Team calls</h3>
-                <div class="selectWrap">
-                  <select id="comms" aria-label="Team calls">
-                    <option value="noisy">Noisy</option>
-                    <option value="instant">Instant</option>
-                    <option value="classic">Classic</option>
-                  </select><i data-icon="CaretDown"></i>
-                </div>
-              </div>
-              <div class="heading">
-                <h3>Rival vision</h3>
-                <div class="selectWrap">
-                  <select id="difficulty" aria-label="Rival vision">
-                    <option value="standard">Standard</option>
-                    <option value="overpowered">Overpowered</option>
-                  </select><i data-icon="CaretDown"></i>
-                </div>
-              </div>
-              <p class="note" id="radioDetail"></p>
+              <div id="partners"></div>
             </div>
             <div id="scouting" hidden>
               <div class="row"><span>1414’s read</span><b id="opponentRead"></b></div>
               <div class="row"><span>Our play</span><b id="livePlan"></b></div>
+              <div class="row"><span>Recommended</span><b id="nextPlan"></b></div>
               <p class="note" id="readDetail"></p>
             </div>
             <p class="note" id="teamPlan"></p>
-            <div class="heading">
-              <h2>Strategy</h2>
-              <span id="intent"></span>
-            </div>
-            <div class="seg" id="targets">
-              <button data-aim="speaker">Speaker</button><button data-aim="amp">Amp</button
-              ><button data-aim="pass">Pass</button>
-            </div>
-            <div class="heading trafficHeading">
-              <h3>Manual amp timing <kbd>M</kbd></h3>
-              <button id="timing" aria-label="Manual amp timing">
-                <span class="switch"></span>
-              </button>
-            </div>
-            <p id="simNote" class="note"></p>
-            <div class="row note">
-              <a id="repeatRun">Repeat match</a><a id="shuffleRun">Shuffle run</a>
+            <p id="reviewNotice" class="note">
+              Reviewing recorded play. Return to live to drive or change the matchup.
+            </p>
+            <div id="lineup">
+              <h2>Match setup</h2>
+              <p class="note">Changing the matchup restarts the current seed.</p>
+              <div class="heading">
+                <h3>Alliance</h3>
+                <div class="selectWrap">
+                  <select id="alliance" aria-label="Alliance">
+                    <option value="blue">Blue</option>
+                    <option value="red">Red</option></select
+                  ><i data-icon="CaretDown"></i>
+                </div>
+              </div>
+              <div class="heading trafficHeading">
+                <h3>Match traffic <kbd>5</kbd></h3>
+                <button id="trafficToggle" aria-label="Match traffic">
+                  <span class="switch"></span>
+                </button>
+              </div>
+              <div class="heading" id="homeDefenseRow">
+                <h3>Our strategy</h3>
+                <div class="selectWrap">
+                  <select id="homeDefense" aria-label="Our strategy"></select
+                  ><i data-icon="CaretDown"></i>
+                </div>
+              </div>
+              <div class="heading" id="roleRow">
+                <h3 id="roleLabel">1414 role</h3>
+                <div class="selectWrap">
+                  <select id="role" aria-label="1414 role"></select
+                  ><i data-icon="CaretDown"></i>
+                </div>
+              </div>
+              <div class="heading" id="defenseRow">
+                <h3 id="defenseLabel">Opponent</h3>
+                <div class="selectWrap">
+                  <select id="defense" aria-label="Opponent strategy">
+                    <optgroup label="Match strategies" id="matchStrategies"></optgroup>
+                    <optgroup label="Practice drills">
+                      <option value="flex">Rotate &amp; deny</option>
+                      <option value="contain">Deny passes</option>
+                      <option value="press">Full pressure</option>
+                      <option value="mixed">Mixed</option>
+                      <option value="source">Source pressure</option>
+                      <option value="raid">Wing raids</option>
+                      <option value="off">Offense only</option>
+                    </optgroup></select
+                  ><i data-icon="CaretDown"></i>
+                </div>
+              </div>
+              <div id="information">
+                <div class="heading">
+                  <h3>Team calls</h3>
+                  <div class="selectWrap">
+                    <select id="comms" aria-label="Team calls">
+                      <option value="noisy">Noisy</option>
+                      <option value="instant">Instant</option>
+                      <option value="classic">Classic</option></select
+                    ><i data-icon="CaretDown"></i>
+                  </div>
+                </div>
+                <div class="heading">
+                  <h3>Rival vision</h3>
+                  <div class="selectWrap">
+                    <select id="difficulty" aria-label="Rival vision">
+                      <option value="standard">Standard</option>
+                      <option value="overpowered">Overpowered</option></select
+                    ><i data-icon="CaretDown"></i>
+                  </div>
+                </div>
+                <p class="note" id="radioDetail"></p>
+                <p class="note">
+                  1414 and P1 run at full capability. P2 always has 80% drive and precision. All
+                  rivals get +12% drive and 25% less release spread. Their strategy stays fixed for
+                  the match.
+                </p>
+              </div>
+              <div class="heading">
+                <h2>Drive controls</h2>
+                <span id="intent"></span>
+              </div>
+              <div class="seg" id="targets">
+                <button data-aim="speaker">Speaker</button><button data-aim="amp">Amp</button
+                ><button data-aim="pass">Pass</button>
+              </div>
+              <div class="heading trafficHeading">
+                <h3>Manual amp timing <kbd>M</kbd></h3>
+                <button id="timing" aria-label="Manual amp timing">
+                  <span class="switch"></span>
+                </button>
+              </div>
+              <p id="simNote" class="note"></p>
+              <div class="row note">
+                <a id="repeatRun">Repeat match</a><a id="shuffleRun">Shuffle run</a>
+              </div>
             </div>
           </section>
           <section id="telemetry">
             <div class="heading">
               <h2>Match statistics</h2>
-              <span class="live"><b></b>1414</span>
+              <span id="matchId"></span>
             </div>
-            <div id="metrics"></div>
-            <div id="rivals">
-              <h2 id="rivalLabel">Red alliance</h2>
-              <div id="rivalStats"></div>
+            <div class="seg" id="statViews">
+              <button data-page="compare" aria-pressed="true" class="on">Score</button>
+              <button data-page="plays" aria-pressed="false">Plays</button>
+              <button data-page="totals" aria-pressed="false">Teams</button>
+              <button data-page="robotData" aria-pressed="false">1414</button>
             </div>
-            <h2>Referee</h2>
-            <div id="callLog">No penalties</div>
-            <h2>Mechanisms · 1414</h2>
-            <div id="readings"></div>
+            <button id="previousMatch" hidden></button>
+            <div id="compare">
+              <div id="breakdown"></div>
+              <h2>Score over time</h2>
+              <svg
+                id="scorePlot"
+                viewBox="0 0 300 102"
+                role="img"
+                aria-label="Cumulative alliance points by elapsed time"
+              >
+                <path d="M0 1H300 M0 49H300 M0 97H300 M30 1V97 M260 1V97" stroke="var(--line)" />
+                <path id="awayLine" />
+                <path id="homeLine" />
+              </svg>
+              <div class="row plotKey"><span>0:00</span><span>Elapsed</span><span>2:30</span></div>
+            </div>
+            <div id="plays" hidden>
+              <p class="note">Select a play to review the preceding three seconds.</p>
+              <div id="events"></div>
+              <h2>Referee</h2>
+              <div id="callLog">No penalties</div>
+            </div>
+            <div id="totals" hidden>
+              <div id="wheelLoad">
+                <h2>Drive load</h2>
+                <p class="note">
+                  Mean wheel torque, motor current and time pushing without progress. Select a
+                  recovery in Plays to replay it.
+                </p>
+                <div id="allWheels"></div>
+              </div>
+              <div id="metrics"></div>
+              <div id="rivals">
+                <h2 id="rivalLabel">Red alliance</h2>
+                <div id="rivalStats"></div>
+              </div>
+            </div>
+            <div id="robotData" hidden>
+              <h2>Mechanisms · 1414</h2>
+              <div id="readings"></div>
+            </div>
           </section>
         </div>
       </aside>
@@ -215,10 +285,27 @@
         </div>
       </div>
       <div class="transport floating" role="group" aria-label="Playback">
-        <div id="zoneStrip">
-          <span id="zoneName"></span><span id="zoneHint"></span>
-        </div>
+        <div id="zoneStrip"><span id="zoneName"></span><span id="zoneHint"></span></div>
         <div id="foulBanner" role="status" hidden></div>
+        <div id="review">
+          <button id="back5" title="Back five seconds (←)" aria-label="Back five seconds">
+            −5s
+          </button>
+          <span id="replayTag" hidden>Replay</span><span id="elapsed">0:00</span>
+          <input
+            type="range"
+            id="seek"
+            min="0"
+            max="0"
+            value="0"
+            step="any"
+            aria-label="Elapsed match time"
+          />
+          <button id="ahead5" title="Forward five seconds (→)" aria-label="Forward five seconds">
+            +5s
+          </button>
+          <button id="goLive" title="Return to current match (End)">Live</button>
+        </div>
         <div class="scrub">
           <button id="play" aria-label="Play match" title="Play or pause (Space)" disabled>
             <i data-icon="Play"></i>
@@ -238,31 +325,30 @@
         <button id="close" aria-label="Close"><i data-icon="X"></i></button>
       </div>
       <p>
-        Pick each alliance’s strategy, then choose 1414’s role. At the horn, 1414 moves to
-        the next role on the same team. Double passing uses the rail and Stage lanes. Note
-        stealing pairs two cyclers who share the Amp and Speaker. Each can steal, pass or
-        challenge a pickup while the guard tracks loaded passers on the rail. Single + defense
-        keeps one guard on the outside passer. Choose Adaptive for our alliance to
-        open with two passers and counter the opponent’s observed play during Teleop.
-        Live drive holds our lineup. An Adaptive opponent changes tactics based on
-        scoring and lane coverage.
-        Changing a role or strategy restarts the same seed. Collect from the front and shoot
-        from the rear. Hold X while driving to lead a Speaker shot.
-        Range, rotation and contact increase the chance of a miss.
-        Follow R1, R2 or R3 from the camera menu.
+        Pick each alliance’s strategy, then choose 1414’s role. At the horn, 1414 moves to the next
+        role on the same team. Double passing uses the rail and Stage lanes. Note stealing pairs two
+        cyclers who share the Amp and Speaker. Each can steal, pass or challenge a pickup while the
+        guard tracks loaded passers on the rail. Single + defense keeps one guard on the outside
+        passer. Choose Adaptive for our alliance to open with two passers and counter the opponent’s
+        observed play during Teleop. Live drive holds our lineup. Random · fixed picks one rival
+        strategy for the entire match. Changing a role or strategy restarts the same seed. Collect
+        from the front and shoot from the rear. Hold X while driving to lead a Speaker shot. Range,
+        rotation and contact increase the chance of a miss. Follow R1, R2 or R3 from the camera
+        menu.
       </p>
       <p>
-        Noisy calls can arrive late, miss a teammate or give an imprecise location.
-        Instant shares calls immediately. Classic replays the original coordination
-        without landing calls from dedicated passers. Standard rivals use the same
-        setting as your team. Overpowered rivals see the entire field at every decision
-        and communicate instantly. Both teams still have to make their shots.
+        Noisy calls can arrive late, miss a teammate or give an imprecise location. Instant shares
+        calls immediately. Classic replays the original coordination without landing calls from
+        dedicated passers. Standard rivals use your team’s call setting. P2 always runs at 80% drive
+        and precision. 1414 and P1 run normally. Rivals have 12% more drive and 25% less release
+        spread. Overpowered rivals see the entire field at every decision and communicate instantly.
+        Both teams still have to make their shots.
       </p>
       <div id="article"></div>
       <p>
         In Auto, keep part of your bumper in your Wing before sending Notes home. In Teleop, clear
-        the opponent’s Wing first. Avoid contact at the protected Amp, Source and Podium.
-        In the last 20 seconds, give the entire opposing Stage space. Press G to toggle the markings.
+        the opponent’s Wing first. Avoid contact at the protected Amp, Source and Podium. In the
+        last 20 seconds, give the entire opposing Stage space. Press G to toggle the markings.
       </p>
       <p>
         Two Amp scores charge a boost. During teleop, amplify for up to ten seconds or four Speaker

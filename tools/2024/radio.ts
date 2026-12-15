@@ -28,7 +28,7 @@ console.log(
 )
 for (const side of sides) {
   if (color && side !== color) continue
-  for (const defense of [...strategies, 'adaptive'] as const)
+  for (const defense of [...strategies, 'random'] as const)
     for (const [i, role] of rolesFor('double').entries()) {
       const seed = [16811, 57839, 31723][i]
       const row: (string | number)[] = [side, defense, role, seed]

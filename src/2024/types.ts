@@ -4,6 +4,7 @@ import type { Body, Twist } from '../../shared/physics'
 import type { Alliance, XZ } from './field'
 import type { Match2024 } from './rules'
 
+export type DecisionPoint = XZ & { label: string; chosen: boolean }
 export type Goal = 'speaker' | 'amp'
 export type Aim = Goal | 'pass'
 export type Mode2024 = 'auto' | 'manual'
@@ -16,6 +17,8 @@ export type Rotation = Readonly<{ start: number; finish: number }>
 export type Comms = 'classic' | 'instant' | 'noisy'
 export type Difficulty = 'standard' | 'overpowered'
 export type GameOptions = {
+  /** Equal hardware for matched research controls and historical fixtures. */
+  equalRobots?: boolean
   comms?: Comms
   difficulty?: Difficulty
   policy?: Policy
@@ -23,7 +26,7 @@ export type GameOptions = {
   rotation?: Rotation
   opponentRotation?: Rotation
   role?: Role
-  defense?: Defense | 'adaptive'
+  defense?: Defense | 'random' | 'adaptive' // legacy rival links resolve to a seeded, fixed plan
   homeDefense?: Defense | 'adaptive'
   side?: Alliance
   seed?: number
@@ -82,6 +85,7 @@ export type ShotSolution = {
 // The controller receives odometry, sensors, the scoreboard and observations.
 // No live references to the other bodies, the note inventory or their routes.
 export type AutoView = {
+  pullback?: XZ
   cleanupVariant?: Variant
   roam?: boolean
   ampOwner?: boolean
