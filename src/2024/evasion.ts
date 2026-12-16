@@ -1,5 +1,5 @@
 import { FieldContacts, type Body } from '../../shared/physics'
-import { WIDTH, FIELD, X, type Alliance, type XZ } from './field'
+import { WIDTH, FIELD, X, SPEAKERS, SUBWOOFER, type Alliance, type XZ } from './field'
 import { AUTO_SECONDS, ENDGAME_START } from './rules'
 import { markingsFor, opponent, overlaps, pocket } from './zones'
 import { Sight, Motion } from './vision'
@@ -159,7 +159,9 @@ export class Evasion {
     const coast = hit ? hypot(b.vx, b.vz) / (2 * 3.2) : 0
     // Only the outside shoulder is available beside a protected
     // Stage. The opponent can be on the tape even if we are clear.
-    const rail = time >= ENDGAME_START && b.z > 6.5 && X(side, b.x) > 8.5 && X(side, b.x) < 14.5
+    // Budget for braking before protection starts. A late inside dodge
+    // can leave the passer and its mark on the tape at the changeover.
+    const rail = time >= ENDGAME_START - 1 && b.z > 6.5 && X(side, b.x) > 7.8 && X(side, b.x) < 14.5
     let best = -Infinity,
       point: XZ | undefined
     // On contact separate first. With warning, keep some down-lane
@@ -191,6 +193,13 @@ export class Evasion {
               yaw: 0,
               half: b.half * Math.SQRT2 + 0.15,
             }) === 'Source'
+          // A glancing blow on the way to the Source can carry us
+          // behind the Amp scorer. Leave a bumper's turning clearance
+          // in front of the sloped kick plate, including stopping travel.
+          const ampTrap =
+            z < SPEAKERS[enemy].z &&
+            X(enemy, x) < X(enemy, b.x) &&
+            X(enemy, x + b.vx * coast) < SUBWOOFER.depth + b.half * Math.SQRT2
           let gap = 1.6
           for (const peer of peers) gap = min(gap, distance(p, predict(peer, 0.35)))
           const score =
@@ -198,7 +207,7 @@ export class Evasion {
             (0.13 * ((x - b.x) * b.vx + (z - b.z) * b.vz)) / length +
             2.2 * min(1.24, gap) +
             (this.railExit ? (1.5 * (X(side, x) - X(side, b.x))) / length : 0) -
-            (sourceRisk ? 5 : 0) -
+            (sourceRisk || ampTrap ? 5 : 0) -
             (prior ? 0.5 * distance(prior, p) : 0)
           if (score > best) {
             point = { x, z }

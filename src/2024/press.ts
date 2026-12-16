@@ -2,7 +2,7 @@ import { guardProfiles, type Variant } from './strategy'
 import { Motion, Sight } from './vision'
 import { draw } from '../../shared/sim'
 import { defaultLimits, FieldContacts } from '../../shared/physics'
-import { FIELD, SPEAKERS, STAGES, X, sign, type XZ } from './field'
+import { FIELD, LENGTH, SPEAKERS, STAGES, X, sign, type XZ } from './field'
 import { AUTO_SECONDS, ENDGAME_START, MATCH_SECONDS } from './rules'
 import { opponent, markingsFor, pocket, protectedContact } from './zones'
 import type { DecisionPoint } from './types'
@@ -143,6 +143,7 @@ export class SupplyDefense {
     private variant: Variant = 0,
     private railOnly = false,
     private switchMarks = false,
+    private allowSupply = true,
   ) {}
   private recoverUntil = 0
   private contestSince?: number
@@ -153,6 +154,47 @@ export class SupplyDefense {
   private lastSeen = 0
   private coverUntil = 0
   private nextCover = 0
+  supplying = false
+  private quietSince?: number
+  private lastCheck = -Infinity
+  private supplyUntil = 0
+
+  // Give the assigned runner time to round the post between exposures.
+  // A sustained empty rail frees this robot for one trip, without asking
+  // the scout to rotate the lineup or appointing another defender.
+  private helpSupply(time: number, frameTime: number, player: Player, clear: boolean) {
+    const { body, side, pinCount } = player
+    const x = X(side, body.x)
+    if (time - this.lastCheck > 0.25) {
+      this.quietSince = undefined
+      this.supplyUntil = 0
+    }
+    this.lastCheck = time
+    if (pinCount || time >= ENDGAME_START - 1) {
+      this.quietSince = undefined
+      this.supplyUntil = 0
+      return false
+    }
+    // Reclaim a live mark before crossing midfield. Beyond the crossing,
+    // finish the trip instead of reversing with each new camera frame.
+    if (time < this.supplyUntil && (clear || x > LENGTH / 2)) return true
+    this.supplyUntil = 0
+    if (
+      !clear ||
+      time - frameTime > 0.25 ||
+      x > LENGTH / 2 ||
+      body.z < 6.1 ||
+      time > ENDGAME_START - 8
+    ) {
+      this.quietSince = undefined
+      return false
+    }
+    this.quietSince ??= time
+    if (time - this.quietSince < 1.65) return false
+    this.quietSince = undefined
+    this.supplyUntil = time + 6.5
+    return true
+  }
 
   command(
     time: number,
@@ -163,13 +205,18 @@ export class SupplyDefense {
     loaded: readonly boolean[] = [],
     singleRunner = false,
   ) {
+    this.supplying = false
     this.unmarked = false
     const patrol: Drive = (...args) => {
       this.unmarked = true
       return drive(...args)
     }
     this.candidates = []
-    if (player.held) return
+    if (player.held) {
+      this.supplyUntil = 0
+      this.quietSince = undefined
+      return
+    }
     const { body: b, side } = player
     const x = X(side, b.x)
     const point = (x: number, z: number) => ({ x: X(side, x), z })
@@ -210,6 +257,25 @@ export class SupplyDefense {
       return [{ ...p, slot: i, tx: X(side, p.x + vx * lead), tz: p.z + vz * lead }]
     })
     const lane = passers.filter((p) => X(side, p.x) < 9.3 && p.z > (this.railOnly ? 6.12 : 5.35))
+    if (this.railOnly && this.allowSupply) {
+      // An opponent repeatedly throwing from the Source never crosses
+      // the guarded gap. React to a projected exit, not just its presence.
+      const crossing = lane.some((p) => max(X(side, p.x), p.tx) > 3.65)
+      const inside =
+        this.switchMarks &&
+        passers.some(
+          (p) =>
+            loaded[p.slot] &&
+            p.z > 3.35 &&
+            p.z < 6.12 &&
+            X(side, p.x) < 8.46 &&
+            (singleRunner || time < this.coverUntil || p.tx > X(side, p.x) + 0.12),
+        )
+      if (this.helpSupply(time, frameTime, player, !crossing && !inside)) {
+        this.supplying = this.unmarked = true
+        return
+      }
+    }
     if (this.switchMarks && lane.length) this.lastSeen = time
     // A lone-supplier call warrants following the same runner inside.
     // Keep the guard at the fork on the empty return. The two-way rail

@@ -267,22 +267,23 @@ test('a scorer pushed against the home rail rounds the posts and abandons the tu
   }
 })
 
-test('a passer keeps its outside shoulder beside the protected Stage', () => {
-  for (const side of sides) {
-    const u = sign(side)
-    const b = { ...new Game2024({ side }).robot, x: X(side, 11.9), z: 7.41, vx: -u * 2.5 }
-    const drive = new Evasion()
-    drive.observe(133, b, [{ x: X(side, 10.25), z: 6.75 }])
-    const next = drive.apply(
-      133.09,
-      side,
-      b,
-      { vx: -4 * u, vz: 0 },
-      [b, { x: X(side, 9.85), z: 7.48 }],
-      true,
-    )
-    expect(drive.action).toBe('Dodge defender')
-    expect(drive.path.at(-1)!.z).toBeGreaterThanOrEqual(7.32)
-    expect(next.vx! * u).toBeGreaterThan(-4)
-  }
+test('a passer keeps its outside shoulder before and during Stage protection', () => {
+  for (const time of [129.3, 133])
+    for (const side of sides) {
+      const u = sign(side)
+      const b = { ...new Game2024({ side }).robot, x: X(side, 11.9), z: 7.41, vx: -u * 2.5 }
+      const drive = new Evasion()
+      drive.observe(time, b, [{ x: X(side, 10.25), z: 6.75 }])
+      const next = drive.apply(
+        time + 0.09,
+        side,
+        b,
+        { vx: -4 * u, vz: 0 },
+        [b, { x: X(side, 9.85), z: 7.48 }],
+        true,
+      )
+      expect(drive.action).toBe('Dodge defender')
+      expect(drive.path.at(-1)!.z).toBeGreaterThanOrEqual(7.32)
+      expect(next.vx! * u).toBeGreaterThan(-4)
+    }
 })

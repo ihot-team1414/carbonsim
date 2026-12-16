@@ -13,6 +13,7 @@ import {
   SOURCES,
   SPEAKERS,
   WIDTH,
+  type SourceBay,
   type Alliance,
   type XZ,
 } from './field'
@@ -60,6 +61,33 @@ export function floorNote(id: number, p: XZ): Note {
     spin: 0,
     progress: 0,
   }
+}
+
+export function approachingSource(body: Body, side: Alliance, bay: SourceBay) {
+  const { mouths, pads } = SOURCES[side]
+  const pad = pads[bay],
+    mouth = mouths[bay]
+  const dx = pad.x - body.x,
+    dz = pad.z - body.z
+  const d = hypot(dx, dz)
+  if (d < 2.05) return true
+  // Lead a fast approach so the Note rolls to within one radius of
+  // the pickup as the intake arrives. Both times use the floor drag.
+  const roll = sqrt((2 * hypot(mouth.x - pad.x, mouth.z - pad.z)) / dragStrength)
+  const closing = (dx * body.vx + dz * body.vz) / d
+  return closing * (roll - sqrt((2 * NOTE_RADIUS) / dragStrength)) >= d - cad.intakeX
+}
+
+// Model the roll out of a Source on the carpet. The normal floor solver
+// handles the entire trip, including any early intake or deflection.
+export function sourceNote(id: number, mouth: XZ, pad: XZ) {
+  const note = floorNote(id, mouth)
+  const dx = pad.x - mouth.x,
+    dz = pad.z - mouth.z
+  const scale = sqrt((2 * dragStrength) / hypot(dx, dz))
+  note.vx = dx * scale
+  note.vz = dz * scale
+  return note
 }
 
 // The shooter faces the rear. Rotate the measured wheel gap about its
@@ -537,10 +565,10 @@ export function loose(
   wall(n, -1, 0, n.x - LENGTH + r)
   wall(n, 0, 1, r - n.z)
   wall(n, 0, -1, n.z - WIDTH + r)
-  for (const { a, b } of Object.values(SOURCES)) {
-    const scale = hypot(b.x - a.x, b.z - a.z)
-    const nx = (Math.sign(b.x - a.x) * (b.z - a.z)) / scale,
-      nz = -abs(b.x - a.x) / scale
+  for (const {
+    a,
+    inward: { x: nx, z: nz },
+  } of Object.values(SOURCES)) {
     wall(n, nx, nz, r - (n.x - a.x) * nx - (n.z - a.z) * nz)
   }
   if (n.y < 0.35)

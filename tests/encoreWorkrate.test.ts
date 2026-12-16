@@ -1,9 +1,11 @@
 import { expect, test } from 'bun:test'
 import { Cycle } from '../src/2024/cycle'
 import { Game2024 } from '../src/2024/game'
-import { sides, sign, SOURCES, X } from '../src/2024/field'
-import { floorNote } from '../src/2024/notes'
+import { sides, sign, SOURCES, X, NOTE_RADIUS } from '../src/2024/field'
+import { floorNote, loose } from '../src/2024/notes'
+import { STEP_SECONDS } from '../shared/sim'
 import { SupplyDefense } from '../src/2024/press'
+import { capture } from '../src/2024/replay'
 
 test('cleanup pilots on both colors leave an empty Wing for supply, then break for an observed pickup', () => {
   for (const side of sides) {
@@ -57,12 +59,91 @@ test('a cleanup run can request a real Source Note without a teammate, with no l
     expect(g.notes.at(-1)!.state).toBe('floor')
     decide(40.1)
     expect(g.notes.length).toBe(initial + 1)
+    // The Note starts flush with the wall, beyond a legal robot-center
+    // path. Let it actually roll before taking the next exposure.
+    for (let i = 0; i < 36; i++) loose(g.notes.at(-1)!, side, [], STEP_SECONDS)
     p.observe(40.2, g.notes)
     g.match.elapsed = 40.3
     g.home.decide()
     expect(g.home.actions[0]).toBe('Collect Note ' + g.notes.length)
     decide(124)
     expect(g.home.actions[0]).not.toBe('Collect at Source')
+  }
+})
+
+test('both Source lanes feed from the wall, share one clock and roll to their own pickups', () => {
+  for (const side of sides) {
+    const g = new Game2024({ side, homeDefense: 'double' })
+    const { a, inward, mouths, width } = SOURCES[side]
+    const distance = (p: typeof a, q: typeof a) => Math.hypot(p.x - q.x, p.z - q.z)
+    expect(distance(mouths[0], mouths[1])).toBeCloseTo((2 * width) / 3, 9)
+    const initial = g.notes.length
+    for (const [i, runner] of g.home.passers.entries()) {
+      const p = runner.player
+      p.held = undefined
+      Object.assign(p.body, { x: runner.pad.x - sign(side) * 1.5, z: runner.pad.z })
+      g.match.elapsed = i ? 31.24 : 10
+      g.home.supply(g.notes, false)
+      expect(g.notes.length).toBe(initial + i)
+      g.match.elapsed = 30 + i * 1.25
+      g.home.supply(g.notes, false)
+      const ring = g.notes.at(-1)!
+      expect(ring.id).toBe(initial + i)
+      expect(ring).toMatchObject(mouths[i])
+      expect((ring.x - a.x) * inward.x + (ring.z - a.z) * inward.z).toBeCloseTo(NOTE_RADIUS, 9)
+      expect(ring.vx * inward.x + ring.vz * inward.z).toBeGreaterThan(0)
+      for (let j = 0; j < 240; j++) loose(ring, side, [], STEP_SECONDS)
+      expect(distance(ring, runner.pad)).toBeLessThan(0.012)
+      expect(Math.hypot(ring.vx, ring.vz)).toBe(0)
+      p.held = ring
+      ring.state = 'held'
+    }
+  }
+})
+
+test('shared requests alternate openings without creating a second stock of Notes', () => {
+  for (const side of sides) {
+    const g = new Game2024({ side, traffic: false, mode: 'manual' })
+    const { feed, mouths } = SOURCES[side]
+    g.home.lead.held = undefined
+    Object.assign(g.robot, feed)
+    const start = g.notes.length
+    for (let i = 0; i < 46; i++) {
+      g.match.elapsed = 20 + i * 2
+      g.home.supply(g.notes, true)
+      if (i === 45) break
+      expect(g.notes[start + i]).toMatchObject(mouths[i % 2])
+      // Leave the ring elsewhere on the carpet, with no scoring returns.
+      Object.assign(g.notes[start + i], { x: 8, z: 5 })
+    }
+    expect(g.notes).toHaveLength(start + 45)
+  }
+})
+
+test('a blocked Source uses the open bay and a passer recovers a stranded Note along the ramp', () => {
+  for (const side of sides) {
+    const g = new Game2024({ side, homeDefense: 'double' })
+    const [first, second] = SOURCES[side].mouths
+    const [runner] = g.home.passers
+    const p = runner.player
+    p.held = undefined
+    Object.assign(p.body, runner.pad, { x: runner.pad.x - sign(side) * 0.62 })
+    g.match.elapsed = 32
+    const original = g.notes.length
+    const block = (at: typeof first) => ({ ...p.body, ...at })
+    g.home.supply(g.notes, false, [block(first), block(second)])
+    expect(g.notes.length).toBe(original)
+    g.home.supply(g.notes, false, [block(first)])
+    expect(g.notes.at(-1)).toMatchObject(second)
+    const stuck = g.notes.at(-1)!
+    Object.assign(stuck, first, { vx: 0, vz: 0 })
+    g.match.elapsed = 35
+    g.home.supply(g.notes, false)
+    expect(g.notes.length).toBe(original + 1)
+    p.observe(35, [stuck])
+    expect(runner.command(35.1).intake).toBeTrue()
+    expect(runner.action).toBe('Load at Source')
+    expect(runner.path.at(-1)).toMatchObject(first)
   }
 })
 
@@ -91,6 +172,106 @@ test('a stalled relay call expires but actual feed keeps the receiver through fl
     expect(decide(44)).toBe('Meet relay')
     expect(decide(45.5)).toBe('Collect at Source')
   }
+})
+
+test('an empty rail or a stationary feeder frees the guard to supply until a crossing is observed', () => {
+  for (const side of sides)
+    for (const homeDefense of ['single', 'steal'] as const) {
+      const g = new Game2024({ side, homeDefense, role: 'defender', defense: 'double' })
+      const guard = g.home.lead
+      const runner = g.away!.players[2]
+      const play = g.home.defense[1]
+      const here = (x: number) => ({ x: X(side, x), z: 7.2 })
+      Object.assign(guard.body, here(5.9))
+      guard.held = undefined
+      Object.assign(runner.body, here(2.7))
+      const frames = homeDefense === 'single' ? [runner] : []
+      for (let i = 0; i < 20; i++) {
+        const time = 32 + i / 10
+        play.observe(time, frames)
+        play.command(time + 0.09, true)
+        if (i < 16) expect(play.supplying).toBeFalse()
+      }
+      expect(play.supplying).toBeTrue()
+      expect(play.active).toBeFalse()
+      Object.assign(runner.body, here(6.8))
+      play.observe(34, [runner])
+      expect(play.command(34.07, true)).toBeUndefined()
+      expect(play.supplying).toBeTrue()
+      play.command(34.09, true)
+      expect(play.supplying).toBeFalse()
+      expect(play.action).toBe('Cut off pass')
+    }
+})
+
+test('an old empty frame, a pin or a late opening cannot start a supply trip', () => {
+  const g = new Game2024({ side: 'blue', homeDefense: 'single', role: 'defender' })
+  const guard = g.home.lead
+  const play = g.home.defense[1]
+  Object.assign(guard.body, { x: 5.9, z: 7.2 })
+  guard.held = undefined
+  for (const start of [32, 60, 123]) {
+    guard.pinCount = start === 60 ? { started: start, seconds: 1 } : undefined
+    for (let step = 0; step < 25; step++) {
+      const time = start + step / 10
+      if (start !== 32 || step === 0) play.observe(time, [])
+      play.command(time + 0.09, true)
+      expect(play.supplying).toBeFalse()
+    }
+  }
+})
+
+test('a guard finishes a supply run past midfield, then returns to its assignment with the same roster', () => {
+  for (const side of sides)
+    for (const tactic of ['single', 'steal'] as const) {
+      const g = new Game2024({ side, homeDefense: tactic, defense: tactic, role: 'defender' })
+      for (const team of [g.home, g.away!]) {
+        const guard = team.designatedDefender!
+        const i = team.passers.findIndex((r) => r.player === guard)
+        const play = team.defense[i + 1]
+        const runner = team.passers[i]
+        const here = (x: number) => ({ x: X(team.side, x), z: 7.14 })
+        guard.held = undefined
+        Object.assign(guard.body, here(5.5))
+        for (let step = 0; step < 20; step++) {
+          const time = 30 + step / 10
+          play.observe(time, [])
+          team.match.elapsed = time + 0.09
+          team.decide()
+        }
+        expect(team.defender).toBeUndefined()
+        const frame = () => {
+          const saved = capture(g, 'speaker', 1, '')
+          return team === g.home ? saved.home : saved.away!
+        }
+        const trip = frame()
+        expect(trip.guardSupplying).toBeTrue()
+        expect(guard.command.vx! * sign(team.side)).toBeGreaterThan(0)
+        const rival = (team === g.home ? g.away! : g.home).cleanup
+        Object.assign(rival.body, here(6))
+        Object.assign(guard.body, runner.pad, { x: runner.pad.x - sign(team.side) * 0.82 })
+        play.observe(32, [rival])
+        team.match.elapsed = 32.09
+        team.decide()
+        expect(play.supplying).toBeTrue()
+        const count = g.notes.length
+        team.supply(g.notes, false)
+        expect(g.notes).toHaveLength(count + 1)
+        expect(g.notes[count]).toMatchObject(SOURCES[team.side].mouths[runner.bay])
+        guard.held = g.notes[count]
+        guard.held.state = 'held'
+        team.decide()
+        expect(play.supplying).toBeFalse()
+        expect(frame().guardSupplying).toBeFalse()
+        expect(trip.guardSupplying).toBeTrue()
+        expect(guard.command.target).toBe('pass')
+        guard.held = undefined
+        Object.assign(guard.body, here(7))
+        team.decide()
+        expect(team.defender).toBe(team.names[team.players.indexOf(guard)])
+        expect(team.tactic).toBe(tactic)
+      }
+    }
 })
 
 test('only a flexible guard leaves an empty rail for a fresh loaded run through the truss', () => {

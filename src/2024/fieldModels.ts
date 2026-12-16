@@ -419,15 +419,14 @@ export function fieldModels(material: ReturnType<typeof fieldSurfaces>['fieldMat
   }
 
   function source(root: T.Group, side: Alliance) {
-    const { a, b } = SOURCES[side]
+    const { a, b, width: w } = SOURCES[side]
     const g = facing(
       root,
       (a.x + b.x) / 2,
       (a.z + b.z) / 2,
       Math.atan2(-sign(side) * (b.z - a.z), -Math.abs(b.x - a.x)),
     )
-    const span = Math.hypot(b.x - a.x, b.z - a.z),
-      w = 75.25 * inch
+    const span = Math.hypot(b.x - a.x, b.z - a.z)
     const lip = 36.75 * inch,
       h = 6 * inch,
       run = (16 * inch) / Math.tan((50 * Math.PI) / 180)

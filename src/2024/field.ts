@@ -1,6 +1,6 @@
 // Crescendo practice field. X runs blue to red, Z from the amps toward
 // the scoring table. Coordinates in metres, with the origin on the carpet.
-import type { Box } from '../../shared/planning'
+import { segmentDistanceSquared, type Box } from '../../shared/planning'
 import type { Center } from '../../shared/sim'
 export type XZ = Center
 export type Alliance = 'blue' | 'red'
@@ -34,11 +34,41 @@ export const AMPS = pair((side) => ({
   height: 18 * inch,
   depth: 3.875 * inch,
 }))
-export const SOURCES = pair((side) => ({
-  a: { x: X(side, LENGTH), z: WIDTH - 1.03 },
-  b: { x: X(side, LENGTH - 1.785), z: WIDTH },
-  feed: { x: X(side, LENGTH - 1.62), z: WIDTH - 1.78 },
-}))
+export type SourceBay = 0 | 1
+export const SOURCES = pair((side) => {
+  const a = { x: X(side, LENGTH), z: WIDTH - 1.03 }
+  const b = { x: X(side, LENGTH - 1.785), z: WIDTH }
+  const span = Math.hypot(b.x - a.x, b.z - a.z)
+  const inward = { x: (-sign(side) * (b.z - a.z)) / span, z: -Math.abs(b.x - a.x) / span }
+  const width = 75.25 * inch
+  // Project the two outside bays of the modeled ramp onto the carpet.
+  // The outer rim of a newly supplied Note touches the diagonal wall.
+  const mouths = [-1, 1].map((direction) => {
+    const t = 0.5 + (direction * width) / (3 * span)
+    return {
+      x: a.x + t * (b.x - a.x) + NOTE_RADIUS * inward.x,
+      z: a.z + t * (b.z - a.z) + NOTE_RADIUS * inward.z,
+    }
+  })
+  const feed = { x: X(side, LENGTH - 1.62), z: WIDTH - 1.78 }
+  const pads = [
+    { x: feed.x - sign(side) * 0.25, z: feed.z - 0.36 },
+    { x: feed.x - sign(side) * 1.05, z: feed.z + 0.74 },
+  ]
+  return { a, b, feed, pads, width, mouths, inward }
+})
+// A deflected ring can stop between the wall and the usual pickup.
+// The human player and the receiver use the same extent for that lane.
+export function inFeedLane(side: Alliance, bay: SourceBay | undefined, n: XZ) {
+  const { pads, mouths, feed } = SOURCES[side]
+  const pad = bay === undefined ? feed : pads[bay]
+  const distance = Math.hypot(n.x - pad.x, n.z - pad.z)
+  if (bay === undefined) return distance < 1.25
+  const mouth = mouths[bay]
+  return (
+    distance < 0.98 || segmentDistanceSquared(n.x, n.z, pad.x, pad.z, mouth.x, mouth.z) < 0.52 ** 2
+  )
+}
 export const START_NOTES = [
   ...sides.flatMap((side) =>
     [0, 1, 2].map((i) => ({ x: X(side, 114 * inch), z: WIDTH / 2 - (2 - i) * 57 * inch })),

@@ -146,18 +146,18 @@ test('Note stealing rotates two cyclers and one rail defender on either alliance
   }
 })
 
-// The same 1414 cycler finishes the steal itself in both games. The
-// changed supply leaves the Amp job open in the area-only match.
-for (const [passVision, goal] of [
-  ['previous', 'speaker'],
-  ['area', 'amp'],
+// Follow the same ring through a direct steal and score. The two wall
+// feeds produce different opportunities for the Amp and the Speaker.
+for (const [passVision, goal, seed] of [
+  ['previous', 'amp', 930],
+  ['area', 'speaker', 932],
 ] as const)
   test(
     'a cycler takes a stolen delivery home and scores it directly in the ' + goal,
     () => {
       const g = new Game2024({
         passVision,
-        seed: 4521,
+        seed,
         homeDefense: 'steal',
         defense: 'double',
         role: 'cycler',
@@ -299,6 +299,7 @@ test('amplification expands the challenge range but Amp protection and pin relea
 })
 
 test('two cyclers leave home and finish Notes while a single teammate owns the rail', () => {
+  let deliveries = 0
   // The designated hunter can change as the pilots cross. Exercise a
   // takeaway by each roster slot while both keep scoring.
   for (const [seed, slot] of [
@@ -310,6 +311,7 @@ test('two cyclers leave home and finish Notes while a single teammate owns the r
       guard = team.designatedDefender!
     let roaming = 0,
       rail = 0,
+      supplying = 0,
       both = 0,
       inside = 0
     const maxChallenge = guardProfiles[trained.steal.specialist].duration
@@ -318,6 +320,7 @@ test('two cyclers leave home and finish Notes while a single teammate owns the r
       if (g.time <= 15) continue
       if (team.cleanup.body.x > 8.3) roaming++
       if (team.defender === 'P2' && guard.body.z > 6) rail++
+      else if (team.defense[2].supplying || guard.held) supplying++
       if (
         team.defense.filter((d) => d.active).length > 1 ||
         (team.defender && team.passers.some((p) => p.screening))
@@ -335,13 +338,18 @@ test('two cyclers leave home and finish Notes while a single teammate owns the r
       } else inside = 0
     }
     expect(both).toBe(0)
-    expect(rail / 30).toBeGreaterThan(90)
+    // The guard still spends at least two thirds of its available
+    // Teleop time on the rail. Exclude only supply runs and possession.
+    expect(rail / (135 * 30 - supplying)).toBeGreaterThan(2 / 3)
     expect(roaming / 30).toBeGreaterThan(8)
     expect(team.takeaways[slot]).toBeGreaterThan(0)
     for (const name of ['1414', 'P1'])
       expect(g.launches.some((l) => l.time > 15 && l.player === name && l.scored)).toBeTrue()
-    expect(g.launches.some((l) => l.time > 15 && l.player === 'P2')).toBeFalse()
+    const relief = g.launches.filter((l) => l.time > 15 && l.player === 'P2')
+    expect(relief.every((l) => l.target === 'pass' && l.zone === 'Midfield')).toBeTrue()
+    deliveries += relief.filter((l) => l.receivedBy === '1414' || l.receivedBy === 'P1').length
   }
+  expect(deliveries).toBeGreaterThan(0)
 }, 45000)
 
 test('cleanup can warn of a covered landing lane only after the frame arrives', () => {

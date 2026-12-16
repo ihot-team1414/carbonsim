@@ -59,6 +59,7 @@ function alliance(team: Game2024['home'], game: Game2024, notes: Note[]) {
     ampOwner: team.ampOwner,
     contester: team.contester,
     defender: team.defender,
+    guardSupplying: team.defense.some((d) => d.supplying),
     designatedDefender: !!team.designatedDefender,
     rotating: team.rotating,
     shift: team.shift,

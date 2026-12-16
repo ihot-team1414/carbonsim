@@ -366,7 +366,7 @@ export class Game2024 {
     )
     for (const team of this.sides) {
       team.tick()
-      team.supply(this.notes, manual && team === this.home)
+      team.supply(this.notes, manual && team === this.home, this.bodies)
     }
     this.referee.contacts(dt)
     // A Note belongs to neither alliance. Resolve one flight once and

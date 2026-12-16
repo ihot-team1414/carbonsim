@@ -453,6 +453,12 @@ function update() {
     jobSlot === 'passer' ? '1414 feeds P1' : jobSlot === 'cleanup' ? 'P2 feeds 1414' : 'P2 feeds P1'
   let plan =
     jobSlot === 'passer' ? '1414 and P2 supply P1 at the Speaker.' : 'P1 and P2 send Notes to 1414.'
+  const guardJob = (team: typeof game.home) => {
+    if (team === game.home && live && team.lead.designated) return ' is under driver control.'
+    if (team.guardSupplying) return ' left the open rail for a Source run.'
+    if (m.phase !== 'auto' && !done && team.players.some((p) => p.designated && p.held))
+      return ' is bringing a Note back to pass.'
+  }
   if (isStrategy(tactic)) {
     if (tactic === 'double') plan = feed + ' from the rail. ' + third + ' passes through the Stage.'
     if (tactic === 'steal') {
@@ -464,13 +470,15 @@ function update() {
         hunter +
         ' hunts loose Notes. ' +
         third +
-        (game.singleRunner
-          ? ' guards the rail and follows their passer through the Stage.'
-          : ' guards the rail.')
+        (guardJob(game.home) ??
+          (game.singleRunner
+            ? ' guards the rail and follows their passer through the Stage.'
+            : ' guards the rail.'))
       if (game.home.ampOwner) plan += ' ' + game.home.ampOwner + ' takes the Amp.'
       if (game.home.contester) plan += ' ' + game.home.contester + ' contests the shot or pickup.'
     }
-    if (tactic === 'single') plan = feed + '. ' + third + ' guards the rail passer.'
+    if (tactic === 'single')
+      plan = feed + '. ' + third + (guardJob(game.home) ?? ' guards the rail passer.')
   } else if (game.home.designatedDefender) {
     let action = 'defends against R1.'
     if (tactic === 'contain') action = 'cuts off passes outside the Source.'
@@ -507,8 +515,10 @@ function update() {
     if (game.defense === 'random' && rival && isStrategy(rival.tactic))
       opponentPlan = ' Rival · ' + strategyNames[rival.tactic] + ' (fixed).'
     if (game.defense === 'double') opponentPlan = ' R2 and R3 feed R1.'
-    if (game.defense === 'steal') opponentPlan = ' R1 and R3 cycle. R2 guards the rail.'
-    if (game.defense === 'single') opponentPlan = ' R2 marks our rail passer.'
+    if (game.defense === 'steal' && rival)
+      opponentPlan = ' R1 and R3 cycle. R2' + (guardJob(rival) ?? ' guards the rail.')
+    if (game.defense === 'single' && rival)
+      opponentPlan = ' R2' + (guardJob(rival) ?? ' marks our rail passer.')
     if (game.defense === 'press') opponentPlan = ' R2 pressures our scorer.'
     if (game.defense === 'contain') opponentPlan = ' R2 challenges our passer.'
     if (rival?.shift && game.time < supplyExit) {
@@ -566,6 +576,7 @@ function update() {
     hint = owner.tactic === 'press' ? 'Guard scorer' : 'Deny passes'
   if ((defending || owner.contester === owner.names[slot]) && owner.tactic === 'steal')
     hint = owner.actions[slot]
+  if (subject.designated && owner.guardSupplying && !subject.held) hint = 'Collect at Source'
   if (locked && !watching) hint = 'Controls at Teleop'
   stat('zoneName', zone)
   stat(
@@ -698,9 +709,9 @@ function update() {
             ? 'Take the inner Source pickup and pass through the Stage gap. Switch to the outside lane before endgame.'
             : jobSlot === 'defender'
               ? tactic === 'steal'
-                ? 'Guard the rail. Switch to a loaded passer leaving the Source and release pins.'
+                ? 'Mark a loaded passer. When the rail stays clear, take a Source trip and pass home.'
                 : tactic === 'single'
-                  ? 'Mark one passer between the Stage and the rail. Stay clear of the protected Source and release pins.'
+                  ? 'Mark one passer between the Stage and the rail. If nobody crosses, collect at the Source and pass home.'
                   : tactic === 'flex'
                     ? 'Guard the Source exit. In midmatch, join P2 as a second passer, then return to defense.'
                     : tactic === 'contain'

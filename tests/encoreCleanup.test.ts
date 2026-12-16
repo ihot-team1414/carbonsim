@@ -482,34 +482,59 @@ for (const passVision of ['previous', 'area'] as const)
       g.step(30)
       const pickups = new Set<number>()
       let waiting = 0
+      let pause = 0,
+        longest = 0
       for (let i = 0; i < 100; i++) {
         g.step(0.1)
-        if (g.held && g.match.charge === 2) {
-          pickups.add(g.held.id)
-          if (Math.hypot(g.robot.vx, g.robot.vz) < 0.25) waiting++
-        }
+        const loaded = g.held && g.match.charge === 2
+        if (loaded) pickups.add(g.held!.id)
+        if (loaded && Math.hypot(g.robot.vx, g.robot.vz) < 0.25) {
+          waiting++
+          longest = Math.max(longest, ++pause)
+        } else pause = 0
       }
+      // The longer roll from the wall can put activation just beyond
+      // the 30–40 s interval. Keep the idle measurement in that interval.
+      g.step(8)
       const first = g.match.windows[0]
       const regular = g.launches.find(
         (l) => l.player === '1414' && l.time > 30 && l.time < first.start && pickups.has(l.id),
       )
       if (passVision === 'previous') {
+        // Two possessions can each include a staging pause. Check that
+        // the regular shot breaks the wait and the replacement is used.
+        expect(first.start).toBeLessThan(41)
         expect(regular?.scored).toBe('speaker')
+        expect(regular!.time).toBeLessThan(40)
         expect(pickups.size).toBeGreaterThan(1)
+        expect(waiting / 10).toBeLessThan(5)
       } else {
         // The third supply Note arrives before a dry cycle is needed.
+        expect(waiting / 10).toBeLessThan(4)
         expect(first.start).toBeLessThan(36)
         expect(first.shots[0]).toBeLessThan(0.5)
+        // The blue rail guard has no crossing to defend. Its own
+        // supply trip must produce a pass that cleanup actually scores.
+        const blue = g.away!.launches
+        expect(
+          blue.some(
+            (l) =>
+              l.time > 15 &&
+              l.player === 'R2' &&
+              l.target === 'pass' &&
+              l.zone === 'Midfield' &&
+              l.receivedBy === 'R1' &&
+              blue.some((s) => s.time > l.time && s.player === 'R1' && s.id === l.id && s.scored),
+          ),
+        ).toBeTrue()
         expect(
           g.launches.some(
             (l) => l.time >= first.start && pickups.has(l.id) && l.scored === 'speaker',
           ),
         ).toBeTrue()
       }
-      expect(waiting / 10).toBeLessThan(4)
-      g.step(8)
-      expect(g.match.windows[0].start).toBeLessThan(40)
-      expect(g.match.windows[0].shots).toHaveLength(4)
+      expect(longest / 10).toBeLessThan(3)
+      expect(first.shots).toHaveLength(4)
       expect(g.referee.calls.some((c) => c.side === 'red' && c.rule === 'G414')).toBeFalse()
     },
     20000,

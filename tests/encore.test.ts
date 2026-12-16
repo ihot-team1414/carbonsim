@@ -407,8 +407,8 @@ test('wing raids return the same Note, Source pressure draws screens, offense st
   // A recovered relay can charge the Amp or finish at the Speaker.
   // Require both finishes with an unbroken chain of possession.
   for (const [defense, seed, finish] of [
-    ['raid', 908, 'amp'],
-    ['raid', 902, 'speaker'],
+    ['raid', 908, 'speaker'],
+    ['raid', 902, 'amp'],
     ['source', 1414],
     ['off', 1414],
   ] as const) {

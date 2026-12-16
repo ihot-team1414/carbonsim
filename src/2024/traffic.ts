@@ -8,7 +8,17 @@ import { Challenge, Press, PinRelease, SupplyDefense, supplyExit } from './press
 import { defaultLimits, type Body } from '../../shared/physics'
 import { Sight } from './vision'
 import { draw } from '../../shared/sim'
-import { LENGTH, WIDTH, SOURCES, X, sign, type Alliance, type XZ } from './field'
+import {
+  LENGTH,
+  WIDTH,
+  SOURCES,
+  inFeedLane,
+  X,
+  sign,
+  type SourceBay,
+  type Alliance,
+  type XZ,
+} from './field'
 import { canFeedHome, wingEdge, markingsFor, opponent, overlaps, pocket } from './zones'
 import { SHOOTER, stagingSpots, solveShot } from './notes'
 import { turn, type Player } from './robot'
@@ -59,7 +69,10 @@ export class Passer {
       stock >= 3 || gap(alternate) < 0.94 || distance(this.player.body, alternate) > 2.75
     return { carry, alternate }
   }
-  readonly pad: XZ
+  readonly bay: SourceBay
+  get pad() {
+    return SOURCES[this.player.side].pads[this.bay]
+  }
   private spots
   private outlets
   private vision: Sight
@@ -135,14 +148,10 @@ export class Passer {
     this.vision = new Sight(player.perfect)
     const { side } = player
     this.drop = { x: X(side, 7.5), z: 1.45 }
-    const feed = SOURCES[side].feed
     // A single supplier can use the shorter outside circuit in either roster slot.
     // Leave the inner bay to a cycler crossing back through the Stage.
     const outer = this.job === 'guard' || (!this.relief && (lane || this.relay))
-    this.pad = {
-      x: feed.x - sign(side) * (outer ? 1.05 : 0.25),
-      z: feed.z + (outer ? 0.74 : -0.36),
-    }
+    this.bay = outer ? 1 : 0
     this.spots = stagingSpots(side)
     // Spread consecutive passes. A sole relay keeps the third landing
     // near the Amp so the scorer can reload without crossing the defender.
@@ -395,9 +404,9 @@ export class Passer {
       x > 8.55 &&
       x < 13.45
     ) {
-      const guard = this.vision
-        .snapshot(time)
-        ?.centers.find((p, k) => k > 0 && p && distance(p, b) < 2.48 && p.z > 5.3)
+      const guard = snapshot?.centers.find(
+        (p, k) => k > 0 && p && distance(p, b) < 2.48 && p.z > 5.3,
+      )
       if (guard) {
         const away = X(side, guard.x) > x ? -1 : 1
         return drive('Yield at Stage', point(x + away * 1.22, 7.45), b.yaw, 4)
@@ -767,11 +776,12 @@ export class Passer {
       )
     }
     if (b.z < 5.45) return drive('Approach Source', point(13.45, lane))
-    // Coordinated cyclers receive at the common chute, including loose
-    // Notes which already suppress a new delivery there.
-    const pickup = this.cycle && patrol ? SOURCES[side].feed : pad
+    // Follow the whole feed lane, including a loose Note at the wall
+    // that would already prevent the human player from sending another.
+    const bay = this.cycle && patrol ? undefined : this.bay
+    const pickup = bay === undefined ? SOURCES[side].feed : pad
     const n = floor
-      .filter((n) => distance(n, pickup) < (pickup === pad ? 0.98 : 1.25))
+      .filter((n) => inFeedLane(side, bay, n))
       .sort((u, v) => distance(u, pickup) - distance(v, pickup))[0]
     if (n && (soloPasser || this.job !== 'pair') && distance(n, b) < 2.3 && distance(n, b) > 0.39) {
       const theta = atan2(n.z - b.z, n.x - b.x)
@@ -785,7 +795,7 @@ export class Passer {
         intake: true,
       }
     }
-    if (n && distance(n, b) < 2.3) return collect(n)
+    if (n && distance(n, b) < 2.85) return collect(n)
     return {
       ...drive('Return to Source', { x: pad.x - sign(side) * 0.62, z: pad.z }),
       intake: true,
@@ -808,6 +818,7 @@ export class DefensePlay {
   private cargo: Sight
   opportunity = false
   private supplyDefense?: SupplyDefense
+  supplying = false
   get candidates() {
     return this.action === 'Cut off pass' ||
       this.action === 'Guard Source exit' ||
@@ -833,6 +844,7 @@ export class DefensePlay {
     variation = 0,
     variant: Variant = 0,
     private fluid = false,
+    allowSupply = true,
   ) {
     this.vision = new Sight(player.perfect)
     this.cargo = new Sight(player.perfect)
@@ -844,6 +856,7 @@ export class DefensePlay {
         variant,
         mode === 'single',
         fluid,
+        allowSupply,
       )
     this.next = AUTO_SECONDS + (slot === 0 ? 2 : 7 + slot * 3) + draw(seed, 51000 + slot) * 3
   }
@@ -877,6 +890,7 @@ export class DefensePlay {
     )
   }
   clear() {
+    this.supplying = false
     this.canIntercept = false
     this.clearingSource = false
     this.opportunity = false
@@ -942,8 +956,12 @@ export class DefensePlay {
       // If returning passers have got goal-side of us, leave across the
       // lane first. Trying to push back into both passers traps us.
       this.clearingSource = time < this.yieldUntil
-      if (this.clearingSource && this.mode === 'single')
+      if (this.clearingSource && this.mode === 'single') {
+        // If a returning passer has carried us behind the tape, exit
+        // across its heading before turning back toward midfield.
+        if (x < 2.95) return drive('Clear protected Source', point(min(x + 0.45, 2.25), 5.1), 4.5)
         return drive('Clear protected Source', point(b.z > 6.42 ? x : 4.6, 6.16), 4.5)
+      }
       if (this.clearingSource)
         return drive('Clear protected Source', x < 2.95 ? point(2.25, 4.89) : point(4.21, 5.72), 3)
     }
@@ -956,11 +974,12 @@ export class DefensePlay {
         a,
         this.mode === 'single' ? [...others, scorer] : others,
         drive,
-        frame?.time ?? time,
+        frame?.time ?? -Infinity,
         cargo && [...cargo.slice(1), cargo[0]],
         singleRunner,
       )
       this.canIntercept = this.supplyDefense.unmarked
+      this.supplying = this.supplyDefense.supplying
       return coverage
     }
     this.repositioning = false

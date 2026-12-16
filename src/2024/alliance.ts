@@ -10,8 +10,18 @@ import { isStrategy, trained, roleFor, type Strategy, type Policy } from './stra
 import { Auto2024 } from './auto'
 import { DefensePlay, Passer } from './traffic'
 import { Player } from './robot'
-import { SPEAKERS, SOURCES, STAGES, LENGTH, X, sign, type Alliance, type XZ } from './field'
-import { floorNote, stagingArea, stagingSpots } from './notes'
+import {
+  SPEAKERS,
+  SOURCES,
+  STAGES,
+  LENGTH,
+  NOTE_RADIUS,
+  inFeedLane,
+  X,
+  type Alliance,
+  type XZ,
+} from './field'
+import { approachingSource, sourceNote, stagingArea, stagingSpots } from './notes'
 import { fieldZone } from './zones'
 import { AUTO_SECONDS, ENDGAME_START, Match2024 } from './rules'
 import type { Role, Launch, Note, Defense, Rotation, Comms, PassPolicy, PassVision } from './types'
@@ -94,6 +104,7 @@ export class Alliance2024 {
   readonly names: Launch['player'][]
   private pilot: Auto2024
   private sources = 45
+  private nextMouth = 0
   private returns: number[] = []
   private restock = 0
   private spots
@@ -325,6 +336,8 @@ export class Alliance2024 {
           this.variation(p),
           tactic === 'steal' && p !== third ? policy?.challenge : policy?.specialist,
           fluid,
+          // The original passing control holds the assignments fixed.
+          this.passPolicy !== 'original',
         ),
     )
     const i = third === first ? 1 : 0
@@ -620,7 +633,11 @@ export class Alliance2024 {
     }
     return launch
   }
-  supply(notes: Note[], manual: boolean) {
+  supply(
+    notes: Note[],
+    manual: boolean,
+    bodies: readonly Body[] = this.players.map((p) => p.body),
+  ) {
     if (this.match.phase === 'auto' || this.match.phase === 'done') return
     // A scored practice Note can return to the human player after transit.
     // Preserve old Note IDs for the camera and scoring history.
@@ -631,18 +648,19 @@ export class Alliance2024 {
     if (this.time < this.restock || !this.sources) return
     const available = (p: XZ, r: number) =>
       !notes.some((n) => n.state === 'floor' && dist(n, p) < r)
-    // Dispatch down one shared chute while the empty passer is approaching.
-    const receivers = this.passers.filter(
-      ({ player, pad, wantsSource }) =>
-        ((!this.pair && wantsSource) || (manual && player === this.lead)) &&
-        (!this.soloPasser ||
-          player !== this.designatedDefender ||
-          (player === this.lead && manual)) &&
+    const { feed: chute, mouths } = SOURCES[this.side]
+    const receivers = this.passers.filter(({ player, bay, wantsSource }, i) => {
+      const requesting =
+        player === this.designatedDefender && this.soloPasser
+          ? this.defense[i + 1].supplying
+          : !this.pair && wantsSource
+      return (
+        (requesting || (manual && player === this.lead)) &&
         !player.held &&
-        dist(player.body, pad) < 2.05 &&
-        available(pad, 0.98),
-    )
-    const chute = SOURCES[this.side].feed
+        approachingSource(player.body, this.side, bay) &&
+        !notes.some((n) => n.state === 'floor' && inFeedLane(this.side, bay, n))
+      )
+    })
     const collecting = this.pair
       ? this.pair.bots.some(
           (c) =>
@@ -659,10 +677,12 @@ export class Alliance2024 {
         !this.cleanup.held &&
         dist(this.cleanup.body, chute) < 2.45 &&
         available(chute, 1.25)
+    const receiver = !collecting
+      ? receivers.sort((a, b) => dist(a.player.body, a.pad) - dist(b.player.body, b.pad))[0]
+      : undefined
     const feed = collecting
       ? chute
-      : (receivers.sort((a, b) => dist(a.player.body, a.pad) - dist(b.player.body, b.pad))[0]
-          ?.pad ??
+      : (receiver?.pad ??
         (!this.lead.held &&
         (!this.traffic || manual) &&
         dist(this.lead.body, chute) < 2.5 &&
@@ -670,13 +690,17 @@ export class Alliance2024 {
           ? chute
           : undefined))
     if (!feed) return
-    const dx = sign(this.side) * 0.62,
-      dz = 0.42
-    const note = floorNote(notes.length, { x: feed.x + dx, z: feed.z + dz })
-    const scale = Math.sqrt(6 / hypot(dx, dz))
-    note.vx = -dx * scale
-    note.vz = -dz * scale
-    notes.push(note)
+    // Keep lane assignments on separate ramps. Alternate shared requests.
+    // A covered opening cannot dispense through a bumper or another ring.
+    const preferred = receiver?.bay ?? this.nextMouth
+    const bay = [preferred, 1 - preferred].find(
+      (i) =>
+        available(mouths[i], 2 * NOTE_RADIUS) &&
+        bodies.every((b) => dist(b, mouths[i]) >= b.half * Math.SQRT2 + NOTE_RADIUS),
+    )
+    if (bay === undefined) return
+    notes.push(sourceNote(notes.length, mouths[bay], feed))
+    this.nextMouth = 1 - bay
     this.sources--
     // In manual practice a driver may leave every pass on the carpet.
     // Spread the remaining stock over the clock if returns stop arriving.
