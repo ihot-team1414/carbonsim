@@ -10,6 +10,27 @@
       content="Drive Team 1414’s Encore, collect passes and time four Speaker shots in an amplified 2024 match."
     />
     <link rel="canonical" href="https://carbon.ihot1414.com/2024/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://carbon.ihot1414.com/2024/" />
+    <meta property="og:title" content="Encore · Team 1414 · Crescendo 2024" />
+    <meta
+      property="og:description"
+      content="Drive Team 1414’s Encore or watch six robots plan routes, steal passes and race to score four amplified shots in ten seconds."
+    />
+    <meta property="og:image" content="https://carbon.ihot1414.com/2024/og-encore.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="Encore, Team 1414’s blue robot, launches an orange Note from its raised shooter."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content="https://carbon.ihot1414.com/2024/og-encore.png" />
+    <meta
+      name="twitter:image:alt"
+      content="Encore, Team 1414’s blue robot, launches an orange Note from its raised shooter."
+    />
     <title>Encore · Team 1414 · Crescendo 2024</title>
   </head>
   <body class="quiet">
@@ -25,11 +46,23 @@
         <button id="stats" title="Match statistics" aria-label="Match statistics">
           <i data-icon="Pulse"></i>Statistics
         </button>
+        <button
+          id="details"
+          title="Simulation details"
+          aria-label="Simulation details"
+          aria-haspopup="dialog"
+          aria-controls="simulationGuide"
+        >
+          <i data-icon="BookOpenText"></i>Details
+        </button>
       </nav>
       <div id="scoreboard" role="group" aria-label="Alliance match statistics">
         <span><span id="phase" data-clock-label>Auto</span><b id="gameTime">0:15</b></span>
         <span><span id="ourSide">Blue</span><b id="gamePieces">0</b></span>
-        <span id="awayStat"><span id="theirSide">Red</span><b id="awayPoints" data-stat="away" data-optional>0</b></span>
+        <span id="awayStat"
+          ><span id="theirSide">Red</span
+          ><b id="awayPoints" data-stat="away" data-optional>0</b></span
+        >
         <span>Speaker<b id="speaker" data-stat="speaker">0</b></span>
         <span>Amp<b id="amp" data-stat="amp">0</b></span>
         <span id="chargeStat">Charge<b id="charge" data-stat="charge">0 / 2</b></span>
@@ -322,6 +355,7 @@
         </div>
       </div>
     </main>
+    <dialog id="simulationGuide" aria-labelledby="guideTitle"></dialog>
     <dialog id="setup">
       <div class="heading">
         <h1>Driving Encore</h1>

@@ -1,8 +1,10 @@
+import { simulationDetails } from './details'
 import { stations } from './stations'
 import { driveController } from '../../shared/ui/controller'
 import { FrameRate } from '../../shared/view/camera'
 import { defaultLimits } from '../../shared/physics'
 import './style.css'
+import './details.css'
 import {
   cycleTimes,
   scoreBug,
@@ -64,6 +66,8 @@ const pressed = (id: string, on: boolean) => {
 const query = new URLSearchParams(location.search)
 const rates = [...playbackRates, 4]
 let rate = rates.find((r) => r === Number(query.get('speed'))) ?? 1
+const guide = el<HTMLDialogElement>('simulationGuide')
+const showFrame = simulationDetails(guide)
 installChrome(rate, rates, (r) => (rate = r))
 seasonLink(el('nextSeason'), '2023 Charged Up', '../', 'Arm Lab.html')
 const traffic = input('trafficOn'),
@@ -739,6 +743,26 @@ function update() {
     game.held?.state ?? 'Empty',
   )
 }
+// Freeze the exact displayed frame, including a previous match under review.
+// The guide also works while the WebGL assembly is loading.
+function openDialog(dialog: HTMLDialogElement) {
+  if (setup.open || guide.open) return
+  const resume = playing
+  playing = false
+  releaseKeys()
+  closeMenus()
+  if (dialog === guide) showFrame(displayed(), !!review)
+  if (!play.disabled) update()
+  dialog.onclose = () => {
+    playing = resume
+    if (!play.disabled) update()
+  }
+  dialog.showModal()
+}
+el('details').onclick = () => openDialog(guide)
+el('help').onclick = el('keyboard').onclick = () => openDialog(setup)
+el('close').onclick = () => setup.close()
+
 async function start() {
   const scene = await createScene(el('scene'))
   el('loading').hidden = true
@@ -952,20 +976,6 @@ async function start() {
     amplify = true
     if (!playing) toggle()
   }
-  let resume = false
-  setup.onclose = () => {
-    playing = resume
-    update()
-  }
-  el('help').onclick = el('keyboard').onclick = () => {
-    resume = playing
-    playing = false
-    releaseKeys()
-    closeMenus()
-    update()
-    setup.showModal()
-  }
-  el('close').onclick = () => setup.close()
   window.addEventListener('blur', releaseKeys)
   const actions: Record<string, string> = {
     Space: 'play',
@@ -991,9 +1001,18 @@ async function start() {
     Slash: 'keyboard',
   }
   window.addEventListener('keydown', (e) => {
-    if (setup.open || e.ctrlKey || e.metaKey || e.altKey || e.target instanceof HTMLSelectElement)
+    if (
+      setup.open ||
+      guide.open ||
+      e.ctrlKey ||
+      e.metaKey ||
+      e.altKey ||
+      e.target instanceof HTMLSelectElement
+    )
       return
     if (e.target === seek && e.code === 'Home') return
+    if (e.target === el('details') && e.code === 'Space' && el('details').matches(':focus-visible'))
+      return
     if (['Space', 'ArrowLeft', 'ArrowRight', 'End'].includes(e.code)) e.preventDefault()
     if (e.repeat) return
     if (e.code === 'Escape') {

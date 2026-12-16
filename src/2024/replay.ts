@@ -80,6 +80,8 @@ export function capture(g: Game2024, goal: Aim, matchNumber: number, lastResult:
   return {
     goal,
     matchNumber,
+    seed: g.seed,
+    homeDefense: g.homeDefense,
     lastResult,
     home,
     away,

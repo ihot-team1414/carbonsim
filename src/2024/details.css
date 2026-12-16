@@ -1,0 +1,351 @@
+/* Keep the label alongside the book whenever the scoreboard has room. */
+@media (min-width: 608px) and (max-width: 800px), (min-width: 965px) and (max-width: 1570px) {
+  header nav #details {
+    width: auto;
+    font-size: 12.5px;
+    gap: 6px;
+    padding: 0 11px;
+  }
+}
+
+/* The guide belongs to the current frame, independent of the driver sidebar. */
+#simulationGuide {
+  width: 734px;
+  height: min(650px, 90dvh);
+  max-width: calc(100vw - 26px);
+  max-height: calc(100dvh - 30px);
+  padding: 0;
+  overflow: hidden;
+  --gutter: 26px;
+}
+#simulationGuide[open] {
+  display: flex;
+  flex-direction: column;
+}
+#simulationGuide::backdrop {
+  background: #020507b0;
+  backdrop-filter: blur(5px);
+}
+.guideHead,
+.guideTopics,
+.guideKey,
+.guideMeasures {
+  display: flex;
+  align-items: center;
+}
+.guideHead {
+  padding: 17px 18px 12px var(--gutter);
+  gap: 12px;
+}
+#guideTime {
+  color: var(--secondary);
+  font-size: 12px;
+  margin-left: auto;
+}
+#guideClose {
+  width: 34px;
+  height: 34px;
+  background: var(--raised);
+  color: var(--mist-200);
+  flex-shrink: 0;
+}
+.guideTopics {
+  flex-shrink: 0;
+  margin: 0 var(--gutter);
+  padding-bottom: 15px;
+  border-bottom: 1px solid var(--line);
+  gap: 4px;
+}
+.guideTopics button {
+  flex: 1;
+  height: 34px;
+  font-size: 13px;
+  color: var(--secondary);
+}
+.guideTopics [aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 22%, var(--surface));
+  color: var(--accent-text);
+}
+.guideBody {
+  flex: 1;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #ffffff24 transparent;
+  overscroll-behavior: contain;
+  outline-offset: -3px;
+}
+.guideBody section {
+  padding: 23px var(--gutter) 28px;
+}
+.guideBody h2 {
+  font-size: 18px;
+  font-weight: 630;
+  line-height: 1.3;
+}
+.guideBody h3 {
+  margin: 22px 0 7px;
+  font-size: 15px;
+  letter-spacing: -0.018em;
+  color: var(--mist-100);
+}
+.guideBody p {
+  font-weight: 435;
+  font-size: 14px;
+  margin: 8px 0;
+  line-height: 1.6;
+}
+.guideBody p:empty {
+  display: none;
+}
+.guideBody a {
+  display: inline-block;
+  font-size: 13px;
+  font-weight: 570;
+  margin-top: 12px;
+  text-underline-offset: 3px;
+}
+.guideBody a + a {
+  margin-left: 16px;
+}
+.guideBody b {
+  font-weight: 590;
+  color: var(--mist-50);
+}
+.guideSnapshot {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(206px, 1fr);
+  align-items: center;
+  gap: 22px;
+}
+#guideField {
+  letter-spacing: normal;
+  width: 100%;
+  border-radius: 13px;
+  background: #0d1317;
+  padding: 7px;
+}
+.guideKey {
+  justify-content: center;
+  gap: 16px;
+  color: var(--secondary);
+  font-size: 11.5px;
+  padding-top: 11px;
+}
+.guideKey span::before,
+.guideRoster h2::before {
+  display: inline-block;
+  content: '';
+  width: 8px;
+  height: 8px;
+  vertical-align: 1px;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1.5px white;
+  margin-right: 7px;
+}
+.guideKey span:nth-child(2)::before {
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px #ffa04c;
+}
+.guideKey span:nth-child(3)::before {
+  width: 14px;
+  height: 3px;
+  vertical-align: 3px;
+  background: #60dfbe;
+  box-shadow: none;
+}
+.guideRoster h2 {
+  font-size: 14px;
+  margin: 0 0 8px;
+}
+.guideRoster h2::before {
+  border-radius: 50%;
+  background: var(--team);
+  box-shadow: none;
+}
+.guideRoster > div + div {
+  border-top: 1px solid var(--line);
+  margin-top: 14px;
+  padding-top: 14px;
+}
+.guideRoster > div > div {
+  display: grid;
+  grid-template-columns: 38px 1fr;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--mist-300);
+  margin: 5px 0;
+}
+.guideRoster b {
+  color: var(--team);
+}
+.guideRead {
+  margin: 23px 0 15px;
+  padding-block: 19px 10px;
+  border-block: 1px solid var(--line);
+}
+#guideJob {
+  font-size: 16px;
+}
+#guideChoice {
+  color: var(--mist-200);
+}
+#guideConfig,
+.guideBody .guideCaption {
+  font-size: 12px;
+  color: var(--secondary);
+}
+#guideCounters {
+  margin-block: 18px;
+  border-bottom: 1px solid var(--line);
+}
+#guideCounters > div {
+  border-top: 1px solid var(--line);
+  display: grid;
+  grid-template-columns: 29% 1fr;
+  column-gap: 15px;
+  align-items: start;
+  padding: 13px 0;
+}
+#guideCounters h3 {
+  margin: 0 0 4px;
+}
+#guideCounters small {
+  color: var(--accent-text);
+  line-height: 1.5;
+  font-size: 12px;
+}
+#guideCounters p {
+  margin: 0;
+  grid-column: 2;
+  grid-row: 1/3;
+  font-size: 13.5px;
+}
+.guideMeasures {
+  margin-block: 18px;
+  padding-block: 15px;
+  border-block: 1px solid var(--line);
+  color: var(--secondary);
+  font-size: 12px;
+}
+.guideMeasures div {
+  flex: 1;
+  text-align: center;
+}
+.guideMeasures strong {
+  display: block;
+  font-size: 19px;
+  font-weight: 615;
+  color: var(--mist-100);
+  margin-bottom: 4px;
+}
+.guideMeasures div + div {
+  border-left: 1px solid var(--line);
+}
+.guideBody table {
+  margin-block: 14px;
+  font-size: 13px;
+}
+.guideBody th,
+.guideBody td {
+  padding-block: 9px;
+  font-size: inherit;
+}
+.guideBody tbody th {
+  color: var(--mist-100);
+}
+#guideResults .heading {
+  margin-top: 20px;
+}
+#guideResults .heading h3 {
+  margin: 0;
+}
+#trialFilter {
+  width: auto;
+  max-width: 57%;
+  font-size: 13px;
+  padding: 6px 14px;
+  border-radius: 20px;
+  border: 1px solid var(--line);
+  background: var(--raised);
+  color: var(--mist-100);
+  appearance: auto;
+  cursor: pointer;
+}
+#guideTrials tr:last-child {
+  color: var(--accent-text);
+  font-weight: 600;
+}
+@media (max-width: 670px) {
+  #simulationGuide {
+    --gutter: 17px;
+    height: min(730px, 94dvh);
+  }
+  .guideHead {
+    padding: 12px 10px 10px var(--gutter);
+    gap: 7px;
+  }
+  #guideTitle {
+    font-size: 16px;
+  }
+  #guideTime {
+    font-size: 11px;
+  }
+  .guideTopics {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    padding-bottom: 10px;
+  }
+  .guideTopics button {
+    height: 32px;
+  }
+  .guideBody section {
+    padding-top: 16px;
+  }
+  .guideSnapshot {
+    display: block;
+  }
+  .guidePitch {
+    max-width: 440px;
+    margin: auto;
+  }
+  .guideRoster {
+    margin-top: 18px;
+  }
+  .guideRoster > div > div {
+    font-size: 13px;
+  }
+  #guideCounters > div {
+    display: block;
+  }
+  #guideCounters p {
+    margin: 5px 0;
+  }
+  .guideBody table {
+    font-size: 11.5px;
+  }
+  .guideBody :is(th, td) + :is(th, td) {
+    padding-left: 5px;
+  }
+  .guideMeasures strong {
+    font-size: 16px;
+  }
+  .guideMeasures {
+    font-size: 11px;
+  }
+}
+@media (max-width: 365px) {
+  #guideTime {
+    font-size: 10px;
+  }
+  #guideTitle {
+    font-size: 14px;
+  }
+}
+@media (max-height: 500px) {
+  .guideHead {
+    padding-block: 6px;
+  }
+  .guideTopics {
+    padding-bottom: 6px;
+  }
+}
