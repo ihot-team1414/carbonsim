@@ -3,7 +3,7 @@ import { Game2024 } from '../src/2024/game'
 import { Incoming } from '../src/2024/cycle'
 import { floorNote } from '../src/2024/notes'
 import { X, sides } from '../src/2024/field'
-import { rolesFor, specialist, strategies, trained } from '../src/2024/strategy'
+import { guardProfiles, rolesFor, specialist, strategies, trained } from '../src/2024/strategy'
 
 test('every matchup cycles through all three 1414 jobs without swapping the two opening lanes', () => {
   for (const side of sides)
@@ -146,12 +146,29 @@ test('Note stealing rotates two cyclers and one rail defender on either alliance
   }
 })
 
-test('a full match can turn a stolen delivery into a legal same-Note relay and a teammate pickup', () => {
+test('a cycler can take a stolen delivery home and score it directly', () => {
   const g = new Game2024({ seed: 4521, homeDefense: 'steal', defense: 'double', role: 'cycler' })
   g.step(150)
   const stolen = g.away!.launches.filter((l) => l.intercepted && l.receivedBy === '1414')
   expect(stolen.length).toBeGreaterThan(0)
   expect(g.home.takeaways[0]).toBeGreaterThanOrEqual(stolen.length)
+  expect(
+    stolen.some((s) =>
+      g.launches.some(
+        (l) => l.id === s.id && l.time > s.time && l.player === '1414' && l.scored === 'amp',
+      ),
+    ),
+  ).toBeTrue()
+  expect(g.home.takeaways.reduce((sum, n) => sum + n, 0)).toBe(g.home.steals)
+  expect(
+    g.launches.some((l) => l.time > 15 && l.player === '1414' && l.target === 'speaker'),
+  ).toBeTrue()
+}, 45000)
+
+test('a full match can turn a stolen delivery into a legal same-Note relay and a teammate score', () => {
+  const g = new Game2024({ seed: 930, homeDefense: 'steal', defense: 'double', role: 'cycler' })
+  g.step(150)
+  const stolen = g.away!.launches.filter((l) => l.intercepted && l.receivedBy === '1414')
   expect(
     stolen.some((s) =>
       g.launches.some(
@@ -161,13 +178,13 @@ test('a full match can turn a stolen delivery into a legal same-Note relay and a
           l.player === '1414' &&
           l.zone === 'Midfield' &&
           l.receivedBy === 'P1' &&
-          l.target === 'pass',
+          l.target === 'pass' &&
+          g.launches.some(
+            (finish) =>
+              finish.id === l.id && finish.time > l.time && finish.player === 'P1' && finish.scored,
+          ),
       ),
     ),
-  ).toBeTrue()
-  expect(g.home.takeaways.reduce((sum, n) => sum + n, 0)).toBe(g.home.steals)
-  expect(
-    g.launches.some((l) => l.time > 15 && l.player === '1414' && l.target === 'speaker'),
   ).toBeTrue()
 }, 45000)
 
@@ -279,6 +296,7 @@ test('two cyclers leave home and finish Notes while a single teammate owns the r
       rail = 0,
       both = 0,
       inside = 0
+    const maxChallenge = guardProfiles[trained.steal.specialist].duration
     for (let i = 0; i < 4500; i++) {
       g.step(1 / 30)
       if (g.time <= 15) continue
@@ -289,11 +307,18 @@ test('two cyclers leave home and finish Notes while a single teammate owns the r
         (team.defender && team.passers.some((p) => p.screening))
       )
         both++
-      if (team.actions[2] === 'Challenge inside pass' || team.actions[2] === 'Protect deliveries')
-        inside++
+      const action = team.actions[2]
+      if (action === 'Protect deliveries') throw Error('Guard left the supply lanes')
+      if (action === 'Challenge inside pass') {
+        // A short inside cut must have a real runner as its target.
+        expect(team.defender).toBe('P2')
+        expect(
+          team.defense[2].candidates.some((p) => p.label === 'Runner' && p.z > 3.42 && p.z < 4.92),
+        ).toBeTrue()
+        expect(++inside / 30).toBeLessThanOrEqual(maxChallenge + 1 / 30)
+      } else inside = 0
     }
     expect(both).toBe(0)
-    expect(inside).toBe(0)
     expect(rail / 30).toBeGreaterThan(90)
     expect(roaming / 30).toBeGreaterThan(8)
     expect(team.takeaways[slot]).toBeGreaterThan(0)

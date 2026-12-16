@@ -418,6 +418,7 @@ export class Alliance2024 {
           variation: this.variation(c),
           cleanupVariant: this.policy?.cleanup,
           roam: this.tactic === 'steal',
+          resupply: this.traffic && isStrategy(this.tactic),
           pullback: c.load.pullback(this.time, c.side, c.body),
           robot: { ...c.body },
           traffic: this.traffic,
@@ -587,7 +588,11 @@ export class Alliance2024 {
             dist(c.player.body, chute) < 2.45 &&
             available(chute, 1.25),
         )
-      : this.tactic === 'steal' &&
+      : (this.tactic === 'steal' ||
+          (this.traffic &&
+            isStrategy(this.tactic) &&
+            this.pilot.supplying &&
+            !(manual && this.cleanup === this.lead))) &&
         !this.cleanup.held &&
         dist(this.cleanup.body, chute) < 2.45 &&
         available(chute, 1.25)

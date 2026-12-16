@@ -284,10 +284,15 @@ export class Cycle {
       if (x < 11.96 && b.z < 5.04) return drive('Through the Stage', point(12.37, 4.38), yaw)
       if (b.z < 5.68) return drive('Approach Source', point(13.75, 6.43), yaw)
     }
-    if (!a.held && !this.sourcing && dry >= limit) depart()
+    // When the Stage closes, a last Source trip is still possible around
+    // the outside foot. Don't spend the entire endgame waiting beside an
+    // opponent's protected Amp for a delivery that may never come.
+    const lastRun = singleRunner && time >= ENDGAME_START - 7 && match.remaining > 11
+    if (!a.held && !this.sourcing && (dry >= limit || (lastRun && dry > 1.8 && !recent))) depart()
     // Keep reading passes down the open corridor until the last return.
     // Never make a late supply detour through the protected Stage.
-    if (singleRunner && !a.held && time >= ENDGAME_START - 7 && b.z < 3.55) this.sourcing = false
+    if (singleRunner && !a.held && time >= ENDGAME_START - 7 && b.z < 3.55 && !lastRun)
+      this.sourcing = false
     if (singleRunner && !a.held && time >= MATCH_SECONDS - 6 && b.z < 3.55) {
       if (x > 7.62) return drive('Return for Park', point(6.92, 1.16), yaw)
       return drive('Park at Stage', point(6.17, 4.1), yaw)
@@ -399,7 +404,12 @@ export class Cycle {
       if (time >= ENDGAME_START - 6 && b.z > 5.55 && x > 9.6)
         return drive('Return by rail', point(9.48, 7.12), yaw)
       if (singleRunner && relay && b.z > 3.35 && time < ENDGAME_START - 6) {
-        if (x > 12.3 && b.z > 5.05) return drive('Return through Stage', point(11.54, 4.27), yaw)
+        // A hit can leave the chassis on the wall side of the Podium
+        // post. A direct line to midfield would drive into its face.
+        if (x > 12.4) {
+          if (x > 13.24 && b.z < 4.97) return drive('Round Stage foot', point(14.22, 5.52), yaw)
+          return drive('Return through Stage', point(12.02, 5.14), yaw)
+        }
         if (a.held.state !== 'feed') a.passTarget = point(2.34, 1.24)
         return {
           ...drive('Relay through Stage', point(9.83, 4.24), yaw),

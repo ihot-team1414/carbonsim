@@ -341,6 +341,21 @@ export class Passer {
       this.aroundStage = true
       this.deepRelease = false
     }
+    // If a hit leaves us on the inside shoulder of the Podium post,
+    // take the open truss instead of driving back through the foot.
+    if (
+      this.aroundStage &&
+      a.held &&
+      x < 13.75 &&
+      b.z > 3.4 &&
+      b.z < 5 &&
+      !auto &&
+      time < ENDGAME_START - 6
+    ) {
+      this.aroundStage = false
+      this.throughStage = true
+      this.wideCut = true
+    }
     if (this.aroundStage && a.held) {
       this.bypass = true
       const gates = [point(9.78, 1.52)]
@@ -422,7 +437,10 @@ export class Passer {
         !this.lateCut &&
         this.throughStage &&
         time >= ENDGAME_START - 6 &&
-        a.held.state !== 'feed'
+        a.held.state !== 'feed' &&
+        // If we already cleared the Wing, give the pending pass a
+        // chance to finish. Leave four seconds to vacate the Stage.
+        (time >= ENDGAME_START - 4 || !canFeedHome(side, b, false, SHOOTER.feedSeconds))
       ) {
         if (x < 11.19 && b.z < 5) return drive('Exit truss', point(12.47, 4.53))
         if (b.z < 6.05) return drive('Exit truss', point(13.38, 6.87))
@@ -433,11 +451,12 @@ export class Passer {
         // corner before moving across, holding above the Podium post.
         if (this.wideCut && b.z > 6.12 && x > 12.35)
           return drive('Cut under Stage', point(13.48, 5.04), yaw, 4.4)
-        if (this.wideCut && x > 13.3 && b.z < 4.95)
+        if (this.wideCut && x > 13.64 && b.z < 4.95)
           return drive('Round Stage foot', point(14.08, 5.38), yaw, 3.5)
         if (this.wideCut && x > 12.52)
           return drive('Clear rail guard', point(11.84, 5.08), yaw, 4.15)
         this.wideCut = false
+        if (x > 13.38 && b.z < 5.42) return drive('Clear Stage foot', point(13.98, 5.82), yaw)
         if (x > 11.65 && b.z > 5.025) return drive('Cut under Stage', point(11.53, 4.18), yaw, 4.9)
         lane = 4.22 + jitter(0) * 0.055
       }
@@ -681,7 +700,9 @@ export class DefensePlay {
   opportunity = false
   private supplyDefense?: SupplyDefense
   get candidates() {
-    return this.action === 'Cut off pass' || this.action === 'Guard Source exit'
+    return this.action === 'Cut off pass' ||
+      this.action === 'Guard Source exit' ||
+      this.action === 'Challenge inside pass'
       ? (this.supplyDefense?.candidates ?? [])
       : []
   }

@@ -90,6 +90,7 @@ export type AutoView = {
   pullback?: XZ
   cleanupVariant?: Variant
   roam?: boolean
+  resupply?: boolean
   ampOwner?: boolean
   waitForCharge?: boolean
   receive?: XZ & { standby?: boolean }

@@ -203,7 +203,9 @@ export class SupplyDefense {
       const lead = clamp(time - frameTime + (dist(b, p) - 1) / 7, 0.12, 0.4)
       return [{ ...p, slot: i, tx: X(side, p.x + vx * lead), tz: p.z + vz * lead }]
     })
-    // Only follow a cut through the truss after a lone-supplier call.
+    const lane = passers.filter((p) => X(side, p.x) < 9.3 && p.z > (this.railOnly ? 6.12 : 5.35))
+    if (this.switchMarks && lane.length) this.lastSeen = time
+    // A lone-supplier call warrants following the same runner inside.
     // Keep the guard at the fork on the empty return. The two-way rail
     // defense below still owns a second runner or a lost camera track.
     if (
@@ -243,29 +245,39 @@ export class SupplyDefense {
       }
     }
     this.runnerSince = undefined
-    // Chase a live inside run through the open gap. End the cut as
-    // soon as the runner turns away, leaving the outer lane exposed.
-    const under = passers.find(
-      (p) => X(side, p.x) > 3.1 && X(side, p.x) < 7.8 && p.z > 3.42 && p.z < 4.92,
-    )
+    // In Note stealing, cover a loaded inside crossing only after the
+    // rail goes quiet. A fresh rail target takes priority immediately.
+    // The dedicated Single guard never leaves its lane. The coverage
+    // drills can challenge any runner under the truss.
+    const flexible =
+      this.switchMarks && !singleRunner && time - frameTime < 0.25 && time - this.lastSeen > 1.35
+    const cut = passers.find((p) => {
+      const px = X(side, p.x)
+      if (px <= 3.1 || px >= 7.8 || p.z <= 3.42 || p.z >= 4.92) return false
+      if (!this.railOnly) return true
+      if (!flexible || !loaded[p.slot]) return false
+      if (time < this.coverUntil) return p.slot === this.mark
+      return p.z > 3.5 && p.z < 4.9 && px > 3.65 && px < 6.1 && p.tx > px + 0.12
+    })
     if (
-      !this.railOnly &&
-      under &&
+      cut &&
       time > AUTO_SECONDS + 4 &&
       time > this.nextCover &&
       time > this.recoverUntil &&
       time < supplyExit - 2
     ) {
+      if (this.railOnly) this.mark = cut.slot
       this.coverUntil = time + guardProfiles[this.variant].duration
       this.nextCover = time + guardProfiles[this.variant].reset
     }
-    if (under && time < this.coverUntil) {
+    if (cut && time < this.coverUntil) {
+      this.candidates = [{ x: cut.x, z: cut.z, label: 'Runner', chosen: false }]
       if (b.z > 5 && x < 6.5) return drive('Round Stage foot', point(6.96, 6.42), 4.8)
       if (b.z < 3.32 && x < 6.5) return drive('Round Stage foot', point(6.96, 1.54), 4.8)
       if (abs(b.z - 4.1) > 0.63) return drive('Challenge inside pass', point(6.79, 4.12), 4.8)
       return drive(
         'Challenge inside pass',
-        point(clamp(under.tx + 0.17, 4.48, 7.76), clamp(under.tz, 3.81, 4.48)),
+        point(clamp(cut.tx + 0.17, 4.48, 7.76), clamp(cut.tz, 3.81, 4.48)),
         4.85,
       )
     }
@@ -280,7 +292,6 @@ export class SupplyDefense {
     // Keep one camera slot through pickup, outbound run and the empty
     // return. The inside supplier can cross closer without stealing the
     // assignment. If the mark disappears, reacquire on the rail only.
-    const lane = passers.filter((p) => X(side, p.x) < 9.3 && p.z > (this.railOnly ? 6.12 : 5.35))
     let rival = lane.sort((p, q) => dist(b, p) - dist(b, q)).at(0)
     if (this.switchMarks) {
       // A loaded outbound crossing takes priority over an empty return.

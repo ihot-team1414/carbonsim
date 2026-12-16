@@ -1,3 +1,4 @@
+import { ENDGAME_START } from './rules'
 import { Transit } from './transit'
 import { rankSequences, sequences, type Sequence } from './sequence'
 import { reception, receiveDrive, type Reception } from './receive'
@@ -75,10 +76,6 @@ function exposure(v: AutoView, p: XZ) {
   return risk
 }
 
-// In a two-cycler lineup there is no permanent supplier. Once the home
-// floor is clear, look for midfield scraps on the way to our own Source.
-// Leave the opposing Amp-side deliveries to the other cycler.
-const roaming = (v: AutoView) => v.traffic && v.roam && v.match.phase === 'teleop' && v.time < 121
 const inTraffic = (v: AutoView) => v.traffic && v.match.phase !== 'auto'
 function shootingLanes(v: AutoView) {
   const { robot: b, side } = v
@@ -160,6 +157,9 @@ export class Auto2024 {
       marks.push({ x: next.x, z: next.z, label: 'Next · Note ' + (next.id + 1), chosen: false })
     return marks
   }
+  get supplying() {
+    return this.active?.task.key === 'source'
+  }
   get pickup() {
     return this.active?.task.note
   }
@@ -168,9 +168,17 @@ export class Auto2024 {
   private waitSince = 0
   private sweep = 0
   private drySince?: number
+  private roaming(v: AutoView) {
+    if (!v.traffic || v.match.phase !== 'teleop' || v.time >= ENDGAME_START - 9) return false
+    // If neither supplier can get a pass away, turn the midfield search
+    // into a real supply trip. A delivered pass still takes priority.
+    return v.roam || (v.resupply && v.time - (this.drySince ?? v.time) > 5.2)
+  }
   private expandSearch(v: AutoView) {
     return (
-      v.time - (this.drySince ?? v.time) > 4.2 && v.match.remaining > 7 && v.match.phase !== 'auto'
+      v.time - (this.drySince ?? v.time) > (v.resupply || v.roam ? 2.3 : 4.2) &&
+      v.match.remaining > 7 &&
+      v.match.phase !== 'auto'
     )
   }
   private incoming(v: AutoView) {
@@ -211,9 +219,15 @@ export class Auto2024 {
       if (v.traffic) {
         // Leave room for a full opposing chassis sitting in the Source.
         // Loose staging Notes on the way out are still fair game.
+        if (
+          v.resupply &&
+          distance(v.robot, SOURCES[v.side].feed) < 3 &&
+          distance(n, SOURCES[v.side].feed) < 1.6
+        )
+          return true
         const guard = { ...n, half: 1.28, yaw: 0 }
         return (
-          (x < LENGTH / 2 + 1.2 || (roaming(v) && n.z > 3.52)) &&
+          (x < LENGTH / 2 + 1.2 || (this.roaming(v) && n.z > 3.52)) &&
           !(x < 3.85 && n.z > 5.54) &&
           pocket(opponent(v.side), guard) !== 'Source'
         )
@@ -348,13 +362,13 @@ export class Auto2024 {
             reception: plan,
             standby: v.receive.standby,
           })
-      } else if ((m.phase !== 'auto' && !v.traffic) || roaming(v))
+      } else if ((m.phase !== 'auto' && !v.traffic) || this.roaming(v))
         tasks.push({ key: 'source', point: SOURCES[side].feed })
       else {
         // From the receiving lane one camera covers both home scoring
         // pockets. Extend to midfield only after a dry delivery cycle.
+        if ((v.resupply || this.lookahead) && m.phase !== 'auto') this.drySince ??= time
         if (this.lookahead) {
-          this.drySince ??= time
           const extend = this.expandSearch(v)
           tasks.push({
             key: extend ? 'scan' : 'watch',
@@ -456,7 +470,14 @@ export class Auto2024 {
     const incoming =
       this.incoming(v) ??
       (last && !v.held && last.at - time <= 0.21 && time - last.at <= 0.16 ? last : undefined)
-    if (v.held || incoming || v.receive || r?.task.note !== undefined) this.drySince = undefined
+    if (
+      v.held ||
+      incoming ||
+      v.receive ||
+      (r?.task.note !== undefined && X(v.side, b.x) < 8) ||
+      m.phase === 'auto'
+    )
+      this.drySince = undefined
     if (r && !end && !v.held) {
       const { key, point, landing } = r.task
       if (landing !== undefined) {
@@ -476,7 +497,7 @@ export class Auto2024 {
         if (
           incoming ||
           v.receive ||
-          roaming(v) ||
+          this.roaming(v) ||
           this.candidates(v).some((p) => (this.skip.get('note' + p.id) ?? 0) <= time) ||
           (key === 'watch' && this.expandSearch(v))
         )
@@ -494,7 +515,7 @@ export class Auto2024 {
     )
       r = undefined
     if (r?.task.key.startsWith('search')) {
-      if (v.receive || (v.ampOwner !== undefined && roaming(v))) r = undefined
+      if (v.receive || this.roaming(v)) r = undefined
       else if (distance(b, r.task.point) < 0.6 || time - r.advanced > 1.1) {
         this.sweep = Number(r.task.key.slice(6)) + 1
         r = undefined
@@ -522,7 +543,7 @@ export class Auto2024 {
           )) ||
         (r.task.key === 'source' &&
           (v.traffic
-            ? !roaming(v) ||
+            ? !this.roaming(v) ||
               this.candidates(v).some(
                 (n) =>
                   (this.skip.get('note' + n.id) ?? 0) <= time &&

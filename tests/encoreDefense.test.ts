@@ -333,10 +333,18 @@ test('a solo passer takes the open Stage gap only after seeing the rail guard on
       expect(p.action === 'Cut under Stage').toBe(!blocked)
       expect(cut.shoot).toBeFalsy()
       if (!blocked) {
-        Object.assign(p.player.body, { x: X(side, 10.75), z: 4.2 })
+        // Keep a legal pass alive as the truss route closes. If a
+        // shove puts the bumper back over the Wing line, leave now.
+        Object.assign(p.player.body, { x: X(side, 9.55), z: 4.2 })
+        expect(p.command(124.02, true, true).shoot).toBeTrue()
+        expect(p.action).toBe('Pass to wing')
+        p.player.body.x = X(side, 10.75)
         expect(p.command(124.1, true, true).shoot).toBeFalsy()
         expect(p.action).toBe('Exit truss')
         expect(X(side, p.path.at(-1)!.x)).toBeGreaterThan(12)
+        p.player.body.x = X(side, 9.55)
+        expect(p.command(126.1, true, true).shoot).toBeFalsy()
+        expect(p.action).toBe('Exit truss')
       }
     }
   }

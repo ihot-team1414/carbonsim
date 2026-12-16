@@ -77,15 +77,16 @@ export class AmpQueue {
 // Keep all receiver limits on the home side of the release threshold so
 // even two loaded pilots meeting in midfield cannot pass to each other.
 const profiles = [
-  { relay: 8.5, wait: 1.2, swap: 2.1, patrol: 7, cover: 10 },
-  { relay: 8.3, wait: 2.8, swap: 1.3, patrol: 5, cover: 8 },
-  { relay: 5.8, wait: 3.5, swap: 0.65, patrol: 6, cover: 5 },
+  { relay: 8.5, wait: 1.2, swap: 2.1, patrol: 7 },
+  { relay: 8.3, wait: 2.8, swap: 1.3, patrol: 5 },
+  { relay: 5.8, wait: 3.5, swap: 0.65, patrol: 6 },
 ] as const
 
 class Cycler {
   auto: Auto2024
   possession?: Note
   staged?: number
+  relaySince?: number
   readonly vision: ReturnType<typeof tracker>
   current: Auto2024 | Passer
   relay?: Relay
@@ -223,6 +224,7 @@ export class CyclingPair {
   clearCalls() {
     for (const c of this.bots) {
       c.link?.clear()
+      c.relaySince = undefined
       c.until = 0
       c.landing = undefined
     }
@@ -232,6 +234,7 @@ export class CyclingPair {
     if (c) {
       c.auto = new Auto2024(!!p.flights)
       c.possession = c.staged = undefined
+      c.relaySince = undefined
       c.until = 0
       c.source = false
       c.relay = c.landing = undefined
@@ -347,7 +350,16 @@ export class CyclingPair {
       const pickup = notes.some((n) => distance(n, p.body) < 2.2 && X(p.side, n.x) < 7.4)
       const returning = c === a && match.remaining < 5.6
       const partnerCall = reports ? status : mate
-      const expecting = partnerCall && (partnerCall.relay || time < partnerCall.until)
+      // A call from the far Wing is an intention. It can be renewed
+      // indefinitely by a partner stuck behind a defender. Budget the
+      // wait once, but honor an actual feed and its entire flight.
+      if (p.held || !partnerCall?.relay) c.relaySince = undefined
+      else c.relaySince ??= time
+      const relayBudget = (x(mate) ?? Infinity) < 10.8 ? 3.5 : 2.4
+      const expecting =
+        partnerCall &&
+        (time < partnerCall.until ||
+          (c.relaySince !== undefined && time - c.relaySince < relayBudget))
       const hunt = c === this.hunter && !p.held && !pickup && !returning && !expecting
       if (hunt || c.relay) {
         c.current = c.run
@@ -372,14 +384,14 @@ export class CyclingPair {
         match.charge === 2 &&
         autoAmplify &&
         match.remaining > 10 &&
-        time - this.waitingSince < (singleRunner ? 5.6 : this.profile.wait) &&
-        (singleRunner || !!expecting || held(mate) !== undefined) &&
+        time - this.waitingSince < this.profile.wait &&
+        (!!expecting || held(mate) !== undefined) &&
         !notes.some((n) => stagingArea(n, p.side))
       const owner = this.queue.owner === p
       const pending = !owner && this.queue.pending(match)
       if (pending && p.ready) c.staged ??= time
-      // Use the radioed target as a fallback until a floor observation arrives.
-      // A dry boost window justifies an earlier break for the Source.
+      // While both pilots are empty, advance up the lane for a short
+      // handoff window. Repeated empty reports cannot renew it.
       const support =
         mate === this.hunter &&
         (x(mate) ?? 0) > 8 &&
@@ -387,13 +399,12 @@ export class CyclingPair {
         held(mate) === undefined &&
         !covered &&
         match.remaining > 8 &&
-        time - this.lastPossession <
-          (singleRunner ? 12 : match.ampRemaining > 2 ? 4.6 : this.profile.cover) &&
+        time - this.lastPossession < 1.8 &&
         c.x < 8
       const receive = expecting
         ? partnerCall.landing
         : support
-          ? { x: X(p.side, singleRunner ? 2.22 : 4.6), z: 1.57, standby: true }
+          ? { x: X(p.side, 5.6), z: 1.57, standby: true }
           : undefined
       p.command = c.auto.command({
         time,
