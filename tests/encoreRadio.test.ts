@@ -250,6 +250,9 @@ test('both rival vision settings hold their opening even while behind under pres
 test('changing playback batches leaves all noisy calls and the Overpowered match unchanged', () => {
   for (const defense of ['double', 'steal', 'single'] as const) {
     const options = {
+      // Hold the original passing routes fixed to isolate the radio's
+      // lineup-change timing. Contested play has its own replay check.
+      passPolicy: 'original',
       seed: 16811,
       homeDefense: 'adaptive',
       defense,

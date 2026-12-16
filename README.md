@@ -12,7 +12,7 @@ Open **Strategy** to choose both alliances and 1414’s role. Double passing has
 
 **G** toggles rule zones on the [CAD-based field](docs/field2024.md). Press **J** to see 1414’s target, alternatives and detected Notes. **N** shows the planned route ahead and **0** shows the other robots’ estimated motion. Scrub the timeline or select a play under **Statistics → Plays** to review scores and recoveries. **Teams** shows wheel torque and motor current for all six robots. **End** returns to the current match. Follow any robot from the camera menu and press **H** to return to 1414. In Live drive, hold **X** to lead moving shots. **M** selects manual amplification and **B** spends the charge. **Space** pauses or resumes.
 
-[Controls, field model and match footage](docs/2024.md) · [Run the scorer without graphics](tools/2024/game.ts) · [Add another season](shared/README.md)
+[Controls, field model and match footage](docs/2024.md) · [How both teams steal passes](docs/2024.md#contested-passes) · [Run the scorer without graphics](tools/2024/game.ts) · [Add another season](shared/README.md)
 
 ## Carbon · CHARGED UP
 

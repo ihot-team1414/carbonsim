@@ -220,7 +220,9 @@ test('the Stage passer finishes the opening relay, then rotates against passing 
     ['single', 'steal'],
     ['steal', 'double'],
   ] as const) {
-    const options = { role: 'stage', defense, seed: 1414 } as const
+    // This control isolates the scout's opening timer with uninterrupted
+    // passing lanes. A detour to steal can temporarily hide a passer.
+    const options = { role: 'stage', defense, seed: 1414, passPolicy: 'original' } as const
     const g = new Game2024({ ...options, homeDefense: 'adaptive' })
     // Leave the charge unspent so the opening trial expires without a burst.
     g.autoAmplify = false

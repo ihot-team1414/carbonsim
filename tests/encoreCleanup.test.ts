@@ -476,16 +476,23 @@ test('the linked cleanup opening scores through the old pause and fills its firs
     difficulty: 'overpowered',
   })
   g.step(30)
-  const player = g.home.lead
-  const held = player.held!.id
-  expect(g.match.charge).toBe(2)
-  g.step(4)
-  const regular = g.launches.find((l) => l.player === '1414' && l.id === held && l.time > 30)
+  const pickups = new Set<number>()
+  let waiting = 0
+  for (let i = 0; i < 100; i++) {
+    g.step(0.1)
+    if (g.held && g.match.charge === 2) {
+      pickups.add(g.held.id)
+      if (Math.hypot(g.robot.vx, g.robot.vz) < 0.25) waiting++
+    }
+  }
+  const first = g.match.windows[0]
+  const regular = g.launches.find(
+    (l) => l.player === '1414' && l.time > 30 && l.time < first.start && pickups.has(l.id),
+  )
   expect(regular?.scored).toBe('speaker')
-  expect(g.match.charge).toBe(2)
-  expect(player.held?.id).toBeDefined()
-  expect(player.held?.id).not.toBe(held)
-  g.step(14)
+  expect(pickups.size).toBeGreaterThan(1)
+  expect(waiting / 10).toBeLessThan(4)
+  g.step(8)
   expect(g.match.windows[0].start).toBeLessThan(40)
   expect(g.match.windows[0].shots).toHaveLength(4)
   expect(g.referee.calls.some((c) => c.side === 'red' && c.rule === 'G414')).toBeFalse()

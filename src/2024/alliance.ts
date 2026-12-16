@@ -1,3 +1,5 @@
+import { Interception } from './interception'
+import { recoveryAction } from './load'
 import { roster } from './performance'
 import { LineupCall, Radio, Channel } from './radio'
 import { CyclingPair } from './pair'
@@ -12,7 +14,7 @@ import { SPEAKERS, SOURCES, STAGES, LENGTH, X, sign, type Alliance, type XZ } fr
 import { floorNote, stagingArea, stagingSpots } from './notes'
 import { fieldZone } from './zones'
 import { AUTO_SECONDS, ENDGAME_START, Match2024 } from './rules'
-import type { Role, Launch, Note, Defense, Rotation, Comms } from './types'
+import type { Role, Launch, Note, Defense, Rotation, Comms, PassPolicy } from './types'
 
 // Selected by tools/2024/selfPlay.ts. Both alliances use these bounds.
 export const defaultRotation: Rotation = { start: 25, finish: 95 }
@@ -24,6 +26,7 @@ const dist = (a: XZ, b: XZ) => hypot(a.x - b.x, a.z - b.z)
 export class Alliance2024 {
   readonly match: Match2024
   readonly players: Player[]
+  private readonly interceptions = new Map<Player, Interception>()
   readonly lead: Player
   readonly cleanup: Player
   private priorScreens = 0
@@ -37,7 +40,7 @@ export class Alliance2024 {
   readonly radio?: Radio
   readonly lineup: LineupCall
   private lane?: Channel<{ marked: boolean; roaming: boolean; passes: number }>
-  private readonly relayStock: Channel<number>
+  private readonly relayStock: Channel<ReturnType<Passer['handoff']>>
   private deliveries: Channel<XZ>[] = []
   clearCalls() {
     this.pair?.clearCalls()
@@ -57,7 +60,7 @@ export class Alliance2024 {
     const slot = this.defense.findIndex((d) => d.active)
     if (slot < 0) return
     const p = slot === 0 ? this.cleanup : this.passers[slot - 1].player
-    return this.names[this.players.indexOf(p)]
+    if (!this.interceptions.get(p)?.action) return this.names[this.players.indexOf(p)]
   }
   aimContact = 0
   feedsContested = 0
@@ -124,31 +127,35 @@ export class Alliance2024 {
     // Match the roster order even when 1414 and P1 exchange assignments.
     return this.players.map((p) => {
       if (p.evasion?.action) return p.evasion.action
-      const cycler = this.pair?.bots.find((c) => c.player === p)
-      if (cycler && this.match.phase !== 'auto')
-        return cycler.defense.action || cycler.current.action
-      if (p === this.cleanup) return this.defense[0]?.action || this.pilot.action
-      const i = this.passers.findIndex((passer) => passer.player === p)
-      return this.defense[i + 1].action || this.passers[i].action
+      const steal = this.interceptions.get(p)
+      if (steal?.action) return steal.action
+      const { pilot, defense } = this.assignment(p)
+      return defense?.action || pilot.action
     })
   }
   get passes() {
     return this.players.reduce((sum, p) => sum + p.passes, 0)
   }
+  private assignment(p: Player) {
+    const cycler = this.match.phase !== 'auto' && this.pair?.bots.find((c) => c.player === p)
+    if (cycler) return { pilot: cycler.current, defense: cycler.defense }
+    const index = p === this.cleanup ? 0 : this.passers.findIndex((c) => c.player === p) + 1
+    return { pilot: index ? this.passers[index - 1] : this.pilot, defense: this.defense[index] }
+  }
   private get controller() {
-    const cycler = this.pair?.bots.find((c) => c.player === this.lead)
-    if (cycler && this.match.phase !== 'auto')
-      return cycler.defense.action ? cycler.defense : cycler.current
-    const own = this.lead === this.cleanup
-    const play = this.defense[own ? 0 : 1]
-    return play?.action ? play : own ? this.pilot : this.passers[0]
+    const { pilot, defense } = this.assignment(this.lead)
+    return defense?.action ? defense : pilot
   }
   get path() {
-    return this.lead.evasion?.action ? this.lead.evasion.path : this.controller.path
+    if (this.lead.evasion?.action) return this.lead.evasion.path
+    const steal = this.interceptions.get(this.lead)
+    return steal?.action ? steal.path : this.controller.path
   }
   get options() {
     const dodge = this.lead.evasion
     if (dodge?.action) return [{ ...dodge.path.at(-1)!, label: dodge.action, chosen: true }]
+    const steal = this.interceptions.get(this.lead)
+    if (steal?.action) return steal.options
     const pilot = this.controller
     if (pilot instanceof Auto2024) return pilot.options
     const target = pilot.path.at(-1)
@@ -186,6 +193,7 @@ export class Alliance2024 {
     readonly perfect = false,
     readonly comms: Comms = 'classic',
     equalRobots = false,
+    private readonly passPolicy: PassPolicy = 'adapt',
   ) {
     this.pilot = new Auto2024(!away)
     const radio = (this.radio = comms === 'noisy' ? new Radio(seed) : undefined)
@@ -227,6 +235,8 @@ export class Alliance2024 {
         second = rail ? make(1.2, 5.4, 2) : make(1.3, 1.03, 2)
       this.players.push(own ? first : this.cleanup, second)
       this.configure(role, first, second, rail)
+      if (isStrategy(tactic) && passPolicy !== 'original')
+        for (const p of this.players) this.interceptions.set(p, new Interception(p))
     }
   }
   private get onRail() {
@@ -256,6 +266,7 @@ export class Alliance2024 {
     const [first, second] = this.passers.map((p) => p.player)
     this.clearCalls()
     this.priorScreens = this.screens
+    for (const steal of this.interceptions.values()) steal.reset()
     this.tactic = next
     this.policy = policy
     this.resetPilot()
@@ -349,6 +360,8 @@ export class Alliance2024 {
         const rivals = rival.players.map((o) => o.body)
         for (const p of this.players) p.evasion?.observe(this.time, p.body, rivals)
       }
+      for (const steal of this.interceptions.values())
+        steal.observe(this.time, this.players, opponents, notes, rival.match)
       this.pair?.observe(this.time, notes, bodies, opponents)
       this.defense.forEach((d) => d.observe(this.time, opponents, rival.match.amplified))
       this.passers.forEach((p, i) =>
@@ -358,6 +371,28 @@ export class Alliance2024 {
   }
   decide(manual = false, singleRunner = false) {
     this.assign(manual, singleRunner)
+    for (const [p, steal] of this.interceptions) {
+      const { pilot, defense: play } = this.assignment(p)
+      if (
+        (manual && p === this.lead) ||
+        this.time <= AUTO_SECONDS ||
+        p.pinCount ||
+        p.command.climb ||
+        (play.action && !play.canIntercept) ||
+        pilot.action === recoveryAction ||
+        (pilot instanceof Passer && (pilot.screening || pilot.bypass || pilot.receiving))
+      ) {
+        steal.reset()
+        continue
+      }
+      const job = this.isScorer(p) ? 'scorer' : p === this.designatedDefender ? 'guard' : 'passer'
+      const cmd = steal.command(
+        this.match,
+        job,
+        pilot instanceof Auto2024 ? pilot.pickup : undefined,
+      )
+      if (cmd) p.command = cmd
+    }
     if (!this.traffic || this.away) return
     for (const p of this.players) this.steer(p, manual)
   }
@@ -365,13 +400,13 @@ export class Alliance2024 {
   // steering decision, including the pilot's local pressure signal.
   steer(p: Player, manual = false) {
     if (!p.evasion) return
-    const cycler = this.match.phase !== 'auto' && this.pair?.bots.find((c) => c.player === p)
-    const index = p === this.cleanup ? 0 : this.passers.findIndex((c) => c.player === p) + 1
-    const defense = cycler ? cycler.defense : this.defense[index]
-    const pilot = cycler ? cycler.current : index ? this.passers[index - 1] : this.pilot
+    const { pilot, defense } = this.assignment(p)
+    const steal = this.interceptions.get(p)
     const enabled =
       !(manual && this.lead === p) &&
-      (!defense?.action || (p !== this.designatedDefender && defense.clearingSource)) &&
+      (!defense?.action ||
+        !!steal?.action ||
+        (p !== this.designatedDefender && defense.clearingSource)) &&
       !(pilot instanceof Passer && pilot.screening) &&
       p.held?.state !== 'feed' &&
       !p.command.climb
@@ -381,7 +416,7 @@ export class Alliance2024 {
       this.side,
       p.body,
       p.command,
-      defense?.action ? defense.path : pilot.path,
+      steal?.action ? steal.path : defense?.action ? defense.path : pilot.path,
       enabled,
       !!defense?.action || (pilot instanceof Passer && pilot.bypass),
     )
@@ -407,7 +442,11 @@ export class Alliance2024 {
     const marked =
       this.tactic === 'steal' && (this.defense[0]?.deliveriesCovered(this.time) ?? false)
     if (this.match.phase !== 'auto' && (this.tactic === 'steal' || c !== this.lead))
-      this.lane?.send(this.time, () => ({ roaming, marked, passes: this.reserved }))
+      this.lane?.send(this.time, () => ({
+        roaming,
+        marked,
+        passes: this.reserved,
+      }))
     const report = this.lane?.read(this.time)
     // A pass call is a search hint only. Any usable floor sighting wins.
     const receive = this.deliveries
@@ -464,8 +503,12 @@ export class Alliance2024 {
     // takes a direct trip instead of knocking more Notes into the pile.
     const middle = this.onRail ? 1 : 0
     if (relay)
-      this.relayStock.send(this.time, () => this.passers[middle].relayNotes(this.time).length)
-    const full = relay && (this.relayStock.read(this.time) ?? 0) >= 4
+      this.relayStock.send(this.time, () =>
+        this.passers[middle].handoff(this.time, this.passPolicy === 'adapt'),
+      )
+    const call = relay ? this.relayStock.read(this.time) : undefined
+    this.passers[1 - middle].alternate = call?.alternate
+    this.passers[middle].watchRelay = this.passPolicy === 'adapt'
     let screening = false
     order.forEach((i) => {
       const p = this.passers[i]
@@ -479,7 +522,9 @@ export class Alliance2024 {
           this.time,
           available,
           this.soloPasser,
-          relay && (i === middle || !full || p.player.held?.state === 'feed') ? 'relay' : routes,
+          relay && (i === middle || !call?.carry || p.player.held?.state === 'feed')
+            ? 'relay'
+            : routes,
           this.match,
           this.lane ? !!report?.marked : marked,
           this.lane ? !!report?.roaming : roaming,

@@ -111,16 +111,23 @@ export const ampDock = (side: Alliance) => ({ x: AMPS[side].x, z: 0.605 })
 export function freeLanding(a: Point3, b: Point3, dt: number) {
   const vx = (b.x - a.x) / dt,
     vz = (b.z - a.z) / dt
+  return landingFromVelocity(b, vx, (b.y - a.y) / dt - (g * dt) / 2, vz)
+}
+
+export function landingFromVelocity(b: Point3, vx: number, vy: number, vz: number) {
   const speed = hypot(vx, vz)
   if (speed < 1.55 || speed > 10) return
-  const vy = (b.y - a.y) / dt - (g * dt) / 2
   const down = sqrt(vy * vy + 2 * g * max(0, b.y - tube))
   const flight = (vy + down) / g
   if (flight < 0 || flight > 2.25) return
   const bounce = down * rebound >= 0.55 ? (2 * down * rebound) / g : 0
   const roll = bounce ? skid * skid : skid
   const travel = flight + bounce * skid + (speed * roll * roll) / (2 * dragStrength)
-  return { x: b.x + vx * travel, z: b.z + vz * travel, seconds: flight + bounce }
+  return {
+    x: b.x + vx * travel,
+    z: b.z + vz * travel,
+    seconds: flight + bounce,
+  }
 }
 
 // A pass targets carpet, accounting for two short bounces and rolling

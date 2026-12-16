@@ -17,7 +17,10 @@ export type Role = 'cleanup' | 'passer' | 'defender' | 'stage' | 'cycler'
 export type Rotation = Readonly<{ start: number; finish: number }>
 export type Comms = 'classic' | 'instant' | 'noisy'
 export type Difficulty = 'standard' | 'overpowered'
+// Matched controls for the interception study. Both alliances get the same setting.
+export type PassPolicy = 'original' | 'intercept' | 'adapt'
 export type GameOptions = {
+  passPolicy?: PassPolicy
   /** Equal hardware for matched research controls and historical fixtures. */
   equalRobots?: boolean
   comms?: Comms

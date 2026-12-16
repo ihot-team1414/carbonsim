@@ -155,7 +155,7 @@ test('a cycler can take a stolen delivery home and score it directly', () => {
   expect(
     stolen.some((s) =>
       g.launches.some(
-        (l) => l.id === s.id && l.time > s.time && l.player === '1414' && l.scored === 'amp',
+        (l) => l.id === s.id && l.time > s.time && l.player === '1414' && l.scored === 'speaker',
       ),
     ),
   ).toBeTrue()
@@ -286,8 +286,8 @@ test('two cyclers leave home and finish Notes while a single teammate owns the r
   // The designated hunter can change as the pilots cross. Exercise a
   // takeaway by each roster slot while both keep scoring.
   for (const [seed, slot] of [
-    [930, 1],
-    [931, 0],
+    [930, 0],
+    [931, 1],
   ] as const) {
     const g = new Game2024({ seed, role: 'cycler', homeDefense: 'steal', defense: 'double' })
     const team = g.home,

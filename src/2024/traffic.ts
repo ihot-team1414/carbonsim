@@ -21,7 +21,11 @@ const wrap = (a: number) => atan2(sin(a), cos(a))
 function follow(b: Body, p: XZ, yaw: number, cap = defaultLimits.maxSpeed) {
   const d = distance(b, p)
   const k = min(4.5, cap / max(d, 0.001), sqrt(9 / max(0.001, d)))
-  return { vx: (p.x - b.x) * k, vz: (p.z - b.z) * k, omega: turn(wrap(yaw - b.yaw)) }
+  return {
+    vx: (p.x - b.x) * k,
+    vz: (p.z - b.z) * k,
+    omega: turn(wrap(yaw - b.yaw)),
+  }
 }
 
 const relayRadius = 1.9
@@ -33,6 +37,28 @@ export class Passer {
     return this.player.floor(time).filter((n) => distance(n, this.drop) < relayRadius)
   }
 
+  watchRelay = false
+  receiving = false
+  alternate?: XZ
+  private committed?: { id: number; drop: XZ }
+  handoff(time: number, adapt: boolean) {
+    const stock = this.relayNotes(time).length
+    if (!adapt) return { carry: stock >= 4 }
+    const marks =
+      this.vision
+        .snapshot(time)
+        ?.centers.slice(1)
+        .filter((p): p is XZ => !!p && distance(p, this.drop) < 3.2) ?? []
+    if (!marks.length) return { carry: stock >= 4 }
+    // Report the clearer shoulder of the receiving lane. A crowded
+    // handoff or an absent receiver warrants a direct carry instead.
+    const choices = [0.93, 1.94].map((z) => ({ x: X(this.player.side, 6.96), z }))
+    const gap = (p: XZ) => min(...marks.map((r) => distance(r, p)))
+    const alternate = choices.sort((a, b) => gap(b) - gap(a))[0]
+    const carry =
+      stock >= 3 || gap(alternate) < 0.94 || distance(this.player.body, alternate) > 2.75
+    return { carry, alternate }
+  }
   readonly pad: XZ
   private spots
   private outlets
@@ -140,7 +166,8 @@ export class Passer {
     singleRunner = false,
   ): Command2024 {
     const routes = assignment === 'relay' ? 'split' : assignment
-    this.screening = this.bypass = false
+    this.screening = this.bypass = this.receiving = false
+    if (!this.player.held) this.committed = undefined
     const { player: a, lane: i, pad } = this
     this.duel?.begin(time, !!a.held)
     if (!a.held) this.deepRelease = this.aroundStage = false
@@ -267,8 +294,13 @@ export class Passer {
       if (a.held) {
         this.lastPickup = this.waiting = undefined
         if (outlet || home) {
-          if (a.held.state !== 'feed')
-            a.passTarget = outlet ? drop : this.outlets[a.passes % this.outlets.length]
+          if (a.held.state !== 'feed') {
+            if (outlet) {
+              if (this.committed?.id !== a.held.id)
+                this.committed = { id: a.held.id, drop: this.alternate ?? drop }
+              a.passTarget = this.committed.drop
+            } else a.passTarget = this.outlets[a.passes % this.outlets.length]
+          }
           return {
             ...drive(outlet ? 'Outlet to midfield' : 'Relay to wing', point(x, b.z)),
             aim: true,
@@ -282,6 +314,7 @@ export class Passer {
           .filter((n) => n.id !== this.retry?.id || time >= this.retry.after)
           .sort((u, v) => distance(u, b) - distance(v, b))[0]
         if (n && distance(n, b) < 2.6) {
+          this.receiving = this.watchRelay
           this.waiting = undefined
           if (this.lastPickup?.id !== n.id) this.lastPickup = { id: n.id, since: time }
           if (time - this.lastPickup.since < 4.5) return collect(n, 'Collect relay')
@@ -292,12 +325,18 @@ export class Passer {
         // handoff forever. Rejoin the direct Source route if supply dries up.
         const setup = point(6.74, drop.z)
         if (distance(b, setup) < 1) this.waiting ??= time
-        const inbound = a.flights?.snapshot(time).some((n) => distance(n, drop) < relayRadius)
+        const inbound = a.flights?.snapshot(time).find((n) => distance(n, drop) < relayRadius)
         if (inbound) this.waiting = time
+        this.receiving = this.watchRelay && (!!inbound || time - (this.waiting ?? time) < 2)
         if (time - (this.waiting ?? time) < 6) {
           if (x > 12.3 && b.z > 5.3) return drive('Clear Source', point(11.55, 4.22))
           if (x > 9.35 && b.z > 2.45) return drive('Through the Stage', point(8.64, 4.17))
           if (x < 6.35 && b.z > 2.95) return drive('Clear Stage', point(7.42, max(b.z, 4.38)))
+          if (this.watchRelay && inbound && distance(inbound, b) < 2.6) {
+            const contact = point(X(side, inbound.x) - 0.48, max(0.76, inbound.z))
+            if (X(side, contact.x) > 6.47 && contact.z < 2.35)
+              return { ...drive('Receive relay', contact), intake: true }
+          }
           return { ...drive('Meet midfield relay', setup), intake: true }
         }
       }
@@ -664,7 +703,10 @@ export class Passer {
           time < 6 &&
           Math.abs(X(side, n.x) - LENGTH / 2) < 0.1
         )
-          return { ...drive('Collect midfield', point(LENGTH / 2 - 0.43, n.z), yaw), intake: true }
+          return {
+            ...drive('Collect midfield', point(LENGTH / 2 - 0.43, n.z), yaw),
+            intake: true,
+          }
         return collect(n)
       }
       if (time > 10) return drive('Stage for Source', point(7.5, i ? ampLane : crossLane))
@@ -776,6 +818,7 @@ export class DefensePlay {
   path: XZ[] = []
   private repositioning = false
   clearingSource = false
+  canIntercept = false
   get active() {
     return !!this.action && !this.repositioning && !this.opportunity
   }
@@ -831,6 +874,7 @@ export class DefensePlay {
     )
   }
   clear() {
+    this.canIntercept = false
     this.clearingSource = false
     this.opportunity = false
     this.action = ''
@@ -873,7 +917,11 @@ export class DefensePlay {
     // Plan from delayed centers with room for the largest rotated bumper.
     // The referee uses the actual solved poses, including late shoves.
     const enemy = opponent(side)
-    const envelope = (p: XZ) => ({ ...p, yaw: 0, half: b.half * Math.SQRT2 + 0.12 })
+    const envelope = (p: XZ) => ({
+      ...p,
+      yaw: 0,
+      half: b.half * Math.SQRT2 + 0.12,
+    })
     // A screen or a shove can push a robot into the protected Source,
     // even after its defensive assignment has ended.
     if ((source || this.supplyDefense) && time > AUTO_SECONDS && x < 4.3 && b.z > 5) {
@@ -900,7 +948,7 @@ export class DefensePlay {
     if (this.supplyDefense) {
       this.repositioning = time <= AUTO_SECONDS || time >= supplyExit
       const cargo = this.fluid ? this.cargo.snapshot(time)?.centers.map(Boolean) : undefined
-      return this.supplyDefense.command(
+      const coverage = this.supplyDefense.command(
         time,
         a,
         this.mode === 'single' ? [...others, scorer] : others,
@@ -909,6 +957,8 @@ export class DefensePlay {
         cargo && [...cargo.slice(1), cargo[0]],
         singleRunner,
       )
+      this.canIntercept = this.supplyDefense.unmarked
+      return coverage
     }
     this.repositioning = false
     if (this.mode === 'steal') {

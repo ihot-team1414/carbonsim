@@ -136,6 +136,7 @@ export class PinRelease {
 export const supplyExit = MATCH_SECONDS - 4
 
 export class SupplyDefense {
+  unmarked = false
   candidates: DecisionPoint[] = []
   constructor(
     private style = 0,
@@ -162,6 +163,11 @@ export class SupplyDefense {
     loaded: readonly boolean[] = [],
     singleRunner = false,
   ) {
+    this.unmarked = false
+    const patrol: Drive = (...args) => {
+      this.unmarked = true
+      return drive(...args)
+    }
     this.candidates = []
     if (player.held) return
     const { body: b, side } = player
@@ -282,13 +288,13 @@ export class SupplyDefense {
       )
     }
     // Rejoin the outside route after a shove, an inside cut or a late preload.
-    if (b.z < 2.34 && x < 6.6) return drive('Return to coverage', point(6.96, 1.54), 4.8)
+    if (b.z < 2.34 && x < 6.6) return patrol('Return to coverage', point(6.96, 1.54), 4.8)
     if (b.z >= 2.34 && b.z < 5.08 && x < 6.5)
-      return drive('Return to coverage', point(6.97, 4.1), 4.8)
+      return patrol('Return to coverage', point(6.97, 4.1), 4.8)
     if (this.railOnly && b.z < 6.09 && x <= 5.3)
-      return drive('Cross to Source lane', point(4.53, 6.8), 4.85)
+      return patrol('Cross to Source lane', point(4.53, 6.8), 4.85)
     if (b.z < (this.railOnly ? 6.12 : 5.35) && x > 5.3)
-      return drive('Cross to Source lane', point(7.65, 6.95), 4.8)
+      return patrol('Cross to Source lane', point(7.65, 6.95), 4.8)
     // Keep one camera slot through pickup, outbound run and the empty
     // return. The inside supplier can cross closer without stealing the
     // assignment. If the mark disappears, reacquire on the rail only.
@@ -368,7 +374,7 @@ export class SupplyDefense {
     // Apply the same open-floor contest limit before either rail policy.
     if (this.switchMarks && x >= 4.15) {
       if (!rival)
-        return drive(
+        return patrol(
           'Watch Source lane',
           this.lanes.cross(b, point(6.02, 6.98), point(6.21, 7.49)),
           4.85,
@@ -390,7 +396,7 @@ export class SupplyDefense {
       )
     }
     if (!rival)
-      return drive(
+      return patrol(
         'Watch Source lane',
         this.lanes.cross(b, point(4.52, 6.3), point(6.74, 7.18)),
         4.8,
