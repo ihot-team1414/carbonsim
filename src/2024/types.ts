@@ -93,6 +93,9 @@ export type AutoView = {
   resupply?: boolean
   ampOwner?: boolean
   waitForCharge?: boolean
+  // Assigned passers for automatic amplification. A pair of independent
+  // scorers has no dedicated supplier until it commits to a relay.
+  suppliers?: 0 | 1 | 2
   receive?: XZ & { standby?: boolean }
   landings?: readonly Landing[]
   variation?: number

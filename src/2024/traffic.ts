@@ -464,11 +464,14 @@ export class Passer {
         !auto && (soloPasser || i === 1 || this.job !== 'pair') ? this.outlets : this.spots
       if (a.held.state !== 'feed') {
         const spot = targets[(a.passes * 2 + i) % targets.length]
+        // Stage Notes on both sides of the Speaker. Two suppliers
+        // feeding the same Amp-side lane give a single thief both passes.
+        const far = routes === 'split' && i === 1 && (match?.charge === 2 || match?.amplified)
         a.passTarget = auto
           ? spot
           : {
               x: spot.x + sign(side) * jitter(1) * 0.14,
-              z: spot.z + jitter(2) * 0.105 + profile.spread,
+              z: spot.z + jitter(2) * 0.105 + profile.spread + (far ? 1.5 : 0),
             }
       }
       // Stagger the two launch positions far enough apart for both

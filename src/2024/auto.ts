@@ -165,7 +165,8 @@ export class Auto2024 {
   }
   private skip = new Map<string, number>()
   private wedged = new Map<number, XZ>()
-  private waitSince = 0
+  private alignedSince = 0
+  private firstLook?: number
   private sweep = 0
   private drySince?: number
   private roaming(v: AutoView) {
@@ -237,10 +238,43 @@ export class Auto2024 {
       return x < LENGTH / 2 + 0.5 || distance(n, SOURCES[v.side].feed) < 2
     })
   }
+  private leaveForStage(v: AutoView) {
+    const m = v.match
+    if (!v.canClimb || m.phase !== 'endgame' || m.remaining >= 5.6) return false
+    // An amplified make is worth more than a climb. Finish an intake
+    // already in progress, but don't start another empty search.
+    return !(
+      this.lookahead &&
+      v.suppliers &&
+      v.held &&
+      m.amplified &&
+      min(m.remaining, m.ampRemaining) > SHOOTER.feedSeconds + v.solution.time
+    )
+  }
+  private enoughSupply(v: AutoView, wait: number) {
+    const { time, match: m } = v
+    if (m.remaining < 14) return true
+
+    const staged = v.notes.filter((n) => stagingArea(n, v.side))
+    if (!this.lookahead || !v.suppliers)
+      return staged.length >= 2 || time - this.alignedSince > wait
+
+    // One loaded shot plus three pickups fills a window. An airborne
+    // Note counts once, only if its observed landing is in the pocket.
+    const ids = new Set(staged.map((n) => n.id))
+    for (const n of v.landings ?? [])
+      if (n.at > time && n.at <= time + 2 && stagingArea(n, v.side)) ids.add(n.id)
+
+    // Budget from the first clean look. Brief dodges and yaw corrections
+    // cannot restart the clock. Two suppliers can replenish the pocket
+    // during the window, so give them less time to stage the third Note.
+    this.firstLook ??= time
+    return ids.size >= 3 || time - this.firstLook > (v.suppliers === 2 ? 8 : 12)
+  }
   private plan(v: AutoView) {
     const { side, robot: b, match: m, time } = v
     const tasks: Task[] = []
-    if (v.canClimb && m.remaining < 5.6 && m.phase === 'endgame') {
+    if (this.leaveForStage(v)) {
       tasks.push({ key: 'stage', stage: true, point: STAGES[side].center })
     } else if (v.held) {
       if (
@@ -433,6 +467,7 @@ export class Auto2024 {
   }
   command(v: AutoView): Command2024 {
     const { robot: b, notes, time, match: m } = v
+    if (!v.held || m.charge !== 2 || m.amplified) this.firstLook = undefined
     if (v.pullback) {
       // A Note wedged against both walls was still winning every replan.
       // Retry it after visible displacement. A nearby robot can move
@@ -454,7 +489,7 @@ export class Auto2024 {
       const k = min(4.5, 2.3 / max(0.001, distance(b, v.pullback)))
       return { vx: (v.pullback.x - b.x) * k, vz: (v.pullback.z - b.z) * k }
     }
-    const end = v.canClimb && m.phase === 'endgame' && m.remaining < 5.6
+    const end = this.leaveForStage(v)
     if (!v.held) this.loadedSince = time
     let r = this.active
     if (v.held && r?.task.note !== undefined) this.continuation = r.task.sequence
@@ -750,16 +785,13 @@ export class Auto2024 {
     }
     const bank = goal === 'speaker' && m.charge === 2 && !m.amplified
     const aligned = fire && v.ready && v.target === goal && v.held === 'held'
-    if (!bank || !aligned) this.waitSince = time
-    // Have a first shot ready before spending the bank. A short wait for
-    // visible nearby supply is useful, but don't wait past the last cycle.
-    const stocked = notes.filter((n) => stagingArea(n, v.side)).length >= 2
+    if (!bank || !aligned) this.alignedSince = time
     const amplify =
       bank &&
-      !v.waitForCharge &&
       aligned &&
       v.autoAmplify &&
-      (stocked || time - this.waitSince > (contested ? profile.wait : 2.5) || m.remaining < 14)
+      !v.waitForCharge &&
+      this.enoughSupply(v, contested ? profile.wait : 2.5)
     if ((bank || v.waitForCharge) && aligned) r.advanced = time
     // Bias translation toward the next intake inside the scoring lane.
     // The shooter owns heading and checks both ends of a moving feed.

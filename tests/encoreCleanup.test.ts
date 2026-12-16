@@ -304,3 +304,116 @@ test('pickup lookahead cancels a teammate pickup claim or moved second Note', ()
     expect(pilot.options.some((p) => p.label.startsWith('Next'))).toBeFalse()
   }
 })
+
+test('wait for three distinct pickups before spending an automatic charge', () => {
+  for (const side of sides) {
+    const pilot = new Auto2024()
+    const v = view(side)
+    const point = (id: number, z: number) => ({ id, x: X(side, 2.6), z })
+    const ready: AutoView = {
+      ...v,
+      resupply: true,
+      suppliers: 1,
+      margin: 9,
+      ready: true,
+      notes: [point(1, 1.2), point(2, 2.3)],
+    }
+    const arrivals = [
+      { ...point(2, 2.3), at: v.time + 0.3 },
+      { ...point(3, 2.9), at: v.time - 0.1 },
+      { ...point(4, 6.5), at: v.time + 0.7 },
+      { ...point(5, 2.5), at: v.time + 3 },
+    ]
+    const waiting = pilot.command({ ...ready, landings: arrivals })
+    expect(waiting.amplify).toBeFalse()
+    expect(waiting.shoot).toBeFalse()
+    const stocked = { ...ready, landings: [{ ...point(3, 2.9), at: v.time + 0.7 }] }
+    expect(pilot.command({ ...stocked, autoAmplify: false }).amplify).toBeFalse()
+    expect(pilot.command({ ...stocked, ready: false }).amplify).toBeFalse()
+    expect(pilot.command({ ...stocked, waitForCharge: true }).shoot).toBeFalse()
+    expect(pilot.command(stocked)).toMatchObject({ amplify: true, shoot: true })
+  }
+})
+
+test('a lost look cannot renew the supply wait or spend the next charge early', () => {
+  const pilot = new Auto2024()
+  const v = view('blue')
+  const match = new Match2024()
+  match.charge = 2
+  const decide = (time: number, ready = true) => {
+    match.elapsed = time
+    return pilot.command({ ...v, time, match, ready, margin: 9, resupply: true, suppliers: 1 })
+  }
+  expect(decide(30).amplify).toBeFalse()
+  const double = new Auto2024()
+  const ready = { ...v, ready: true, margin: 9, resupply: true, suppliers: 2 as const }
+  expect(double.command(ready).amplify).toBeFalse()
+  expect(double.command({ ...ready, time: 38.1 }).amplify).toBeTrue()
+  expect(decide(41.9, false).amplify).toBeFalse()
+  expect(decide(42.1)).toMatchObject({ amplify: true, shoot: true })
+  expect(match.amplify()).toBeTrue()
+  expect(decide(43).amplify).toBeFalse()
+  match.charge = 2
+  expect(decide(60).amplify).toBeFalse()
+  match.elapsed = 137
+  expect(
+    new Auto2024().command({
+      ...v,
+      time: match.elapsed,
+      match,
+      ready: true,
+      margin: 9,
+      resupply: true,
+      suppliers: 1,
+    }).amplify,
+  ).toBeTrue()
+})
+
+test('finish an amplified shot before leaving for the Stage, then climb once empty', () => {
+  for (const side of sides) {
+    const pilot = new Auto2024()
+    const match = new Match2024(side)
+    match.elapsed = 143
+    match.charge = 2
+    expect(match.amplify()).toBeTrue()
+    match.elapsed = 145
+    const v: AutoView = {
+      ...view(side),
+      match,
+      time: 145,
+      ready: true,
+      resupply: true,
+      suppliers: 1,
+      margin: 9,
+    }
+    expect(pilot.command(v)).toMatchObject({ target: 'speaker', shoot: true })
+    expect(pilot.command({ ...v, held: undefined, ready: false }).climb).toBeTrue()
+  }
+})
+
+test('double passing splits the staging lanes and keeps the target through release', () => {
+  for (const side of sides) {
+    const g = new Game2024({ side, homeDefense: 'double', role: 'cleanup' })
+    g.match.elapsed = 40
+    const [inside, rail] = g.home.passers
+    for (const p of [inside, rail]) Object.assign(p.player.body, { x: X(side, 9.2), z: 7.12 })
+    const targets = () =>
+      [inside, rail].map((p) => {
+        p.command(g.time, true, false, 'split', g.match)
+        return { ...p.player.passTarget }
+      })
+    g.match.charge = 1
+    const [near, first] = targets()
+    g.match.charge = 2
+    const [same, far] = targets()
+    expect(same).toEqual(near)
+    expect(far.z - first.z).toBeCloseTo(1.5)
+    expect(g.match.amplify()).toBeTrue()
+    expect(targets()[1]).toEqual(far)
+    rail.player.held!.state = 'feed'
+    g.match.elapsed += 10
+    expect(targets()[1]).toEqual(far)
+    rail.player.held!.state = 'held'
+    expect(targets()[1]).toEqual(first)
+  }
+})

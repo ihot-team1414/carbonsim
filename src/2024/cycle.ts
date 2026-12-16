@@ -254,13 +254,36 @@ export class Cycle {
       singleRunner &&
       open &&
       a.floor(time).some((n) => X(s, n.x) > 11.65 && X(s, n.x) < 14.72 && n.z > 0.84 && n.z < 2.6)
+    // Reserve one last five-second trip before closing the Stage shortcut.
+    // From the gap, divert only for a visible pickup in the open pocket.
+    // An incoming pass alone can run all the way to the protected wall.
+    const finishRun =
+      singleRunner &&
+      time >= ENDGAME_START - 14 &&
+      time < ENDGAME_START - 9 &&
+      b.z > 3.35 &&
+      x < 11.96 &&
+      !available
     const hunt =
+      !finishRun &&
       singleRunner &&
       !a.held &&
       x > 8.4 &&
       x < 12.62 &&
       b.z < 4.66 &&
       (available || (incoming !== undefined && open))
+    // When a neutral outlet leaves us beside the Source with the Stage
+    // closed, load the next pass here. Crossing to the other rail would
+    // take the entire remaining pickup and shot budget.
+    if (
+      singleRunner &&
+      !a.held &&
+      time >= ENDGAME_START - 6 &&
+      match.remaining > 8 &&
+      b.z > 5.45 &&
+      x > 13.3
+    )
+      depart()
     if (hunt) this.sourcing = false
     if (
       !hunt &&
@@ -270,7 +293,7 @@ export class Cycle {
       x > 8.1 &&
       time < ENDGAME_START - 9 &&
       b.z > 2.35 &&
-      incoming === undefined
+      (incoming === undefined || finishRun)
     )
       depart()
     if (
@@ -387,8 +410,9 @@ export class Cycle {
       // the home end still needs a legal release at both feed boundaries.
       if (relay === 'midfield') {
         if (a.held.state !== 'feed') a.passTarget = point(7.16, 1.52)
+        const direct = singleRunner && b.z > 3.25
         return {
-          ...drive('Outlet to midfield', point(12.93, 1.57), yaw),
+          ...drive('Outlet to midfield', direct ? point(x, b.z) : point(12.93, 1.57), yaw),
           aim: true,
           shoot: hypot(b.vx, b.vz) < 1.8,
         }

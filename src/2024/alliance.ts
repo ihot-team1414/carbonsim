@@ -236,8 +236,12 @@ export class Alliance2024 {
     if (this.away || !this.traffic || !isStrategy(this.tactic) || next === this.tactic) return false
     // The Stage passer becomes the guard. Keep the old jobs until that
     // Note is away, every feed finishes and even paused pin counts clear.
+    // Reconfiguring a cycling pair also discards its handoff and staging
+    // decisions. Finish the delivery or automatic burst before rotating.
     const guard = this.passers[this.onRail ? 1 : 0].player
+    const staging = this.autoAmplify && this.match.charge === 2
     if (
+      (this.pair && (staging || this.match.amplified || this.pair.bots.some((c) => c.relay))) ||
       (next !== 'double' && guard.held) ||
       this.players.some((p) => p.held?.state === 'feed' || p.pinCount)
     )
@@ -395,6 +399,7 @@ export class Alliance2024 {
       this.pair.decide(this.match, manual ? this.lead : undefined, this.autoAmplify, singleRunner)
       return
     }
+    const resupply = this.traffic && isStrategy(this.tactic)
     const roaming = this.tactic === 'steal' && X(this.side, c.body.x) > 8.25 && !c.held
     const marked =
       this.tactic === 'steal' && (this.defense[0]?.deliveriesCovered(this.time) ?? false)
@@ -418,7 +423,8 @@ export class Alliance2024 {
           variation: this.variation(c),
           cleanupVariant: this.policy?.cleanup,
           roam: this.tactic === 'steal',
-          resupply: this.traffic && isStrategy(this.tactic),
+          resupply,
+          suppliers: !resupply ? 0 : this.tactic === 'double' ? 2 : 1,
           pullback: c.load.pullback(this.time, c.side, c.body),
           robot: { ...c.body },
           traffic: this.traffic,

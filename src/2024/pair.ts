@@ -6,7 +6,7 @@ import { Passer, type DefensePlay } from './traffic'
 import { ampDock, stagingArea } from './notes'
 import { X, type XZ } from './field'
 import type { Player } from './robot'
-import type { Match2024 } from './rules'
+import { ENDGAME_START, type Match2024 } from './rules'
 import type { Policy, Variant } from './strategy'
 import type { Relay } from './cycle'
 import type { Note } from './types'
@@ -136,7 +136,12 @@ class Cycler {
   }
   // Re-evaluate until the feeder starts. A defender can leave the
   // receiver just as easily as it can arrive after the pickup.
-  distribute(match: Match2024, receiverX: number | undefined, loaded: boolean) {
+  distribute(
+    match: Match2024,
+    receiverX: number | undefined,
+    loaded: boolean,
+    singleRunner: boolean,
+  ) {
     const p = this.player
     if (p.held?.state === 'feed') {
       if (p.target === 'pass' && this.relay) this.until = match.elapsed + 1.9
@@ -167,11 +172,22 @@ class Cycler {
     // Keep the hunter in the far pocket if the receiver can meet a
     // neutral drop. Otherwise clear the Wing for a pass to the Speaker.
     const advanced = receiverX > 5 || (loaded && receiverX > 3)
+    // From the Source the same neutral outlet saves a defended trip.
+    // Keep its call through a short lateral dodge. Once the Stage route
+    // closes we can also lead a partner finishing the second Amp deposit.
+    const late = match.elapsed >= ENDGAME_START - 6
+    const nearAmp = late && match.charge === 1 && receiverX < 2.6
+    const outlet =
+      singleRunner &&
+      (!loaded || nearAmp) &&
+      ((this.x > 13.3 && p.body.z > 5.45 && (receiverX > 3.5 || late)) ||
+        (this.relay === 'midfield' && this.x > 11.8))
     const short =
-      this.x > 11.8 &&
-      p.body.z < 3.25 &&
-      match.remaining > 9 &&
-      (advanced || this.relay === 'midfield')
+      outlet ||
+      (this.x > 11.8 &&
+        p.body.z < 3.25 &&
+        match.remaining > 9 &&
+        (advanced || this.relay === 'midfield'))
     this.relay = short ? 'midfield' : 'wing'
     this.landing = { x: X(p.side, short ? 6.62 : 1.84), z: 1.52 }
   }
@@ -306,7 +322,7 @@ export class CyclingPair {
       const mx = x(mate)
       const open =
         !marked(c) && mate.player !== manual && mx !== undefined && mx < this.profile.relay
-      c.distribute(match, open ? mx : undefined, held(mate) !== undefined)
+      c.distribute(match, open ? mx : undefined, held(mate) !== undefined, singleRunner)
     }
     this.queue.assign(
       match,
@@ -417,6 +433,7 @@ export class CyclingPair {
         roam: !receive,
         receive,
         ampOwner: owner,
+        suppliers: singleRunner ? 1 : 0,
         waitForCharge: wait || (pending && (c.staged === undefined || time - c.staged < 2)),
         pullback: p.load.pullback(time, p.side, p.body),
         robot: { ...p.body },

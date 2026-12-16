@@ -259,7 +259,7 @@ test('a far-wing pass is picked up in midfield before entering the home wing on 
     let pickup: number | undefined
     for (let j = 0; j < 120; j++) {
       g.step(1 / 30)
-      if (cleanup.held?.id === id) {
+      if (g.home.cleanup.held?.id === id) {
         pickup = X(side, cleanup.body.x)
         break
       }
@@ -288,5 +288,38 @@ test('two loaded midfield cyclers never call for simultaneous handoffs in any pr
     g.home.decide()
     expect(g.home.lead.command.target).not.toBe('pass')
     expect(g.home.cleanup.command.target).not.toBe('pass')
+  }
+})
+
+test('an advanced receiver gets a steady midfield call through a Source dodge', () => {
+  for (const side of sides) {
+    const g = new Game2024({ side, homeDefense: 'steal', role: 'cycler', comms: 'instant' })
+    const { lead, cleanup } = g.home
+    const at = (x: number, z: number) => ({ x: X(side, x), z })
+    cleanup.held = undefined
+    Object.assign(cleanup.body, at(5, 1.57))
+    cleanup.observe(39.9, [])
+    Object.assign(lead.body, at(14.5, 6.4))
+    g.match.elapsed = 40
+    g.home.decide(false, true)
+    expect(lead.command).toMatchObject({ target: 'pass', aim: true, shoot: true })
+    const spot = { ...lead.passTarget }
+    expect(X(side, spot.x)).toBeGreaterThan(7)
+    expect(X(side, spot.x)).toBeLessThan(8)
+    Object.assign(lead.body, at(14.2, 5.1))
+    g.match.elapsed += 0.4
+    g.home.decide(false, true)
+    expect(lead.passTarget).toEqual(spot)
+    expect(g.home.actions).toContain('Meet relay')
+    expect(g.home.counter('double')).toBeFalse()
+    lead.held = undefined
+    g.match.elapsed += 0.2
+    g.home.decide(false, true)
+    g.match.charge = 2
+    expect(g.home.counter('double')).toBeFalse()
+    expect(g.match.amplify()).toBeTrue()
+    expect(g.home.counter('double')).toBeFalse()
+    g.match.elapsed += 10.1
+    expect(g.home.counter('double')).toBeTrue()
   }
 })
