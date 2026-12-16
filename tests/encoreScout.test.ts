@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { Match2024 } from '../src/2024/rules'
 import { Game2024 } from '../src/2024/game'
 import { sides, X, type Alliance } from '../src/2024/field'
 import { lockAt, StrategyScout } from '../src/2024/scout'
@@ -66,7 +67,7 @@ test('scouting sees only delivered Teleop frames, with one vote per exposure and
 })
 
 test('either alliance counters two passers with a guard, a lone passer with stealing and cyclers with two passers', () => {
-  const expected = { double: 'single', single: 'steal', steal: 'double' }
+  const expected = { double: 'single', single: 'steal', steal: 'double' } as const
   for (const side of sides)
     for (const strategy of strategies)
       for (const offset of [0, 1, 2]) {
@@ -169,8 +170,8 @@ test('live drive holds the lineup and releases control to a fresh read', () => {
     mode: 'manual',
   })
   // Give the scout evidence different from the configured opponent.
-  watch(g.scout!, view('blue', 'double'), 15, 25)
-  g.match.elapsed = 25.08
+  watch(g.scout!, view('blue', 'double'), 15, 45)
+  g.match.elapsed = 45.08
   g.held!.state = 'floor'
   g.home.lead.held = undefined
   g.step(1 / 180, { vx: 1.4 })
@@ -185,7 +186,35 @@ test('live drive holds the lineup and releases control to a fresh read', () => {
   expect(new Game2024({ homeDefense: 'double', defense: 'adaptive' }).scout).toBeUndefined()
 })
 
-test('the Stage passer rotates to guard only against passing lineups after the common opening', () => {
+test('a productive relay earns another cycle, a short burst or a lost race returns to the live read', () => {
+  const scout = new StrategyScout('blue')
+  const match = new Match2024()
+  const frame = view('blue', 'single')
+  watch(scout, frame, 15, 32)
+  const plan = (elapsed: number, margin = 0) => {
+    match.elapsed = elapsed
+    scout.checkSupply(match, margin, 'double')
+    return scout.plan
+  }
+  expect(plan(32)).toBe('double')
+  match.charge = 2
+  match.amplify()
+  match.scoreNote('speaker')
+  match.scoreNote('speaker')
+  expect(plan(36, -30)).toBe('double')
+  match.scoreNote('speaker')
+  expect(plan(42, -18)).toBe('double')
+  expect(plan(43, -19)).toBe('steal')
+  expect(plan(57)).toBe('double')
+  expect(plan(58)).toBe('steal')
+  match.charge = 2
+  match.amplify()
+  match.scoreNote('speaker')
+  expect(plan(68)).toBe('steal')
+  expect(scout.recommendation(68)).toBeUndefined()
+})
+
+test('the Stage passer finishes the opening relay, then rotates against passing lineups if no window starts', () => {
   for (const [defense, plan] of [
     ['double', 'single'],
     ['single', 'steal'],
@@ -193,6 +222,8 @@ test('the Stage passer rotates to guard only against passing lineups after the c
   ] as const) {
     const options = { role: 'stage', defense, seed: 1414 } as const
     const g = new Game2024({ ...options, homeDefense: 'adaptive' })
+    // Leave the charge unspent so the opening trial expires without a burst.
+    g.autoAmplify = false
     const fixed = new Game2024({ ...options, homeDefense: 'double' })
     for (const game of [g, fixed]) game.step(19)
     expect(g.robot).toEqual(fixed.robot)
@@ -200,6 +231,11 @@ test('the Stage passer rotates to guard only against passing lineups after the c
     expect(g.scout!.estimate).toBeUndefined()
     g.step(14)
     expect(g.scout!.estimate).toBe(defense)
+    expect(g.home.tactic).toBe('double')
+    expect(g.home.designatedDefender).toBeUndefined()
+    expect(g.scout!.switches).toHaveLength(0)
+    g.step(13)
+    expect(g.match.windows).toHaveLength(0)
     expect(g.home.tactic).toBe(plan)
     expect(g.away!.tactic).toBe(defense)
     expect(g.home.designatedDefender).toBe(plan === 'double' ? undefined : g.home.lead)

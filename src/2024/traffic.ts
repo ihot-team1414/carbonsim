@@ -24,7 +24,15 @@ function follow(b: Body, p: XZ, yaw: number, cap = defaultLimits.maxSpeed) {
   return { vx: (p.x - b.x) * k, vz: (p.z - b.z) * k, omega: turn(wrap(yaw - b.yaw)) }
 }
 
+const relayRadius = 1.9
+
 export class Passer {
+  private readonly drop: XZ
+  // Both the partner call and the pickup list use the same camera footprint.
+  relayNotes(time: number) {
+    return this.player.floor(time).filter((n) => distance(n, this.drop) < relayRadius)
+  }
+
   readonly pad: XZ
   private spots
   private outlets
@@ -56,6 +64,9 @@ export class Passer {
   private deepRelease = false
   private aroundStage = false
   private parking = false
+  private lastPickup?: { id: number; since: number }
+  private retry?: { id: number; after: number }
+  private waiting?: number
   private throughStage = false
   private returnByRail = false
   private get relay() {
@@ -97,6 +108,7 @@ export class Passer {
     }
     this.vision = new Sight(player.perfect)
     const { side } = player
+    this.drop = { x: X(side, 7.5), z: 1.45 }
     const feed = SOURCES[side].feed
     // A single supplier can use the shorter outside circuit in either roster slot.
     // Leave the inner bay to a cycler crossing back through the Stage.
@@ -119,7 +131,7 @@ export class Passer {
     time: number,
     canScreen = true,
     soloPasser = false,
-    routes: 'solo' | 'shared' | 'split' = 'solo',
+    assignment: 'solo' | 'shared' | 'split' | 'relay' = 'solo',
     match?: Readonly<Match2024>,
     marked = false,
     roaming = false,
@@ -127,6 +139,7 @@ export class Passer {
     patrol = 0,
     singleRunner = false,
   ): Command2024 {
+    const routes = assignment === 'relay' ? 'split' : assignment
     this.screening = this.bypass = false
     const { player: a, lane: i, pad } = this
     this.duel?.begin(time, !!a.held)
@@ -176,7 +189,7 @@ export class Passer {
       return { ...cmd, target: 'pass' as const }
     }
     const point = (x: number, z: number) => ({ x: X(side, x), z })
-    const collect = (p: XZ) => {
+    const collect = (p: XZ, label = auto ? 'Collect midfield' : 'Load at Source') => {
       const heading = atan2(p.z - b.z, p.x - b.x)
       const d = distance(p, b)
       // A shove or a moving feed can leave the ring behind the rollers.
@@ -184,7 +197,7 @@ export class Passer {
       const speed =
         d < 0.36 ? -0.78 : abs(wrap(heading - b.yaw)) > 0.42 ? 0 : min(2.35, max(0, d - 0.4) * 5)
       return {
-        ...drive(auto ? 'Collect midfield' : 'Load at Source', p, heading, speed),
+        ...drive(label, p, heading, speed),
         intake: true,
       }
     }
@@ -225,11 +238,14 @@ export class Passer {
       )
       if (command) return command
     }
-    // Cleanup departs for the Stage with 5.6 s left. Budget flight,
-    // collection and shot time, plus a Source run if we are empty.
-    // Finish any feed before leaving and approach separate Park spots.
-    if (routes === 'split' && a.held?.state !== 'feed' && time >= MATCH_SECONDS - 11.5) {
-      this.parking ||= !a.held || time >= MATCH_SECONDS - 8.5
+    // A direct Source trip needs both driving legs. The two-leg relay
+    // can work later. Stop the first leg in time to receive, redirect
+    // and finish a last pickup before sending the middle robot to Park.
+    const cutoff = MATCH_SECONDS - (assignment === 'relay' ? (i ? 8.5 : 5.8) : 11.5)
+    // Finish any feed before leaving. Once committed to parking, a new
+    // stock report must not send the rail robot back across the field.
+    if (routes === 'split' && a.held?.state !== 'feed' && (this.parking || time >= cutoff)) {
+      this.parking ||= assignment === 'relay' || !a.held || time >= MATCH_SECONDS - 8.5
       if (this.parking) {
         const approach = i ? 4.54 : 6.89
         if (x > 9 && b.z < 6.88) return drive('Clear Stage for Park', point(x, 7.5), yaw)
@@ -241,6 +257,51 @@ export class Passer {
         return drive('Park at Stage', point(b.z > 4.55 ? approach : 6.16, 4.1), yaw)
       }
     }
+    // Keep the first landing well inside midfield. The rail robot never
+    // sends a Source pickup straight into our Wing. The second robot can
+    // finish an existing long carry before taking over the short leg.
+    if (assignment === 'relay' && !auto && time < cutoff) {
+      const drop = this.drop
+      const outlet = i === 1 && x > 12.5 && b.z > 5.52
+      const home = i === 0 && canFeedHome(side, b, false, SHOOTER.feedSeconds)
+      if (a.held) {
+        this.lastPickup = this.waiting = undefined
+        if (outlet || home) {
+          if (a.held.state !== 'feed')
+            a.passTarget = outlet ? drop : this.outlets[a.passes % this.outlets.length]
+          return {
+            ...drive(outlet ? 'Outlet to midfield' : 'Relay to wing', point(x, b.z)),
+            aim: true,
+            shoot: hypot(b.vx, b.vz) < 1.8,
+          }
+        }
+      } else if (i === 0) {
+        // Use delivered IDs only. A Note jammed along the wall should
+        // lose priority long enough to attempt the next delivery.
+        const n = this.relayNotes(time)
+          .filter((n) => n.id !== this.retry?.id || time >= this.retry.after)
+          .sort((u, v) => distance(u, b) - distance(v, b))[0]
+        if (n && distance(n, b) < 2.6) {
+          this.waiting = undefined
+          if (this.lastPickup?.id !== n.id) this.lastPickup = { id: n.id, since: time }
+          if (time - this.lastPickup.since < 4.5) return collect(n, 'Collect relay')
+          this.retry = { id: n.id, after: time + 3 }
+        }
+        this.lastPickup = undefined
+        // A missed call or an intercepted pass cannot reserve the
+        // handoff forever. Rejoin the direct Source route if supply dries up.
+        const setup = point(6.74, drop.z)
+        if (distance(b, setup) < 1) this.waiting ??= time
+        const inbound = a.flights?.snapshot(time).some((n) => distance(n, drop) < relayRadius)
+        if (inbound) this.waiting = time
+        if (time - (this.waiting ?? time) < 6) {
+          if (x > 12.3 && b.z > 5.3) return drive('Clear Source', point(11.55, 4.22))
+          if (x > 9.35 && b.z > 2.45) return drive('Through the Stage', point(8.64, 4.17))
+          if (x < 6.35 && b.z > 2.95) return drive('Clear Stage', point(7.42, max(b.z, 4.38)))
+          return { ...drive('Meet midfield relay', setup), intake: true }
+        }
+      }
+    } else this.lastPickup = this.waiting = this.retry = undefined
     const observed = this.vision.snapshot(time)
     const snapshot = observed && time - observed.time <= 0.25 ? observed : undefined
     const mate = snapshot && this.teammate?.snapshot(time)?.centers[0]

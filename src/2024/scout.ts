@@ -1,7 +1,7 @@
 import type { Radio, Channel } from './radio'
 import { cameraRange, DelayedCenters, framePeriod } from '../../shared/sim'
 import { LENGTH, WING_X, X, type Alliance, type XZ } from './field'
-import { AUTO_SECONDS, ENDGAME_START } from './rules'
+import { AUTO_SECONDS, ENDGAME_START, type Match2024 } from './rules'
 import type { Strategy } from './strategy'
 
 // First choice by observed rival lineup. The scout can revise it on the scoreboard.
@@ -12,7 +12,7 @@ export const counter: Readonly<Record<Strategy, Strategy>> = {
 }
 const rationale: Record<Strategy, string> = {
   double: 'Mark their rail passer and keep one supplier.',
-  steal: 'Split the supply lanes to keep Notes reaching our scorer.',
+  steal: 'Relay through midfield to keep Notes reaching our scorer.',
   single: 'Pressure their lone passer and let both cyclers hunt for Notes.',
 }
 
@@ -84,13 +84,27 @@ export class StrategyScout {
   private window?: { start: number; tactic: Strategy; read: Strategy; own: number; rival: number }
   private trials = new Map<Strategy, number>()
   private alternative?: { read: Strategy; plan: Strategy; reason: string }
+  private keepSupply = false
+  // Let the opening relay complete a real scoring cycle before breaking
+  // it up on a lineup read. The public clock and Speaker credits renew
+  // that trial only while the delivery rate and score are competitive.
+  checkSupply(match: Readonly<Match2024>, margin: number, tactic: Strategy) {
+    const w = match.lastWindow
+    const age = match.elapsed - (w?.start ?? AUTO_SECONDS)
+    this.keepSupply =
+      tactic === 'double' &&
+      !this.switches.length &&
+      (w ? match.amplified || (age < 26 && w.shots.length >= 3 && margin >= -18) : age < 29)
+  }
   get plan() {
     const read = this.estimate
+    if (read && this.keepSupply) return 'double'
     if (read) return this.alternative?.read === read ? this.alternative.plan : counter[read]
   }
   get reason() {
     const read = this.estimate
     if (!read) return ''
+    if (this.keepSupply) return 'Keep the midfield relay through a scoring cycle.'
     return this.alternative?.read === read ? this.alternative.reason : rationale[read]
   }
 

@@ -167,13 +167,14 @@ export class Auto2024 {
   private wedged = new Map<number, XZ>()
   private alignedSince = 0
   private firstLook?: number
+  private cycling = false
   private sweep = 0
   private drySince?: number
   private roaming(v: AutoView) {
     if (!v.traffic || v.match.phase !== 'teleop' || v.time >= ENDGAME_START - 9) return false
     // If neither supplier can get a pass away, turn the midfield search
     // into a real supply trip. A delivered pass still takes priority.
-    return v.roam || (v.resupply && v.time - (this.drySince ?? v.time) > 5.2)
+    return v.roam || (v.resupply && (this.cycling || v.time - (this.drySince ?? v.time) > 5.2))
   }
   private expandSearch(v: AutoView) {
     return (
@@ -241,8 +242,22 @@ export class Auto2024 {
   private leaveForStage(v: AutoView) {
     const m = v.match
     if (!v.canClimb || m.phase !== 'endgame' || m.remaining >= 5.6) return false
-    // An amplified make is worth more than a climb. Finish an intake
-    // already in progress, but don't start another empty search.
+    // A nearby amplified pickup can still beat the climb. Budget a
+    // turn and a feed, and never start another empty search.
+    if (
+      this.lookahead &&
+      v.suppliers &&
+      !v.held &&
+      m.amplified &&
+      min(m.remaining, m.ampRemaining) > 1.65 &&
+      v.notes.some(
+        (n) =>
+          stagingArea(n, v.side) &&
+          distance(n, v.robot) < 2.35 &&
+          (this.skip.get('note' + n.id) ?? 0) <= v.time,
+      )
+    )
+      return false
     return !(
       this.lookahead &&
       v.suppliers &&
@@ -269,7 +284,13 @@ export class Auto2024 {
     // cannot restart the clock. Two suppliers can replenish the pocket
     // during the window, so give them less time to stage the third Note.
     this.firstLook ??= time
-    return ids.size >= 3 || time - this.firstLook > (v.suppliers === 2 ? 8 : 12)
+    const delay = time - this.firstLook
+    if (ids.size >= 3 || delay > (v.suppliers === 2 ? 8 : 12)) return true
+    // No floor stock and no observed flight after a pass could have
+    // landed. Score once at normal value and use the remaining wait to
+    // fetch another Note. The original deadline survives that pickup.
+    if (!ids.size && delay > 1.7 && m.remaining > 19) this.cycling = true
+    return false
   }
   private plan(v: AutoView) {
     const { side, robot: b, match: m, time } = v
@@ -467,7 +488,10 @@ export class Auto2024 {
   }
   command(v: AutoView): Command2024 {
     const { robot: b, notes, time, match: m } = v
-    if (!v.held || m.charge !== 2 || m.amplified) this.firstLook = undefined
+    if (!v.autoAmplify || m.charge !== 2 || m.amplified) {
+      this.firstLook = undefined
+      this.cycling = false
+    }
     if (v.pullback) {
       // A Note wedged against both walls was still winning every replan.
       // Retry it after visible displacement. A nearby robot can move
@@ -792,6 +816,14 @@ export class Auto2024 {
       v.autoAmplify &&
       !v.waitForCharge &&
       this.enoughSupply(v, contested ? profile.wait : 2.5)
+    // Only the possession that earned the first look gets a regular
+    // shot. The replacement is reserved for the burst.
+    const cycle =
+      this.cycling &&
+      bank &&
+      !amplify &&
+      this.firstLook !== undefined &&
+      this.loadedSince <= this.firstLook
     if ((bank || v.waitForCharge) && aligned) r.advanced = time
     // Bias translation toward the next intake inside the scoring lane.
     // The shooter owns heading and checks both ends of a moving feed.
@@ -816,7 +848,7 @@ export class Auto2024 {
     this.action =
       v.waitForCharge && aligned
         ? 'Stage for amplification'
-        : bank && aligned && !amplify
+        : bank && aligned && !amplify && !cycle
           ? v.autoAmplify
             ? 'Wait for supply'
             : 'Ready · Amplify with B'
@@ -870,7 +902,7 @@ export class Auto2024 {
             )
           : omega,
       aim,
-      shoot: fire && !v.waitForCharge && (!bank || amplify),
+      shoot: fire && !v.waitForCharge && (!bank || amplify || cycle),
       target: goal,
       amplify,
       intake: !v.held,

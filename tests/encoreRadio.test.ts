@@ -258,6 +258,9 @@ test('changing playback batches leaves all noisy calls and the Overpowered match
     } as const
     const a = new Game2024(options),
       b = new Game2024(options)
+    // Hold the charge so we can check both sides of the delayed lineup
+    // change after the opening supply trial expires.
+    a.autoAmplify = b.autoAmplify = false
     const advance = (tenths: number) => {
       a.step(tenths / 10)
       for (let i = 0; i < tenths; i++) {
@@ -269,17 +272,14 @@ test('changing playback batches leaves all noisy calls and the Overpowered match
     advance(defense === 'single' ? 238 : 320)
     expect(a.home.radio!.lost).toBeGreaterThan(0)
     expect(a.scout!.estimate).toBe(defense)
-    // The lone-runner read is confirmed before the loaded passer
-    // clears its handoff. Check parity across that release as well.
-    if (defense === 'single') {
-      expect(a.home.tactic).toBe('double')
-      expect(a.scout!.switches).toEqual(b.scout!.switches)
-      expect(a.home.players.some((p) => p.held)).toBeTrue()
-      advance(10)
-      expect(a.coveringRunner).toBeTrue()
-      expect(a.scout!.switches).toEqual(b.scout!.switches)
-      advance(82)
-    }
+    expect(a.home.tactic).toBe('double')
+    expect(a.scout!.switches).toHaveLength(0)
+    expect(a.scout!.switches).toEqual(b.scout!.switches)
+    advance(defense === 'single' ? 202 : 120)
+    expect(a.coveringRunner).toBeFalse()
+    expect(a.scout!.switches).toHaveLength(0)
+    advance(20)
+    expect(a.coveringRunner).toBe(defense === 'single')
     if (defense === 'steal') expect(a.scout!.switches).toHaveLength(0)
     else expect(a.scout!.switches[0]?.plan).toBe(defense === 'double' ? 'single' : 'steal')
     expect(a.home.radio).toEqual(b.home.radio)

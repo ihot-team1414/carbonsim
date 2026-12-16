@@ -11,7 +11,7 @@ import { Player } from './robot'
 import { SPEAKERS, SOURCES, STAGES, LENGTH, X, sign, type Alliance, type XZ } from './field'
 import { floorNote, stagingArea, stagingSpots } from './notes'
 import { fieldZone } from './zones'
-import { ENDGAME_START, Match2024 } from './rules'
+import { AUTO_SECONDS, ENDGAME_START, Match2024 } from './rules'
 import type { Role, Launch, Note, Defense, Rotation, Comms } from './types'
 
 // Selected by tools/2024/selfPlay.ts. Both alliances use these bounds.
@@ -37,10 +37,12 @@ export class Alliance2024 {
   readonly radio?: Radio
   readonly lineup: LineupCall
   private lane?: Channel<{ marked: boolean; roaming: boolean; passes: number }>
+  private readonly relayStock: Channel<number>
   private deliveries: Channel<XZ>[] = []
   clearCalls() {
     this.pair?.clearCalls()
     this.lane?.clear()
+    this.relayStock.clear()
     this.deliveries.forEach((link) => link.clear())
   }
   get ampOwner() {
@@ -189,6 +191,7 @@ export class Alliance2024 {
     const radio = (this.radio = comms === 'noisy' ? new Radio(seed) : undefined)
     this.lineup = new LineupCall(radio)
     this.lane = radio?.channel(3)
+    this.relayStock = radio?.channel(4) ?? new Channel()
     if (comms !== 'classic')
       this.deliveries = [5, 6].map((id) => radio?.channel<XZ>(id) ?? new Channel<XZ>())
     const role = this.openingRole
@@ -452,10 +455,17 @@ export class Alliance2024 {
     // cycler to challenge a pickup. The guard always has first refusal.
     const guard = this.designatedDefender
     const order = guard && guard === this.passers[1]?.player ? [1, 0] : [0, 1]
-    // Reserve both legs of the Stage route in our automated lineup.
-    // Live drivers can change lanes and choose their own last cycle.
+    // Finish the opening supply trip on split lanes, then set up a
+    // two-leg relay. Live drivers still choose their own passing lanes.
     const split = this.tactic === 'double' && !this.away && !manual
+    const relay = split && this.time > AUTO_SECONDS + 9
     const routes = split ? 'split' : this.rotating || this.tactic === 'double' ? 'shared' : 'solo'
+    // When the handoff already holds a burst's worth, the rail runner
+    // takes a direct trip instead of knocking more Notes into the pile.
+    const middle = this.onRail ? 1 : 0
+    if (relay)
+      this.relayStock.send(this.time, () => this.passers[middle].relayNotes(this.time).length)
+    const full = relay && (this.relayStock.read(this.time) ?? 0) >= 4
     let screening = false
     order.forEach((i) => {
       const p = this.passers[i]
@@ -469,7 +479,7 @@ export class Alliance2024 {
           this.time,
           available,
           this.soloPasser,
-          routes,
+          relay && (i === middle || !full || p.player.held?.state === 'feed') ? 'relay' : routes,
           this.match,
           this.lane ? !!report?.marked : marked,
           this.lane ? !!report?.roaming : roaming,

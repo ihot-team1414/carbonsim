@@ -417,3 +417,76 @@ test('double passing splits the staging lanes and keeps the target through relea
     expect(targets()[1]).toEqual(first)
   }
 })
+
+test('a dry pocket gets one ordinary cycle without spending or renewing the charge', () => {
+  for (const side of sides) {
+    const pilot = new Auto2024()
+    const v: AutoView = { ...view(side), margin: 8, ready: true, suppliers: 2, resupply: true }
+    const at = (time: number, extra: Partial<AutoView> = {}) =>
+      pilot.command({ ...v, time, ...extra })
+    expect(at(30)).toMatchObject({ amplify: false, shoot: false })
+    const inbound = { x: X(side, 2.55), z: 1.7, id: 10, at: 32.7 }
+    expect(at(31.8, { landings: [inbound] }).shoot).toBeFalse()
+    expect(at(32)).toMatchObject({ target: 'speaker', shoot: true, amplify: false })
+    at(32.2, { held: undefined, ready: false })
+    expect(pilot.supplying).toBeTrue()
+    at(32.4, { held: undefined, ready: false, notes: [{ id: 12, x: X(side, 4.1), z: 1.5 }] })
+    expect(pilot.pickup).toBe(12)
+    expect(at(35)).toMatchObject({ shoot: false, amplify: false })
+    expect(at(38.1)).toMatchObject({ shoot: true, amplify: true })
+    const manual = new Auto2024()
+    for (const time of [30, 32, 45])
+      expect(manual.command({ ...v, autoAmplify: false, time })).toMatchObject({
+        shoot: false,
+        amplify: false,
+      })
+  }
+})
+
+test('the last nearby pickup can finish an active burst with time for the shot', () => {
+  const pilot = new Auto2024()
+  const v = view('red')
+  const match = new Match2024('red')
+  match.elapsed = 142
+  match.charge = 2
+  match.amplify()
+  const next: AutoView = {
+    ...v,
+    match,
+    time: 145,
+    held: undefined,
+    suppliers: 2,
+    notes: [{ x: X('red', 2.7), z: 2, id: 23 }],
+  }
+  match.elapsed = 145
+  expect(pilot.command(next).intake).toBeTrue()
+  expect(pilot.pickup).toBe(23)
+  match.elapsed = 149
+  expect(pilot.command({ ...next, time: 149 }).climb).toBeTrue()
+})
+
+test('the linked cleanup opening scores through the old pause and fills its first burst', () => {
+  const g = new Game2024({
+    seed: 72579,
+    side: 'red',
+    role: 'cleanup',
+    homeDefense: 'adaptive',
+    defense: 'single',
+    comms: 'noisy',
+    difficulty: 'overpowered',
+  })
+  g.step(30)
+  const player = g.home.lead
+  const held = player.held!.id
+  expect(g.match.charge).toBe(2)
+  g.step(4)
+  const regular = g.launches.find((l) => l.player === '1414' && l.id === held && l.time > 30)
+  expect(regular?.scored).toBe('speaker')
+  expect(g.match.charge).toBe(2)
+  expect(player.held?.id).toBeDefined()
+  expect(player.held?.id).not.toBe(held)
+  g.step(14)
+  expect(g.match.windows[0].start).toBeLessThan(40)
+  expect(g.match.windows[0].shots).toHaveLength(4)
+  expect(g.referee.calls.some((c) => c.side === 'red' && c.rule === 'G414')).toBeFalse()
+}, 20000)

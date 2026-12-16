@@ -282,8 +282,10 @@ export class Game2024 {
     observer.update(time)
     const margin = this.match.score - away.match.score
     const adaptive = this.homeDefense === 'adaptive'
-    if (adaptive && !manual && isStrategy(home.tactic))
+    if (adaptive && !manual && isStrategy(home.tactic)) {
+      observer.checkSupply(this.match, margin, home.tactic)
       observer.assess(time, home.tactic, this.match.notePoints, away.match.notePoints, margin)
+    }
 
     // With a fixed lineup a read can change coverage only. Either
     // instruction must still survive the same radio delay and loss.

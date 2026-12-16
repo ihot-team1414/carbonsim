@@ -181,3 +181,74 @@ test('a dry late interception allows one outside supply run and leaves time to p
     expect(x).toBeLessThan(7)
   }
 })
+
+test('the two-leg relay acts on delivered counts, keeps a committed feed and resumes direct supply', () => {
+  for (const side of sides) {
+    for (const role of ['cleanup', 'passer'] as const) {
+      const g = new Game2024({
+        side,
+        role,
+        homeDefense: 'double',
+        defense: 'single',
+        comms: 'noisy',
+      })
+      const [middle, rail] =
+        role === 'cleanup' ? g.home.passers : [g.home.passers[1], g.home.passers[0]]
+      const state = (time: number) => {
+        g.match.elapsed = time
+        g.home.decide()
+        return rail.action
+      }
+      Object.assign(rail.player.body, { x: X(side, 13.8), z: 7.15 })
+      Object.assign(middle.player.body, { x: X(side, 7.1), z: 1.45 })
+      const stock = Array.from({ length: 4 }, (_, id) =>
+        floorNote(id, { x: X(side, 7.6), z: 0.7 + id * 0.5 }),
+      )
+      middle.player.observe(30, stock)
+      expect(state(30.05)).toBe('Outlet to midfield')
+      const target = { ...rail.player.passTarget }
+      expect(X(side, target.x)).toBeGreaterThan(7)
+      expect(middle.action).toBe('Relay to wing')
+      expect(X(side, middle.player.passTarget.x)).toBeLessThan(3.35)
+      expect(middle.relayNotes(30.07)).toHaveLength(0)
+      expect(middle.relayNotes(30.09)).toHaveLength(4)
+      // Move the actual Notes after exposure. The first delivered call
+      // still counts all four and has its own delay after the camera.
+      stock.forEach((n) => {
+        n.z = 7
+      })
+      expect(state(30.21)).toBe('Outlet to midfield')
+      expect(state(30.35)).toBe('Outlet to midfield')
+      rail.player.held!.state = 'feed'
+      for (let j = 0; j < 10; j++) state(30.5 + j * 0.2)
+      expect(rail.player.passTarget).toEqual(target)
+      rail.player.held!.state = 'held'
+      expect(state(32.45)).not.toBe('Outlet to midfield')
+      g.home.clearCalls()
+      expect(state(32.5)).toBe('Outlet to midfield')
+    }
+  }
+})
+
+test('midfield can abandon a blocked pickup and take a Source trip when the relay goes dry', () => {
+  const g = new Game2024({ side: 'blue', homeDefense: 'double', role: 'cleanup' })
+  const p = g.home.passers[0]
+  Object.assign(p.player.body, { x: 6.74, z: 1.45 })
+  p.player.held = undefined
+  const run = (time: number) => {
+    p.command(time, true, false, 'relay', g.match)
+    return p.action
+  }
+  const first = floorNote(0, { x: 7.52, z: 1.45 })
+  const next = floorNote(1, { x: 7.8, z: 2.05 })
+  p.player.observe(29.9, [first, next])
+  expect(run(30)).toBe('Collect relay')
+  expect(p.path.at(-1)).toMatchObject({ x: first.x, z: first.z })
+  run(34.6)
+  expect(run(34.7)).toBe('Collect relay')
+  expect(p.path.at(-1)).toMatchObject({ x: next.x, z: next.z })
+  p.player.observe(35, [])
+  expect(run(35.1)).toBe('Meet midfield relay')
+  expect(run(41.2)).not.toBe('Meet midfield relay')
+  expect(X('blue', p.path.at(-1)!.x)).toBeGreaterThan(8)
+})

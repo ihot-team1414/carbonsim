@@ -18,11 +18,13 @@ class Gap {
   }
 }
 
+// Use a second, non-overlapping set of seeds for validation.
 const set = process.argv[2] ?? 'all'
-if (!['all', 'cleanup', 'rotation', 'linked', 'single'].includes(set))
-  throw Error('Expected all, cleanup, rotation, linked or single')
+const offset = set === 'validation' ? 13867 : 0
+if (!['all', 'cleanup', 'rotation', 'linked', 'single', 'validation'].includes(set))
+  throw Error('Expected all, cleanup, rotation, linked, single or validation')
 console.log(
-  'seed,side,role,rival,difficulty,max1414,excess1414,maxTeam,excessTeam,windows,amplified,full,notes,earned,score,against,awayAmplified',
+  'seed,side,role,rival,difficulty,max1414,excess1414,maxTeam,excessTeam,windows,amplified,full,notes,earned,score,against,awayAmplified,waitTeam,stillTeam,still1414,hold1414,still30to40,regular,partialWithoutMiss,latePartial,g414',
 )
 for (const options of openings()) {
   const { seed, side, role, defense, difficulty } = options
@@ -34,14 +36,33 @@ for (const options of openings()) {
     (set === 'single' && defense !== 'single')
   )
     continue
-  const g = new Game2024(options)
+  const g = new Game2024({ ...options, seed: seed + offset })
+  let wait = 0,
+    stillTeam = 0,
+    still1414 = 0,
+    streak = 0,
+    longest = 0,
+    opening = 0
   const team = g.home
   const gaps = team.players.map(() => new Gap())
   for (let j = 1; j <= MATCH_SECONDS * hz; j++) {
     g.step(1 / hz)
     if (j <= AUTO_SECONDS * hz || j > (MATCH_SECONDS - 5.6) * hz) continue
-    const { defender, contester } = team
+    const { defender, contester, actions } = team
     team.players.forEach((p, k) => {
+      // Loaded waiting is invisible to the possession gap. Low speed
+      // also includes aiming and feed time, so report the action separately.
+      const still = !!p.held && g.match.charge === 2 && Math.hypot(p.body.vx, p.body.vz) < 0.25
+      if (actions[k] === 'Wait for supply') wait++
+      if (still) stillTeam++
+      if (p === team.lead) {
+        streak = still ? streak + 1 : 0
+        longest = Math.max(longest, streak)
+        if (still) {
+          still1414++
+          if (j > 30 * hz && j <= 40 * hz) opening++
+        }
+      }
       const name = team.names[k]
       gaps[k].sample(
         !p.held &&
@@ -57,9 +78,18 @@ for (const options of openings()) {
   const buckets = m.windows.map((w) => w.shots.length)
   if (buckets.reduce((n, x) => n + x, 0) !== m.counts.amplified)
     throw Error('Missing window credit')
+  // Count attempts by launch time only for partial bursts. A successful
+  // crossing after the deadline belongs to ordinary scoring.
+  const partial = m.windows.filter((w) => w.shots.length < 4)
+  const clean = partial.filter(
+    (w) =>
+      !g.launches.some(
+        (l) => l.target === 'speaker' && !l.scored && l.time >= w.start && l.time < w.start + 10,
+      ),
+  )
   console.log(
     [
-      seed,
+      seed + offset,
       side,
       role,
       defense,
@@ -76,6 +106,15 @@ for (const options of openings()) {
       m.score,
       away.score,
       away.counts.amplified,
+      wait / hz,
+      stillTeam / hz,
+      still1414 / hz,
+      longest / hz,
+      opening / hz,
+      m.counts.speaker,
+      clean.length,
+      partial.filter((w) => w.start + 10 > MATCH_SECONDS).length,
+      g.referee.calls.filter((c) => c.side === side && c.rule === 'G414').length,
     ].join(','),
   )
 }
