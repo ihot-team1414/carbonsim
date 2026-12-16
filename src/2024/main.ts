@@ -75,6 +75,7 @@ const traffic = input('trafficOn'),
   defense = el<HTMLSelectElement>('defense'),
   comms = el<HTMLSelectElement>('comms'),
   difficulty = el<HTMLSelectElement>('difficulty'),
+  passVision = el<HTMLSelectElement>('passVision'),
   homeDefense = el<HTMLSelectElement>('homeDefense'),
   alliance = el<HTMLSelectElement>('alliance')
 const play = el<HTMLButtonElement>('play'),
@@ -84,6 +85,7 @@ alliance.value = query.get('side') === 'red' ? 'red' : 'blue'
 traffic.checked = query.get('traffic') !== '0'
 comms.value = query.get('comms') ?? 'noisy'
 if (!comms.value) comms.value = 'noisy'
+passVision.value = query.get('passVision') === 'previous' ? 'previous' : 'area'
 difficulty.value = query.get('difficulty') === 'overpowered' ? 'overpowered' : 'standard'
 const requestedRole = query.get('role') as Role | null
 for (const mode of strategies) el('matchStrategies').append(new Option(strategyNames[mode], mode))
@@ -126,6 +128,7 @@ const makeGame = (seed: number) =>
     defense: rivalChoice(),
     homeDefense: homeChoice(),
     comms: comms.value as Comms,
+    passVision: passVision.value === 'previous' ? 'previous' : 'area',
     difficulty: difficulty.value === 'overpowered' ? 'overpowered' : 'standard',
     role: role.value as keyof typeof roleNames,
     side: alliance.value === 'red' ? 'red' : 'blue',
@@ -413,6 +416,12 @@ function update() {
       : game.comms === 'instant'
         ? 'Our calls arrive instantly.'
         : 'Original team coordination.'
+    stat(
+      'passDetail',
+      game.passVision === 'area'
+        ? 'Only 1414 predicts the landing point and time. The other five cover a roughly 2 m square until they see the Note on the floor.'
+        : 'Both teams can predict landing points and time interceptions. This restores the earlier pass model.',
+    )
     stat(
       'radioDetail',
       calls +
@@ -845,6 +854,7 @@ async function start() {
     url.searchParams.set('defense', game.defense)
     url.searchParams.set('comms', game.comms)
     url.searchParams.set('difficulty', game.difficulty)
+    url.searchParams.set('passVision', game.passVision)
     url.searchParams.set('homeDefense', game.homeDefense)
     url.searchParams.set('side', game.side)
     url.searchParams.set('mode', game.mode)
@@ -864,6 +874,7 @@ async function start() {
     defense.value = game.defense
     comms.value = game.comms
     difficulty.value = game.difficulty
+    passVision.value = game.passVision
     setRoles(game.homeDefense, game.role)
     el('scouting').hidden = !game.scout
     stat('roleLabel', game.scout ? '1414 start' : '1414 role')
@@ -891,7 +902,7 @@ async function start() {
         autoAmplify: game.autoAmplify,
       }),
     )
-  for (const select of [role, homeDefense, defense, comms, difficulty])
+  for (const select of [role, homeDefense, defense, comms, difficulty, passVision])
     select.onchange = () => {
       if (select === homeDefense) setRoles(homeChoice(), role.value)
       if (select === role && role.value === 'defender') game.mode = 'auto'

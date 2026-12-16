@@ -2,7 +2,8 @@ import { expect, test } from 'bun:test'
 import { Game2024 } from '../src/2024/game'
 import { AmpQueue } from '../src/2024/pair'
 import { ampDock, floorNote, solveShot } from '../src/2024/notes'
-import { X, sides } from '../src/2024/field'
+import { X, sides, NOTE_RADIUS } from '../src/2024/field'
+import { wingEdge } from '../src/2024/zones'
 import { trained } from '../src/2024/strategy'
 
 test('either loaded cycler can win the Amp and its flight reserves the second charge', () => {
@@ -260,7 +261,9 @@ test('a far-wing pass is picked up in midfield before entering the home wing on 
     for (let j = 0; j < 120; j++) {
       g.step(1 / 30)
       if (g.home.cleanup.held?.id === id) {
-        pickup = X(side, cleanup.body.x)
+        // The intake can be over the tape while the chassis is behind it.
+        // Check the ring at pickup, which is what G414 constrains.
+        pickup = X(side, g.notes[id].x)
         break
       }
     }
@@ -268,7 +271,7 @@ test('a far-wing pass is picked up in midfield before entering the home wing on 
     expect(pass?.target).toBe('pass')
     expect(pass?.zone).toBe('Opponent wing')
     expect(pass?.receivedBy).toBe('P1')
-    expect(pickup).toBeGreaterThan(6)
+    expect(pickup! - NOTE_RADIUS).toBeGreaterThan(wingEdge)
     expect(pickup).toBeLessThan(8)
     expect(g.referee.calls.filter((c) => c.rule === 'G414')).toEqual([])
   }

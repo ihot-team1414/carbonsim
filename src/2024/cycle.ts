@@ -5,7 +5,7 @@ import { SHOOTER } from './notes'
 import type { Player } from './robot'
 import { ENDGAME_START, MATCH_SECONDS, type Match2024 } from './rules'
 import { cycleProfiles, type Variant } from './strategy'
-import type { Command2024, DecisionPoint, Landing, Note } from './types'
+import type { Command2024, DecisionPoint, Note } from './types'
 import { ampLength, canFeedHome, opponent, pocket } from './zones'
 
 const { hypot, atan2, min, max, cos, PI } = Math
@@ -103,7 +103,9 @@ export class Cycle {
     private intercept: Variant = 0,
     private adaptive = false,
   ) {
-    if (intercept) this.inbound = new Incoming(player.perfect)
+    // The lane-crossing estimator can also time an approach. Area-only
+    // cyclers use the same broad report as every other receiving job.
+    if (intercept && !player.flights.areaOnly) this.inbound = new Incoming(player.perfect)
   }
   resumeAfterDefense() {
     this.target = undefined
@@ -123,7 +125,7 @@ export class Cycle {
     drive: Drive,
     scorer: XZ | undefined,
     lane: number,
-    drop: Landing | undefined,
+    drop: XZ | undefined,
     incoming: number | undefined,
     dry: boolean,
   ): Command2024 | undefined {
@@ -205,13 +207,20 @@ export class Cycle {
       b = a.body,
       s = a.side,
       x = X(s, b.x)
-    const drop =
-      singleRunner && !a.held
+    const patch =
+      this.intercept && !a.held
         ? a.flights
-            ?.snapshot(time)
+            .areas(time)
+            .find((p) => p.toward === opponent(s) && X(s, p.x) > 11.7 && p.z < 3.4)
+        : undefined
+    const drop =
+      patch ??
+      (singleRunner && !a.held
+        ? a
+            .landings(time)
             .filter((p) => X(s, p.x) > 11.7 && X(s, p.x) < 15.32 && p.z < 3.4)
             .sort((p, q) => p.at - q.at)[0]
-        : undefined
+        : undefined)
     const incoming = drop ? drop.z : this.inbound?.predict(time, a)
     if (incoming !== undefined) this.lastIncoming = time
     const profile = cycleProfiles[this.variant]

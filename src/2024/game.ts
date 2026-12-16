@@ -24,6 +24,7 @@ export class Game2024 {
   readonly traffic
   readonly comms
   readonly passPolicy
+  readonly passVision
   readonly equalRobots
   readonly difficulty
   readonly defense
@@ -170,6 +171,7 @@ export class Game2024 {
     this.side = options.side ?? 'blue'
     this.mode = options.mode ?? 'auto'
     this.traffic = options.traffic ?? true
+    this.passVision = options.passVision ?? 'area'
     this.passPolicy = options.passPolicy ?? 'adapt'
     this.equalRobots = options.equalRobots ?? false
     this.comms = options.comms ?? 'classic'
@@ -210,6 +212,7 @@ export class Game2024 {
       this.traffic ? this.comms : 'classic',
       this.equalRobots,
       this.passPolicy,
+      this.passVision,
     )
     if (this.traffic && (this.homeDefense === 'adaptive' || this.homeDefense === 'steal'))
       this.observer = new StrategyScout(this.side, this.home.radio)
@@ -231,6 +234,7 @@ export class Game2024 {
         this.difficulty === 'overpowered' ? 'instant' : this.comms,
         this.equalRobots,
         this.passPolicy,
+        this.passVision,
       )
       this.sides.push(this.away)
     }
@@ -261,6 +265,7 @@ export class Game2024 {
       comms: this.comms,
       equalRobots: this.equalRobots,
       passPolicy: this.passPolicy,
+      passVision: this.passVision,
       difficulty: this.difficulty,
       role: nextRole(openingStrategy(this.homeDefense), this.role),
     })

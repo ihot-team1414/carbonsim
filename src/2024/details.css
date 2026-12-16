@@ -271,7 +271,8 @@
   appearance: auto;
   cursor: pointer;
 }
-#guideTrials tr:last-child {
+#guideTrials[data-highlight='area'] [data-policy='area'],
+#guideTrials[data-highlight='adapt'] [data-policy='adapt'] {
   color: var(--accent-text);
   font-weight: 600;
 }

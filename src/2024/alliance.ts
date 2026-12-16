@@ -14,7 +14,7 @@ import { SPEAKERS, SOURCES, STAGES, LENGTH, X, sign, type Alliance, type XZ } fr
 import { floorNote, stagingArea, stagingSpots } from './notes'
 import { fieldZone } from './zones'
 import { AUTO_SECONDS, ENDGAME_START, Match2024 } from './rules'
-import type { Role, Launch, Note, Defense, Rotation, Comms, PassPolicy } from './types'
+import type { Role, Launch, Note, Defense, Rotation, Comms, PassPolicy, PassVision } from './types'
 
 // Selected by tools/2024/selfPlay.ts. Both alliances use these bounds.
 export const defaultRotation: Rotation = { start: 25, finish: 95 }
@@ -194,6 +194,7 @@ export class Alliance2024 {
     readonly comms: Comms = 'classic',
     equalRobots = false,
     private readonly passPolicy: PassPolicy = 'adapt',
+    passVision: PassVision = 'area',
   ) {
     this.pilot = new Auto2024(!away)
     const radio = (this.radio = comms === 'noisy' ? new Radio(seed) : undefined)
@@ -217,6 +218,7 @@ export class Alliance2024 {
         notes,
         perfect,
         equalRobots ? roster[0] : undefined,
+        passVision,
       )
     const own = role === 'cleanup'
     // Keep the physical opening lanes fixed as 1414 swaps roster slots.
@@ -361,7 +363,7 @@ export class Alliance2024 {
         for (const p of this.players) p.evasion?.observe(this.time, p.body, rivals)
       }
       for (const steal of this.interceptions.values())
-        steal.observe(this.time, this.players, opponents, notes, rival.match)
+        steal.observe(this.time, this.players, opponents, rival.match)
       this.pair?.observe(this.time, notes, bodies, opponents)
       this.defense.forEach((d) => d.observe(this.time, opponents, rival.match.amplified))
       this.passers.forEach((p, i) =>
@@ -471,12 +473,12 @@ export class Alliance2024 {
           robot: { ...c.body },
           traffic: this.traffic,
           passes: this.lane && c !== this.lead ? (report?.passes ?? 0) : this.reserved,
-          receive,
+          receive: c.flights.receive(this.time, c.side, c.body, receive),
           passTarget: c.passTarget,
           canClimb: !manual,
           autoAmplify: this.autoAmplify,
           notes: c.floor(this.time),
-          landings: c.flights?.snapshot(this.time),
+          landings: c.landings(this.time),
           peers: this.tracker.snapshot(this.time).tracks,
           held: c.held?.state,
           ready: c.ready,

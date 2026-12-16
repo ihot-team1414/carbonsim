@@ -50,14 +50,14 @@ try {
     assert.ok(await page.locator('.guideBody').evaluate((e) => e.scrollWidth <= e.clientWidth))
   }
   for (const [key, wins] of Object.entries({
-    all: '37/48',
-    double: '8/16',
-    steal: '16/16',
-    single: '13/16',
+    all: ['37/48', '36/48'],
+    double: ['8/16', '8/16'],
+    steal: ['16/16', '12/16'],
+    single: ['13/16', '16/16'],
   })) {
     await page.locator('#trialFilter').selectOption(key)
-    assert.equal(
-      await page.locator('#guideTrials tr:last-child td:nth-child(2)').textContent(),
+    assert.deepEqual(
+      await page.locator('#guideTrials tr:nth-last-child(-n+2) td:nth-child(2)').allTextContents(),
       wins,
     )
   }
@@ -65,7 +65,7 @@ try {
   await page.locator('#guideDownload').click()
   assert.deepEqual(
     readFileSync(await (await download).path()),
-    readFileSync('docs/interceptions2024.csv'),
+    readFileSync('src/2024/interceptions2024.csv'),
   )
   assert.equal(await elapsed(), paused)
   await page.keyboard.press('Escape')
@@ -81,6 +81,25 @@ try {
   await page.locator('#guideClose').click()
   assert.equal(await page.locator('#play').getAttribute('aria-label'), 'Play match')
   assert.equal(await elapsed(), replay)
+  await page.setViewportSize({ width: 1024, height: 720 })
+  await page.locator('#goLive').click()
+  await page.locator('#strategy').click()
+  const forecasts = page.getByRole('combobox', { name: 'Pass forecasts' })
+  assert.equal(await forecasts.inputValue(), 'area')
+  for (const mode of ['previous', 'area']) {
+    await forecasts.selectOption(mode)
+    const repeat = new URL(await page.locator('#repeatRun').getAttribute('href'))
+    assert.equal(repeat.searchParams.get('seed'), '72579')
+    assert.equal(repeat.searchParams.get('passVision'), mode)
+    assert.equal(Number(await elapsed()), 0)
+    await open()
+    await page.locator('[aria-controls=guideVision]').click()
+    assert.match(
+      await page.locator('#guideForecast').textContent(),
+      mode === 'area' ? /8 × 4/ : /previous model/,
+    )
+    await page.locator('#guideClose').click()
+  }
   assert.deepEqual(errors, [])
   console.log(
     'Verified the Encore social card, six guide topics, filtered results, CSV and replay.',

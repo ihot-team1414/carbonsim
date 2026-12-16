@@ -32,6 +32,7 @@ for (const seed of seeds.length ? seeds : [1414]) {
   const game = new Game2024({
     seed,
     equalRobots: args.includes('--equal'),
+    passVision: args.includes('--previous-passes') ? 'previous' : 'area',
     comms: args.includes('--noisy') ? 'noisy' : args.includes('--instant') ? 'instant' : 'classic',
     difficulty: args.includes('--overpowered') ? 'overpowered' : 'standard',
     defense,
@@ -69,6 +70,7 @@ for (const seed of seeds.length ? seeds : [1414]) {
     JSON.stringify({
       side: game.side,
       role: game.role,
+      passVision: game.passVision,
       comms: game.comms,
       equalRobots: game.equalRobots,
       difficulty: game.difficulty,

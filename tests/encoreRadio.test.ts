@@ -206,9 +206,9 @@ test('only Overpowered gets all Notes and exact, unoccluded current tracks at ev
   }
 })
 
-test('a distant pass can be intercepted on the first exact frame, without waiting for a camera pair', () => {
+test('the previous model can time a distant pass on one exact frame', () => {
   for (const side of sides) {
-    const g = new Game2024({ side, difficulty: 'overpowered' })
+    const g = new Game2024({ side, difficulty: 'overpowered', passVision: 'previous' })
     const p = g.away!.lead
     const n = floorNote(1, { x: X(p.side, 11.6), z: 2.325 })
     Object.assign(n, { state: 'flight', vx: sign(p.side) * 4, vz: -1.5 })

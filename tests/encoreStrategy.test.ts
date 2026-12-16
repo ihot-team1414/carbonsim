@@ -146,24 +146,40 @@ test('Note stealing rotates two cyclers and one rail defender on either alliance
   }
 })
 
-test('a cycler can take a stolen delivery home and score it directly', () => {
-  const g = new Game2024({ seed: 4521, homeDefense: 'steal', defense: 'double', role: 'cycler' })
-  g.step(150)
-  const stolen = g.away!.launches.filter((l) => l.intercepted && l.receivedBy === '1414')
-  expect(stolen.length).toBeGreaterThan(0)
-  expect(g.home.takeaways[0]).toBeGreaterThanOrEqual(stolen.length)
-  expect(
-    stolen.some((s) =>
-      g.launches.some(
-        (l) => l.id === s.id && l.time > s.time && l.player === '1414' && l.scored === 'speaker',
-      ),
-    ),
-  ).toBeTrue()
-  expect(g.home.takeaways.reduce((sum, n) => sum + n, 0)).toBe(g.home.steals)
-  expect(
-    g.launches.some((l) => l.time > 15 && l.player === '1414' && l.target === 'speaker'),
-  ).toBeTrue()
-}, 45000)
+// The same 1414 cycler finishes the steal itself in both games. The
+// changed supply leaves the Amp job open in the area-only match.
+for (const [passVision, goal] of [
+  ['previous', 'speaker'],
+  ['area', 'amp'],
+] as const)
+  test(
+    'a cycler takes a stolen delivery home and scores it directly in the ' + goal,
+    () => {
+      const g = new Game2024({
+        passVision,
+        seed: 4521,
+        homeDefense: 'steal',
+        defense: 'double',
+        role: 'cycler',
+      })
+      g.step(150)
+      const stolen = g.away!.launches.filter((l) => l.intercepted && l.receivedBy === '1414')
+      expect(stolen.length).toBeGreaterThan(0)
+      expect(g.home.takeaways[0]).toBeGreaterThanOrEqual(stolen.length)
+      expect(
+        stolen.some((s) =>
+          g.launches.some(
+            (l) => l.id === s.id && l.time > s.time && l.player === '1414' && l.scored === goal,
+          ),
+        ),
+      ).toBeTrue()
+      expect(g.home.takeaways.reduce((sum, n) => sum + n, 0)).toBe(g.home.steals)
+      expect(
+        g.launches.some((l) => l.time > 15 && l.player === '1414' && l.target === 'speaker'),
+      ).toBeTrue()
+    },
+    45000,
+  )
 
 test('a full match can turn a stolen delivery into a legal same-Note relay and a teammate score', () => {
   const g = new Game2024({ seed: 930, homeDefense: 'steal', defense: 'double', role: 'cycler' })

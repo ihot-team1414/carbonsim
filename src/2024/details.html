@@ -95,10 +95,11 @@
     </p>
     <h3>Reading a pass</h3>
     <p>
-      Two consecutive 3D sightings give a flight velocity. The pilot projects gravity, bounce and
-      roll to meet the ring with the front intake. A floor sighting replaces the prediction. A
-      deflection can send the Note somewhere else.
+      1414 uses two consecutive 3D sightings to estimate velocity. It accounts for gravity, bounce
+      and roll to time the approach with its front intake. A floor sighting replaces the prediction.
+      A deflection can send the Note somewhere else.
     </p>
+    <p id="guideForecast"></p>
     <h3>Team calls</h3>
     <p>
       <b>Noisy</b> sends up to five reports per second per channel. One in ten drops on average.
@@ -241,9 +242,9 @@
     >
   </section>
   <section id="guideResults" hidden>
-    <h2>What changed when both teams could steal?</h2>
+    <h2>How do pass forecasts affect scoring?</h2>
     <p>
-      We ran 48 starting setups under three policies for a total of 144 simulated games. Each setup
+      We ran 48 starting setups under four policies for a total of 192 simulated games. Each setup
       kept the same seed, alliance color, starting job and rival strategy. Scores include penalties,
       with 1414’s alliance first.
     </p>
@@ -267,6 +268,14 @@
     <p class="guideCaption">
       A full boost means four amplified Speaker goals. Each row uses the same starts.
     </p>
+    <h3>Only 1414 can time the catch</h3>
+    <p>
+      The last two rows use the same adjusted relay. In the final row, all five other robots only
+      get the approximate landing area. Across 48 starts our average margin rose by 9.0 points. We
+      won three more games against Single + defense and four fewer against Note stealing. Our team
+      intercepted 24 of 1,557 passes, down from 47 of 1,550.
+    </p>
+    <h3>Why the handoff matters</h3>
     <p>
       The adjusted relay lets our receiver request a safer drop or a carry. Across all 48 starts, it
       recovered six wins compared with steals alone. It helped most against two passers and cost us
@@ -274,7 +283,7 @@
     </p>
     <h3>Where the relay breaks down</h3>
     <p>
-      Across all 48 games with the adjusted relay, opponents took 583 of the 2,178 passes we
+      Using the previous forecasts and adjusted relay, opponents took 583 of the 2,178 passes we
       launched from the opponent Wing (26.8%) and 118 of 1,950 elsewhere (6.1%). They eventually
       scored 655 of the 699 distinct Notes they took from our passes.
     </p>
@@ -288,7 +297,7 @@
       Match traffic comes from six simulated pilots. We used public match video and scorecards to
       study real cycling patterns. Individual passes and paths here are generated during play.
     </p>
-    <a id="guideDownload" download="interceptions2024.csv">Download all 144 games (CSV)</a>
+    <a id="guideDownload" download="interceptions2024.csv">Download all 192 games (CSV)</a>
     <a href="https://www.thebluealliance.com/match/2024cmptx_f1m2" target="_blank" rel="noopener"
       >Einstein Final 2 video and scorecard ↗</a
     >

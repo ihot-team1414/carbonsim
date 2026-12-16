@@ -36,9 +36,10 @@ function record(team: Alliance2024, { notes }: Game2024) {
 const set = process.argv[2] ?? 'all'
 if (!['all', 'validation', 'linked'].includes(set))
   throw Error('Expected all, validation or linked')
-const passPolicy = process.argv[3] ?? 'adapt'
+const policy = process.argv[3] ?? 'adapt'
+const passPolicy = policy === 'area' ? 'adapt' : policy
 if (passPolicy !== 'adapt' && passPolicy !== 'intercept' && passPolicy !== 'original')
-  throw Error('Expected original, intercept or adapt')
+  throw Error('Expected original, intercept, adapt or area')
 const columns = [
   'score',
   'foulPoints',
@@ -68,14 +69,19 @@ console.log(
 for (const opening of openings()) {
   const seed = opening.seed + (set === 'validation' ? 13867 : 0)
   if (set === 'linked' && (seed !== 72579 || opening.side !== 'red')) continue
-  const g = new Game2024({ ...opening, seed, passPolicy })
+  const g = new Game2024({
+    ...opening,
+    seed,
+    passPolicy,
+    passVision: policy === 'area' ? 'area' : 'previous',
+  })
   g.step(MATCH_SECONDS)
   const rival = g.away!
   if (g.match.phase !== 'done' || rival.match.phase !== 'done') throw Error('Missing horn')
   console.log(
     [
       set,
-      passPolicy,
+      policy,
       seed,
       opening.side,
       opening.role,

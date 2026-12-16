@@ -325,9 +325,12 @@ export class Passer {
         // handoff forever. Rejoin the direct Source route if supply dries up.
         const setup = point(6.74, drop.z)
         if (distance(b, setup) < 1) this.waiting ??= time
-        const inbound = a.flights?.snapshot(time).find((n) => distance(n, drop) < relayRadius)
-        if (inbound) this.waiting = time
-        this.receiving = this.watchRelay && (!!inbound || time - (this.waiting ?? time) < 2)
+        const inbound = a.landings(time).find((n) => distance(n, drop) < relayRadius)
+        const nearby =
+          !!inbound ||
+          a.flights.areas(time).some((n) => n.toward === side && distance(n, drop) < relayRadius)
+        if (nearby) this.waiting = time
+        this.receiving = this.watchRelay && (nearby || time - (this.waiting ?? time) < 2)
         if (time - (this.waiting ?? time) < 6) {
           if (x > 12.3 && b.z > 5.3) return drive('Clear Source', point(11.55, 4.22))
           if (x > 9.35 && b.z > 2.45) return drive('Through the Stage', point(8.64, 4.17))

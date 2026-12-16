@@ -15,7 +15,7 @@ function drill(side: Alliance) {
   const notes = [floorNote(0, at(9.18, 1.6))]
   const expose = (t: number) => {
     p.observe(t, notes)
-    option.observe(t, g.home.players, g.away!.players, notes, g.away!.match)
+    option.observe(t, g.home.players, g.away!.players, g.away!.match)
   }
   const run = (time: number, job: 'guard' | 'scorer' | 'passer' = 'passer') => {
     g.match.elapsed = time

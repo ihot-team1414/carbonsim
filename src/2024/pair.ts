@@ -124,7 +124,7 @@ class Cycler {
     readonly variation: number,
     seed: number,
   ) {
-    this.auto = new Auto2024(!!run.player.flights)
+    this.auto = new Auto2024(run.player.lookahead)
     this.vision = tracker(seed, run.player.perfect)
     this.current = this.auto
   }
@@ -248,7 +248,7 @@ export class CyclingPair {
   reset(p: Player) {
     const c = this.bots.find((c) => c.player === p)
     if (c) {
-      c.auto = new Auto2024(!!p.flights)
+      c.auto = new Auto2024(p.lookahead)
       c.possession = c.staged = undefined
       c.relaySince = undefined
       c.until = 0
@@ -431,7 +431,7 @@ export class CyclingPair {
         variation: c.variation,
         cleanupVariant: this.policy.cleanup,
         roam: !receive,
-        receive,
+        receive: p.flights.receive(time, p.side, p.body, receive),
         ampOwner: owner,
         suppliers: singleRunner ? 1 : 0,
         waitForCharge: wait || (pending && (c.staged === undefined || time - c.staged < 2)),
@@ -439,7 +439,7 @@ export class CyclingPair {
         robot: { ...p.body },
         held: p.held?.state,
         notes,
-        landings: p.flights?.snapshot(time).filter((n) => n.id !== reserved && n.id !== held(mate)),
+        landings: p.landings(time).filter((n) => n.id !== reserved && n.id !== held(mate)),
         peers: c.vision.snapshot(time).tracks,
         canClimb: c === a && !manual,
         autoAmplify,

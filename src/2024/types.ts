@@ -19,7 +19,10 @@ export type Comms = 'classic' | 'instant' | 'noisy'
 export type Difficulty = 'standard' | 'overpowered'
 // Matched controls for the interception study. Both alliances get the same setting.
 export type PassPolicy = 'original' | 'intercept' | 'adapt'
+// The previous setting preserves the original camera and relay capabilities.
+export type PassVision = 'area' | 'previous'
 export type GameOptions = {
+  passVision?: PassVision
   passPolicy?: PassPolicy
   /** Equal hardware for matched research controls and historical fixtures. */
   equalRobots?: boolean

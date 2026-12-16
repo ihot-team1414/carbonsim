@@ -1,18 +1,17 @@
 import { createField } from '../../shared/planning'
 import { BOUNDS, OBSTACLES, LENGTH, SOURCES, X, sign, type XZ } from './field'
-import { FlightCamera } from './flights'
 import { SHOOTER, stagingSpots } from './notes'
 import { turn, type Player } from './robot'
 import { ENDGAME_START, type Match2024 } from './rules'
 import { Transit, type Mark } from './transit'
-import type { Command2024, DecisionPoint, Note } from './types'
+import type { Command2024, DecisionPoint } from './types'
 import { Motion, Sight } from './vision'
 import { canFeedHome, onPodium, opponent, pocket } from './zones'
 
 const { abs, atan2, cos, hypot, max, min, sin, sqrt } = Math
 const field = createField(BOUNDS, OBSTACLES)
 const dist = (a: XZ, b: XZ) => hypot(b.x - a.x, b.z - a.z)
-type Target = XZ & { id: number; at?: number }
+type Target = XZ & { id: number; at?: number; area?: boolean }
 type Track = XZ & { vx: number; vz: number }
 type Job = 'scorer' | 'passer' | 'guard'
 type Race = { note: Target; value: number; seconds: number }
@@ -29,7 +28,6 @@ function arrival(b: Track, n: XZ, pace = 1) {
 // last touch, opponent commands, or the simulator's future landing point.
 export class Interception {
   private readonly sight: Sight
-  private readonly flights: FlightCamera
   // Two partners and three rivals compete for the pickup. The last
   // three sight slots also include loaded rivals for clearance checks.
   private readonly motion = Array.from({ length: 5 }, () => new Motion())
@@ -44,9 +42,8 @@ export class Interception {
   options: DecisionPoint[] = []
   constructor(private readonly player: Player) {
     this.sight = new Sight(player.perfect)
-    this.flights = player.flights ?? new FlightCamera(player.perfect)
   }
-  observe(time: number, allies: Player[], rivals: Player[], notes: Note[], score: Match2024) {
+  observe(time: number, allies: Player[], rivals: Player[], score: Match2024) {
     const own = this.player.body
     const empty = (p: Player) => (this.sight.visible(own, p.body) && !p.held ? p.body : undefined)
     this.sight.record(time, [
@@ -54,7 +51,6 @@ export class Interception {
       ...rivals.map(empty),
       ...rivals.map((p) => (this.sight.visible(own, p.body) ? p.body : undefined)),
     ])
-    if (!this.player.flights) this.flights.record(time, own, notes)
     this.rivalCharged = score.charge === 2
     this.rivalBoosted = score.amplified
   }
@@ -80,7 +76,7 @@ export class Interception {
     const floor = a.floor(time)
     // The bearing points back along the measured arc. A rival delivery
     // travels toward the far end, away from our alliance wall.
-    const incoming = this.flights
+    const incoming = a.flights
       .snapshot(time)
       .filter(
         (n) =>
@@ -93,6 +89,9 @@ export class Interception {
     // the floor position is measured it supersedes the prediction.
     const last = this.claim?.landing
     const candidates: Target[] = [...floor, ...incoming]
+    for (const patch of a.flights.areas(time))
+      if (patch.toward === opponent(side) && !floor.some((p) => p.id === patch.id))
+        candidates.push({ ...patch, area: true })
     if (
       last?.at &&
       time - last.at <= 0.14 &&
@@ -247,14 +246,22 @@ export class Interception {
       return this.reset()
     }
     const yaw = atan2(n.z - b.z, n.x - b.x)
-    const target = { x: n.x - 0.44 * cos(yaw), z: n.z - 0.44 * sin(yaw) }
-    const leg = this.transit.follow(time, b, [target], 4.95, 1.2)
+    // Approach the edge of the area. Commit the rollers to a particular
+    // pickup only after a floor observation or a precise 1414 forecast.
+    const offset = n.area ? Math.min(d, 0.95) : 0.44
+    const target = { x: n.x - offset * cos(yaw), z: n.z - offset * sin(yaw) }
+    const leg = this.transit.follow(time, b, [target], 4.95, n.area ? 0 : 1.2)
     if (!leg && !field.clearSegment(b.x, b.z, 0.52, target.x, target.z, 0.52)) return this.reset()
     const angle = atan2(sin(yaw - b.yaw), cos(yaw - b.yaw))
     const drive =
-      d < 0.31 ? -0.85 : abs(angle) > 0.47 && d < 1.25 ? 0 : min(4.5, sqrt(9 * max(0, d - 0.44)))
+      !n.area && d < 0.31
+        ? -0.85
+        : abs(angle) > 0.47 && d < 1.25
+          ? 0
+          : min(4.5, sqrt(9 * max(0, d - offset)))
     this.path = leg?.path ?? [{ x: b.x, z: b.z }, target]
-    this.action = (n.at ? 'Intercept pass ' : 'Steal Note ') + (n.id + 1)
+    this.action =
+      (n.area ? 'Cover pass area ' : n.at ? 'Intercept pass ' : 'Steal Note ') + (n.id + 1)
     this.options = [{ x: n.x, z: n.z, label: 'Note ' + (n.id + 1), chosen: true }]
     return {
       vx: leg?.vx ?? drive * cos(yaw),

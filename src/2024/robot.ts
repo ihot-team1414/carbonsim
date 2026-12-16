@@ -20,7 +20,7 @@ import {
   solveShot,
   stagingSpots,
 } from './notes'
-import type { Aim, Command2024, Note } from './types'
+import type { Aim, Command2024, Note, PassVision } from './types'
 
 const { abs, atan2, cos, hypot, max, min, PI, sin, sqrt } = Math
 const slew = (current: number, target: number, step: number) =>
@@ -37,7 +37,14 @@ export class Player {
   readonly body: Body
   private camera: Sight
   readonly evasion?: Evasion
-  readonly flights?: FlightCamera
+  readonly flights: FlightCamera
+  get lookahead() {
+    return this.slot < 3
+  }
+  // The previous rival policy tracked flights for interceptions only.
+  landings(time: number) {
+    return this.lookahead ? this.flights.snapshot(time) : []
+  }
   command: Command2024 = {}
   held?: Note
   target: Aim = 'speaker'
@@ -66,12 +73,12 @@ export class Player {
     notes: Note[],
     readonly perfect = false,
     readonly performance = roster[slot] ?? roster[0],
+    passVision: PassVision = 'area',
   ) {
     this.camera = new Sight(perfect)
-    if (slot < 3) {
-      this.flights = new FlightCamera()
-      this.evasion = new Evasion()
-    }
+    // Slot zero stays with 1414 through every job change and team color.
+    this.flights = new FlightCamera(perfect, slot !== 0 && passVision === 'area')
+    if (this.lookahead) this.evasion = new Evasion()
     this.body = {
       ...stop,
       x: X(side, x),
@@ -90,7 +97,7 @@ export class Player {
   }
 
   observe(time: number, notes: Note[]) {
-    this.flights?.record(time, this.body, notes)
+    this.flights.record(time, this.body, notes)
     this.camera.record(
       time,
       notes.map((n) => (n.state === 'floor' && this.camera.visible(this.body, n) ? n : undefined)),

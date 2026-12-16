@@ -269,6 +269,8 @@ test('one supplier keeps feeding through defense while the other slot denies pas
     seed: 1414,
     homeDefense: 'contain',
     defense: 'press',
+    // Keep this equal-hardware guard drill on its original receiver timing.
+    passVision: 'previous',
     equalRobots: true,
   })
   const rival = game.away!

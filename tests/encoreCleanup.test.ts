@@ -465,35 +465,52 @@ test('the last nearby pickup can finish an active burst with time for the shot',
   expect(pilot.command({ ...next, time: 149 }).climb).toBeTrue()
 })
 
-test('the linked cleanup opening scores through the old pause and fills its first burst', () => {
-  const g = new Game2024({
-    seed: 72579,
-    side: 'red',
-    role: 'cleanup',
-    homeDefense: 'adaptive',
-    defense: 'single',
-    comms: 'noisy',
-    difficulty: 'overpowered',
-  })
-  g.step(30)
-  const pickups = new Set<number>()
-  let waiting = 0
-  for (let i = 0; i < 100; i++) {
-    g.step(0.1)
-    if (g.held && g.match.charge === 2) {
-      pickups.add(g.held.id)
-      if (Math.hypot(g.robot.vx, g.robot.vz) < 0.25) waiting++
-    }
-  }
-  const first = g.match.windows[0]
-  const regular = g.launches.find(
-    (l) => l.player === '1414' && l.time > 30 && l.time < first.start && pickups.has(l.id),
+for (const passVision of ['previous', 'area'] as const)
+  test(
+    'the linked cleanup opening fills its first burst with pass vision ' + passVision,
+    () => {
+      const g = new Game2024({
+        passVision,
+        seed: 72579,
+        side: 'red',
+        role: 'cleanup',
+        homeDefense: 'adaptive',
+        defense: 'single',
+        comms: 'noisy',
+        difficulty: 'overpowered',
+      })
+      g.step(30)
+      const pickups = new Set<number>()
+      let waiting = 0
+      for (let i = 0; i < 100; i++) {
+        g.step(0.1)
+        if (g.held && g.match.charge === 2) {
+          pickups.add(g.held.id)
+          if (Math.hypot(g.robot.vx, g.robot.vz) < 0.25) waiting++
+        }
+      }
+      const first = g.match.windows[0]
+      const regular = g.launches.find(
+        (l) => l.player === '1414' && l.time > 30 && l.time < first.start && pickups.has(l.id),
+      )
+      if (passVision === 'previous') {
+        expect(regular?.scored).toBe('speaker')
+        expect(pickups.size).toBeGreaterThan(1)
+      } else {
+        // The third supply Note arrives before a dry cycle is needed.
+        expect(first.start).toBeLessThan(36)
+        expect(first.shots[0]).toBeLessThan(0.5)
+        expect(
+          g.launches.some(
+            (l) => l.time >= first.start && pickups.has(l.id) && l.scored === 'speaker',
+          ),
+        ).toBeTrue()
+      }
+      expect(waiting / 10).toBeLessThan(4)
+      g.step(8)
+      expect(g.match.windows[0].start).toBeLessThan(40)
+      expect(g.match.windows[0].shots).toHaveLength(4)
+      expect(g.referee.calls.some((c) => c.side === 'red' && c.rule === 'G414')).toBeFalse()
+    },
+    20000,
   )
-  expect(regular?.scored).toBe('speaker')
-  expect(pickups.size).toBeGreaterThan(1)
-  expect(waiting / 10).toBeLessThan(4)
-  g.step(8)
-  expect(g.match.windows[0].start).toBeLessThan(40)
-  expect(g.match.windows[0].shots).toHaveLength(4)
-  expect(g.referee.calls.some((c) => c.side === 'red' && c.rule === 'G414')).toBeFalse()
-}, 20000)

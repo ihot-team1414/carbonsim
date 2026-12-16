@@ -19,7 +19,7 @@ import { counter } from './scout'
 import { isStrategy, roleName, strategies, strategyNames, type Strategy } from './strategy'
 import type { Defense } from './types'
 import guide from './details.html?raw'
-import trials from '../../docs/interceptions2024.csv?raw'
+import trials from './interceptions2024.csv?raw'
 
 const colors = { blue: '#55aaff', red: '#ff7888' }
 const points = (path: readonly XZ[]) => path.map((p) => `${p.x},${p.z}`).join(' ')
@@ -96,7 +96,12 @@ function results(filter: HTMLSelectElement, table: HTMLElement) {
     .split(/\r?\n/)
     .map((line) => line.split(','))
   const rows = lines.map((line) => Object.fromEntries(header.map((h, i) => [h, line[i]])))
-  const labels = { original: 'Previous relay', intercept: 'Both steal', adapt: 'Adjusted relay' }
+  const labels = {
+    original: 'Previous relay',
+    intercept: 'Both steal',
+    adapt: 'Adjusted relay',
+    area: '1414 only',
+  }
   const refresh = () => {
     table.replaceChildren()
     for (const [key, label] of Object.entries(labels)) {
@@ -107,6 +112,7 @@ function results(filter: HTMLSelectElement, table: HTMLElement) {
       const total = (key: string) => games.reduce((sum, r) => sum + Number(r[key]), 0)
       const average = (key: string) => (total(key) / games.length).toFixed(1)
       const row = document.createElement('tr')
+      row.dataset.policy = key
       for (const value of [
         label,
         `${wins}/${games.length}`,
@@ -224,6 +230,10 @@ export function simulationDetails(dialog: HTMLDialogElement) {
             .join(' ')
         : '',
     )
+    find('#guideTrials').setAttribute(
+      'data-highlight',
+      frame.passVision === 'area' ? 'area' : 'adapt',
+    )
     const calls = title(frame.comms)
     const vision = away?.perfect ? 'Overpowered' : 'Standard'
     text(
@@ -233,10 +243,20 @@ export function simulationDetails(dialog: HTMLDialogElement) {
         frame.traffic && frame.homeDefense === 'adaptive' ? 'Adaptive' : '',
         frame.traffic ? calls + ' calls' : 'Solo practice',
         away ? vision + ' vision' : '',
+        away &&
+          (frame.passVision === 'area' ? 'Precise forecasts · 1414 only' : 'Previous pass model'),
         (frame.autoAmplify ? 'Auto' : 'Manual') + ' amplification',
       ]
         .filter(Boolean)
         .join(' · '),
+    )
+    text(
+      '#guideForecast',
+      !away
+        ? ''
+        : frame.passVision === 'area'
+          ? 'P1, P2 and all three rivals get a direction and one square on an 8 × 4 grid. Each square is about 2 m wide. They can move toward it, but must see the Note on the floor to target the pickup. Even instant calls and Overpowered vision leave the bounce location and time uncertain.'
+          : 'The previous model lets both teams predict individual landing points for interceptions. Overpowered rivals can project a flight from one observation. The other robots need two.',
     )
     const radio = home.radio
     text(
