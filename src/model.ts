@@ -305,7 +305,7 @@ function bumper(base: T.Group) {
   })
   ink.wrapS = ink.wrapT = T.RepeatWrapping
   const cloth=bumperCloth(weave,ink)
-  mesh(base, ring, cloth, 0, 0.1254, 0)
+  mesh(base, ring, cloth, 0, 0.1254, 0).name = 'Carbon bumper'
 }
 
 function robotDetails(base: T.Group, upper: T.Group, lower: T.Group, hand: T.Group) {

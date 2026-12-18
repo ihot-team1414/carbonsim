@@ -16,7 +16,7 @@ for (const [entry, assembly, name] of [
     publicDir: false,
     base: './',
     logLevel: 'error',
-    build: { write: false, rollupOptions: { input: entry } },
+    build: { write: false, rollupOptions: { input: entry, output: { codeSplitting: false } } },
   })
   const asset = (path) => {
     const item = output.find((f) => basename(f.fileName) === basename(path))

@@ -18,6 +18,34 @@ Open **Strategy** to choose both alliances and 1414’s role. Double passing has
 
 A browser simulator for Team 1414’s three-joint arm on a four-module swerve drive. Watch a full-field CHARGED UP cycle, interrupt it with a new target, then use the classroom workspaces to investigate the decisions behind the motion. The browser computes trajectories from the robot’s current state.
 
+## Carbon multiplayer · 2023
+
+Open [Multiplayer](https://carbon.ihot1414.com/?mode=team) from the simulator toolbar. In a narrow window look for the three-person icon. The host starts, pauses and resets a 135-second teleop practice match. Both alliances field three Carbon robots. Each has separate **Driver** and **Operator** seats. Select a seat again to give it back to AI, or choose **Spectate** to release both. You can change cameras and watch any robot independently.
+
+1. For local practice connect one or two controllers by USB or Bluetooth. Press a button on each so the browser exposes it. Choose your roles and check the pad assignments. The keyboard works alongside a pad. Two people on one computer can share the same robot.
+2. For remote play choose **Create invite link** and send the resulting link to friends. Leave the host tab open and in the foreground. Anyone with the link can watch and claim open seats. The host simulates all contacts and scores. If a remote player disconnects, AI takes over. A guest can reopen the link and reclaim available seats. Closing or reloading the host ends the room.
+3. Try **Blue 2** with two people. The driver holds still facing the grid. The operator holds **Y / △** for at least 0.1 seconds to raise the preloaded cube, waits for extension, then holds **LB / L1** to place it and retract. Drive away from the wall to gather another piece.
+
+The [2023 bindings](https://github.com/ihot-team1414/FRC1414-2023-Code/blob/justin/rerefactor/FRC1414-2023-Code/src/main/java/frc/robot/RobotContainer.java) use the team's `justin/rerefactor` branch. [Operator routines](https://github.com/ihot-team1414/FRC1414-2023-Code/blob/justin/rerefactor/FRC1414-2023-Code/src/main/java/frc/robot/commands/Routines.java) select an action based on cone or cube mode. Expand the controls in the lobby for the full keyboard map.
+
+| Role | Xbox | DualSense | Action |
+| --- | --- | --- | --- |
+| Driver | Right stick | Right stick | Field-relative motion, initially forward away from your alliance wall |
+| Driver | Left stick X | Left stick X | Turn |
+| Driver | Either bumper | L1 or R1 | Brake and lock |
+| Driver | Start | Options | Set forward to the current heading |
+| Driver | X | □ | Hold to balance on the alliance ramp |
+| Operator | Back / View | Create | Toggle cone or cube mode |
+| Operator | Y / X | △ / □ | High / middle preset |
+| Operator | A | ✕ | Cube from carpet or cone from single substation |
+| Operator | B | ○ | Double substation, inner cone or outer cube |
+| Operator | D-pad down | D-pad down | Ground cone |
+| Operator | RB / LB | R1 / L1 | Stow / place and retract |
+
+The game uses a 10% stick deadband, 4.8 m/s translation and 2π rad/s turn requests. The branch's configuration change takes one second. Mid, high cone, double shelf and ground cube limit both commands to 70%. Cube high and the cone chute use the stowed speed setting. The multiplayer simulation uses Carbon's joint geometry, scoring release solver, links and shared bumper physics. Arm transitions use timed presets and pickups use a proximity and dwell check. Misses return to the carpet. The AI and station balance controller are practice approximations. The horn awards 6 or 10 points for a robot centered on its own deck depending on tilt. Autonomous, parking and referee penalties are outside this mode.
+
+Invites use PeerJS Cloud for signaling and WebRTC data channels for inputs and snapshots. Network addresses can be visible to peers. Share only with trusted players. Some networks block WebRTC. The portable file supports local play without signaling. Run `bun test tests/team.test.ts` and, after building, `node tools/team-browser.mjs`. Add `--online` to exercise the invite service across two Chrome contexts.
+
 ## Start in class
 
 Open the [local app](#run-and-package) or the corresponding offline **Arm Lab.html** in a WebGL 2 browser. The offline file includes the robot, field, fonts and replay data. External references require a connection. Append the example queries below to your local URL.
@@ -172,7 +200,7 @@ node tools/browser.mjs --full --grid
 python3 tools/package.py
 ```
 
-The build writes **output/Arm Lab.html**, **output/Arm Lab 2024.html** and **dist**. Keep the two HTML files together if you want the season links to work offline. To deploy on a static HTTPS host, upload the contents of **dist**. Relative paths work under subdirectories. Serve **assembly.bin** and **2024/robot.bin** as opaque binary files. The application decodes its internal gzip stream. The supplied CARBON wordmark identifies the simulator. The social images in `public/og-carbon.png` and `public/2024/og-encore.png` use each season’s robot assembly. The interface uses the Tailwind Mist palette and the team’s #0779e1 accent. No backend, tokens, hosted assets or user accounts are required. Distributing either build shares the simplified robot geometry with recipients.
+The build writes **output/Arm Lab.html**, **output/Arm Lab 2024.html** and **dist**. Keep the two HTML files together if you want the season links to work offline. To deploy on a static HTTPS host, upload the contents of **dist**. Relative paths work under subdirectories. Serve **assembly.bin** and **2024/robot.bin** as opaque binary files. The application decodes its internal gzip stream. The supplied CARBON wordmark identifies the simulator. The social images in `public/og-carbon.png` and `public/2024/og-encore.png` use each season’s robot assembly. The interface uses the Tailwind Mist palette and the team’s #0779e1 accent. Solo play needs no backend, tokens, hosted assets or user accounts. Remote multiplayer uses the signaling service described above. Distributing either build shares the simplified robot geometry with recipients.
 
 The optional demo generator uses Chrome to capture the actual app at 24 frames per second. Run it with an empty **output/frames** directory. The opening cycle plays at normal speed. The remaining footage shows a thrown cube, the first link, bumper contact, the teaching workspaces and recovery after a miss.
 

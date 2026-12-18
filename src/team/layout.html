@@ -1,0 +1,77 @@
+<div id="crewWorld">
+  <div id="loading"><span></span>Loading Carbon…</div>
+</div>
+<div class="crewBar">
+  <a id="leaveCrew" title="Return to the simulator">‹ Carbon</a>
+  <div class="score blue">Blue <b id="blueScore">0</b></div>
+  <div class="timer"><small id="phase">LOBBY</small><b id="crewClock">2:15</b></div>
+  <div class="score red">Red <b id="redScore">0</b></div>
+  <button id="showSeats" aria-controls="crewPanel" aria-expanded="true">Seats</button>
+</div>
+<div class="crewView">
+  <select aria-label="Watch robot" id="crewFollow"></select>
+  <select aria-label="Camera" id="crewCamera">
+    <option value="field">Field</option>
+    <option value="follow">Follow</option>
+    <option value="station">Driver station</option>
+    <option value="top">Overhead</option>
+  </select>
+</div>
+<div id="crewReadout" class="crewBar"></div>
+<section id="crewPanel" aria-label="Multiplayer">
+  <div class="crewTitle">
+    <h1>Drive team</h1>
+    <button id="closeSeats" aria-label="Close seats">×</button>
+  </div>
+  <div id="network" role="status"></div>
+  <div id="inviteArea">
+    <button id="invite">Create invite link</button>
+    <input id="invitation" readonly hidden aria-label="Room link" />
+    <p>
+      Share only with friends. The host runs the match. Invites use PeerJS Cloud and WebRTC, which
+      can reveal network addresses to peers.
+    </p>
+  </div>
+  <button id="retry" hidden>Retry connection</button>
+  <div class="crewTitle">
+    <h2>Choose your seat</h2>
+    <button id="spectate">Spectate</button>
+  </div>
+  <div id="seats"></div>
+  <p id="seatNote">
+    Choose one role or both. AI fills open seats. Select your seat again to release it.
+  </p>
+  <div class="crewTitle">
+    <h2>Controllers</h2>
+    <span id="padCount"></span>
+  </div>
+  <div id="padPicks">
+    <label>Driver<select id="driverPad" aria-label="Driver controller"></select></label>
+    <label>Operator<select id="operatorPad" aria-label="Operator controller"></select></label>
+  </div>
+  <details id="bindings">
+    <summary>Xbox, PS5 & keyboard controls</summary>
+    <div class="bindingList">
+      <b>Driver</b><b>Gamepad</b><b>Keys</b> <span>Translate</span><span>Right stick</span
+      ><span>WASD</span> <span>Rotate</span><span>Left stick</span><span>Q / E</span>
+      <span>Lock</span><span>Either bumper</span><span>Space</span> <span>Zero heading</span
+      ><span>Start / Options</span><span>H</span> <span>Balance</span><span>X / □</span
+      ><span>Z</span> <b>Operator</b><b>Gamepad</b><b>Keys</b> <span>Piece mode</span
+      ><span>Back / Create</span><span>C</span> <span>High</span><span>Y / △</span><span>Y</span>
+      <span>Mid</span><span>X / □</span><span>X</span> <span>Double shelf</span><span>B / ○</span
+      ><span>B</span> <span>Cube / single</span><span>A / ✕</span><span>G</span>
+      <span>Ground cone</span><span>D-pad down</span><span>↓</span> <span>Stow</span
+      ><span>RB / R1</span><span>R</span> <span>Place & retract</span><span>LB / L1</span
+      ><span>F</span>
+    </div>
+    <p>
+      Drive forward away from your alliance wall. Zero heading sets forward to the robot’s current
+      heading. Hold balance on your ramp. Hold operator presets for at least 0.1 s. A / ✕ takes a
+      cube from the floor or a cone from the single substation. Use D-pad down for a floor cone.
+      Align with a matching node and use place to release.
+    </p>
+  </details>
+  <div id="hostActions">
+    <button id="crewStart">Start match</button><button id="crewReset">Reset</button>
+  </div>
+</section>

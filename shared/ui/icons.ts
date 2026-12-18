@@ -3,6 +3,7 @@ import VectorThree from '@phosphor-icons/core/assets/regular/vector-three.svg?ra
 import Path from '@phosphor-icons/core/assets/regular/path.svg?raw'
 import Pulse from '@phosphor-icons/core/assets/regular/pulse.svg?raw'
 import Keyboard from '@phosphor-icons/core/assets/regular/keyboard.svg?raw'
+import UsersThree from '@phosphor-icons/core/assets/regular/users-three.svg?raw'
 import GameController from '@phosphor-icons/core/assets/regular/game-controller.svg?raw'
 import CrosshairSimple from '@phosphor-icons/core/assets/regular/crosshair-simple.svg?raw'
 import CaretDoubleDown from '@phosphor-icons/core/assets/regular/caret-double-down.svg?raw'
@@ -35,6 +36,7 @@ const icons = {
   Pulse,
   Keyboard,
   GameController,
+  UsersThree,
   CrosshairSimple,
   CaretDoubleDown,
   CaretDoubleUp,

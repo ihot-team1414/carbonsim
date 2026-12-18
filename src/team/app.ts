@@ -1,0 +1,404 @@
+import '../style.css'
+import './team.css'
+import layout from './layout.html?raw'
+import { Table, roomName, validRoom } from '../../shared/multiplayer/peer'
+import { driveController } from '../../shared/ui/controller'
+import { teamView } from './view'
+import { Session, type Snapshot } from './session'
+import { names, duration, type Frame } from './game'
+import { idle, readControls } from './controls'
+
+const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
+const select = (id: string) => el<HTMLSelectElement>(id)
+const button = (id: string) => el<HTMLButtonElement>(id)
+const label = (id: string, value: string) => {
+  if (el(id).textContent !== value) el(id).textContent = value
+}
+
+export async function playTeam() {
+  const invite = new URLSearchParams(location.hash.slice(1)).get('room')
+  const host = invite === null
+  document.title = 'Drive team · Carbon'
+  document.body.className = 'teamMode'
+  document.body.innerHTML = layout
+  const home = new URL(location.href)
+  home.hash = ''
+  home.searchParams.delete('mode')
+  el<HTMLAnchorElement>('leaveCrew').href = home.href
+  const session = host ? new Session() : undefined
+  let snapshot = session?.snapshot()
+  let player = host ? 0 : -1
+  let table: Table | undefined
+  let lastSync = 0
+  let show: Awaited<ReturnType<typeof teamView>> | undefined
+  let lastRoster = ''
+  let changed = true
+  let lastFrame = 0
+  let followed = 1
+  const controls = driveController('pressed')
+  const camera = select('crewCamera')
+  const follow = select('crewFollow')
+  names.forEach((name) => follow.add(new Option(name)))
+  follow.selectedIndex = followed
+  follow.onchange = () => {
+    followed = follow.selectedIndex
+    follow.blur()
+  }
+  camera.onchange = () => camera.blur()
+  const start = button('crewStart')
+  const seats = el('seats')
+  const panel = el('crewPanel')
+  const network = (msg: string) => label('network', msg)
+  el('hostActions').hidden = !host
+  el('inviteArea').hidden = !host || location.protocol === 'file:'
+  network(
+    host
+      ? location.protocol === 'file:'
+        ? 'Local practice · Open the hosted site for invites.'
+        : 'Local practice · 2:15 teleop'
+      : 'Joining the host…',
+  )
+
+  function toggle(open: boolean) {
+    panel.hidden = !open
+    document.body.classList.toggle('crewOpen', open)
+    el('showSeats').setAttribute('aria-expanded', String(open))
+  }
+  button('showSeats').onclick = () => toggle(!!panel.hidden)
+  button('closeSeats').onclick = () => toggle(false)
+  toggle(true)
+  const pads = [select('driverPad'), select('operatorPad')]
+  let padKey = ''
+  let explicit = false
+  let previousCount = 0
+  function updatePads() {
+    const controllers = Array.from(navigator.getGamepads?.() ?? []).filter(
+      (v): v is Gamepad => !!v && v.connected,
+    )
+    const key = JSON.stringify([controllers.map((p) => [p.index, p.id]), owned(0), owned(1)])
+    if (key !== padKey) {
+      padKey = key
+      const primary = owned(1) >= 0 && owned(0) < 0 ? 1 : 0
+      label(
+        'padCount',
+        controllers.length ? controllers.length + ' connected' : 'Press a pad button',
+      )
+      pads.forEach((menu, i) => {
+        const prior = menu.value
+        menu.replaceChildren(new Option('Keyboard', ''))
+        controllers.forEach((p) =>
+          menu.add(new Option('Pad ' + (p.index + 1) + ' · ' + p.id, String(p.index))),
+        )
+        const preferred = controllers[i === primary ? 0 : 1]
+        const priorPresent = controllers.some((p) => String(p.index) === prior)
+        if (explicit || controllers.length < previousCount) menu.value = priorPresent ? prior : ''
+        else if (controllers.length > 1 && priorPresent) menu.value = prior
+        else menu.value = preferred ? String(preferred.index) : ''
+      })
+      previousCount = controllers.length
+      if (pads[0].value && pads[0].value === pads[1].value) {
+        const other = controllers.find((p) => String(p.index) !== pads[0].value)
+        pads[1 - primary].value = other ? String(other.index) : ''
+      }
+    }
+    return controllers
+  }
+  pads.forEach(
+    (menu, i) =>
+      (menu.onchange = () => {
+        explicit = true
+        if (menu.value && pads[1 - i].value === menu.value) pads[1 - i].value = ''
+        menu.blur()
+      }),
+  )
+  function owned(role: number) {
+    return snapshot?.owners.findIndex((v, i) => v === player && i % 2 === role) ?? -1
+  }
+  function roster() {
+    const key = JSON.stringify([snapshot?.owners, player])
+    if (lastRoster === key) return
+    lastRoster = key
+    seats.replaceChildren()
+    for (let i = 0; i < names.length; i++) {
+      const name = document.createElement('strong')
+      name.textContent = names[i]
+      name.className = i < 3 ? 'blue' : 'red'
+      seats.append(name)
+      for (let j = 0; j < 2; j++) {
+        const seat = i * 2 + j,
+          owner = snapshot?.owners[seat]
+        const mine = owner === player
+        const b = document.createElement('button')
+        const role = j ? 'Operator' : 'Driver'
+        b.dataset.seat = String(seat)
+        b.textContent = role
+        b.setAttribute('aria-pressed', String(mine))
+        const status = owner == null ? 'AI' : mine ? 'You' : owner === 0 ? 'Host' : 'P' + owner
+        const tag = document.createElement('small')
+        tag.textContent = status
+        b.append(tag)
+        b.setAttribute('aria-label', names[i] + ' ' + role + ' · ' + status)
+        b.disabled = player < 0 || !snapshot || (!mine && owner != null)
+        b.onclick = () => {
+          if (!mine) {
+            follow.selectedIndex = followed = i
+            if (camera.value === 'field') camera.value = 'follow'
+          }
+          if (session) {
+            session.receive(0, { seat }, performance.now())
+            sync()
+          } else table?.send(0, { seat })
+        }
+        seats.append(b)
+      }
+    }
+    button('spectate').disabled = owned(0) < 0 && owned(1) < 0
+  }
+  button('spectate').onclick = () => {
+    if (session) {
+      session.seats.leave(0)
+      sync()
+    } else table?.send(0, { spectate: true })
+  }
+  function sync() {
+    if (!session) return
+    snapshot = session.snapshot()
+    roster()
+    table?.broadcast(snapshot)
+    changed = true
+  }
+  start.onclick = () => {
+    if (!session || !show) return
+    if (innerWidth <= 800 && !session.running) toggle(false)
+    if (session.game.time >= duration) session.reset()
+    session.running = !session.running
+    sync()
+  }
+  start.disabled = true
+  button('crewReset').onclick = () => {
+    session?.reset()
+    sync()
+  }
+  const invitation = el<HTMLInputElement>('invitation')
+  const inviteButton = button('invite')
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(invitation.value)
+      label('invite', 'Invite copied · Copy again')
+    } catch {
+      invitation.hidden = false
+      invitation.select()
+      label('invite', 'Copy link')
+    }
+  }
+  function open(room: string) {
+    if (!validRoom(room)) {
+      network('Invalid invite. Ask the host for a new link.')
+      return
+    }
+    table?.close()
+    let ready = false
+    const peers = new Set<number>()
+    const announce = () =>
+      network(
+        'Hosting · ' +
+          peers.size +
+          ' remote ' +
+          (peers.size === 1 ? 'player' : 'players') +
+          ' · Keep this tab open',
+      )
+    const failed = (message: string) => {
+      network(message)
+      if (!host) el('retry').hidden = false
+      if (host && !ready) inviteButton.disabled = false
+    }
+    try {
+      table = new Table(
+        room,
+        {
+          connected(id) {
+            ready = true
+            if (host) {
+              if (id === 0) {
+                if (invitation.value) return announce()
+                const url = new URL(location.href)
+                url.hash = 'room=' + room
+                invitation.value = url.href
+                invitation.hidden = false
+                inviteButton.disabled = false
+                label('invite', 'Copy link')
+                void copyLink()
+              } else {
+                peers.add(id)
+                table?.send(id, { you: id })
+                sync()
+              }
+              announce()
+            } else {
+              network('Connected · Waiting for the host')
+              el('retry').hidden = true
+            }
+          },
+          received(id, data) {
+            if (!data || typeof data !== 'object') return
+            if (session) {
+              if ('spectate' in data) {
+                session.seats.leave(id)
+                sync()
+              } else if (session.receive(id, data, performance.now()) !== undefined) sync()
+            } else if ('you' in data && typeof data.you === 'number') {
+              player = data.you
+              network('Connected · Player ' + player)
+            } else if (
+              'frame' in data &&
+              'owners' in data &&
+              Array.isArray(data.owners) &&
+              data.owners.length === 12
+            ) {
+              const incoming = data as Snapshot
+              if (!Array.isArray(incoming.frame?.robots) || incoming.frame.robots.length !== 6)
+                return
+              snapshot = incoming
+              lastFrame = performance.now()
+              changed = true
+            }
+          },
+          left(id) {
+            if (session) {
+              session.seats.leave(id)
+              peers.delete(id)
+              announce()
+              sync()
+            } else {
+              player = -1
+              snapshot = undefined
+              roster()
+              failed('Disconnected. Reconnect to reclaim a seat.')
+            }
+          },
+          status: failed,
+        },
+        host,
+      )
+      const current = table
+      setTimeout(() => {
+        if (!ready && current === table) {
+          current.close()
+          failed('Connection timed out. Check your network and try again.')
+        }
+      }, 18000)
+    } catch {
+      failed('WebRTC is unavailable in this browser.')
+    }
+  }
+  inviteButton.onclick = () => {
+    if (invitation.value) {
+      void copyLink()
+      return
+    }
+    inviteButton.disabled = true
+    network('Creating invite…')
+    open(roomName())
+  }
+  button('retry').onclick = () => location.reload()
+  if (invite !== null) open(invite)
+  roster()
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'Escape') {
+      toggle(!!panel.hidden)
+      return
+    }
+    if (
+      e.metaKey ||
+      e.altKey ||
+      e.ctrlKey ||
+      e.target instanceof HTMLInputElement ||
+      e.target instanceof HTMLSelectElement
+    )
+      return
+    if (e.code === 'Space' || e.code === 'ArrowDown') e.preventDefault()
+    controls.press(e.code)
+  })
+  const neutral = () => {
+    controls.clear()
+    if (session) session.receive(0, idle(), performance.now())
+    else table?.send(0, idle())
+  }
+  window.addEventListener('blur', neutral)
+  window.addEventListener('gamepaddisconnected', neutral)
+  let before = performance.now(),
+    lastInput = 0
+  function pump() {
+    const now = performance.now()
+    const devices = updatePads()
+    const [driver, op] = pads.map((menu) => devices.find((p) => String(p.index) === menu.value))
+    const input = document.hidden ? idle() : readControls(controls.keys, driver, op)
+    if (session) {
+      session.receive(0, input, now)
+      session.advance(now, (now - before) / 1000)
+      if (now - lastSync > (session.running ? 40 : 500)) {
+        lastSync = now
+        sync()
+      }
+    } else if (player >= 0 && now - lastInput > 24 && (owned(0) >= 0 || owned(1) >= 0)) {
+      lastInput = now
+      table?.send(0, input)
+    }
+    before = now
+  }
+  function drawFrame(frame: Frame, running: boolean) {
+    const left = Math.ceil(duration - frame.time)
+    label('crewClock', Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0'))
+    label('phase', !left ? 'FINAL' : running ? 'TELEOP' : frame.time ? 'PAUSED' : 'LOBBY')
+    label('blueScore', String(frame.scores[0]))
+    label('redScore', String(frame.scores[1]))
+    label(
+      'crewStart',
+      !left ? 'Rematch' : running ? 'Pause' : frame.time ? 'Resume' : 'Start match',
+    )
+    const b = frame.robots[followed]
+    const roles = ['Driver', 'Operator'].filter((_, i) => owned(i) >> 1 === followed)
+    const readout = [
+      names[followed],
+      roles.join(' + ') || 'Watching',
+      b.held ? 'Holding ' + b.held : 'Empty',
+      b.mode + ' mode',
+      b.status,
+      b.limited ? '70% drive' : '',
+    ]
+    label('crewReadout', readout.filter(Boolean).join(' · '))
+    // Coast displayed chassis for at most one network interval. The host
+    // alone advances contacts, game pieces, scoring and the clock.
+    const lag = session || !running ? 0 : Math.min(0.05, (performance.now() - lastFrame) / 1000)
+    const visual = lag
+      ? {
+          ...frame,
+          robots: frame.robots.map((b) => ({
+            ...b,
+            x: b.x + b.vx * lag,
+            z: b.z + b.vz * lag,
+            yaw: b.yaw + b.omega * lag,
+          })),
+        }
+      : frame
+    show?.(visual, camera.value, followed, changed || running)
+    changed = false
+  }
+  function render() {
+    if (snapshot) {
+      roster()
+      drawFrame(snapshot.frame, snapshot.running)
+    }
+    requestAnimationFrame(render)
+  }
+  setInterval(pump, 1000 / 60)
+  try {
+    show = await teamView(el('crewWorld'))
+    start.disabled = false
+    el('loading').hidden = true
+    requestAnimationFrame(render)
+  } catch (err) {
+    console.error(err)
+    label('loading', 'Could not load the field. Check WebGL 2 support and reload.')
+  }
+}

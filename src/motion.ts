@@ -761,6 +761,7 @@ function jointCost(a: Pose, b: Pose) {
   const travel = abs(a[0] - b[0]) + abs(a[1] - b[1]) + abs(a[2] - b[2])
   return 1.41 * jointTime(a, b) + 0.0008 * travel
 }
+export { score as scoringMotion }
 function score(
   c: Config,
   bx: number,

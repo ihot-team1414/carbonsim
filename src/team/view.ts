@@ -1,0 +1,197 @@
+import * as T from 'three'
+import { createStage } from '../../shared/view/renderer'
+import { swerve } from '../../shared/physics'
+import { carbonRig, finishField, gridDetails, shelfStock } from '../carbon'
+import { robotDetails } from '../model'
+import { floorIrradiance } from '../fieldMaterials'
+import { FIELD_CENTER_X as cx, FIELD_CENTER_Z as cz } from '../fieldLayout'
+import { stations } from '../stations'
+import { terrainPose } from '../terrain'
+import { createTerrain } from '../terrainModel'
+import { gamePiece } from '../gamePiece'
+import { grip, RAD, tool } from '../kinematics'
+import { names, side, type Frame } from './game'
+
+function redBumper(base: T.Group) {
+  const mesh = base.getObjectByName('Carbon bumper') as T.Mesh<
+    T.BufferGeometry,
+    T.MeshPhysicalMaterial
+  >
+  const material = mesh.material.clone()
+  const map = material.map!
+  const image = map.image as HTMLCanvasElement
+  const canvas = document.createElement('canvas')
+  canvas.width = image.width
+  canvas.height = image.height
+  const ctx = canvas.getContext('2d')!
+  ctx.drawImage(image, 0, 0)
+  const pixels = ctx.getImageData(0, 0, image.width, image.height)
+  const d = pixels.data
+  for (let i = 0; i < d.length; i += 4) {
+    if (d[i + 2] > d[i] + 20) {
+      d[i] = d[i + 2] * 1.16
+      d[i + 2] = d[i + 1] * 0.75
+      d[i + 1] *= 0.48
+    }
+  }
+  ctx.putImageData(pixels, 0, 0)
+  material.map = new T.CanvasTexture(canvas)
+  material.map.colorSpace = map.colorSpace
+  material.map.wrapS = material.map.wrapT = T.RepeatWrapping
+  return material
+}
+
+export async function teamView(host: HTMLElement) {
+  const { scene, controls, camera, renderer, station, render } = createStage(
+    host,
+    cx,
+    cz,
+    floorIrradiance,
+    {
+      near: 0.035,
+      far: 160,
+      minDistance: 1.5,
+      maxDistance: 68,
+      maxPolarAngle: Math.PI * 0.49,
+      enablePan: true,
+    },
+  )
+  const terrain = createTerrain(scene)
+  const rig = carbonRig(scene)
+  const details = robotDetails(rig.base, rig.upper, rig.lower, rig.hand)
+  gridDetails(rig.field)
+  shelfStock(rig.high)
+  await Promise.all([rig.robot, details.deckReady])
+  finishField(scene, rig.field, rig.high, rig.low)
+  const red = redBumper(rig.base)
+  const joints = [rig.upper, rig.lower, rig.hand, ...details.wheels, ...details.rollers]
+  joints.forEach((root, i) => (root.name = 'joint-' + i))
+  const bots = names.map((name, i) => {
+    const base = i ? rig.base.clone() : rig.base
+    if (i) scene.add(base)
+    if (i >= 3) (base.getObjectByName('Carbon bumper') as T.Mesh).material = red
+    const parts = joints.map((_, j) => base.getObjectByName('joint-' + j)!)
+    const badge = document.createElement('span')
+    badge.className = 'crewTag ' + (i < 3 ? 'blue' : 'red')
+    badge.textContent = name
+    host.append(badge)
+    const cargo = { cone: gamePiece(scene, 'cone'), cube: gamePiece(scene, 'cube') }
+    cargo.cone.userData.compress(1)
+    return { base, parts, badge, cargo }
+  })
+  const stock = { cone: gamePiece(scene, 'cone'), cube: gamePiece(scene, 'cube') }
+  stock.cube.userData.grip(0, 0)
+  stock.cube.visible = stock.cone.visible = false
+  const pool: { cone: T.Group[]; cube: T.Group[] } = { cone: [], cube: [] }
+  let mode = '',
+    index = -1
+  let reset = true
+  let moved = true
+  const prev = new T.Vector3()
+  const tag = new T.Vector3()
+  const resize = () => {
+    const w = host.clientWidth,
+      h = host.clientHeight
+    if (!w || !h) return
+    renderer.setSize(w, h)
+    camera.aspect = w / h
+    camera.updateProjectionMatrix()
+    reset = true
+  }
+  new ResizeObserver(resize).observe(host)
+  resize()
+  controls.addEventListener('change', () => (moved = true))
+  return (frame: Frame, view: string, follow: number, changed: boolean) => {
+    if (!changed && !reset && !moved && mode === view && follow === index) return
+    const robot = frame.robots[follow]
+    const target = new T.Vector3(robot.x, 0.62, robot.z)
+    if (reset || mode !== view || index !== follow) {
+      reset = false
+      index = follow
+      mode = view
+      station.pin()
+      camera.zoom = 1
+      if (view === 'station')
+        station.pin(stations.find((s) => s.id === names[index].toLowerCase().replace(' ', '-')))
+      else if (view === 'follow') {
+        controls.target.copy(target)
+        camera.position.copy(target).add(new T.Vector3(5.4 * side(index), 3.9, 0.35))
+      } else {
+        controls.target.set(cx, 0, cz)
+        const d = Math.max(18, 35 / camera.aspect)
+        camera.position.set(
+          cx,
+          view === 'top' ? d : d * 0.7,
+          cz + (view === 'top' ? 0.01 : d * 0.75),
+        )
+      }
+      camera.updateProjectionMatrix()
+    } else if (view === 'follow') {
+      const move = target.clone().sub(prev)
+      camera.position.add(move)
+      controls.target.add(move)
+    }
+    prev.copy(target)
+    if (!station.locked) controls.update()
+    const tilts = [0, 0]
+    frame.robots.forEach((b, i) => {
+      const { base, parts, cargo } = bots[i]
+      const ground = terrainPose(b.x, b.z, b.yaw)
+      ground.tilts.forEach((angle, j) => (tilts[j] += angle))
+      base.position.set(b.x, ground.height, b.z)
+      base.rotation.set(ground.roll, -b.yaw, ground.pitch, 'YZX')
+      for (let j = 0; j < 3; j++) parts[j].rotation.z = b.q[j] * RAD
+      swerve(b, b.yaw).forEach((wheel, j) => {
+        if (wheel.speed > 0.01) parts[j + 3].rotation.y = -wheel.angle
+      })
+      if (b.task === 'ground' || b.task === 'shelf')
+        for (let j = 7; j < parts.length; j++) parts[j].rotation.z = frame.time * (j % 2 ? 20 : -20)
+      cargo.cube.visible = b.held === 'cube'
+      cargo.cone.visible = b.held === 'cone'
+      if (b.held) {
+        const piece = cargo[b.held]
+        const [reach, normal] = tool(b.held)
+        parts[2].localToWorld(piece.position.set(reach, normal, 0))
+        if (b.held === 'cube') {
+          piece.quaternion.copy(base.quaternion)
+          piece.translateY(-grip('cube'))
+          piece.userData.grip(1, (b.q[0] + b.q[1] + b.q[2]) * RAD)
+        } else {
+          parts[2].getWorldQuaternion(piece.quaternion)
+          piece.rotateZ(Math.PI / 2)
+        }
+      }
+    })
+    terrain.update(tilts)
+    const count = { cube: 0, cone: 0 }
+    for (const p of frame.pieces) {
+      const list = pool[p.piece],
+        slot = count[p.piece]++
+      if (!list[slot]) {
+        const obj = stock[p.piece].clone()
+        scene.add(obj)
+        list.push(obj)
+      }
+      const obj = list[slot]
+      obj.visible = true
+      obj.position.set(p.x, p.y, p.z)
+      obj.rotation.set(0, p.red ? Math.PI : 0, p.piece === 'cone' ? p.roll : 0, 'YXZ')
+      if (p.piece === 'cube') obj.children[0].rotation.z = p.roll
+    }
+    for (const p of ['cone', 'cube'] as const)
+      for (let i = count[p]; i < pool[p].length; i++) pool[p][i].visible = false
+    render()
+    const w = host.clientWidth,
+      h = host.clientHeight
+    bots.forEach(({ badge, base }, i) => {
+      tag.copy(base.position)
+      tag.y += 1.52
+      tag.project(camera)
+      badge.hidden = tag.z > 1 || tag.z < -1 || Math.abs(tag.x) > 1 || Math.abs(tag.y) > 1
+      badge.style.left = ((1 + tag.x) * w) / 2 + 'px'
+      badge.style.top = ((1 - tag.y) * h) / 2 + 'px'
+      badge.classList.toggle('watch', i === index)
+    })
+    moved = false
+  }
+}

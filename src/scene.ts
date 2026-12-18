@@ -23,9 +23,7 @@ import {
   HAND,
   type Config,
   thrown,
-  HIGH_X,
   LOW_X,
-  LOW_Z,
   STATION_X,
   CUBE_Z,
   HIGH_Z,
@@ -42,41 +40,17 @@ import { bindRayLighting } from './rayLighting'
 import { createTerrain } from './terrainModel'
 import { terrainPose } from './terrain'
 import { FIELD_CENTER_X, FIELD_CENTER_Z, FIELD_MIN_Z } from './fieldLayout'
-import { createField } from './field'
 
-import { H, L1, L2, GRID, RAD, fk, clamp, type Pose, type Plan } from './motion'
+import { H, GRID, RAD, fk, clamp, type Pose, type Plan } from './motion'
 const V = T.Vector3
 import {
   group,
-  physical,
   mesh,
   box,
-  cylinder,
   shadow,
-  steel,
-  black,
-  blue,
-  assembly,
   robotDetails,
 } from './model'
-function gridDetails(g: T.Group) {
-  const tape = physical(0x1d4489, 0, 0.68)
-  box(g, tape, -0.024, 0.002, 0, 0.051, 0.003, 3 * STEP)
-  const s = shadow(g, 2.34, 2.65, 0.36, 0.003)
-  s.position.x = 0.728
-  for (let i = -1; i < 2; i++) {
-    const z = STEP * i
-    box(g, physical(0x5a6470, 0.11, 0.96), 0.18, 0.004, z, 0.35, 0.007, 0.463)
-    if (i === 0) continue
-    for (const [u, h] of [
-      [0.577, 0.861],
-      [1.009, 1.166],
-    ]) {
-      cylinder(g, black, u, h, z, 0.022, 0.007, 'y')
-      for (let j = 0; j < 2; j++) cylinder(g, steel, u, 0.135 + j * 0.042, z, 0.025, 0.015, 'y')
-    }
-  }
-}
+import { carbonRig, gridDetails, shelfStock, finishField } from './carbon'
 export const colors = ['#59afff', '#ffa464', '#37d5b5']
 export type View = 'Perspective' | 'Side' | 'Top' | 'Front' | 'Intake' | 'Grid'
 export async function createScene(host: HTMLElement, runSeed = 0) {
@@ -104,26 +78,7 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
   const predictions = new Predictions(scene, zebraTeams)
   let deckTilts: number[] = []
   let otherTilts: number[] = []
-  const base = group(scene),
-    mount = group(base, 0, H),
-    upper = group(mount),
-    lower = group(upper, L1),
-    hand = group(lower, L2),
-    field = group(scene, GRID)
-  const high = group(scene, HIGH_X, 0, HIGH_Z),
-    low = group(scene, LOW_X, 0, LOW_Z)
-  low.rotation.y = Math.PI / 2
-  const robot = assembly({ base, upper, lower, hand, field, high, low })
-  const fence = physical(0x374352, 0.5, 0.5)
-  for (let j = 0; j < 25; j++) box(low, fence, 0.006, 1.302, -0.35 - j * 0.078, 0.008, 1.45, 0.005)
-  for (let j = 0; j < 16; j++) box(low, fence, 0.005, 0.58 + j * 0.092, -1.3, 0.009, 0.005, 1.94)
-  for (let j = 0; j < 11; j++) box(low, fence, 0.006, 1.174 + j * 0.081, 0.01, 0.008, 0.004, 0.61)
-  for (let j = 0; j < 7; j++) box(low, fence, 0.007, 1.59, -0.25 + j * 0.085, 0.008, 0.85, 0.005)
-  for (const z of [0.284, -0.284]) box(low, blue, 0.02, 0.922, z, 0.035, 0.456, 0.018, 0.006)
-  box(low, blue, 0.02, 0.683, 0, 0.035, 0.024, 0.585, 0.006)
-  for (const z of [0, 1.654]) box(high, blue, -0.013, 0.928, z, 0.026, 0.027, 0.353, 0.004)
-  shadow(high, 1.46, 3.34, 0.3).position.set(-0.242, 0.005, 0.794)
-  shadow(low, 1.46, 3.19, 0.3).position.set(-0.25, 0.005, -0.92)
+  const { base, mount, upper, lower, hand, field, high, low, robot } = carbonRig(scene)
   const cg = group(scene),
     loadPoint = group(scene)
   for (const [g, color] of [
@@ -257,11 +212,7 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
     scene.add(piece)
     piece.visible = false
   }
-  const stock = { cone: gamePiece(high, 'cone'), cube: gamePiece(high, 'cube') }
-  stock.cone.position.set(-0.133, 0.948, CONE_Z - HIGH_Z)
-  stock.cube.position.set(-0.133, 0.948, CUBE_Z - HIGH_Z)
-  stock.cone.userData.compress(0)
-  stock.cube.userData.grip(0, 0)
+  const stock = shelfStock(high)
   const shade = shadow(scene, 0.45, 0.42, 0.28, 0.009)
   const dot = group(scene),
     ringMat = new T.MeshBasicMaterial({
@@ -865,14 +816,7 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
     return true
   }
   const [, deck] = await Promise.all([robot, deckReady])
-  // Reuse the official center bay meshes, following the 22 inch node spacing.
-  const sections = [field.clone(), field, field.clone()]
-  const grid = group(scene)
-  sections.forEach((bay, i) => {
-    bay.position.z = (i - 1) * 3 * STEP
-    grid.add(bay)
-  })
-  const perimeter = await createField(scene, grid, high, low)
+  const { sections, perimeter } = finishField(scene, field, high, low)
   const reflected = createReflections(renderer, scene, base, deck, [
     ...Object.values(cargo),
     ...Object.values(waiting),
