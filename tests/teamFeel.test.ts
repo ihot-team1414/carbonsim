@@ -314,6 +314,71 @@ test('rumble uses the seat, ignores replays, muted hits and late joins, and re-a
   tick(0.12)
   expect(effects).toEqual([0.6, 0.25])
 })
+test('pickup taps once and a confirmed score rises twice on both assigned pads across repeated frames', () => {
+  const frame = new TeamGame().frame()
+  const effects: number[][] = [[], []]
+  let clock = 0
+  const roles = effects.map(() =>
+    impactRumble(
+      (p, s) => effects[p.index].push(s),
+      () => clock,
+    ),
+  )
+  const tick = (time: number, ms: number) => {
+    frame.time = time
+    clock = ms
+    roles.forEach((feedback, i) => feedback(frame, i + 2, { index: i, id: 'test' }, true))
+  }
+  tick(0, 0)
+  frame.robots[0].scoredAt = 0.08
+  tick(0.1, 100)
+  expect(effects).toEqual([[], []])
+  frame.robots[1].collectedAt = 0.18
+  tick(0.19, 190)
+  tick(0.19, 210)
+  frame.robots[1].scoredAt = 2
+  tick(2.03, 2030)
+  frame.robots[1].hit = { time: 2.04, strength: 0.12 }
+  tick(2.07, 2224)
+  expect(effects).toEqual([
+    [0.38, 0.42],
+    [0.38, 0.42],
+  ])
+  tick(2.07, 2226)
+  tick(2.08, 2240)
+  expect(effects).toEqual([
+    [0.38, 0.42, 0.8],
+    [0.38, 0.42, 0.8],
+  ])
+})
+
+test('cancel delayed score beats on seat or pad changes, mute, disconnect, rewind and stale updates', () => {
+  for (const cause of ['seat', 'pad', 'mute', 'disconnect', 'reset', 'stale']) {
+    const frame = new TeamGame().frame()
+    const effects: number[] = []
+    let clock = 0
+    const send = impactRumble(
+      (_, s) => effects.push(s),
+      () => clock,
+    )
+    const pad = { id: 'test', index: 1 }
+    frame.time = frame.robots[1].scoredAt = 0.4
+    send(frame, 2, pad, true)
+    frame.time = 1
+    send(frame, 2, pad, true)
+    frame.time = frame.robots[1].scoredAt = 2
+    send(frame, 2, pad, true)
+    clock = 100
+    if (cause === 'reset') frame.time = 0
+    const device =
+      cause === 'disconnect' ? undefined : cause === 'pad' ? { ...pad, id: 'new' } : pad
+    send(frame, cause === 'seat' ? 4 : 2, device, cause !== 'mute')
+    clock = cause === 'stale' ? 600 : 205
+    send(frame, 2, pad, true)
+    expect(effects).toEqual([0.42])
+  }
+})
+
 test('trigger effects fall back to handles and pulse on browser errors', async () => {
   const calls: string[] = []
   const ok = await vibrate(

@@ -8,31 +8,67 @@ import {
 } from '../shared/view/traffic'
 import { fieldMaterial } from './fieldMaterials'
 import { terrainPose } from './terrain'
+
+type Extension = (x: number, y: number, amount: number) => void
+
 export function trafficModel(
   scene: Parameters<typeof practiceTraffic>[0],
   teams: Parameters<typeof practiceTraffic>[1],
+  articulated = false,
 ) {
-  return practiceTraffic(scene, teams, fieldMaterial, chargedUp, terrainPose)
+  const extensions: Extension[] = []
+  const traffic = practiceTraffic(
+    scene,
+    teams,
+    fieldMaterial,
+    (kit) => chargedUp(kit, articulated ? extensions : undefined),
+    terrainPose,
+  )
+  return { ...traffic, extensions }
 }
 
-function chargedUp({
-  slot,
-  steel,
-  graphite,
-  rubber,
-  trim,
-  red,
-  axle,
-  box,
-  link,
-  signal,
-  camera,
-  cable,
-  belt,
-  pivot,
-}: TrafficKit) {
+function chargedUp(
+  {
+    joint,
+    slot,
+    steel,
+    graphite,
+    rubber,
+    trim,
+    red,
+    axle,
+    box,
+    link,
+    signal,
+    camera,
+    cable,
+    belt,
+    pivot,
+  }: TrafficKit,
+  extensions?: Extension[],
+) {
   // A pair of cheek plates carries two roller axles and compliant wheels.
   function intake(wrist: Point, span: number, lower: Point, upper: Point) {
+    if (!extensions) return rollers(wrist, span, lower, upper)
+    // Replay traffic stays fully batched. In a live match, split off the
+    // roller cassette and connect its travel to the stock wrist with rails.
+    const head = joint(wrist, () => rollers(wrist, span, lower, upper))
+    const rails = joint(wrist, () => {
+      for (const s of sides) box(steel, wrist[0] + 0.5, wrist[1], s * span, 1, 0.042, 0.025)
+    })
+    rails.visible = false
+    const center = along(lower, upper, 0.5)
+    extensions.push((x, y, amount) => {
+      const dx = (x - center[0]) * amount
+      const dy = (y - center[1]) * amount
+      head.position.set(wrist[0] + dx, wrist[1] + dy, 0)
+      rails.scale.x = Math.hypot(dx, dy)
+      rails.rotation.z = Math.atan2(dy, dx)
+      rails.visible = rails.scale.x > 0.001
+    })
+  }
+
+  function rollers(wrist: Point, span: number, lower: Point, upper: Point) {
     // A belt from the live wrist shaft drives the bottom roller. The top
     // roller idles. Vary the contact patch with split and full-width tread.
     belt(wrist, lower, span + 0.025, 0.036)

@@ -66,6 +66,8 @@ export type Robot = Body & {
   status: string
   alignment?: string
   hit?: { time: number; strength: number }
+  collectedAt?: number
+  scoredAt?: number
   limited: boolean
   rollerAngle?: number
 }
@@ -320,6 +322,7 @@ export class TeamGame {
       const id = landedRow === undefined ? undefined : landedRow * 9 + (f.id % 9)
       if (id !== undefined && !grid.scores.has(id)) {
         grid.scores.set(id, config(id, f.piece))
+        b.scoredAt = this.time
         this.landed[Math.floor(f.i / 3)].set(id, f.pose)
         b.status = 'Scored'
       } else {
@@ -422,6 +425,7 @@ export class TeamGame {
     if (c.grip >= (c.practice ? 0.23 : floor ? 0.075 : 0.11)) {
       if (item) this.floor.splice(this.floor.indexOf(item), 1)
       b.held = c.piece
+      b.collectedAt = this.time
       this.arm(i, 'stow', b.held)
       c.goal = c.assist = undefined
       b.alignment = undefined

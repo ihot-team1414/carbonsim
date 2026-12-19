@@ -1,15 +1,37 @@
 import { Seats } from '../../shared/multiplayer/room'
 import { TeamGame, duration, names, type Frame } from './game'
 import { idle, parseInput } from './controls'
+import { zebraMatches } from '../zebra'
 
-export type Snapshot = { frame: Frame; running: boolean; owners: (number | null)[] }
+export const npcTeams = zebraMatches[0].teams
+const carbonTeams = [1414, 9414, 8414, 7414, 6414, 5414]
+type Owners = (number | null)[]
+export type Snapshot = { frame: Frame; running: boolean; owners: Owners; teams: number[] }
+
+// Allocate once per robot, including operator-only crews. Reserve all existing
+// numbers first so a new arrival never renumbers a teammate. Also handles an
+// older host with no numbers, or an invalid/duplicated number on the wire.
+export function lineup(owners: Owners, prior?: number[]) {
+  const available = new Set(carbonTeams)
+  const teams = npcTeams.map(({ team }, i) => {
+    if (owners[2 * i] == null && owners[2 * i + 1] == null) return team
+    const number = prior?.[i]
+    if (number && available.delete(number)) return number
+    return 0
+  })
+  const next = available.values()
+  return teams.map((team) => team || next.next().value!)
+}
+
 export class Session {
   game = new TeamGame()
   running = false
   private remainder = 0
-  seats = new Seats(names.length, idle, (seat) =>
-    this.game.changeOwner(Math.floor(seat / 2), !!(seat % 2)),
-  )
+  private teams = lineup([])
+  seats = new Seats(names.length, idle, (seat) => {
+    this.game.changeOwner(Math.floor(seat / 2), !!(seat % 2))
+    this.teams = lineup(this.seats.owners, this.teams)
+  })
   // Guest IDs come from the host's data channels, never the packet.
   receive(player: number, data: unknown, now: number) {
     if (!data || typeof data !== 'object') return
@@ -36,6 +58,11 @@ export class Session {
     if (this.game.time >= duration) this.running = false
   }
   snapshot(): Snapshot {
-    return { frame: this.game.frame(), owners: this.seats.owners, running: this.running }
+    return {
+      frame: this.game.frame(),
+      owners: this.seats.owners.slice(),
+      teams: this.teams,
+      running: this.running,
+    }
   }
 }

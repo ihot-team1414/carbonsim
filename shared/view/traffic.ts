@@ -4,7 +4,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { fieldSurfaces } from './fieldMaterials'
 type Finish = ReturnType<typeof fieldSurfaces>['fieldMaterial']
 
-type Team = { team: number | string; alliance: 'red' | 'blue' }
+type Team = { team: number | string; alliance: 'red' | 'blue'; design?: number }
 type Pose = { x: number; z: number; yaw: number; vx: number; vz: number }
 export type Point = [x: number, y: number]
 export type XYZ = [x: number, y: number, z: number]
@@ -316,7 +316,7 @@ export function practiceTraffic(
   })
   const pads = bumperGeometry()
   const robots = teams.map((team, i) => {
-    const kit = machine(i % 5, steel, graphite, rubber, amber, fieldMaterial)
+    const kit = machine((team.design ?? i) % 5, steel, graphite, rubber, amber, fieldMaterial)
     build(kit)
     const robot = kit.finish()
     robot.name = `Team ${team.team} · ${team.alliance}`

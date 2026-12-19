@@ -4,8 +4,8 @@ import layout from './layout.html?raw'
 import { Table, roomName, validRoom } from '../../shared/multiplayer/peer'
 import { driveController } from '../../shared/ui/controller'
 import { teamView } from './view'
-import { Session, type Snapshot } from './session'
-import { names, duration, type Frame } from './game'
+import { lineup, Session, type Snapshot } from './session'
+import { names, duration } from './game'
 import { driveSetup, idle, readControls } from './controls'
 import { rumbleControls } from './rumble'
 import { driveCoach } from './coachView'
@@ -41,7 +41,7 @@ export async function playTeam() {
   const controls = driveController('pressed')
   const camera = select('crewCamera')
   const follow = select('crewFollow')
-  names.forEach((name) => follow.add(new Option(name)))
+  names.forEach((name) => follow.add(new Option(name, name)))
   follow.selectedIndex = followed
   follow.onchange = () => {
     followed = follow.selectedIndex
@@ -159,7 +159,7 @@ export async function playTeam() {
     return snapshot?.owners.findIndex((v, i) => v === player && i % 2 === role) ?? -1
   }
   function roster() {
-    const key = JSON.stringify([snapshot?.owners, player])
+    const key = JSON.stringify([snapshot?.owners, snapshot?.teams, player])
     if (lastRoster === key) return
     lastRoster = key
     // Wait for the host to grant a seat. Other players joining shouldn't
@@ -179,6 +179,14 @@ export async function playTeam() {
     for (let i = 0; i < names.length; i++) {
       const name = document.createElement('strong')
       name.textContent = names[i]
+      const number = snapshot?.teams[i]
+      const caption = number ? names[i] + ' · ' + number : names[i]
+      follow.options[i].text = caption
+      if (number) {
+        const tag = document.createElement('small')
+        tag.textContent = String(number)
+        name.append(tag)
+      }
       name.className = i < 3 ? 'blue' : 'red'
       seats.append(name)
       for (let j = 0; j < 2; j++) {
@@ -194,7 +202,7 @@ export async function playTeam() {
         const tag = document.createElement('small')
         tag.textContent = status
         b.append(tag)
-        b.setAttribute('aria-label', names[i] + ' ' + role + ' · ' + status)
+        b.setAttribute('aria-label', caption + ' ' + role + ' · ' + status)
         b.disabled = player < 0 || !snapshot || (!mine && owner != null)
         b.onclick = () => {
           if (session) {
@@ -309,6 +317,7 @@ export async function playTeam() {
               const incoming = data as Snapshot
               if (!Array.isArray(incoming.frame?.robots) || incoming.frame.robots.length !== 6)
                 return
+              incoming.teams = lineup(incoming.owners, incoming.teams)
               snapshot = incoming
               lastFrame = performance.now()
             }
@@ -400,7 +409,7 @@ export async function playTeam() {
     feedback[1](snapshot?.frame, owned(1), op, enabled)
     before = now
   }
-  function drawFrame(frame: Frame, running: boolean) {
+  function drawFrame({ frame, running, teams }: Snapshot) {
     if (running && !wasRunning && innerWidth <= 800) toggle(false)
     wasRunning = running
     const left = Math.ceil(duration - frame.time)
@@ -421,7 +430,7 @@ export async function playTeam() {
     )
     const roles = ['Driver', 'Operator'].filter((_, i) => owned(i) >> 1 === followed)
     const readout = [
-      names[followed],
+      follow.options[followed].text,
       roles.join(' + ') || 'Watching',
       b.held ? 'Holding ' + b.held : 'Empty',
       b.mode + ' mode',
@@ -443,12 +452,12 @@ export async function playTeam() {
           })),
         }
       : frame
-    show?.(visual, camera.value, followed, running, call)
+    show?.(visual, teams, camera.value, followed, running, call)
   }
   function render() {
     if (snapshot) {
       roster()
-      drawFrame(snapshot.frame, snapshot.running)
+      drawFrame(snapshot)
     }
     requestAnimationFrame(render)
   }

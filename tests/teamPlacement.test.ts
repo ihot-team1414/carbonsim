@@ -42,7 +42,9 @@ test('each preset scores only after settling on the correct row, mirrored across
       expect(piece().y).toBeLessThan(initial.y)
       tick(7)
       expect(grid.scores.size).toBe(0)
+      expect(b.scoredAt).toBeUndefined()
       tick(90)
+      expect(b.scoredAt).toBeGreaterThan(0)
       expect(grid.scores.get(id)?.piece).toBe(initial.piece)
       const landed = structuredClone(piece())
       expect(reflect(landed.x, i)).toBeGreaterThan(GRID)
@@ -73,6 +75,7 @@ test('a caught cube keeps its offset on the shelf and a wide shot tumbles past t
     const wide = release(i, 0, -0.3)
     wide.tick(175)
     expect(wide.grid.scores.size).toBe(0)
+    expect(wide.b.scoredAt).toBeUndefined()
     expect(wide.piece().y).toBeLessThan(0.1)
   }
 })

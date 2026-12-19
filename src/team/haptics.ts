@@ -52,11 +52,16 @@ export async function vibrate(pad: FeedbackPad, strength: number) {
   return false
 }
 
-// One cursor per local role. Only the host can generate a hit. A guest
-// receiving the same snapshot twice must never replay the vibration.
-export function impactRumble(output: (pad: FeedbackPad, strength: number) => void = vibrate) {
+// Match timestamps identify host events. Space the beats on the local clock
+// so repeated snapshots and uneven delivery don't change the pattern.
+export function impactRumble(
+  output: (pad: FeedbackPad, strength: number) => void = vibrate,
+  now = () => performance.now(),
+) {
   let priorSeat = -1,
     priorPad = -1,
+    priorId = '',
+    secondBeat = 0,
     priorTime = 0
   return (
     frame: Frame | undefined,
@@ -65,24 +70,41 @@ export function impactRumble(output: (pad: FeedbackPad, strength: number) => voi
     enabled: boolean,
   ) => {
     const time = frame?.time ?? 0
-    const hit = frame?.robots[seat >> 1]?.hit
+    const robot = frame?.robots[seat >> 1]
+    const fresh = (at?: number) =>
+      typeof at === 'number' && at > priorTime && at <= time && time - at < 0.2
     if (
-      enabled &&
-      pad &&
-      seat >= 0 &&
-      priorSeat === seat &&
-      priorPad === pad.index &&
-      hit &&
-      hit.time > priorTime &&
-      hit.time <= time &&
-      time - hit.time < 0.2 &&
-      Number.isFinite(hit.strength) &&
-      hit.strength > 0
+      !enabled ||
+      !pad ||
+      !robot ||
+      priorSeat !== seat ||
+      priorPad !== pad.index ||
+      priorId !== pad.id ||
+      time < priorTime
     ) {
-      output(pad, Math.min(1, hit.strength))
+      secondBeat = 0
+    } else {
+      const clock = now()
+      const hit = robot.hit
+      // Keep the score cadence clear of contact chatter. A 42% pulse lasts
+      // about 140 ms on the wired Xbox helper, leaving a short quiet gap.
+      if (fresh(robot.scoredAt)) {
+        output(pad, 0.42)
+        secondBeat = clock + 195
+      } else if (secondBeat) {
+        if (clock >= secondBeat) {
+          if (clock - secondBeat < 200) output(pad, 0.8)
+          secondBeat = 0
+        }
+      } else if (fresh(robot.collectedAt)) {
+        output(pad, 0.38)
+      } else if (hit && fresh(hit.time) && Number.isFinite(hit.strength) && hit.strength > 0) {
+        output(pad, Math.min(1, hit.strength))
+      }
     }
     priorTime = time
     priorSeat = seat
     priorPad = pad?.index ?? -1
+    priorId = pad?.id ?? ''
   }
 }

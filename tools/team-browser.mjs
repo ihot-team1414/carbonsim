@@ -70,6 +70,30 @@ const steer = (page, axes) =>
     window.testPads[0].axes = axes
   }, axes)
 const impacts = (page) => page.evaluate(() => window.impacts)
+async function lineup(page, numbers) {
+  await page.waitForFunction(
+    (teams) =>
+      [...document.querySelectorAll('.crewTag')].map((tag) => tag.textContent).join() ===
+      teams.join(),
+    numbers,
+  )
+  assert.deepEqual(await page.locator('#seats strong small').allTextContents(), numbers.map(String))
+  assert.deepEqual(
+    (await page.locator('#crewFollow option').allTextContents()).map((s) => s.split(' · ')[1]),
+    numbers.map(String),
+  )
+}
+async function scoreFeedback(page, pad) {
+  await page.waitForFunction(() => window.impacts.some((h) => h.strongMagnitude === 0.8))
+  assert.deepEqual(
+    (await impacts(page)).map((h) => [h.index, h.strongMagnitude]),
+    [
+      [pad, 0.42],
+      [pad, 0.8],
+    ],
+  )
+  await page.evaluate(() => (window.impacts = []))
+}
 const offset = (page) =>
   page.evaluate(() =>
     Math.abs(
@@ -128,6 +152,7 @@ try {
   file.search = '?mode=team&quality=low'
   const local = await tab(file.href, true)
   await ready(local)
+  await lineup(local, [2075, 973, 4607, 5419, 3655, 6672])
   assert.equal(await local.locator('#invite').isVisible(), false)
   await local.evaluate(() => {
     window.paired = window.testPads
@@ -152,6 +177,7 @@ try {
   await local.selectOption('#crewCamera', 'top')
   await local.click(seat(3))
   await coachCall(local, 'Column 5 · High · Cube')
+  await lineup(local, [2075, 1414, 4607, 5419, 3655, 6672])
   assert.equal(await local.inputValue('#crewCamera'), 'station')
   const beforeDrag = await local.locator('#crewWorld').screenshot()
   await drag(local)
@@ -229,6 +255,26 @@ try {
   await press(local, 7, false, 0)
   await local.click('#crewReset')
   await local.click(seat(3))
+  await local.check('#rumble')
+  // A drop by itself is silent. Align again once the cube lands to
+  // recover it using the AI operator, then wait for a settled score.
+  await press(local, 7, true, 0)
+  await local.click('#crewStart')
+  await status(local, 'Dropped')
+  await press(local, 7, false, 0)
+  await local.waitForFunction(() => document.querySelector('#crewClock').textContent === '2:14')
+  assert.deepEqual(await impacts(local), [])
+  await press(local, 5, true, 0)
+  await local.waitForFunction(() => window.impacts.length > 0)
+  assert.deepEqual(
+    (await impacts(local)).map((h) => [h.index, h.strongMagnitude]),
+    [[0, 0.38]],
+  )
+  await local.evaluate(() => (window.impacts = []))
+  await status(local, 'Scored')
+  await scoreFeedback(local, 0)
+  await press(local, 5, false, 0)
+  await local.click('#crewReset')
   await press(local, 5, true, 0)
   await local.click('#crewStart')
   await local.waitForFunction(() =>
@@ -236,6 +282,7 @@ try {
   )
   await status(local, '70% drive')
   await status(local, 'Scored')
+  await scoreFeedback(local, 0)
   await press(local, 5, false, 0)
   await local.click('#crewReset')
   await local.click(seat(3))
@@ -247,6 +294,7 @@ try {
   await local.selectOption('#crewCamera', 'station')
   await local.setViewportSize({ width: 360, height: 720 })
   await local.click(seat(6))
+  await lineup(local, [2075, 1414, 4607, 9414, 3655, 6672])
   await local.click('#closeSeats')
   assert.ok(await local.locator('#coach').isVisible())
   await coachCall(local, 'Column 1 · High · Cone')
@@ -282,6 +330,7 @@ try {
     await status(host, 'Scored')
     await press(guest, 4, false)
     await status(guest, 'Scored')
+    await Promise.all([scoreFeedback(host, 0), scoreFeedback(guest, 1)])
     await host.click('#crewStart')
     await guest.waitForFunction(() => document.querySelector('#phase').textContent === 'PAUSED')
     for (const id of ['blueScore', 'redScore', 'crewClock'])
@@ -306,8 +355,10 @@ try {
     assert.equal(await host.inputValue('#crewCamera'), 'field')
     await guest.click(seat(8))
     await host.waitForSelector(seat(8) + ':disabled')
+    for (const p of [host, guest]) await lineup(p, [2075, 1414, 4607, 5419, 9414, 6672])
     await guest.close()
     await host.waitForSelector(seat(8) + ':enabled')
+    await lineup(host, [2075, 1414, 4607, 5419, 3655, 6672])
   }
   assert.deepEqual(errors, [])
   console.log(

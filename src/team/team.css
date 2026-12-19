@@ -190,6 +190,11 @@
   font-size: 10px;
   color: var(--secondary);
 }
+#seats strong small {
+  display: block;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
 #seats button[aria-pressed='true'] {
   background: var(--tint);
   box-shadow: inset 0 0 0 1px #3895ea;

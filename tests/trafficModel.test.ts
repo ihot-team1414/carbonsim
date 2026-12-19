@@ -2,6 +2,9 @@ import { expect, test } from 'bun:test'
 import * as T from 'three'
 import { stations, terrainPose } from '../src/terrain'
 import { trafficModel } from '../src/trafficModel'
+import { BUMPER, folded, grip, ik, RAD } from '../src/kinematics'
+import { practiceModels } from '../src/team/fleet'
+import { zebraMatches } from '../src/zebra'
 
 const teams = [123, 456, 789, 2345, 6789].map((team, i) => ({
   team,
@@ -38,6 +41,40 @@ test('five folded machines fit their bumpers and batch opaque shadow casters', (
     expect(triangles).toBeLessThan(3500)
   }
   expect(heights.size).toBe(5)
+})
+
+test('multiplayer NPCs match the default replay, collision footprint and pickup and release poses', () => {
+  const fleet = practiceModels(new T.Scene())
+  expect(fleet).toHaveLength(6)
+  const original = fleet.map(({ base }) => base.children.length)
+  for (const [i, { base, reach }] of fleet.entries()) {
+    const { team, alliance } = zebraMatches[0].teams[i]
+    expect(base.name).toBe(`Team ${team} · ${alliance}`)
+    expect((base.children.at(-1) as T.Mesh).material.name).toBe(`${alliance} bumper · ${team}`)
+    const home = reach(folded(), 'cone')
+    expect(home.y).toBeCloseTo(0.306)
+    expect(home.roll).toBe(0)
+    const box = new T.Box3().setFromObject(base)
+    for (const k of ['x', 'z'] as const) {
+      expect(box.min[k]).toBeCloseTo(-BUMPER, 6)
+      expect(box.max[k]).toBeCloseTo(BUMPER, 6)
+    }
+    for (const p of ['cone', 'cube'] as const) {
+      for (const [x, y, pitch] of [
+        [0.85, p === 'cone' ? 0.096 : 0.15, p === 'cone' ? -90 : 0],
+        [1.3, 1.2, p === 'cone' ? -28 : 26],
+      ]) {
+        const pose = reach(ik(x, y, pitch, -1, p)!, p)
+        expect(pose.x).toBeCloseTo(x, 6)
+        expect(pose.y).toBeCloseTo(y, 6)
+        expect(pose.roll).toBeCloseTo((pitch + (p === 'cone' ? 90 : 0)) * RAD, 6)
+        expect(new T.Box3().setFromObject(base).max.x).toBeGreaterThan(x - 0.12)
+      }
+      expect(reach(folded(), p).y - grip(p)).toBeCloseTo(0.306)
+      expect(new T.Box3().setFromObject(base).max.x).toBeCloseTo(BUMPER, 6)
+    }
+    expect(base.children.length).toBe(original[i])
+  }
 })
 
 test('four corner treads meet the carpet and share a batch with the insulated leads and rollers', () => {

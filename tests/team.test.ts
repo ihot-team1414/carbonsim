@@ -11,7 +11,7 @@ import {
   type Pad,
 } from '../src/team/controls'
 import { driveRequest, duration, names, TeamGame, type Crew } from '../src/team/game'
-import { Session } from '../src/team/session'
+import { lineup, Session } from '../src/team/session'
 import { defaults, startingBase, HIGH_X, CONE_Z } from '../src/motion'
 import { stations } from '../src/fieldLayout'
 
@@ -173,15 +173,24 @@ test('releasing away from the target drops a recoverable piece', () => {
   play(85, bit('high'))
   play(90, bit('place'))
   expect(game.floor).toHaveLength(9)
+  expect(game.robots[0].scoredAt).toBeUndefined()
   expect(game.frame().scores).toEqual([0, 0])
 })
 test('A selects the single cone chute, D-pad down grabs a ground cone and B uses the shelf', () => {
   const { game, play } = match()
   const b = game.robots[0]
+  expect(b.collectedAt).toBeUndefined()
   b.held = null
   Object.assign(b, startingBase(defaults))
-  play(100, bit('ground'))
+  for (let k = 0; k < 100 && !b.held; k++) {
+    expect(b.collectedAt).toBeUndefined()
+    play(1, bit('ground'))
+  }
   expect(b.held).toBe('cone')
+  expect(b.collectedAt).toBe(game.time)
+  const time = game.time
+  play(100 - Math.round(time * 60), bit('ground'))
+  expect(b.collectedAt).toBe(time)
   play(70)
   b.held = null
   Object.assign(b, { x: game.floor[0].x + 0.85, z: game.floor[0].z, yaw: Math.PI })
@@ -224,6 +233,32 @@ test('balance works on the alliance ramp and cannot pull a robot across the fiel
   expect(game.frame().scores[0]).toBe(10)
   expect(game.time).toBe(duration)
 })
+test('one Carbon number per crew survives swaps, rematches and other teams leaving', () => {
+  const s = new Session()
+  const npc = s.snapshot()
+  expect(npc.teams).toEqual([2075, 973, 4607, 5419, 3655, 6672])
+  s.receive(0, { seat: 9 }, 0)
+  s.receive(1, { seat: 2 }, 0)
+  s.receive(2, { seat: 8 }, 0)
+  s.receive(3, { seat: 0, team: 1111 }, 0)
+  const occupied = s.snapshot()
+  expect(occupied.teams).toEqual([8414, 9414, 4607, 5419, 1414, 6672])
+  expect(lineup(occupied.owners, occupied.teams)).toEqual(occupied.teams)
+  expect(lineup(occupied.owners, [0, 9414, 1, 2, 9414])).toEqual([
+    1414, 9414, 4607, 5419, 8414, 6672,
+  ])
+  s.seats.leave(0)
+  s.reset()
+  expect(s.snapshot().teams).toEqual(occupied.teams)
+  s.seats.leave(2)
+  expect(s.snapshot().teams).toEqual([8414, 9414, 4607, 5419, 3655, 6672])
+  s.receive(0, { seat: 5 }, 0)
+  expect(s.snapshot().teams).toEqual([8414, 9414, 1414, 5419, 3655, 6672])
+  for (let i = 0; i < 4; i++) s.seats.leave(i)
+  expect(s.snapshot().teams).toEqual(npc.teams)
+  expect(npc.owners.every((owner) => owner === null)).toBeTrue()
+})
+
 test('guests cannot operate another seat, change the clock or reset the match', () => {
   const session = new Session()
   session.receive(4, { seat: 0 }, 0)
@@ -275,6 +310,7 @@ test('all twelve seats can be controlled independently and vacated mid-match', (
     s.receive(i, readControls(keys), 0)
   }
   expect(s.seats.owners).toEqual(Array.from({ length: 12 }, (_, i) => i))
+  expect(s.snapshot().teams).toEqual([1414, 9414, 8414, 7414, 6414, 5414])
   s.running = true
   const starts = s.game.robots.map((b) => b.x)
   s.advance(170, 0.17)

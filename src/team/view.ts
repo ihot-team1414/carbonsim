@@ -2,7 +2,7 @@ import * as T from 'three'
 import { createStage } from '../../shared/view/renderer'
 import { swerve } from '../../shared/physics'
 import { carbonRig, finishField, gridDetails, shelfStock } from '../carbon'
-import { robotDetails } from '../model'
+import { carbonCloth, robotDetails } from '../model'
 import { floorIrradiance } from '../fieldMaterials'
 import { FIELD_CENTER_X as cx, FIELD_CENTER_Z as cz, FIELD_MAX_X } from '../fieldLayout'
 import { stations } from '../stations'
@@ -14,35 +14,8 @@ import { names, reflect, side, type Frame } from './game'
 import { column, type Call } from './coach'
 import { nodeInfo } from '../match'
 import { defaults, target as nodeTarget } from '../motion'
-
-function redBumper(base: T.Group) {
-  const mesh = base.getObjectByName('Carbon bumper') as T.Mesh<
-    T.BufferGeometry,
-    T.MeshPhysicalMaterial
-  >
-  const material = mesh.material.clone()
-  const map = material.map!
-  const image = map.image as HTMLCanvasElement
-  const canvas = document.createElement('canvas')
-  canvas.width = image.width
-  canvas.height = image.height
-  const ctx = canvas.getContext('2d')!
-  ctx.drawImage(image, 0, 0)
-  const pixels = ctx.getImageData(0, 0, image.width, image.height)
-  const d = pixels.data
-  for (let i = 0; i < d.length; i += 4) {
-    if (d[i + 2] > d[i] + 20) {
-      d[i] = d[i + 2] * 1.16
-      d[i + 2] = d[i + 1] * 0.75
-      d[i + 1] *= 0.48
-    }
-  }
-  ctx.putImageData(pixels, 0, 0)
-  material.map = new T.CanvasTexture(canvas)
-  material.map.colorSpace = map.colorSpace
-  material.map.wrapS = material.map.wrapT = T.RepeatWrapping
-  return material
-}
+import { npcTeams } from './session'
+import { practiceModels } from './fleet'
 
 export async function teamView(host: HTMLElement) {
   const { scene, controls, camera, renderer, station, render } = createStage(
@@ -69,21 +42,44 @@ export async function teamView(host: HTMLElement) {
   shelfStock(rig.high)
   await Promise.all([rig.robot, details.deckReady])
   finishField(scene, rig.field, rig.high, rig.low)
-  const red = redBumper(rig.base)
+  const npcs = practiceModels(scene)
+  const original = (
+    rig.base.getObjectByName('Carbon bumper') as T.Mesh<T.BufferGeometry, T.MeshPhysicalMaterial>
+  ).material
   const joints = [rig.upper, rig.lower, rig.hand, ...details.wheels, ...details.rollers]
   joints.forEach((root, i) => (root.name = 'joint-' + i))
   const bots = names.map((name, i) => {
-    const base = i ? rig.base.clone() : rig.base
-    if (i) scene.add(base)
-    if (i >= 3) (base.getObjectByName('Carbon bumper') as T.Mesh).material = red
-    const parts = joints.map((_, j) => base.getObjectByName('joint-' + j)!)
+    const carbon = i ? rig.base.clone() : rig.base
+    if (i) scene.add(carbon)
+    const bumper = carbon.getObjectByName('Carbon bumper') as T.Mesh<
+      T.BufferGeometry,
+      T.MeshPhysicalMaterial
+    >
+    const parts = joints.map((_, j) => carbon.getObjectByName('joint-' + j)!)
     const badge = document.createElement('span')
     badge.className = 'crewTag ' + (i < 3 ? 'blue' : 'red')
-    badge.textContent = name
+    badge.title = name
     host.append(badge)
     const cargo = { cone: gamePiece(scene, 'cone'), cube: gamePiece(scene, 'cube') }
     cargo.cone.userData.compress(1)
-    return { base, parts, badge, cargo }
+    const npc = npcs[i]
+    let number = 0
+    function identify(team: number) {
+      if (team === number) return
+      number = team
+      badge.textContent = String(team)
+      npc.base.visible = team === npcTeams[i].team
+      carbon.visible = !npc.base.visible
+      if (bumper.material !== original) {
+        bumper.material.map?.dispose()
+        bumper.material.dispose()
+      }
+      bumper.material =
+        carbon.visible && (team !== 1414 || i >= 3)
+          ? carbonCloth(team, i >= 3, original.bumpMap!)
+          : original
+    }
+    return { carbon, npc, parts, badge, cargo, identify }
   })
   const stock = { cone: gamePiece(scene, 'cone'), cube: gamePiece(scene, 'cube') }
   stock.cube.userData.grip(0, 0)
@@ -110,8 +106,15 @@ export async function teamView(host: HTMLElement) {
   new ResizeObserver(resize).observe(host)
   resize()
   controls.addEventListener('change', () => (moved = true))
-  return (frame: Frame, view: string, follow: number, running: boolean, call?: Call | null) => {
-    const marker = call && !call.pending ? call.id + call.piece : ''
+  return (
+    frame: Frame,
+    teams: number[],
+    view: string,
+    follow: number,
+    running: boolean,
+    call?: Call | null,
+  ) => {
+    const marker = teams.join(',') + '/' + (call && !call.pending ? call.id + call.piece : '')
     if (
       !running &&
       lastTime === frame.time &&
@@ -185,11 +188,29 @@ export async function teamView(host: HTMLElement) {
     prev.copy(target)
     const tilts = [0, 0]
     frame.robots.forEach((b, i) => {
-      const { base, parts, cargo } = bots[i]
+      const { carbon, npc, parts, cargo, identify } = bots[i]
+      identify(teams[i])
+      const base = carbon.visible ? carbon : npc.base
       const ground = terrainPose(b.x, b.z, b.yaw)
       ground.tilts.forEach((angle, j) => (tilts[j] += angle))
       base.position.set(b.x, ground.height, b.z)
       base.rotation.set(ground.roll, -b.yaw, ground.pitch, 'YZX')
+      cargo.cube.visible = b.held === 'cube'
+      cargo.cone.visible = b.held === 'cone'
+      if (npc.base.visible) {
+        const { x, y, roll } = npc.reach(b.q, b.held ?? b.mode)
+        if (b.held) {
+          const piece = cargo[b.held]
+          piece.position
+            .set(x, y - grip(b.held), 0)
+            .applyQuaternion(base.quaternion)
+            .add(base.position)
+          piece.quaternion.copy(base.quaternion)
+          if (b.held === 'cube') piece.userData.grip(1, roll)
+          else piece.rotateZ(roll)
+        }
+        return
+      }
       for (let j = 0; j < 3; j++) parts[j].rotation.z = b.q[j] * RAD
       swerve(b, b.yaw).forEach((wheel, j) => {
         if (wheel.speed > 0.01) parts[j + 3].rotation.y = -wheel.angle
@@ -198,8 +219,6 @@ export async function teamView(host: HTMLElement) {
         for (let j = 7; j < parts.length; j++)
           parts[j].rotation.z =
             (b.rollerAngle === undefined ? frame.time * 20 : -b.rollerAngle) * (j % 2 ? 1 : -1)
-      cargo.cube.visible = b.held === 'cube'
-      cargo.cone.visible = b.held === 'cone'
       if (b.held) {
         const piece = cargo[b.held]
         const [reach, normal] = tool(b.held)
@@ -252,9 +271,10 @@ export async function teamView(host: HTMLElement) {
         pin.style.top = y + 'px'
       }
     }
-    bots.forEach(({ badge, base }, i) => {
+    bots.forEach(({ badge, carbon, npc }, i) => {
+      const base = carbon.visible ? carbon : npc.base
       tag.copy(base.position)
-      tag.y += 1.52
+      tag.y += carbon.visible ? 1.52 : 1.08
       tag.project(camera)
       badge.hidden = tag.z > 1 || tag.z < -1 || Math.abs(tag.x) > 1 || Math.abs(tag.y) > 1
       badge.style.left = ((1 + tag.x) * w) / 2 + 'px'

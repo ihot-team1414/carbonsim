@@ -70,13 +70,16 @@
       </select></label
     >
   </div>
-  <label class="padToggle"><input id="invertRotation" type="checkbox" /> Invert rotation stick</label>
+  <label class="padToggle"
+    ><input id="invertRotation" type="checkbox" /> Invert rotation stick</label
+  >
   <div class="rumbleOption">
-    <label><input id="rumble" type="checkbox" checked /> Impact rumble</label>
+    <label><input id="rumble" type="checkbox" checked /> Rumble</label>
     <select id="rumbleOutput" hidden aria-label="Rumble output"></select>
     <button id="testRumble" disabled>Test</button>
   </div>
   <div id="rumbleState" role="status"></div>
+  <p>One tap on pickup, two rising pulses on a score. Harder hits rumble more.</p>
   <details id="bindings">
     <summary>Xbox, PS5 & keyboard controls</summary>
     <p id="usbHelp" hidden>

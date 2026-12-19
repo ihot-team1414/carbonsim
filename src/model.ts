@@ -193,7 +193,7 @@ function drivetrain(base: T.Group, map: T.Texture) {
   return plate
 }
 
-function bumper(base: T.Group) {
+function bumperProfile() {
   // Sweep a padded section around all four sides. One repeat runs from
   // the start of a straight face to the far end of its rounded corner.
   const inner = 0.3695,
@@ -206,6 +206,11 @@ function bumper(base: T.Group) {
   const width = BUMPER - inner - 2 * roll
   const arc = (roll * Math.PI) / 2
   const girth = 2 * (height + width) + 4 * arc
+  return { inner, roll, corner, straight, pitch, height, width, arc, girth }
+}
+
+function bumper(base: T.Group) {
+  const { inner, roll, corner, straight, pitch, height, width, arc, girth } = bumperProfile()
   const positions: number[] = [],
     normals: number[] = [],
     uv: number[] = [],
@@ -257,11 +262,14 @@ function bumper(base: T.Group) {
   ring.setAttribute('normal', new T.Float32BufferAttribute(normals, 3))
   ring.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
   ring.setIndex(indices)
+  mesh(base, ring, carbonCloth(), 0, 0.1254, 0).name = 'Carbon bumper'
+}
 
-  const weave=bumperWeave()
+export function carbonCloth(team = 1414, red = false, weave: T.Texture = bumperWeave()) {
+  const { straight, pitch, girth } = bumperProfile()
   // Apply the corner folds, stitched seam and ink in the same continuous wrap.
   const ink = texture(2048, 1024, (ctx) => {
-    ctx.fillStyle = '#1542b0'
+    ctx.fillStyle = red ? '#c8172b' : '#1542b0'
     ctx.fillRect(0, 0, 2048, 1024)
     const seam = (1024 * (pitch + straight)) / pitch
     for (const side of [-1, 1]) {
@@ -280,17 +288,30 @@ function bumper(base: T.Group) {
     }
     ctx.fillStyle = 'rgba(0,9,46,.44)'
     ctx.fillRect(seam - 3, 0, 6, 1024)
-    ctx.fillStyle = 'rgba(151,186,255,.5)'
+    ctx.fillStyle = red ? 'rgba(255,165,162,.5)' : 'rgba(151,186,255,.5)'
     for (let y = 0; y < 1024; y += 8) ctx.fillRect(seam + 4, y, 2, 5)
     ctx.scale(2048 / pitch, 1024 / girth)
-    // Keep the 205 mm print on the flat face, 32 mm before the right roll.
+    // All player teams end in 414. Keep the original stencil and give
+    // wider leading digits room on the left, away from the right roll.
     ctx.translate(straight - 0.032 - 0.205 / 2, girth / 2)
     ctx.scale(0.001, 0.001)
     ctx.fillStyle = '#fafbff'
     for (const x of [-102.5, 3.5]) {
       ctx.save()
       ctx.translate(x, -51)
-      ctx.fill(new Path2D('M0 14 L19 0 H36 V102 H15 V24 L0 32 Z'))
+      if (x > 0 || team === 1414) {
+        ctx.fill(new Path2D('M0 14 L19 0 H36 V102 H15 V24 L0 32 Z'))
+      } else {
+        const digit = String(team)[0]
+        ctx.save()
+        ctx.font = '900 128px "Arial Black", Arial, sans-serif'
+        const m = ctx.measureText(digit)
+        ctx.translate(36, 0)
+        ctx.scale(55 / (m.actualBoundingBoxLeft + m.actualBoundingBoxRight),
+          102 / (m.actualBoundingBoxAscent + m.actualBoundingBoxDescent))
+        ctx.fillText(digit, -m.actualBoundingBoxRight, m.actualBoundingBoxAscent)
+        ctx.restore()
+      }
       ctx.fill(
         new Path2D('M43 61 L65 0 H92 V61 H99 V79 H92 V102 H72 V79 H43 Z M60 61 H72 V23 Z'),
         'evenodd',
@@ -300,12 +321,14 @@ function bumper(base: T.Group) {
     ctx.resetTransform()
     ctx.globalCompositeOperation = 'multiply'
     ctx.globalAlpha = 0.58
-    ctx.fillStyle = ctx.createPattern(weave.image, 'repeat')!
+    ctx.fillStyle = ctx.createPattern(weave.image as HTMLCanvasElement, 'repeat')!
     ctx.fillRect(0, 0, 2048, 1024)
   })
   ink.wrapS = ink.wrapT = T.RepeatWrapping
-  const cloth=bumperCloth(weave,ink)
-  mesh(base, ring, cloth, 0, 0.1254, 0).name = 'Carbon bumper'
+  const cloth = bumperCloth(weave, ink)
+  if (red) cloth.sheenColor.set(0xe07078)
+  cloth.name = (red ? 'red' : 'blue') + ' bumper · ' + team
+  return cloth
 }
 
 function robotDetails(base: T.Group, upper: T.Group, lower: T.Group, hand: T.Group) {
