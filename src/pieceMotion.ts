@@ -19,8 +19,19 @@ type Goal = { x: number; y: number; rest: number }
 
 // Part of the distance out of the pocket comes from pushing the piece
 // toward the grid. The wrist only needs to clear the remaining distance.
-export const outfeed = (piece: Piece) => piece === 'cone' ? 0.166 : 0.068
-export const nominalExit = (piece: Piece) => piece === 'cube' ? 1.18 : 1.08
+export const outfeed = (piece: Piece) => (piece === 'cone' ? 0.166 : 0.068)
+export const nominalExit = (piece: Piece) => (piece === 'cube' ? 1.18 : 1.08)
+
+// Integrate the smooth ramp to roller exit speed. The difference between
+// roller travel and piece travel comes from the wrist withdrawing.
+export function releaseStroke(piece: Piece, speed: number, elapsed: number, seconds: number) {
+  const push = outfeed(piece)
+  const u = clamp(elapsed / seconds, 0, 1)
+  const ramp = speed > 0 ? min(seconds, (2 * push) / speed) : seconds
+  const v = clamp((elapsed - seconds + ramp) / ramp, 0, 1)
+  const shift = (push - (speed * ramp) / 2) * smooth(u) + speed * ramp * v ** 3 * (1 - v / 2)
+  return { u, shift, travel: (feedLength(piece) - push) * smooth(u) + shift }
+}
 
 function rollerRelease(
   piece: Piece,
@@ -86,14 +97,7 @@ export function releaseMotion(
   const contact = (piece === 'cube' ? cubeContact : coneContact)(input)
   const length = feedLength(piece)
   function eject(elapsed: number, seconds: number) {
-    const u = clamp(elapsed / seconds, 0, 1)
-    // Integrate a smooth ramp to the exit velocity. On slower arm paths
-    // the wheels can start later. This keeps travel monotone even when
-    // the motor scheduler stretches the wrist's clearance move.
-    const ramp = speed > 0 ? min(seconds, 2 * push / speed) : seconds
-    const v = clamp((elapsed - seconds + ramp) / ramp, 0, 1)
-    const shift = (push - speed * ramp / 2) * smooth(u) + speed * ramp * v ** 3 * (1 - v / 2)
-    const travel = (length - push) * smooth(u) + shift
+    const { u, shift, travel } = releaseStroke(piece, speed, elapsed, seconds)
     const insertion = clamp(1 - travel / length, 0, 1)
     // Include tread slip in wheel travel only. Coast down over 80 ms.
     const coast = 0.08,

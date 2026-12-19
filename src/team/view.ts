@@ -194,8 +194,10 @@ export async function teamView(host: HTMLElement) {
       swerve(b, b.yaw).forEach((wheel, j) => {
         if (wheel.speed > 0.01) parts[j + 3].rotation.y = -wheel.angle
       })
-      if (b.task === 'ground' || b.task === 'shelf')
-        for (let j = 7; j < parts.length; j++) parts[j].rotation.z = frame.time * (j % 2 ? 20 : -20)
+      if (b.rollerAngle !== undefined || b.task === 'ground' || b.task === 'shelf')
+        for (let j = 7; j < parts.length; j++)
+          parts[j].rotation.z =
+            (b.rollerAngle === undefined ? frame.time * 20 : -b.rollerAngle) * (j % 2 ? 1 : -1)
       cargo.cube.visible = b.held === 'cube'
       cargo.cone.visible = b.held === 'cone'
       if (b.held) {
@@ -225,12 +227,7 @@ export async function teamView(host: HTMLElement) {
       const obj = list[slot]
       obj.visible = true
       obj.position.set(p.x, p.y, p.z)
-      obj.rotation.set(
-        0,
-        p.yaw === undefined ? (p.red ? Math.PI : 0) : -p.yaw,
-        p.piece === 'cone' ? p.roll : 0,
-        'YXZ',
-      )
+      obj.rotation.set(0, -(p.yaw ?? 0), p.piece === 'cone' ? p.roll : 0, 'YXZ')
       if (p.piece === 'cube') {
         if (p.orientation) obj.children[0].quaternion.fromArray(p.orientation)
         else obj.children[0].rotation.set(0, 0, p.roll)

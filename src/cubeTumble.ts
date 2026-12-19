@@ -94,6 +94,13 @@ function solve(c: Contact, v: Vector3, spin: Vector3) {
 
 type Release = Omit<State, 'time'> & { restitution: number }
 
+// Additional fixed surfaces can test each rounded core vertex in world
+// coordinates. Their impulses share the floor's iterative contact solve.
+export type CubeSurfaces = {
+  vertex: (x: number, y: number, z: number, hit: (normal: Vector3, depth: number) => void) => void
+  edges: (center: Vector3, hit: (x: number, y: number, z: number, skin: number) => void) => void
+}
+
 type Moving = {
   start: number
   continuing?: boolean
@@ -106,13 +113,27 @@ type Moving = {
 // Shared by cached flights and by independent cubes left on the field.
 // One step evaluates only the supplied physical poses at the end of that
 // interval. Callers choose when to sample, record, sleep or wake the body.
-export function cubeBody(input: Release, quiet = 0) {
+export function cubeBody(input: Release, quiet = 0, surfaces?: CubeSurfaces) {
   const p = input.p.clone(),
     v = input.v.clone(),
     q = input.q.clone(),
     spin = input.spin.clone()
   const contacts: Contact[] = []
   const vertex = new Vector3()
+  // A panel edge can strike the middle of a face without touching any
+  // core corner. Project its points onto the rounded box in the body frame.
+  const inverse = new Quaternion(),
+    offset = new Vector3()
+  function edge(x: number, y: number, z: number, skin: number) {
+    offset.set(x, y, z).sub(p).applyQuaternion(inverse)
+    vertex.copy(offset).clampScalar(-core, core)
+    offset.subVectors(vertex, offset)
+    const d = offset.lengthSq(),
+      r = radius + skin
+    if (!d || d >= r * r) return
+    vertex.applyQuaternion(q)
+    contact(offset.clone().normalize().applyQuaternion(q), r - sqrt(d))
+  }
   function contact(n: Vector3, depth: number, surface?: Surface) {
     if (depth < 0) return
     const r = vertex.clone().addScaledVector(n, -radius)
@@ -170,6 +191,7 @@ export function cubeBody(input: Release, quiet = 0) {
     for (const corner of corners) {
       vertex.copy(corner).applyQuaternion(q)
       contact(floor, radius - p.y - vertex.y)
+      surfaces?.vertex(p.x + vertex.x, p.y + vertex.y, p.z + vertex.z, contact)
       if (probe) {
         const near = FIELD_MIN_Z - (p.z + vertex.z - radius)
         const front = p.x + vertex.x + radius - GRID
@@ -180,11 +202,15 @@ export function cubeBody(input: Release, quiet = 0) {
         contact(grid, front)
         contact(back, rear)
       }
-      if (p.z + vertex.z + radius >= FIELD_MAX_Z) {
+      if (!surfaces && p.z + vertex.z + radius >= FIELD_MAX_Z) {
         // Reject a throw over the 20-inch rail instead of bouncing off air.
         if (p.y + vertex.y > 0.508) return -Infinity
         contact(rail, p.z + vertex.z + radius - FIELD_MAX_Z)
       }
+    }
+    if (surfaces) {
+      inverse.copy(q).conjugate()
+      surfaces.edges(p, edge)
     }
     const gap = probe?.(time, p, q, pad) ?? Infinity
     // A cube pinned between two prescribed bodies can have no rigid

@@ -227,6 +227,10 @@
   margin-top: 4px;
   appearance: auto;
 }
+.padToggle {
+  margin-bottom: 10px;
+}
+.padToggle,
 .rumbleOption,
 .rumbleOption label {
   display: flex;
@@ -251,6 +255,7 @@
 #usbHelp a {
   color: var(--accent-text);
 }
+.padToggle input,
 .rumbleOption input {
   appearance: auto;
   accent-color: var(--accent);

@@ -48,6 +48,25 @@ test('justin/rerefactor standard pads use independent axes, bumpers and face but
   }
   expect(readControls(keys, pad([3])).buttons).toBe(0)
 })
+test('inverting the turn stick leaves the drive stick, keyboard and deadband alone', () => {
+  for (const translation of ['left', 'right'] as const) {
+    for (const curve of ['linear', 'cubic'] as const) {
+      const setup = { translation, curve, invertRotation: true }
+      const driver = pad([], [0.55, -0.4, -0.55, 0.7])
+      const original = readControls(keys, driver, undefined, {
+        ...setup,
+        invertRotation: false,
+      }).drive
+      const inverted = readControls(keys, driver, undefined, setup).drive
+      expect(inverted).toEqual({ ...original, turn: -original.turn })
+      expect(Math.abs(inverted.turn)).toBeCloseTo(0.5)
+      expect(readControls(new Set(['KeyE']), driver, undefined, setup).drive.turn).toBe(1)
+      expect(
+        Math.abs(readControls(keys, pad([], [0.09, 0, -0.09, 0]), undefined, setup).drive.turn),
+      ).toBe(0)
+    }
+  }
+})
 test('only unfiltered operator edges fire immediately and holding never repeats', () => {
   const op = new Operator()
   const mask = bit('cone') | bit('toggle') | bit('place')

@@ -28,7 +28,7 @@ function panel(ax: number, ay: number, bx: number, by: number, thickness = 0.005
 
 // Center-lane cross section in metres from the grid front. GE-23076 shelves,
 // GE-23077/79 dividers, sloping GE-23039 guard and alliance wall.
-const panels = [
+export const gridPanels = [
   panel(0.3627, 0.5202, 0.7945, 0.5202),
   panel(0.8062, 0.8242, 1.238, 0.8242),
   panel(0.3599, 0.0015, 0.3599, 0.5964),
@@ -99,7 +99,7 @@ export function cubeContact(input: Release, maxSeconds = 2) {
           py = v + ry
         const floor = px >= 0 && px <= 0.36 ? 0.004 : 0
         contact(rx, ry - radius, 0, 1, floor + radius - py)
-        for (const p of panels) {
+        for (const p of gridPanels) {
           const dx = px - p.ax,
             dy = py - p.ay
           const along = dx * p.ux + dy * p.uy
@@ -125,7 +125,7 @@ export function cubeContact(input: Release, maxSeconds = 2) {
         ny = (ry - dy) / d
       contact(rx - radius * nx, ry - radius * ny, nx, ny, radius + skin - d)
     }
-    for (const p of panels) {
+    for (const p of gridPanels) {
       endpoint(p.ax, p.ay, p.skin)
       endpoint(p.bx, p.by, p.skin)
     }

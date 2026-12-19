@@ -1,9 +1,11 @@
 import { DriveWorld, stop, swerve, type Body, type Twist } from '../../shared/physics'
-import { expandBox, shortestPath, type Point } from '../../shared/planning'
-import { FIELD_CENTER_X as center, FIELD_MIN_Z, FIELD_MAX_Z, stations } from '../fieldLayout'
+import type { Point } from '../../shared/planning'
+import { homeLane, route } from './routes'
+import { FIELD_CENTER_X as center, stations } from '../fieldLayout'
 import { Match, nodeInfo, idOf } from '../match'
 import { weights } from '../physics'
-import { releaseMotion } from '../pieceMotion'
+import { feedTime, launchPiece, stroke, type ContactFlight, type DisplayPiece } from './placement'
+import { ROLLER_RADIUS, STEP } from '../kinematics'
 import { terrainPose, levelLimit } from '../terrain'
 import {
   BUMPER,
@@ -55,11 +57,7 @@ export { bumperRebound } from './drivetrain'
 export const duration = 135
 export const names = ['Blue 1', 'Blue 2', 'Blue 3', 'Red 1', 'Red 2', 'Red 3']
 const [chuteX, chuteY, chuteZ] = sourcePoint(defaults)
-const barriers = field.obstacles
-const routes = barriers.map((b) => expandBox(b, 0.49))
-const tight = barriers.map((b) => expandBox(b, BUMPER - 0.0001))
 const { abs, hypot, cos, sin, PI } = Math
-type DisplayPiece = Cargo & { y: number; roll: number; yaw?: number; red?: boolean }
 export type Robot = Body & {
   q: Pose
   task: Task
@@ -69,6 +67,7 @@ export type Robot = Body & {
   alignment?: string
   hit?: { time: number; strength: number }
   limited: boolean
+  rollerAngle?: number
 }
 export type Frame = {
   robots: Robot[]
@@ -141,8 +140,9 @@ type Flight = {
   id: number
   piece: Piece
   t: number
-  z: number
-  motion: ReturnType<typeof releaseMotion>
+  tip: ReturnType<typeof fk>
+  pose: DisplayPiece
+  motion?: ContactFlight
 }
 function makeBot(i: number): Robot {
   const held = i % 3 === 1 ? 'cube' : 'cone'
@@ -185,6 +185,8 @@ export class TeamGame {
     else if (strength > b.hit.strength) b.hit.strength = strength
   }
   private flights: Flight[] = []
+  private landed = [new Map<number, DisplayPiece>(), new Map<number, DisplayPiece>()]
+  private misses: DisplayPiece[] = []
   private control = this.robots.map((b, i) => ({
     op: new Operator(),
     piece: b.mode,
@@ -262,53 +264,71 @@ export class TeamGame {
     const id = idOf(nearest(p, row, z))
     const targetPose = gridGoal(i, id, p)
     const intended = c.assist?.id ?? c.goal?.id
-    const linedUp =
+    // Settling is a control policy. Human operators are free to feed
+    // while moving and take the consequences at the actual point of exit.
+    if (!forceDrop && c.assist?.id !== undefined && b.alignment && !settled(b, targetPose, tip.x)) {
+      c.release = true
+      return
+    }
+    if (
       !forceDrop &&
       c.piece === p &&
       targetPose.task === b.task &&
       this.free(i, id) &&
-      settled(b, targetPose, tip.x)
-    if (linedUp) {
-      const motion = releaseMotion(p, row, target(config(id, p)), { x, y: tip.y, pitch: tip.pitch })
-      if (c.automatic && (!motion.scored || intended !== id)) return
-      this.flights.push({ i, id, piece: p, t: 0, z, motion })
+      x > GRID - 0.35 &&
+      cos(b.yaw) * side(i) > 0
+    ) {
+      if (c.automatic && (intended !== id || !settled(b, targetPose, tip.x))) return
+      this.flights.push({ i, id, piece: p, tip, t: 0, pose: stroke(b, tip, p, 0).pose })
       b.status = 'Placing'
-    } else {
-      if (!forceDrop && c.automatic) return
-      // If a human is holding Place during fine alignment, finish aligning.
-      // A deliberate driver outtake bypasses this and never awards a score.
-      if (!forceDrop && c.assist?.id !== undefined && b.alignment) {
-        c.release = true
-        return
-      }
-      c.dropped = this.outtakes.eject(b, p)
-      b.status = 'Dropped'
+      b.held = null
+      b.alignment = undefined
+      c.goal = c.assist = undefined
+      return
     }
+    if (!forceDrop && c.automatic) return
+    c.dropped = this.outtakes.eject(b, p)
     b.held = null
     b.alignment = undefined
-    const message = b.status
     this.arm(i, 'stow', p)
-    b.status = message
-    c.goal = c.assist = undefined
-  }
-  private miss(i: number, piece: Piece, x: number, z: number) {
-    const b = this.robots[i]
     b.status = 'Dropped'
-    this.floor.push({
-      piece,
-      x: reflect(clamp(x, 2 * center - GRID + 0.2, GRID - 0.2), i),
-      z: clamp(z, FIELD_MIN_Z + 0.16, FIELD_MAX_Z - 0.16),
-    })
+    c.goal = c.assist = undefined
   }
   private advanceFlights(dt: number) {
     this.flights = this.flights.filter((f) => {
-      f.t += dt
-      if (f.t < f.motion.duration + 0.2) return true
+      const b = this.robots[f.i]
+      const row = Math.floor(f.id / 9)
+      if (!f.motion) {
+        f.t += dt
+        const launch = stroke(b, f.tip, f.piece, f.t)
+        f.pose = launch.pose
+        if (launch.q) b.q = launch.q
+        b.rollerAngle = launch.travel / ROLLER_RADIUS
+        if (f.t < feedTime - 1e-9) return true
+        // A driver can translate or turn while the rollers are running.
+        // Use the measured release point, even if another bay is closer.
+        f.id = idOf(nearest(f.piece, row, launch.pose.z))
+        f.motion = launchPiece(f.i, launch, target(config(f.id, f.piece)), row)
+        f.pose = f.motion.pose
+        this.arm(f.i, 'stow', f.piece)
+        b.status = 'Placing'
+        return true
+      }
+      if (!f.motion.advance(dt)) return true
       const grid = this.grid(f.i)
-      if (f.motion.scored && !grid.scores.has(f.id)) {
-        grid.scores.set(f.id, config(f.id, f.piece))
-        this.robots[f.i].status = 'Scored'
-      } else this.miss(f.i, f.piece, GRID - 0.2, f.z)
+      const landedRow = f.motion.settledRow()
+      const id = landedRow === undefined ? undefined : landedRow * 9 + (f.id % 9)
+      if (id !== undefined && !grid.scores.has(id)) {
+        grid.scores.set(id, config(id, f.piece))
+        this.landed[Math.floor(f.i / 3)].set(id, f.pose)
+        b.status = 'Scored'
+      } else {
+        b.status = 'Missed'
+        // Preserve the measured resting pose. Only misses that actually
+        // made it back onto the carpet are available for another intake.
+        if (reflect(f.pose.x, f.i) < GRID && f.pose.y < 0.15) this.floor.push(f.pose)
+        else this.misses.push(f.pose)
+      }
       return false
     })
   }
@@ -452,6 +472,9 @@ export class TeamGame {
         if (!matches(p, n.row, n.col) || !this.free(i, id)) continue
         options.push(gridGoal(i, id, p))
       }
+      // Minimize cross-traffic along the grid after clearing the guards.
+      // A reserved or blocked node outweighs a short slide to the next bay.
+      const bayZ = 3 * STEP * homeLane(i)
       const cost = (g: Goal) => {
         const reserved =
           this.reserved(i, g.id!) ||
@@ -469,7 +492,8 @@ export class TeamGame {
           (reserved ? 20 : 0) +
           (wrongHeight ? 50 : 0) +
           Math.floor(g.id! / 9) * 6 +
-          abs(g.z - b.z)
+          abs(g.z - b.z) +
+          1.6 * abs(g.z - bayZ)
         )
       }
       options.sort((a, b) => cost(a) - cost(b))
@@ -575,38 +599,25 @@ export class TeamGame {
         vz: b.z > 2.7 ? 1.5 : b.z > 0 ? -1.5 : 1.5,
         omega: 0,
       }
-    if (this.time >= c.nextRoute) {
+    if (
+      this.time >= c.nextRoute ||
+      (c.waypoint &&
+        hypot(c.waypoint[0] - b.x, c.waypoint[1] - b.z) < 0.055 &&
+        targetDistance > 0.2)
+    ) {
       c.nextRoute = this.time + 0.18
-      const from: Point = [b.x, b.z],
-        to: Point = [g.x, g.z]
-      const inside = (x: number, z: number) =>
-        z >= FIELD_MIN_Z + BUMPER &&
-        z <= FIELD_MAX_Z - BUMPER &&
-        x >= field.bounds[0] + BUMPER &&
-        x <= field.bounds[1] - BUMPER
-      // A stopped bot can close the narrow lane beside a ramp. Route around
-      // the obstruction instead of steering into the same guard repeatedly.
-      const slow = this.robots.flatMap((other) => {
-        if (b === other || hypot(other.vx, other.vz) > 0.65) return []
-        const { x, z } = other
-        const gap = Math.max(abs(b.x - x), abs(b.z - z))
-        const r = Math.min(1, gap - 0.005)
-        if (gap > 3.2 || Math.max(abs(g.x - x), abs(g.z - z)) <= r) return []
-        return [expandBox([x, x, z, z], r)]
-      })
-      const detour =
-        slow.length &&
-        (shortestPath(from, to, [...routes, ...slow], inside) ??
-          shortestPath(from, to, [...tight, ...slow], inside))
-      const path =
-        detour || (shortestPath(from, to, routes, inside) ?? shortestPath(from, to, tight, inside))
-      c.waypoint = path?.slice(1).find(([x, z]) => hypot(x - b.x, z - b.z) > 0.055) ?? to
+      c.waypoint = route(i, this.robots, g)
     }
     const [x, z] = c.waypoint!
     let dx = x - b.x,
       dz = z - b.z
     const distance = hypot(dx, dz)
-    const v = Math.min(b.task === 'stow' ? 4.1 : 2.8, Math.sqrt(8 * distance), distance * 4)
+    // Roll through intermediate turns and brake at the actual goal.
+    const turnSpeed = x === g.x && z === g.z ? 0 : 0.8
+    const v = Math.max(
+      turnSpeed,
+      Math.min(b.task === 'stow' ? 4.1 : 2.8, Math.sqrt(8 * distance), distance * 4),
+    )
     let vx = (dx * v) / Math.max(0.001, distance),
       vz = (dz * v) / Math.max(0.001, distance)
     // Give a crossing robot room and steer around a head-on obstruction.
@@ -736,6 +747,10 @@ export class TeamGame {
       const c = this.control[i]
       b.mass = weights({ ...defaults, piece: b.held ?? b.mode }, !!b.held).reduce((a, v) => a + v)
       if (seat.driver?.zero) c.heading = b.yaw
+      if (this.flights.some((f) => f.i === i && !f.motion)) {
+        return seat.driver ? driveRequest(b, i, seat.driver, c.heading) : stop
+      }
+      b.rollerAngle = undefined
       const pilot = seat.driver ? undefined : this.pilot(i, seat.operator !== undefined)
       c.automatic = seat.operator === undefined
       c.practice = !seat.driver && c.automatic
@@ -762,7 +777,7 @@ export class TeamGame {
         // Unstaffed partners use cautious speeds and wait before extending.
         // Scale requests only. External impulses still act on the full mass.
         const scale = b.limited ? 0.7 : 1
-        const speed = scale * (c.practice ? 0.42 : 1)
+        const speed = scale * (c.practice ? 0.39 : 1)
         return {
           vx: pilot.vx * speed,
           vz: pilot.vz * speed,
@@ -779,25 +794,23 @@ export class TeamGame {
     })
   }
   frame(): Frame {
-    const pieces: DisplayPiece[] = this.floor.map((p) => ({ ...p, y: 0, roll: 0 }))
-    pieces.push(...this.feeds.pieces(), ...this.outtakes.pieces())
+    const pieces: DisplayPiece[] = this.floor.map((p) => ({ y: 0, roll: 0, ...p }))
+    pieces.push(...this.feeds.pieces(), ...this.outtakes.pieces(), ...this.misses)
     for (const [i, grid] of this.grids.entries()) {
-      for (const c of grid.scores.values()) {
+      for (const [id, c] of grid.scores) {
         const v = target(c)
-        pieces.push({ piece: c.piece, x: reflect(v.x, i * 3), y: v.rest, z: v.z, roll: 0 })
+        pieces.push(
+          this.landed[i].get(id) ?? {
+            piece: c.piece,
+            x: reflect(v.x, i * 3),
+            y: v.rest,
+            z: v.z,
+            roll: 0,
+          },
+        )
       }
     }
-    for (const f of this.flights) {
-      const v = f.motion.eject(f.t, 0.2)
-      pieces.push({
-        piece: f.piece,
-        x: reflect(v.x, f.i),
-        y: v.y - (f.piece === 'cube' ? 0.121 : 0),
-        z: f.z,
-        roll: v.roll,
-        red: f.i >= 3,
-      })
-    }
+    for (const f of this.flights) pieces.push(f.pose)
     const scores = this.grids.map((g, i) => {
       let points = g.points
       if (this.time >= duration) {

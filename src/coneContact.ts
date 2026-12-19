@@ -8,6 +8,8 @@ type Release = State & {
   rest: number
   gridX?: number
   chute?: { z: number; yaw: number }
+  // Offset and speed perpendicular to the fall plane, relative to the post.
+  lateral?: { z: number; vz: number }
 }
 
 const { sin, cos, abs, min, max, hypot } = Math
@@ -27,6 +29,10 @@ const pole = 0.022,
 // onto the plane of fall, including the bevel and 1.5 mm of solver slop.
 const rim = 0.1064,
   panelTop = 0.4826
+const spokes = Array.from({ length: 16 }, (_, i) => {
+  const angle = (i * Math.PI) / 16
+  return { u: cos(angle), v: sin(angle) }
+})
 function chuteWall({ z, yaw }: NonNullable<Release['chute']>) {
   const along = sin(yaw)
   return {
@@ -39,6 +45,9 @@ function chuteWall({ z, yaw }: NonNullable<Release['chute']>) {
 export function coneContact(input: Release) {
   const { row, goalX, goalY, rest } = input
   let { roll, omega } = input
+  let z = input.lateral?.z ?? 0,
+    vz = input.lateral?.vz ?? 0
+  const lateralFrames = [z]
   let x = input.x - com * sin(roll),
     y = input.y + com * cos(roll)
   let vx = input.vx - com * cos(roll) * omega,
@@ -72,13 +81,13 @@ export function coneContact(input: Release) {
 
   // Unilateral normal impulse with a small bounce on fresh impacts.
   // The tangential impulse uses the post-impact slip and Coulomb friction.
-  function hit(px: number, py: number, nx: number, ny: number, depth: number, mu: number) {
+  function hit(px: number, py: number, nx: number, ny: number, depth: number, mu: number, nz = 0) {
     if (depth < 0) return
     const rx = px - x,
       ry = py - y
     const rn = rx * ny - ry * nx,
       rt = rx * nx + ry * ny
-    const vn = vx * nx + vy * ny + omega * rn
+    const vn = vx * nx + vy * ny + omega * rn + vz * nz
     const j = max(
       0,
       (min(0.3, (depth * 0.18) / dt) - vn * (vn < -0.25 ? 1.08 : 1)) / (1 + (rn * rn) / inertia),
@@ -91,6 +100,29 @@ export function coneContact(input: Release) {
       impacts++
       lastImpact = frames.length * dt
     }
+    if (input.lateral) {
+      // Three translation axes and pitch about the loaded rim. Apply one
+      // friction budget along the actual 3D slip direction.
+      vx += nx * j
+      vy += ny * j
+      vz += nz * j
+      omega += (rn * j) / inertia
+      const ux = vx - ry * omega,
+        uy = vy + rx * omega
+      const normal = ux * nx + uy * ny + vz * nz
+      const tx = ux - normal * nx,
+        ty = uy - normal * ny,
+        tz = vz - normal * nz
+      const slip = hypot(tx, ty, tz)
+      if (slip < 1e-10) return
+      const lever = (rx * ty - ry * tx) / slip
+      const f = min(mu * j, slip / (1 + (lever * lever) / inertia))
+      vx -= (f * tx) / slip
+      vy -= (f * ty) / slip
+      vz -= (f * tz) / slip
+      omega -= (f * lever) / inertia
+      return
+    }
     const vt = -vx * ny + vy * nx + omega * rt + (rn * rt * j) / inertia
     const f = min(mu * j, max(-mu * j, -vt / (1 + (rt * rt) / inertia)))
     vx += nx * j - ny * f
@@ -100,28 +132,35 @@ export function coneContact(input: Release) {
 
   // A missed cone can strike the sloping pole guard and the alliance wall.
   // Contact is evaluated at the four ends of the cone's side profile.
-  const incline=.579/.827
-  const normalY=1/hypot(1,incline)
-  function arena(px:number,py:number){
-    hit(px,py,0,1,floor-py,.55)
-    if(input.gridX===undefined)return
-    const local=px-input.gridX
-    hit(px,py,-1,0,local-1.378,.32)
-    if(local>.408 && local<1.235) {
-      const depth=(.031+(local-.408)*incline-py)*normalY
-      hit(px,py,-incline*normalY,normalY,depth,.37)
+  const incline = 0.579 / 0.827
+  const normalY = 1 / hypot(1, incline)
+  function arena(px: number, py: number) {
+    hit(px, py, 0, 1, floor - py, 0.55)
+    if (input.gridX === undefined) return
+    const local = px - input.gridX
+    hit(px, py, -1, 0, local - 1.378, 0.32)
+    if (local > 0.408 && local < 1.235) {
+      const depth = (0.031 + (local - 0.408) * incline - py) * normalY
+      hit(px, py, -incline * normalY, normalY, depth, 0.37)
     }
   }
 
   // Closest pair on a wall segment and the post centerline. Above the
   // shoulder use the round cap, below it the vertical shaft. Both the
   // inner and outer faces collide, so a missed throw can fall outside.
-  function segment(ax: number, ay: number, bx: number, by: number, r: number) {
+  function segment(ax: number, ay: number, bx: number, by: number, r: number, az = 0, bz = 0) {
     const dx = bx - ax,
-      dy = by - ay
-    let t = min(1, max(0, ((goalX - ax) * dx + (top - ay) * dy) / (dx * dx + dy * dy)))
-    if (ay + t * dy < top && dx) {
-      t = min(1, max(0, (goalX - ax) / dx))
+      dy = by - ay,
+      dz = bz - az
+    let t = min(
+      1,
+      max(0, ((goalX - ax) * dx + (top - ay) * dy - az * dz) / (dx * dx + dy * dy + dz * dz)),
+    )
+    if (ay + t * dy < top && (dx || dz)) {
+      t = min(
+        1,
+        max(0, dz ? ((goalX - ax) * dx - az * dz) / (dx * dx + dz * dz) : (goalX - ax) / dx),
+      )
       if (ay + t * dy > top) t = (top - ay) / dy
     }
     const px = ax + t * dx,
@@ -129,8 +168,10 @@ export function coneContact(input: Release) {
     const u = px - goalX,
       v = max(0, py - top)
     if (abs(u) > pole + r || v > pole + r) return
-    const d = hypot(u, v)
-    if (d > 0) hit(px - (r * u) / d, py - (r * v) / d, u / d, v / d, pole + r - d, 0.12)
+    const w = az + t * dz
+    if (abs(w) > pole + r) return
+    const d = w ? hypot(u, v, w) : hypot(u, v)
+    if (d > 0) hit(px - (r * u) / d, py - (r * v) / d, u / d, v / d, pole + r - d, 0.12, w / d)
   }
 
   // At release speeds a millisecond moves the wall a few mm, well below
@@ -157,25 +198,46 @@ export function coneContact(input: Release) {
         }
         const tipX = baseX - 0.326 * s + u * 0.019,
           tipY = baseY + 0.326 * c + v * 0.019
-        arena(tipX,tipY)
-        if (row !== 2) {
+        arena(tipX, tipY)
+        if (row !== 2 && (!input.lateral || abs(z) < rim + pole)) {
           const a = baseX - s * lip,
             b = baseY + c * lip
-          segment(a + u * 0.081, b + v * 0.081, a + u * 0.098, b + v * 0.098, lip)
-          segment(
-            a + u * (mouth - slope * lip),
-            b + v * (mouth - slope * lip),
-            baseX - s * 0.24 + u * (mouth - slope * 0.24),
-            baseY + c * 0.24 + v * (mouth - slope * 0.24),
-            wall,
-          )
-          segment(
-            baseX - s * 0.24 + u * (mouth - slope * 0.24),
-            baseY + c * 0.24 + v * (mouth - slope * 0.24),
-            baseX - s * 0.322 + u * 0.016,
-            baseY + c * 0.322 + v * 0.016,
-            wall,
-          )
+          // Sweep the lip and tapered wall around the opening. A sideways
+          // miss can clip one edge, kick away, or slide onto the cap.
+          for (let j = 0; j < (input.lateral ? spokes.length : 1); j++) {
+            const dir = spokes[j],
+              w = sign * dir.v
+            if (abs(z + w * 0.06) > pole + lip + abs(w) * 0.045) continue
+            const u = sign * c * dir.u,
+              v = sign * s * dir.u
+            segment(
+              a + u * 0.081,
+              b + v * 0.081,
+              a + u * 0.098,
+              b + v * 0.098,
+              lip,
+              z + w * 0.081,
+              z + w * 0.098,
+            )
+            segment(
+              a + u * (mouth - slope * lip),
+              b + v * (mouth - slope * lip),
+              baseX - s * 0.24 + u * (mouth - slope * 0.24),
+              baseY + c * 0.24 + v * (mouth - slope * 0.24),
+              wall,
+              z + w * (mouth - slope * lip),
+              z + w * (mouth - slope * 0.24),
+            )
+            segment(
+              baseX - s * 0.24 + u * (mouth - slope * 0.24),
+              baseY + c * 0.24 + v * (mouth - slope * 0.24),
+              baseX - s * 0.322 + u * 0.016,
+              baseY + c * 0.322 + v * 0.016,
+              wall,
+              z + w * (mouth - slope * 0.24),
+              z + w * 0.016,
+            )
+          }
         }
       }
       if (!contact) break
@@ -186,7 +248,12 @@ export function coneContact(input: Release) {
       if (pass === 0 && row !== 2 && baseY > floor + 0.12) {
         const inserted = -(goalX - baseX) * s + (top - baseY) * c
         const across = (goalX - baseX) * c + (top - baseY) * s
-        if (abs(across) < 0.015 && inserted > seat - 0.025 && inserted < seat + 0.015) {
+        if (
+          abs(across) < 0.015 &&
+          abs(z) < 0.015 &&
+          inserted > seat - 0.025 &&
+          inserted < seat + 0.015
+        ) {
           const compression = min(1, (inserted - seat + 0.025) / 0.02)
           omega -= max(-180, min(180, roll * 1600 + 60 * omega)) * dt * compression
         }
@@ -194,10 +261,17 @@ export function coneContact(input: Release) {
     }
     x += vx * dt
     y += vy * dt
+    if (input.lateral) {
+      z += vz * dt
+      lateralFrames.push(z)
+    }
     vy -= 0.5 * g * dt
     roll += omega * dt
     still =
-      contact && hypot(vx, vy, omega * 0.1) < 0.015 && (abs(roll) < 0.005 || baseY < floor + 0.12)
+      contact &&
+      abs(vz) < 0.015 &&
+      hypot(vx, vy, omega * 0.1) < 0.015 &&
+      (abs(roll) < 0.005 || baseY < floor + 0.12)
         ? still + 1
         : 0
     save()
@@ -208,6 +282,7 @@ export function coneContact(input: Release) {
   const scored =
     still >= 12 &&
     abs(end.x - goalX) < (row === 2 ? 0.1 : 0.055) &&
+    abs(z) < (row === 2 ? 0.13 : 0.073 - pole) &&
     abs(end.y - rest) < 0.01 &&
     abs(end.roll) < 0.1
   function at(seconds: number) {
@@ -226,5 +301,10 @@ export function coneContact(input: Release) {
       omega: a.omega + t * (b.omega - a.omega),
     }
   }
-  return { at, impacts, firstImpact, scored, duration: (frames.length - 1) * dt }
+  function lateralAt(seconds: number) {
+    const t = min(lateralFrames.length - 1, max(0, seconds / dt))
+    const i = Math.floor(t)
+    return lateralFrames[i] + (t - i) * (lateralFrames[Math.ceil(t)] - lateralFrames[i])
+  }
+  return { at, lateralAt, impacts, firstImpact, scored, duration: (frames.length - 1) * dt }
 }

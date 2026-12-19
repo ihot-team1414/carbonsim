@@ -38,7 +38,11 @@ export const idle = (): Input => ({
   buttons: 0,
 })
 export type Pad = Pick<Gamepad, 'axes' | 'buttons'>
-export type DriveSetup = { translation: 'right' | 'left'; curve: 'linear' | 'cubic' }
+export type DriveSetup = {
+  translation: 'right' | 'left'
+  curve: 'linear' | 'cubic'
+  invertRotation?: boolean
+}
 export const driveSetup: DriveSetup = { translation: 'right', curve: 'cubic' }
 const deadband = (x: number) => Math.sign(x) * Math.max(0, (Math.abs(clamp(x, -1, 1)) - 0.1) / 0.9)
 const operatorKeys = ['KeyC', 'KeyY', 'KeyX', 'KeyB', 'KeyG', 'KeyR', 'KeyF', 'ArrowDown']
@@ -72,7 +76,7 @@ export function readControls(
     drive: {
       forward: digital('KeyW', 'KeyS') || -(cubic ? y * gain : deadband(y)),
       right: digital('KeyD', 'KeyA') || (cubic ? x * gain : deadband(x)),
-      turn: digital('KeyE', 'KeyQ') || t,
+      turn: digital('KeyE', 'KeyQ') || (setup.invertRotation ? -t : t),
       lock: down(4) || keys.has('Space'),
       align: down(5) || keys.has('ShiftLeft') || keys.has('ShiftRight'),
       zero: down(9) || keys.has('KeyH'),

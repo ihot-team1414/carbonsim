@@ -75,11 +75,13 @@ export async function playTeam() {
   const stick = select('stickLayout'),
     curve = select('response')
   const rumble = el<HTMLInputElement>('rumble')
+  const invert = el<HTMLInputElement>('invertRotation')
   const preferences = 'carbon.team.drive'
   try {
     const saved = JSON.parse(localStorage.getItem(preferences) ?? '{}')
     if (saved?.translation === 'left') stick.value = 'left'
     if (saved?.curve === 'linear') curve.value = 'linear'
+    invert.checked = saved?.invertRotation === true
     rumble.checked = saved?.rumble !== false
   } catch {
     /* Storage may be disabled in portable mode. */
@@ -87,12 +89,14 @@ export async function playTeam() {
   function configure() {
     setup.translation = stick.value === 'left' ? 'left' : 'right'
     setup.curve = curve.value === 'linear' ? 'linear' : 'cubic'
+    setup.invertRotation = invert.checked
     label('translateStick', setup.translation === 'left' ? 'Left stick' : 'Right stick')
-    label('rotateStick', setup.translation === 'left' ? 'Right stick' : 'Left stick')
+    const turn = setup.translation === 'left' ? 'Right stick' : 'Left stick'
+    label('rotateStick', invert.checked ? turn + ' (inverted)' : turn)
   }
   configure()
   const { update: updateRumble, feedback } = rumbleControls(rumble)
-  for (const menu of [stick, curve, rumble]) {
+  for (const menu of [stick, curve, invert, rumble]) {
     menu.onchange = () => {
       configure()
       menu.blur()
