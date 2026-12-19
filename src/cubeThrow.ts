@@ -267,6 +267,14 @@ export function throwFor(seed = 0, railPass = false) {
   return seed ? original(seed, railPass).toss : cubeThrow
 }
 
+// Multiplayer integrates the throw against live robots. Hand it the
+// initial conditions only, keeping the cached flight immutable.
+export function playerToss(seed: number) {
+  const { frames, restitution } = original(seed, false).flight
+  const { p, q, v, spin } = frames[0]
+  return { p: p.clone(), q: q.clone(), v: v.clone(), spin: spin.clone(), restitution }
+}
+
 export type DeflectedThrow = typeof cubeThrow & {
   hits: { time: number; index: number }[]
   data: Float64Array

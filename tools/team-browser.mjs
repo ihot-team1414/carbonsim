@@ -19,6 +19,7 @@ async function tab(url, offline = false) {
     return route.fulfill({ path: resolve('dist' + (path === '/' ? '/index.html' : path)) })
   })
   await page.addInitScript(() => {
+    window.impacts = []
     window.testPads = [0, 1].map((index) => ({
       index,
       id: index ? 'PS5' : 'Xbox',
@@ -26,6 +27,12 @@ async function tab(url, offline = false) {
       connected: true,
       buttons: Array.from({ length: 17 }, () => ({ pressed: false })),
       axes: [0, 0, 0, 0],
+      vibrationActuator: {
+        async playEffect(type, effect) {
+          window.impacts.push({ index, type, ...effect })
+          return 'complete'
+        },
+      },
     }))
     Object.defineProperty(navigator, 'getGamepads', { value: () => window.testPads })
   })
@@ -45,6 +52,18 @@ const press = async (page, index, down) =>
     [index, down],
   )
 const seat = (n) => '[data-seat="' + n + '"]'
+const steer = (page, axes) =>
+  page.evaluate((axes) => {
+    window.testPads[0].axes = axes
+  }, axes)
+const impacts = (page) => page.evaluate(() => window.impacts)
+const offset = (page) =>
+  page.evaluate(() =>
+    Math.abs(
+      parseFloat(document.querySelector('.crewTag.watch').style.left) -
+        document.querySelector('#crewWorld').clientWidth / 2,
+    ),
+  )
 const status = (p, text) =>
   p.waitForFunction((s) => document.querySelector('#crewReadout').textContent.includes(s), text)
 async function stationary(page) {
@@ -99,12 +118,63 @@ try {
   await local.evaluate(() => (window.testPads = window.paired))
   await local.waitForFunction(() => document.querySelector('#operatorPad').value === '1')
   assert.equal(await local.inputValue('#driverPad'), '0')
+  assert.equal(await local.inputValue('#response'), 'progressive')
+  await local.selectOption('#stickLayout', 'left')
+  await local.selectOption('#response', 'linear')
+  assert.equal(await local.textContent('#translateStick'), 'Left stick')
+  assert.equal(await local.textContent('#rotateStick'), 'Right stick')
+  await steer(local, [1, 0, 0, 0])
+  await local.click('#crewStart')
+  await local.waitForFunction(() => window.impacts.length >= 2)
+  await local.click('#crewStart')
+  await steer(local, [0, 0, 0, 0])
+  await local.waitForFunction(() => document.querySelector('#phase').textContent === 'PAUSED')
+  const hits = await impacts(local)
+  assert.deepEqual(
+    hits.slice(0, 2).map((h) => h.index),
+    [0, 1],
+  )
+  assert.ok(
+    hits.every(
+      (h) =>
+        h.type === 'dual-rumble' &&
+        h.duration > 0 &&
+        h.strongMagnitude > 0 &&
+        h.strongMagnitude <= 1,
+    ),
+  )
+  assert.ok((await offset(local)) < 1, 'Tracking must hold a strafing robot in the center')
+  await local.selectOption('#crewCamera', 'fixed')
+  await local.waitForFunction(
+    () =>
+      Math.abs(
+        parseFloat(document.querySelector('.crewTag.watch').style.left) -
+          document.querySelector('#crewWorld').clientWidth / 2,
+      ) > 60,
+  )
+  await stationary(local)
+  assert.ok((await offset(local)) > 60, 'Fixed station must let the robot move off center')
+  assert.deepEqual(await impacts(local), hits)
+  await local.uncheck('#rumble')
+  await local.click('#crewReset')
+  await local.reload()
+  await ready(local)
+  assert.equal(await local.inputValue('#stickLayout'), 'left')
+  assert.equal(await local.inputValue('#response'), 'linear')
+  assert.equal(await local.isChecked('#rumble'), false)
+  await local.click(seat(2))
+  await local.click(seat(3))
+  await local.selectOption('#stickLayout', 'right')
+  await local.selectOption('#response', 'progressive')
   await local.click('#crewStart')
   await press(local, 2, true)
   await status(local, 'Mid node')
   await coachCall(local, 'Column 5 · Mid · Cube')
   await press(local, 2, false)
+  await steer(local, [0, 0, 1, 0])
   await status(local, '70% drive')
+  assert.deepEqual(await impacts(local), [])
+  await steer(local, [0, 0, 0, 0])
   await local.evaluate(() => (window.testPads[0] = null))
   await local.waitForFunction(() => document.querySelector('#driverPad').value === '')
   assert.equal(await local.inputValue('#operatorPad'), '1')
@@ -159,6 +229,14 @@ try {
     assert.equal(await host.textContent('#coachCall'), await guest.textContent('#coachCall'))
     await host.selectOption('#crewCamera', 'field')
     await stationary(guest)
+    await host.click('#crewReset')
+    await steer(host, [0, 0, 1, 0])
+    await host.click('#crewStart')
+    await guest.waitForFunction(() => window.impacts.length > 0)
+    await host.click('#crewStart')
+    assert.ok((await impacts(host)).length > 0)
+    assert.ok((await impacts(host)).every((h) => h.index === 0))
+    assert.ok((await impacts(guest)).every((h) => h.index === 1))
     await guest.click('#spectate')
     await host.waitForSelector(seat(3) + ':enabled')
     assert.equal(await host.inputValue('#crewCamera'), 'field')

@@ -9,7 +9,7 @@ import {
   type SwerveDrive,
 } from './drive'
 import { FieldContacts, type Field } from './field'
-import { resolveContacts, type Body, type Hit } from './bumpers'
+import { resolveContacts, type Body, type Hit, type Rebound } from './bumpers'
 
 // A field owns geometry, never the robot state. Integrate all commands
 // before resolving pairs, so an impact cannot become a motor command.
@@ -23,8 +23,9 @@ export class DriveWorld {
     field: Field,
     private limits = defaultLimits,
     private drive = defaultDrive,
+    private response?: { rebound: Rebound; wallHit?: (i: number, speedChange: number) => void },
   ) {
-    this.walls = new FieldContacts(field)
+    this.walls = new FieldContacts(field, undefined, undefined, response?.rebound)
   }
   step(
     bodies: Body[],
@@ -60,7 +61,18 @@ export class DriveWorld {
         effort?.(i, motors)
         integrate(b, b, twist, dt)
       })
-      resolveContacts(bodies, (b, i) => this.walls.constrain(b, prior[i]), impact)
+      resolveContacts(
+        bodies,
+        (b, i) => {
+          const { vx, vz } = b
+          this.walls.constrain(b, prior[i])
+          if (vx !== b.vx || vz !== b.vz)
+            this.response?.wallHit?.(i, Math.hypot(b.vx - vx, b.vz - vz))
+        },
+        impact,
+        undefined,
+        this.response?.rebound,
+      )
     })
   }
 }

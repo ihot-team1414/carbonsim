@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 import { Seats } from '../shared/multiplayer/room'
+import { swerve } from '../shared/physics'
 import {
   actions,
   bit,
@@ -24,7 +25,12 @@ const pad = (pressed: number[] = [], axes: number[] = []): Pad => ({
 })
 const keys = new Set<string>()
 test('justin/rerefactor standard pads use independent axes, bumpers and face buttons', () => {
-  const { drive, buttons } = readControls(keys, pad([2, 4, 9], [0.55, 0.88, -0.1, -1]), pad([1, 8]))
+  const { drive, buttons } = readControls(
+    keys,
+    pad([2, 4, 9], [0.55, 0.88, -0.1, -1]),
+    pad([1, 8]),
+    { translation: 'right', curve: 'linear' },
+  )
   expect(drive.forward).toBe(1)
   expect(drive.right).toBeCloseTo(0)
   expect(drive.turn).toBeCloseTo(0.5)
@@ -84,8 +90,10 @@ test('field relative drive, stow delay, locking and zero keep physical yaw intac
   const b = game.robots[0]
   const drive = { ...idle().drive, forward: 1, turn: 1 }
   const full = driveRequest(b, 0, drive, Math.PI)
-  expect(full.vx).toBeCloseTo(-4.8)
-  expect(full.omega).toBeCloseTo(2 * Math.PI)
+  expect(driveRequest(b, 0, { ...drive, turn: 0 }, Math.PI).vx).toBeCloseTo(-4.8)
+  expect(driveRequest(b, 0, { ...drive, forward: 0 }, Math.PI).omega).toBeCloseTo(2 * Math.PI)
+  expect(Math.max(...swerve(full, b.yaw).map((w) => w.speed))).toBeCloseTo(4.8)
+  expect(full.omega / full.vx).toBeCloseTo((2 * Math.PI) / -4.8)
   play(60, bit('high'))
   expect(b.limited).toBe(false)
   play(10)
@@ -144,7 +152,7 @@ test('A selects the single cone chute, D-pad down grabs a ground cone and B uses
   Object.assign(b, { x: game.floor[0].x + 0.85, z: game.floor[0].z, yaw: Math.PI })
   play(100, bit('cone'))
   expect(b.held).toBe('cone')
-  expect(game.floor).toHaveLength(7)
+  expect(game.floor.filter((p) => p.source === undefined)).toHaveLength(7)
   play(70)
   b.held = null
   Object.assign(b, { x: HIGH_X - 0.133 + 0.97, z: CONE_Z, yaw: Math.PI })

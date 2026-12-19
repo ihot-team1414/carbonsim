@@ -6,7 +6,8 @@ import { driveController } from '../../shared/ui/controller'
 import { teamView } from './view'
 import { Session, type Snapshot } from './session'
 import { names, duration, type Frame } from './game'
-import { idle, readControls } from './controls'
+import { driveSetup, idle, readControls } from './controls'
+import { impactRumble, supportsRumble } from './haptics'
 import { driveCoach } from './coachView'
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
@@ -70,6 +71,38 @@ export async function playTeam() {
   button('showSeats').onclick = () => toggle(!!panel.hidden)
   button('closeSeats').onclick = () => toggle(false)
   toggle(true)
+  const setup = { ...driveSetup }
+  const stick = select('stickLayout'),
+    curve = select('response')
+  const rumble = el<HTMLInputElement>('rumble')
+  const feedback = [impactRumble(), impactRumble()]
+  const preferences = 'carbon.team.drive'
+  try {
+    const saved = JSON.parse(localStorage.getItem(preferences) ?? '{}')
+    if (saved?.translation === 'left') stick.value = 'left'
+    if (saved?.curve === 'linear') curve.value = 'linear'
+    rumble.checked = saved?.rumble !== false
+  } catch {
+    /* Storage may be disabled in portable mode. */
+  }
+  function configure() {
+    setup.translation = stick.value === 'left' ? 'left' : 'right'
+    setup.curve = curve.value === 'linear' ? 'linear' : 'progressive'
+    label('translateStick', setup.translation === 'left' ? 'Left stick' : 'Right stick')
+    label('rotateStick', setup.translation === 'left' ? 'Right stick' : 'Left stick')
+  }
+  configure()
+  for (const menu of [stick, curve, rumble]) {
+    menu.onchange = () => {
+      configure()
+      menu.blur()
+      try {
+        localStorage.setItem(preferences, JSON.stringify({ ...setup, rumble: rumble.checked }))
+      } catch {
+        /* Current controls still work without persistence. */
+      }
+    }
+  }
   const pads = [select('driverPad'), select('operatorPad')]
   let padKey = ''
   let explicit = false
@@ -87,8 +120,8 @@ export async function playTeam() {
       label(
         'padHelp',
         controllers.length
-          ? 'Check your role below. To add a second controller, connect it and press any button.'
-          : 'Connect an Xbox or PS5 controller by USB or Bluetooth. Press any button with this tab active, then check your role below.',
+          ? 'Check your role below. To add a second pad, connect it and press any button.'
+          : 'Connect an Xbox or PS5 pad by USB or Bluetooth. Press any button here, then check your role below.',
       )
       pads.forEach((menu, i) => {
         const prior = menu.value
@@ -345,7 +378,7 @@ export async function playTeam() {
     const now = performance.now()
     const devices = updatePads()
     const [driver, op] = pads.map((menu) => devices.find((p) => String(p.index) === menu.value))
-    const input = document.hidden ? idle() : readControls(controls.keys, driver, op)
+    const input = document.hidden ? idle() : readControls(controls.keys, driver, op, setup)
     if (session) {
       session.receive(0, input, now)
       session.advance(now, (now - before) / 1000)
@@ -357,6 +390,16 @@ export async function playTeam() {
       lastInput = now
       table?.send(0, input)
     }
+    const enabled = rumble.checked && !document.hidden && !!snapshot?.running
+    feedback[0](snapshot?.frame, owned(0), driver, enabled)
+    feedback[1](snapshot?.frame, owned(1), op, enabled)
+    const assigned = [driver, op].filter((pad): pad is Gamepad => !!pad)
+    label(
+      'rumbleState',
+      rumble.checked && assigned.length && !assigned.some(supportsRumble)
+        ? 'Unavailable on these pads'
+        : '',
+    )
     before = now
   }
   function drawFrame(frame: Frame, running: boolean) {
@@ -376,7 +419,7 @@ export async function playTeam() {
       frame,
       followed,
       snapshot?.owners[2 * followed + 1] != null,
-      !!mySeats.length || frame.time > 0 || camera.value === 'station',
+      !!mySeats.length || frame.time > 0 || camera.value === 'station' || camera.value === 'fixed',
     )
     const roles = ['Driver', 'Operator'].filter((_, i) => owned(i) >> 1 === followed)
     const readout = [

@@ -1,4 +1,11 @@
-import { DriveWorld, defaultLimits, stop, type Body, type Twist } from '../../shared/physics'
+import {
+  DriveWorld,
+  defaultLimits,
+  stop,
+  swerve,
+  type Body,
+  type Twist,
+} from '../../shared/physics'
 import { expandBox, shortestPath, type Point } from '../../shared/planning'
 import { FIELD_CENTER_X as center, FIELD_MIN_Z, FIELD_MAX_Z, stations } from '../fieldLayout'
 import { fieldBarriers, oppositeBay } from '../navigation'
@@ -31,6 +38,7 @@ import {
 } from '../motion'
 import { bit, Operator, type DriverInput } from './controls'
 import { coachGrid } from './coach'
+import { CubeFeeds, type Cargo } from './feeds'
 
 export const duration = 135
 export const names = ['Blue 1', 'Blue 2', 'Blue 3', 'Red 1', 'Red 2', 'Red 3']
@@ -39,6 +47,8 @@ export const reflect = (x: number, i: number) => (i < 3 ? x : 2 * center - x)
 export const dock = GRID - BUMPER - 0.04
 // DriveConstants and RobotState.transition on 1414's justin/rerefactor.
 const limits = { ...defaultLimits, maxSpeed: 4.8, maxOmega: 2 * Math.PI }
+// Estimated cloth/foam recovery. Sliding and sustained shoves stay quiet.
+export const bumperRebound = (speed: number) => 0.28 * clamp((speed - 0.35) / 2.15, 0, 1)
 const [chuteX, chuteY, chuteZ] = sourcePoint(defaults)
 const chute = startingBase(defaults)
 const shelfReach = 0.97
@@ -50,7 +60,6 @@ const tight = barriers.map((b) => expandBox(b, BUMPER - 0.0001))
 const { abs, hypot, cos, sin, atan2, PI } = Math
 const delta = (a: number) => atan2(sin(a), cos(a))
 type Task = 'stow' | 'single' | 'hybrid' | 'high' | 'mid' | 'shelf' | 'ground'
-type Cargo = { piece: Piece; x: number; z: number }
 type DisplayPiece = Cargo & { y: number; roll: number; red?: boolean }
 export type Robot = Body & {
   q: Pose
@@ -58,6 +67,8 @@ export type Robot = Body & {
   mode: Piece
   held: Piece | null
   status: string
+  alignment?: string
+  hit?: { time: number; strength: number }
   limited: boolean
 }
 export type Frame = {
@@ -70,17 +81,19 @@ export type Frame = {
 export type Crew = { driver?: DriverInput; operator?: number }
 const config = (id: number, piece: Piece) => ({ ...defaults, ...nodeInfo(id), piece })
 const rest = folded()
+const placementTolerance = (piece: Piece, row: number) =>
+  piece === 'cone' && row !== 2 ? 0.105 : 0.21
 const presets = new Map<string, Pose>()
-function preset(task: Task, piece: Piece) {
+function preset(task: Task, piece: Piece, gapCm = 0) {
   if (task === 'stow') return rest
-  const key = task + piece
+  const key = task + piece + gapCm
   let pose = presets.get(key)
   if (!pose) {
     if (task === 'single') {
       pose = ik(chuteZ - chute.z, chuteY, CHUTE_PITCH, -1, 'cone')!
     } else if (task === 'high' || task === 'mid' || task === 'hybrid') {
       const id = (task === 'mid' ? 9 : task === 'hybrid' ? 18 : 0) + (piece === 'cone' ? 0 : 1)
-      pose = scoringMotion(config(id, piece), dock).place
+      pose = scoringMotion(config(id, piece), dock - gapCm / 100).place
       pose[3] = pose[4] = 0
     } else {
       const shelf = task === 'shelf'
@@ -107,14 +120,32 @@ export function driveRequest(b: Robot, i: number, d: DriverInput, heading: numbe
   }
   // WPILib +X forward, +Y left, CCW positive. Our +yaw turns right.
   const v = (limits.maxSpeed * scale) / Math.max(1, hypot(d.forward, d.right))
-  return {
+  const request = {
     vx: v * (cos(heading) * d.forward - sin(heading) * d.right),
     vz: v * (sin(heading) * d.forward + cos(heading) * d.right),
     omega: limits.maxOmega * scale * d.turn,
   }
+  // Desaturate the four modules together, preserving the requested
+  // curvature even when driving and turning at full stick.
+  if (request.omega && (request.vx || request.vz)) {
+    const peak = Math.max(...swerve(request, b.yaw).map((wheel) => wheel.speed))
+    const gain = Math.min(1, (limits.maxSpeed * scale) / peak)
+    request.vx *= gain
+    request.vz *= gain
+    request.omega *= gain
+  }
+  return request
 }
 
-type Goal = { x: number; z: number; yaw: number; task: Task; piece: Piece; id?: number }
+type Goal = {
+  x: number
+  z: number
+  yaw: number
+  task: Task
+  piece: Piece
+  id?: number
+  item?: Cargo
+}
 type Flight = {
   i: number
   id: number
@@ -143,13 +174,23 @@ function makeBot(i: number): Robot {
 
 export class TeamGame {
   robots = names.map((_, i) => makeBot(i))
+  private feeds = new CubeFeeds(this.robots)
   grids = [new Match(), new Match()]
   floor: Cargo[] = []
   time = 0
   private world = new DriveWorld(
     { bounds: [HIGH_X, reflect(HIGH_X, 3), FIELD_MIN_Z, FIELD_MAX_Z], obstacles: barriers },
     limits,
+    undefined,
+    { rebound: bumperRebound, wallHit: (i, dv) => this.impact(i, dv) },
   )
+  private impact(i: number, dv: number) {
+    if (dv < 0.4) return
+    const b = this.robots[i]
+    const strength = clamp(dv / 3.4, 0, 1)
+    if (!b.hit || this.time - b.hit.time > 0.12) b.hit = { time: this.time, strength }
+    else if (strength > b.hit.strength) b.hit.strength = strength
+  }
   private flights: Flight[] = []
   private control = this.robots.map((b, i) => ({
     op: new Operator(),
@@ -181,10 +222,9 @@ export class TeamGame {
   private grid(i: number) {
     return this.grids[i < 3 ? 0 : 1]
   }
-  private arm(i: number, task: Task, piece: Piece) {
+  private arm(i: number, task: Task, piece: Piece, end = preset(task, piece)) {
     const b = this.robots[i],
       c = this.control[i]
-    const end = preset(task, piece)
     if (c.end === end) return
     c.piece = piece
     c.limitedAt = this.time + 1
@@ -223,20 +263,28 @@ export class TeamGame {
       id = idOf(node),
       goal = target({ ...defaults, ...node, piece: p })
     const facing = cos(b.yaw) * side(i) > 0.97
-    b.held = null
     if (
       facing &&
       this.free(i, id) &&
-      abs(goal.z - z) < (p === 'cone' && row !== 2 ? 0.105 : 0.21) &&
+      abs(goal.z - z) < placementTolerance(p, row) &&
       abs(reflect(b.x, i) - dock) < 0.21 &&
       hypot(b.vx, b.vz) < 0.85
     ) {
       const motion = releaseMotion(p, row, goal, { x, y: tip.y, pitch: tip.pitch })
+      // A human release can miss. The assistant checks the very same
+      // projected tip and contact solution before committing to the outfeed.
+      if (c.assisting !== undefined && (!motion.scored || id !== c.assisting)) {
+        b.alignment = 'Move closer to the grid'
+        return
+      }
       this.flights.push({ i, id, piece: p, t: 0, z, motion })
       b.status = 'Placing'
     } else {
+      if (c.assisting !== undefined) return
       this.miss(i, p, x, z)
     }
+    b.held = null
+    b.alignment = undefined
     const message = b.status
     this.arm(i, 'stow', p)
     b.status = message
@@ -382,25 +430,26 @@ export class TeamGame {
     }
     const desired = b.task === 'ground' ? this.control[i].piece : p
     const near = this.floor
-      .filter((f) => abs(f.x - center) < 4.2 && (!manualOperator || f.piece === desired))
       .filter(
         (f) =>
-          !this.control.some(
-            (c, j) =>
-              j !== i &&
-              c.goal?.task === 'ground' &&
-              hypot(c.goal.x - side(j) * groundReach - f.x, c.goal.z - f.z) < 0.01,
-          ),
+          (f.source === undefined ? abs(f.x - center) < 4.2 : f.source === Math.floor(i / 3)) &&
+          (!manualOperator || f.piece === desired),
       )
+      .filter((f) => !this.control.some((c, j) => j !== i && c.goal?.item === f))
       .sort((a, d) => hypot(b.x - a.x, b.z - a.z) - hypot(b.x - d.x, b.z - d.z))[0]
-    if (near && (!manualOperator || b.task !== 'shelf'))
+    if (near && (!manualOperator || b.task !== 'shelf')) {
+      // Turn the intake toward the rail when the piece is closer to
+      // the glass than a bumper center can legally get.
+      const rail = near.z > FIELD_MAX_Z - BUMPER - 0.1
       return {
-        x: near.x + side(i) * groundReach,
-        z: near.z,
-        yaw: yaw + PI,
+        x: rail ? near.x : near.x + side(i) * groundReach,
+        z: rail ? near.z - groundReach : near.z,
+        yaw: rail ? PI / 2 : yaw + PI,
         task: 'ground',
         piece: near.piece,
+        item: near,
       }
+    }
     let piece: Piece = manualOperator ? p : i % 3 === 1 ? 'cube' : 'cone'
     const busy = (bay: Piece) =>
       this.robots.some(
@@ -426,6 +475,7 @@ export class TeamGame {
     if (
       !c.goal ||
       this.time > c.until ||
+      (c.goal.item && !this.floor.includes(c.goal.item)) ||
       (c.goal.id !== undefined && !this.free(i, c.goal.id)) ||
       (manualOperator &&
         (c.goal.piece !== (b.held ?? (b.task === 'ground' ? c.piece : b.mode)) ||
@@ -500,6 +550,44 @@ export class TeamGame {
     }
     return { vx, vz, omega: clamp(delta(g.yaw - b.yaw) * 5, -3, 3) }
   }
+  // The operator can change reach and pitch, but only the driver can
+  // change the heading or slide the intake across a post. Project the
+  // gripper onto each candidate row.
+  private assistPlace(i: number, piece: Piece, x: number, facing: number) {
+    const b = this.robots[i],
+      c = this.control[i]
+    if (facing <= 0.97) {
+      b.alignment = 'Turn to face your grid squarely'
+      return this.arm(i, 'stow', piece)
+    }
+    const gap = dock - x
+    const stopped = hypot(b.vx, b.vz) < 0.32 && abs(b.omega) < 0.25
+    const atGrid = gap < 0.19
+    for (const [row, task] of (['high', 'mid', 'hybrid'] as const).entries()) {
+      const reach = fk(preset(task, piece), piece).x
+      // Solve along the arm plane. Quantize at 1 cm so tiny steering
+      // corrections can reuse a pose without restarting the arm every tick.
+      const depth = (gap + reach) / facing - reach
+      const cm = stopped && atGrid ? clamp(Math.round(100 * depth), -4, 19) : 0
+      const pose = preset(task, piece, cm)
+      const z = b.z + sin(b.yaw) * fk(pose, piece).x
+      const node = nearest(piece, row, z)
+      const right = (z - target({ ...defaults, ...node, piece }).z) * side(i)
+      if (abs(right) > 0.26 || !this.free(i, idOf(node))) continue
+      c.assisting = idOf(node)
+      this.arm(i, task, piece, pose)
+      if (!atGrid || depth > 0.195) b.alignment = 'Move closer to the grid'
+      else if (abs(right) >= placementTolerance(piece, row))
+        b.alignment = 'Slide ' + (right > 0 ? 'right' : 'left') + ' ' + abs(right).toFixed(2) + ' m'
+      else if (!stopped) b.alignment = 'Stop at the grid'
+      else {
+        b.alignment = 'Hold position · AI operator placing'
+        c.release = b.q === pose
+      }
+      return
+    }
+    this.arm(i, 'stow', piece)
+  }
   private assistant(i: number, manualDriver: boolean) {
     const b = this.robots[i],
       c = this.control[i]
@@ -512,31 +600,36 @@ export class TeamGame {
     const x = reflect(b.x, i)
     const facing = cos(b.yaw) * side(i)
     if (b.held) {
-      const row = [0, 1, 2].find((r) => {
-        const n = nearest(b.held!, r, b.z)
-        return abs(target({ ...defaults, ...n }).z - b.z) < 0.23 && this.free(i, idOf(n))
-      })
-      const task = g?.task ?? (row === 0 ? 'high' : row === 1 ? 'mid' : 'hybrid')
-      if (abs(dock - x) < 1.3 && facing > 0.8 && (g || row !== undefined)) {
-        if (!g) c.assisting = idOf(nearest(b.held, row!, b.z))
-        this.arm(i, task, b.held)
-        const z = g?.z ?? target({ ...defaults, ...nearest(b.held, row!, b.z) }).z
+      if (abs(dock - x) >= 1.3) return this.arm(i, 'stow', b.mode)
+      if (manualDriver) return this.assistPlace(i, b.held, x, facing)
+      if (facing <= 0.8) return this.arm(i, 'stow', b.mode)
+      if (g) {
+        this.arm(i, g.task, b.held)
         if (
-          abs(dock - x) < (manualDriver ? 0.05 : 0.012) &&
-          abs(b.z - z) < 0.065 &&
+          g.id !== undefined &&
+          abs(dock - x) < 0.012 &&
+          abs(b.z - g.z) < 0.065 &&
           facing > 0.999 &&
           hypot(b.vx, b.vz) < 0.28 &&
-          b.q === c.end &&
-          (g ? g.id !== undefined : row !== undefined)
+          b.q === c.end
         )
           c.release = true
-      } else this.arm(i, 'stow', b.held)
+      }
       return
     }
-    const near = this.floor.find(
-      (f) =>
-        hypot(f.x - b.x - cos(b.yaw) * groundReach, f.z - b.z - sin(b.yaw) * groundReach) < 0.9,
-    )
+    let near: Cargo | undefined
+    let reach = 0.9
+    if (!g) {
+      const xTip = b.x + cos(b.yaw) * groundReach,
+        zTip = b.z + sin(b.yaw) * groundReach
+      for (const f of this.floor) {
+        const distance = hypot(f.x - xTip, f.z - zTip)
+        if (distance < reach) {
+          reach = distance
+          near = f
+        }
+      }
+    }
     if (!g && hypot(x - chute.x, b.z - chute.z) < 0.8 && sin(b.yaw) > 0.8) {
       b.mode = 'cone'
       this.arm(i, 'single', 'cone')
@@ -555,6 +648,7 @@ export class TeamGame {
     const c = this.control[i]
     c.goal = undefined
     c.assisting = undefined
+    this.robots[i].alignment = undefined
     if (operator) {
       c.op = new Operator()
       c.release = false
@@ -565,8 +659,10 @@ export class TeamGame {
     if (dt <= 0) return
     this.time += dt
     this.advanceFlights(dt)
+    this.feeds.step(this.time, dt, this.floor)
     const requests = this.robots.map((b, i) => {
       const seat = seats[i] ?? {}
+      b.alignment = undefined
       const c = this.control[i]
       b.mass = weights({ ...defaults, piece: b.held ?? b.mode }, !!b.held).reduce((a, v) => a + v)
       if (seat.driver?.zero) c.heading = b.yaw
@@ -578,10 +674,14 @@ export class TeamGame {
       this.moveArm(i, dt)
       return cmd
     })
-    this.world.step(this.robots, requests, dt)
+    this.world.step(this.robots, requests, dt, (i, j, hit) => {
+      this.impact(i, hit.impulse / this.robots[i].mass)
+      this.impact(j, hit.impulse / this.robots[j].mass)
+    })
   }
   frame(): Frame {
     const pieces: DisplayPiece[] = this.floor.map((p) => ({ ...p, y: 0, roll: 0 }))
+    pieces.push(...this.feeds.pieces())
     for (const [i, grid] of this.grids.entries()) {
       for (const c of grid.scores.values()) {
         const v = target(c)

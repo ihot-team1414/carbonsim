@@ -14,7 +14,8 @@
   <select aria-label="Camera" id="crewCamera">
     <option value="field">Field</option>
     <option value="follow">Follow</option>
-    <option value="station">Driver station</option>
+    <option value="station">Station · track</option>
+    <option value="fixed">Station · fixed</option>
     <option value="top">Overhead</option>
   </select>
 </div>
@@ -42,16 +43,36 @@
     <button id="spectate">Spectate</button>
   </div>
   <div id="seats"></div>
-  <p id="seatNote">Choose one or both roles. Tap again to let AI take over.</p>
+  <p id="seatNote">
+    Tap again to release a seat. With an AI operator, line up and stop at the grid for automatic
+    placement.
+  </p>
   <div class="crewTitle">
     <h2>Controllers</h2>
     <span id="padCount" role="status"></span>
   </div>
   <p id="padHelp"></p>
-  <div id="padPicks">
+  <div id="padPicks" class="padRow">
     <label>Driver<select id="driverPad" aria-label="Driver controller"></select></label>
     <label>Operator<select id="operatorPad" aria-label="Operator controller"></select></label>
   </div>
+  <div class="padRow">
+    <label
+      >Drive stick<select id="stickLayout">
+        <option value="right">Right stick</option>
+        <option value="left">Left stick</option>
+      </select></label
+    >
+    <label
+      >Response<select id="response">
+        <option value="progressive">Progressive</option>
+        <option value="linear">Linear</option>
+      </select></label
+    >
+  </div>
+  <label class="rumbleOption"
+    ><input id="rumble" type="checkbox" checked /> Impact rumble <span id="rumbleState"></span
+  ></label>
   <details id="bindings">
     <summary>Xbox, PS5 & keyboard controls</summary>
     <p>
@@ -60,9 +81,10 @@
       button on each controller.
     </p>
     <div class="bindingList">
-      <b>Driver</b><b>Gamepad</b><b>Keys</b> <span>Translate</span><span>Right stick</span
-      ><span>WASD</span> <span>Rotate</span><span>Left stick</span><span>Q / E</span>
-      <span>Lock</span><span>Either bumper</span><span>Space</span> <span>Zero heading</span
+      <b>Driver</b><b>Gamepad</b><b>Keys</b> <span>Translate</span
+      ><span id="translateStick">Right stick</span><span>WASD</span> <span>Rotate</span
+      ><span id="rotateStick">Left stick</span><span>Q / E</span> <span>Lock</span
+      ><span>Either bumper</span><span>Space</span> <span>Zero heading</span
       ><span>Start / Options</span><span>H</span> <span>Balance</span><span>X / □</span
       ><span>Z</span> <b>Operator</b><b>Gamepad</b><b>Keys</b> <span>Piece mode</span
       ><span>Back / Create</span><span>C</span> <span>High</span><span>Y / △</span><span>Y</span>
@@ -72,6 +94,11 @@
       ><span>RB / R1</span><span>R</span> <span>Place & retract</span><span>LB / L1</span
       ><span>F</span>
     </div>
+    <p>
+      Station · track turns to follow your robot from the driver wall. Station · fixed keeps the
+      same view. Progressive response gives finer control near center. The other stick turns the
+      robot.
+    </p>
     <p>
       Drive forward away from your alliance wall. Zero heading sets forward to the robot’s current
       heading. Hold balance on your ramp. Hold operator presets for at least 0.1 s. A / ✕ takes a

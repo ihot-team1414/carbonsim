@@ -133,8 +133,9 @@ export async function teamView(host: HTMLElement) {
       station.pin()
       renderer.clippingPlanes = []
       camera.zoom = 1
-      host.classList.toggle('pinned', view === 'station')
-      if (view === 'station') {
+      const pinned = view === 'station' || view === 'fixed'
+      host.classList.toggle('pinned', pinned)
+      if (pinned) {
         const bay = stations.find((s) => s.id === names[index].toLowerCase().replace(' ', '-'))!
         // Keep the surveyed eye position. Look across the home grid toward
         // midfield, with a downward gaze that includes the nearest posts.
@@ -173,6 +174,13 @@ export async function teamView(host: HTMLElement) {
       const move = target.clone().sub(prev)
       camera.position.add(move)
       controls.target.add(move)
+    }
+    if (view === 'station') {
+      // Only the sightline moves. Keep the same eye behind the glass
+      // even when crossing the charging station or switching direction.
+      controls.target.copy(target)
+      controls.target.y += terrainPose(robot.x, robot.z, robot.yaw).height
+      camera.lookAt(controls.target)
     }
     prev.copy(target)
     const tilts = [0, 0]
@@ -218,7 +226,10 @@ export async function teamView(host: HTMLElement) {
       obj.visible = true
       obj.position.set(p.x, p.y, p.z)
       obj.rotation.set(0, p.red ? Math.PI : 0, p.piece === 'cone' ? p.roll : 0, 'YXZ')
-      if (p.piece === 'cube') obj.children[0].rotation.z = p.roll
+      if (p.piece === 'cube') {
+        if (p.orientation) obj.children[0].quaternion.fromArray(p.orientation)
+        else obj.children[0].rotation.set(0, 0, p.roll)
+      }
     }
     for (const p of ['cone', 'cube'] as const)
       for (let i = count[p]; i < pool[p].length; i++) pool[p][i].visible = false

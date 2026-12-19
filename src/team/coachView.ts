@@ -9,6 +9,7 @@ export function cue(b: Robot, i: number, call: Call, operator: boolean) {
     if (b.task === 'ground') return 'Pick up a ' + call.piece + ' from the floor'
     return 'Pick up a ' + call.piece + ' for this opening'
   }
+  if (!operator && b.alignment) return b.alignment
   const row = Math.floor(call.id / 9)
   const right = (b.z - nodeZ(call.id)) * side(i)
   const depth = dock - reflect(b.x, i)

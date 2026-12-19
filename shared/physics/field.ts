@@ -1,4 +1,5 @@
 import type { Base, Twist } from './drive'
+import type { Rebound } from './bumpers'
 
 // All dimensions are physical inside faces in metres, without robot padding.
 // Segments are two-sided, including the finite tips. Place bodies on the
@@ -277,6 +278,26 @@ function brake(b: Twist, contact: ReturnType<typeof patch>) {
   return true
 }
 
+// A rigid wall has zero inverse mass. Use the bumper patch's actual
+// moment arm so a corner transfers momentum into yaw. For two parallel
+// faces, distribute pressure over the patch to arrest relative spin.
+function wallBounce(b: Bumper, contact: ReturnType<typeof patch>, rebound: Rebound) {
+  const { nx, nz, lo, hi } = contact
+  const approach = -(b.vx * nx + b.vz * nz)
+  const inverseInertia = 1.5 / (b.half * b.half) // mass / I for the square
+  const center = approach > 0 ? b.omega / (inverseInertia * approach) : b.omega > 0 ? hi : lo
+  const t = min(hi, max(lo, center))
+  const speed = approach + b.omega * t
+  if (speed <= 0) return false
+  const e = min(1, max(0, rebound(speed)))
+  if (!e) return false
+  const change = ((1 + e) * speed) / (1 + inverseInertia * t * t)
+  b.vx += nx * change
+  b.vz += nz * change
+  b.omega -= inverseInertia * t * change
+  return true
+}
+
 // Compile physical geometry once. Games with a planner may supply its
 // conservative fast clearance test and recovery for invalid starting poses.
 export class FieldContacts {
@@ -285,6 +306,7 @@ export class FieldContacts {
     field: Field,
     private readonly clear?: (x: number, z: number, radius: number) => boolean,
     private readonly recover?: (b: Bumper, radius: number) => void,
+    private readonly rebound?: Rebound,
   ) {
     this.barriers = walls(field)
   }
@@ -326,12 +348,13 @@ export class FieldContacts {
         const at = between(start, end, hit.t)
         const contact = patch(at, hit.wall, hit.axis)
         const face = followFace && !pass && onFace(start, end, hit, exposed, barriers)
+        const bounced = this.rebound && wallBounce(b, contact, this.rebound)
         if (face) {
-          slide(b, contact)
+          if (!bounced) slide(b, contact)
           end = face
           break
         }
-        brake(b, contact)
+        if (!bounced) brake(b, contact)
         // Keep the existing flat-wall stop when the final support recedes.
         // Recheck even that projection: a rotating corner bows past its chord.
         if (!pass && hit.axis < 4) {
@@ -372,7 +395,11 @@ export class FieldContacts {
           followFace &&
           (wall.rail !== undefined ||
             (wall.frame ? axes.indexOf(gap) < 4 : abs(contact.nx * contact.nz) < 1e-12))
-        if (flat ? slide(b, contact) : brake(b, contact)) changed = true
+        if (
+          (this.rebound && wallBounce(b, contact, this.rebound)) ||
+          (flat ? slide(b, contact) : brake(b, contact))
+        )
+          changed = true
         if (gap >= -1e-12) continue
         b.x -= gap * contact.nx
         b.z -= gap * contact.nz

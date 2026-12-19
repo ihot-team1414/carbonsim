@@ -6,6 +6,7 @@ export type Body = Base & Twist & { mass: number; half: number }
 // Normal points from the first body to the second, even if the solver
 // used the second body's face. It is independent of the patch location.
 export type Hit = { impulse: number; closing: number; x: number; z: number; nx: number; nz: number }
+export type Rebound = (closing: number) => number
 
 const { abs, cos, sin, max, min } = Math
 // Signed distance on the most separated bumper axis (negative for overlap).
@@ -47,7 +48,7 @@ function face(a: Body, b: Body, projection: number) {
 
 // Report the normal impulse (N s), pre-impact closing speed (m/s) and
 // center of pressure. Touching or separating pairs can have zero impulse.
-export function collide(a: Body, b: Body): Hit | undefined {
+export function collide(a: Body, b: Body, rebound?: Rebound): Hit | undefined {
   const dx = b.x - a.x,
     dz = b.z - a.z
   if (dx * dx + dz * dz > 2 * (a.half + b.half) ** 2 + 1e-10) return
@@ -57,14 +58,19 @@ export function collide(a: Body, b: Body): Hit | undefined {
   if (first.depth < -1e-10) return
   const second = face(b, a, projection)
   if (second.depth < -1e-10) return
-  if (first.depth <= second.depth) return resolve(a, b, first)
-  const hit = resolve(b, a, second)
+  if (first.depth <= second.depth) return resolve(a, b, first, rebound)
+  const hit = resolve(b, a, second, rebound)
   hit.nx = -hit.nx
   hit.nz = -hit.nz
   return hit
 }
 
-function resolve(a: Body, b: Body, { nx, nz, depth, reach }: ReturnType<typeof face>) {
+function resolve(
+  a: Body,
+  b: Body,
+  { nx, nz, depth, reach }: ReturnType<typeof face>,
+  rebound?: Rebound,
+) {
   const ma = 1 / a.mass,
     mb = 1 / b.mass
   // Uniform square estimate I = m (2h)² / 6. Split position correction by
@@ -113,7 +119,11 @@ function resolve(a: Body, b: Body, { nx, nz, depth, reach }: ReturnType<typeof f
     z = a.z + nz * a.half + nx * t
   if (!closing) return { impulse: 0, closing, x, z, nx, nz }
 
-  const bounce = closing > reboundSpeed ? restitution : 0
+  const bounce = rebound
+    ? min(1, max(0, rebound(closing)))
+    : closing > reboundSpeed
+      ? restitution
+      : 0
   const impulse = ((1 + bounce) * closing) / inverseMass(t)
   a.omega += ia * t * impulse
   b.omega += ib * (offset - t) * impulse
@@ -143,6 +153,7 @@ export function resolveContacts(
   constrain: (b: Body, index: number) => void,
   onImpact?: (i: number, j: number, hit: Hit, vx: number, vz: number) => void,
   tracked?: number,
+  rebound?: Rebound,
 ) {
   function gap(a: Body, b: Body) {
     return bumperClearance(a, b, a.half, b.half)
@@ -167,7 +178,7 @@ export function resolveContacts(
         for (let j = 0; j < i; j++) if (gap(bodies[j], a) < 0) touched = true
       for (let j = i + 1; j < bodies.length; j++) {
         const { vx, vz } = a
-        const hit = collide(a, bodies[j])
+        const hit = collide(a, bodies[j], rebound)
         if (!hit) continue
         touched = true
         if (hit.impulse > 0) onImpact?.(i, j, hit, vx, vz)
