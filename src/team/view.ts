@@ -4,13 +4,16 @@ import { swerve } from '../../shared/physics'
 import { carbonRig, finishField, gridDetails, shelfStock } from '../carbon'
 import { robotDetails } from '../model'
 import { floorIrradiance } from '../fieldMaterials'
-import { FIELD_CENTER_X as cx, FIELD_CENTER_Z as cz } from '../fieldLayout'
+import { FIELD_CENTER_X as cx, FIELD_CENTER_Z as cz, FIELD_MAX_X } from '../fieldLayout'
 import { stations } from '../stations'
 import { terrainPose } from '../terrain'
 import { createTerrain } from '../terrainModel'
 import { gamePiece } from '../gamePiece'
 import { grip, RAD, tool } from '../kinematics'
-import { names, side, type Frame } from './game'
+import { names, reflect, side, type Frame } from './game'
+import { column, type Call } from './coach'
+import { nodeInfo } from '../match'
+import { defaults, target as nodeTarget } from '../motion'
 
 function redBumper(base: T.Group) {
   const mesh = base.getObjectByName('Carbon bumper') as T.Mesh<
@@ -56,6 +59,9 @@ export async function teamView(host: HTMLElement) {
       enablePan: true,
     },
   )
+  // OrbitControls applies drag input synchronously. Damping otherwise
+  // advances a leftover turn or pan on every idle network heartbeat.
+  controls.enableDamping = false
   const terrain = createTerrain(scene)
   const rig = carbonRig(scene)
   const details = robotDetails(rig.base, rig.upper, rig.lower, rig.hand)
@@ -87,8 +93,11 @@ export async function teamView(host: HTMLElement) {
     index = -1
   let reset = true
   let moved = true
+  let lastTime = -1
+  let lastPin: string
   const prev = new T.Vector3()
   const tag = new T.Vector3()
+  const pin = host.querySelector<HTMLElement>('#coachPin')!
   const resize = () => {
     const w = host.clientWidth,
       h = host.clientHeight
@@ -101,8 +110,20 @@ export async function teamView(host: HTMLElement) {
   new ResizeObserver(resize).observe(host)
   resize()
   controls.addEventListener('change', () => (moved = true))
-  return (frame: Frame, view: string, follow: number, changed: boolean) => {
-    if (!changed && !reset && !moved && mode === view && follow === index) return
+  return (frame: Frame, view: string, follow: number, running: boolean, call?: Call | null) => {
+    const marker = call && !call.pending ? call.id + call.piece : ''
+    if (
+      !running &&
+      lastTime === frame.time &&
+      lastPin === marker &&
+      !reset &&
+      !moved &&
+      mode === view &&
+      follow === index
+    )
+      return
+    lastTime = running ? -1 : frame.time
+    lastPin = marker
     const robot = frame.robots[follow]
     const target = new T.Vector3(robot.x, 0.62, robot.z)
     if (reset || mode !== view || index !== follow) {
@@ -110,10 +131,31 @@ export async function teamView(host: HTMLElement) {
       index = follow
       mode = view
       station.pin()
+      renderer.clippingPlanes = []
       camera.zoom = 1
-      if (view === 'station')
-        station.pin(stations.find((s) => s.id === names[index].toLowerCase().replace(' ', '-')))
-      else if (view === 'follow') {
+      host.classList.toggle('pinned', view === 'station')
+      if (view === 'station') {
+        const bay = stations.find((s) => s.id === names[index].toLowerCase().replace(' ', '-'))!
+        // Keep the surveyed eye position. Look across the home grid toward
+        // midfield, with a downward gaze that includes the nearest posts.
+        // In portrait, look straight down the lane so the outside bay's
+        // starting target stays in the narrow horizontal field of view.
+        const z = bay.eye.z * (1 - T.MathUtils.smoothstep(camera.aspect, 0.55, 1.1))
+        station.pin({ ...bay, near: 0.15, target: { x: cx, y: -1.1, z } })
+        // Cut the driver wall at its physical plane. A tilted near plane
+        // slices through both the desk and the nearest cone posts.
+        const wall = reflect(FIELD_MAX_X - 0.12, index)
+        renderer.clippingPlanes = [
+          new T.Plane(new T.Vector3(-side(index), 0, 0), side(index) * wall),
+        ]
+        // Approximately 108° horizontal, with room for the grid on wide
+        // screens and a cap on perspective distortion on narrow screens.
+        camera.fov = T.MathUtils.clamp(
+          (2 * Math.atan(Math.tan(54 * RAD) / camera.aspect)) / RAD,
+          72,
+          104,
+        )
+      } else if (view === 'follow') {
         controls.target.copy(target)
         camera.position.copy(target).add(new T.Vector3(5.4 * side(index), 3.9, 0.35))
       } else {
@@ -126,13 +168,13 @@ export async function teamView(host: HTMLElement) {
         )
       }
       camera.updateProjectionMatrix()
+      if (!station.locked) controls.update()
     } else if (view === 'follow') {
       const move = target.clone().sub(prev)
       camera.position.add(move)
       controls.target.add(move)
     }
     prev.copy(target)
-    if (!station.locked) controls.update()
     const tilts = [0, 0]
     frame.robots.forEach((b, i) => {
       const { base, parts, cargo } = bots[i]
@@ -183,6 +225,20 @@ export async function teamView(host: HTMLElement) {
     render()
     const w = host.clientWidth,
       h = host.clientHeight
+    pin.hidden = true
+    if (call && !call.pending) {
+      const node = nodeTarget({ ...defaults, ...nodeInfo(call.id), piece: call.piece })
+      tag.set(reflect(node.x, index), node.y, node.z).project(camera)
+      const x = ((1 + tag.x) * w) / 2,
+        y = ((1 - tag.y) * h) / 2
+      if (Math.abs(tag.z) < 1 && x >= 16 && x <= w - 16 && y >= 44 && y <= h - 4) {
+        pin.hidden = false
+        pin.dataset.piece = call.piece
+        pin.textContent = String(column(index, call.id))
+        pin.style.left = x + 'px'
+        pin.style.top = y + 'px'
+      }
+    }
     bots.forEach(({ badge, base }, i) => {
       tag.copy(base.position)
       tag.y += 1.52

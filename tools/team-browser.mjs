@@ -47,19 +47,62 @@ const press = async (page, index, down) =>
 const seat = (n) => '[data-seat="' + n + '"]'
 const status = (p, text) =>
   p.waitForFunction((s) => document.querySelector('#crewReadout').textContent.includes(s), text)
+async function stationary(page) {
+  const view = page.locator('#crewWorld')
+  const first = await view.screenshot()
+  // Cross two 500 ms roster broadcasts while the clock is stopped.
+  await page.waitForTimeout(1150)
+  assert.ok(first.equals(await view.screenshot()), 'Field or labels moved while paused')
+}
+async function drag(page) {
+  await page.mouse.move(510, 363)
+  await page.mouse.down()
+  await page.mouse.move(620, 410, { steps: 5 })
+  await page.mouse.up()
+}
+const coachCall = (page, text) =>
+  page.waitForFunction((s) => document.querySelector('#coachCall').textContent === s, text)
 try {
   const file = pathToFileURL(resolve('output/Arm Lab.html'))
   file.search = '?mode=team&quality=low'
   const local = await tab(file.href, true)
   await ready(local)
   assert.equal(await local.locator('#invite').isVisible(), false)
+  await local.evaluate(() => {
+    window.paired = window.testPads
+    window.testPads = []
+  })
+  await local.waitForSelector('#padHelp:visible')
+  assert.match(await local.innerText('#padHelp'), /USB or Bluetooth.*Press any button/)
+  await drag(local)
+  await stationary(local)
+  for (let i = 0; i < 6; i++) {
+    await local.click(seat(i * 2))
+    const col = String(1 + 4 * (i % 3))
+    await coachCall(local, 'Column ' + col + ' · High · ' + (col === '5' ? 'Cube' : 'Cone'))
+    assert.equal(await local.inputValue('#crewCamera'), 'station')
+    assert.equal(await local.inputValue('#crewFollow'), (i < 3 ? 'Blue ' : 'Red ') + ((i % 3) + 1))
+    assert.equal(await local.textContent('#coachPin'), col)
+    assert.ok(await local.locator('#coachPin').isVisible())
+    assert.equal(await local.locator('#coachGrid .selected').count(), 1)
+    assert.equal(await local.locator('#coachGrid span[class]').count(), 27)
+  }
   await local.click(seat(2))
+  await local.selectOption('#crewCamera', 'top')
   await local.click(seat(3))
+  await coachCall(local, 'Column 5 · High · Cube')
+  assert.equal(await local.inputValue('#crewCamera'), 'station')
+  const beforeDrag = await local.locator('#crewWorld').screenshot()
+  await drag(local)
+  assert.ok(beforeDrag.equals(await local.locator('#crewWorld').screenshot()))
+  await stationary(local)
+  await local.evaluate(() => (window.testPads = window.paired))
   await local.waitForFunction(() => document.querySelector('#operatorPad').value === '1')
   assert.equal(await local.inputValue('#driverPad'), '0')
   await local.click('#crewStart')
   await press(local, 2, true)
   await status(local, 'Mid node')
+  await coachCall(local, 'Column 5 · Mid · Cube')
   await press(local, 2, false)
   await status(local, '70% drive')
   await local.evaluate(() => (window.testPads[0] = null))
@@ -69,7 +112,12 @@ try {
   await status(local, 'Stowed')
   await local.selectOption('#crewCamera', 'station')
   await local.setViewportSize({ width: 360, height: 720 })
+  await local.click(seat(6))
   await local.click('#closeSeats')
+  assert.ok(await local.locator('#coach').isVisible())
+  await coachCall(local, 'Column 1 · High · Cone')
+  assert.ok(await local.locator('#coachPin').isVisible())
+  assert.equal(await local.evaluate(() => document.documentElement.scrollWidth), 360)
   await local.click('#showSeats')
   assert.ok(await local.locator('#crewPanel').isVisible())
   await local.close()
@@ -89,6 +137,9 @@ try {
     assert.equal(await guest.locator('#crewStart').isVisible(), false)
     await guest.click(seat(3))
     await host.waitForSelector(seat(3) + ':disabled')
+    await coachCall(guest, 'Column 5 · High · Cube')
+    assert.equal(await guest.inputValue('#crewCamera'), 'station')
+    assert.match(await guest.innerText('#coachCue'), /Y \/ △/)
     await host.click('#crewStart')
     await press(guest, 3, true)
     await status(host, 'High node')
@@ -101,8 +152,16 @@ try {
     await guest.waitForFunction(() => document.querySelector('#phase').textContent === 'PAUSED')
     for (const id of ['blueScore', 'redScore', 'crewClock'])
       assert.equal(await host.textContent('#' + id), await guest.textContent('#' + id))
+    for (const page of [host, guest]) {
+      assert.ok(await page.locator('#coachGrid .cube.filled[title^="High 5"]').isVisible())
+      assert.notEqual(await page.textContent('#coachCall'), 'Column 5 · High · Cube')
+    }
+    assert.equal(await host.textContent('#coachCall'), await guest.textContent('#coachCall'))
+    await host.selectOption('#crewCamera', 'field')
+    await stationary(guest)
     await guest.click('#spectate')
     await host.waitForSelector(seat(3) + ':enabled')
+    assert.equal(await host.inputValue('#crewCamera'), 'field')
     await guest.click(seat(8))
     await host.waitForSelector(seat(8) + ':disabled')
     await guest.close()

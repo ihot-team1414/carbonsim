@@ -12,6 +12,10 @@
   position: absolute;
   inset: 0 var(--right) 0 0;
   overflow: hidden;
+  isolation: isolate;
+}
+#crewWorld.pinned canvas.world {
+  cursor: default;
 }
 .crewTag {
   position: absolute;
@@ -309,5 +313,152 @@
   }
   #seats button {
     padding: 7px;
+  }
+}
+
+/* A fixed callout survives a column disappearing below the driver's sightline. */
+#coach,
+#coachPin {
+  position: absolute;
+  pointer-events: none;
+  --cue: var(--mist-100);
+}
+#coach[data-piece='cone'],
+#coachPin[data-piece='cone'] {
+  --cue: #ffce51;
+}
+#coach[data-piece='cube'],
+#coachPin[data-piece='cube'] {
+  --cue: #c3a4ff;
+}
+#coachPin {
+  transform: translate(-50%, -100%);
+  z-index: 1;
+  background: var(--cue);
+  color: var(--mist-950);
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  margin-top: -10px;
+  font-size: 16px;
+  font-weight: 800;
+  box-shadow:
+    0 0 0 2px var(--mist-950),
+    0 4px 12px #000a;
+}
+#coachPin::after {
+  content: '';
+  position: absolute;
+  top: 24px;
+  border: 8px solid transparent;
+  border-top: 13px solid var(--cue);
+  filter: drop-shadow(0 2px 0 var(--mist-950));
+}
+#coach {
+  top: calc(var(--inset) + 60px);
+  left: var(--inset);
+  background: #101618f5;
+  border-radius: 16px;
+  padding: 13px 15px 14px;
+  width: min(304px, calc(100vw - 2 * var(--inset)));
+  box-shadow: var(--ring);
+  font-size: 12px;
+}
+#coach .crewTitle {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--mist-400);
+}
+#coachValue {
+  color: var(--cue);
+}
+#coachCall {
+  display: block;
+  font-weight: 680;
+  color: var(--cue);
+  margin: 5px 0 3px;
+  font-size: 17px;
+}
+#coachCue {
+  color: var(--mist-200);
+}
+#coachGrid {
+  margin-top: 9px;
+  display: grid;
+  grid-template-columns: 44px repeat(9, 1fr);
+  gap: 3px;
+  color: var(--mist-300);
+  font-size: 10.5px;
+  align-items: center;
+}
+#coachGrid span:not(:nth-child(10n + 1)) {
+  text-align: center;
+}
+#coachGrid span[class] {
+  display: grid;
+  place-items: center;
+  height: 15px;
+  border-radius: 4px;
+}
+#coachGrid :where(span[class]) {
+  background: #293135;
+}
+#coachGrid :where(span[class])::before {
+  content: '';
+  background: #687579;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+}
+#coachGrid .cone::before {
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+  width: 11px;
+  height: 10px;
+}
+#coachGrid .either::before {
+  width: 4px;
+  height: 4px;
+}
+#coachGrid .filled.cone::before {
+  background: #ffce51;
+}
+#coachGrid .filled.cube::before {
+  background: #c3a4ff;
+}
+#coachGrid .selected {
+  background: var(--cue);
+  box-shadow: 0 0 0 1px #fff;
+}
+#coachGrid .selected::before {
+  background: #15191c;
+}
+@media (max-width: 1070px) {
+  .crewOpen #coach {
+    top: calc(var(--inset) + 120px);
+  }
+}
+@media (max-width: 800px) {
+  #coach {
+    top: calc(var(--inset) + 122px);
+  }
+  .crewOpen #coach {
+    display: none;
+  }
+}
+@media (max-height: 680px) {
+  #coachGrid {
+    display: none;
+  }
+  #coach {
+    padding: 10px 12px;
+    width: fit-content;
+  }
+  #coachCall {
+    margin: 3px 0;
+    font-size: 14px;
   }
 }

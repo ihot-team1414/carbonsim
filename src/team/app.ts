@@ -7,6 +7,7 @@ import { teamView } from './view'
 import { Session, type Snapshot } from './session'
 import { names, duration, type Frame } from './game'
 import { idle, readControls } from './controls'
+import { driveCoach } from './coachView'
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 const select = (id: string) => el<HTMLSelectElement>(id)
@@ -32,8 +33,9 @@ export async function playTeam() {
   let lastSync = 0
   let show: Awaited<ReturnType<typeof teamView>> | undefined
   let lastRoster = ''
-  let changed = true
+  let mySeats: number[] = []
   let lastFrame = 0
+  let wasRunning = false
   let followed = 1
   const controls = driveController('pressed')
   const camera = select('crewCamera')
@@ -48,6 +50,7 @@ export async function playTeam() {
   const start = button('crewStart')
   const seats = el('seats')
   const panel = el('crewPanel')
+  const coach = driveCoach(el('coach'))
   const network = (msg: string) => label('network', msg)
   el('hostActions').hidden = !host
   el('inviteArea').hidden = !host || location.protocol === 'file:'
@@ -79,9 +82,13 @@ export async function playTeam() {
     if (key !== padKey) {
       padKey = key
       const primary = owned(1) >= 0 && owned(0) < 0 ? 1 : 0
+      label('padCount', controllers.length ? controllers.length + ' connected' : 'Keyboard ready')
+      el('padHelp').hidden = controllers.length > 1
       label(
-        'padCount',
-        controllers.length ? controllers.length + ' connected' : 'Press a pad button',
+        'padHelp',
+        controllers.length
+          ? 'Check your role below. To add a second controller, connect it and press any button.'
+          : 'Connect an Xbox or PS5 controller by USB or Bluetooth. Press any button with this tab active, then check your role below.',
       )
       pads.forEach((menu, i) => {
         const prior = menu.value
@@ -118,6 +125,19 @@ export async function playTeam() {
     const key = JSON.stringify([snapshot?.owners, player])
     if (lastRoster === key) return
     lastRoster = key
+    // Wait for the host to grant a seat. Other players joining shouldn't
+    // override a camera the local player selected after taking their seat.
+    const current = [owned(0), owned(1)].filter((seat) => seat >= 0)
+    const joined = current.find((seat) => !mySeats.includes(seat))
+    const released = mySeats.some((seat) => seat >> 1 === followed && !current.includes(seat))
+    const next =
+      joined ??
+      (released && !current.some((seat) => seat >> 1 === followed) ? current[0] : undefined)
+    mySeats = current
+    if (next !== undefined) {
+      follow.selectedIndex = followed = next >> 1
+      camera.value = 'station'
+    }
     seats.replaceChildren()
     for (let i = 0; i < names.length; i++) {
       const name = document.createElement('strong')
@@ -140,10 +160,6 @@ export async function playTeam() {
         b.setAttribute('aria-label', names[i] + ' ' + role + ' · ' + status)
         b.disabled = player < 0 || !snapshot || (!mine && owner != null)
         b.onclick = () => {
-          if (!mine) {
-            follow.selectedIndex = followed = i
-            if (camera.value === 'field') camera.value = 'follow'
-          }
           if (session) {
             session.receive(0, { seat }, performance.now())
             sync()
@@ -165,11 +181,9 @@ export async function playTeam() {
     snapshot = session.snapshot()
     roster()
     table?.broadcast(snapshot)
-    changed = true
   }
   start.onclick = () => {
     if (!session || !show) return
-    if (innerWidth <= 800 && !session.running) toggle(false)
     if (session.game.time >= duration) session.reset()
     session.running = !session.running
     sync()
@@ -260,7 +274,6 @@ export async function playTeam() {
                 return
               snapshot = incoming
               lastFrame = performance.now()
-              changed = true
             }
           },
           left(id) {
@@ -347,6 +360,8 @@ export async function playTeam() {
     before = now
   }
   function drawFrame(frame: Frame, running: boolean) {
+    if (running && !wasRunning && innerWidth <= 800) toggle(false)
+    wasRunning = running
     const left = Math.ceil(duration - frame.time)
     label('crewClock', Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0'))
     label('phase', !left ? 'FINAL' : running ? 'TELEOP' : frame.time ? 'PAUSED' : 'LOBBY')
@@ -357,6 +372,12 @@ export async function playTeam() {
       !left ? 'Rematch' : running ? 'Pause' : frame.time ? 'Resume' : 'Start match',
     )
     const b = frame.robots[followed]
+    const call = coach(
+      frame,
+      followed,
+      snapshot?.owners[2 * followed + 1] != null,
+      !!mySeats.length || frame.time > 0 || camera.value === 'station',
+    )
     const roles = ['Driver', 'Operator'].filter((_, i) => owned(i) >> 1 === followed)
     const readout = [
       names[followed],
@@ -381,8 +402,7 @@ export async function playTeam() {
           })),
         }
       : frame
-    show?.(visual, camera.value, followed, changed || running)
-    changed = false
+    show?.(visual, camera.value, followed, running, call)
   }
   function render() {
     if (snapshot) {

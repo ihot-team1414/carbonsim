@@ -1,5 +1,6 @@
 <div id="crewWorld">
   <div id="loading"><span></span>Loading Carbon…</div>
+  <div id="coachPin" aria-hidden="true" hidden></div>
 </div>
 <div class="crewBar">
   <a id="leaveCrew" title="Return to the simulator">‹ Carbon</a>
@@ -17,6 +18,12 @@
     <option value="top">Overhead</option>
   </select>
 </div>
+<section id="coach" aria-label="Drive coach" hidden>
+  <div class="crewTitle"><span>Drive coach · 1–9 from left</span><span id="coachValue"></span></div>
+  <strong id="coachCall" aria-live="polite"></strong>
+  <div id="coachCue"></div>
+  <div id="coachGrid" aria-label="Scoring grid from your station"></div>
+</section>
 <div id="crewReadout" class="crewBar"></div>
 <section id="crewPanel" aria-label="Multiplayer">
   <div class="crewTitle">
@@ -27,10 +34,7 @@
   <div id="inviteArea">
     <button id="invite">Create invite link</button>
     <input id="invitation" readonly hidden aria-label="Room link" />
-    <p>
-      Share only with friends. The host runs the match. Invites use PeerJS Cloud and WebRTC, which
-      can reveal network addresses to peers.
-    </p>
+    <p>Only invite friends. PeerJS and WebRTC can expose your network address to other players.</p>
   </div>
   <button id="retry" hidden>Retry connection</button>
   <div class="crewTitle">
@@ -38,19 +42,23 @@
     <button id="spectate">Spectate</button>
   </div>
   <div id="seats"></div>
-  <p id="seatNote">
-    Choose one role or both. AI fills open seats. Select your seat again to release it.
-  </p>
+  <p id="seatNote">Choose one or both roles. Tap again to let AI take over.</p>
   <div class="crewTitle">
     <h2>Controllers</h2>
-    <span id="padCount"></span>
+    <span id="padCount" role="status"></span>
   </div>
+  <p id="padHelp"></p>
   <div id="padPicks">
     <label>Driver<select id="driverPad" aria-label="Driver controller"></select></label>
     <label>Operator<select id="operatorPad" aria-label="Operator controller"></select></label>
   </div>
   <details id="bindings">
     <summary>Xbox, PS5 & keyboard controls</summary>
+    <p>
+      Plug in a USB data cable, or pair in Bluetooth settings. On Xbox, hold Pair until the logo
+      flashes. On PS5, hold Create and PS together until the light flashes. Return here and press a
+      button on each controller.
+    </p>
     <div class="bindingList">
       <b>Driver</b><b>Gamepad</b><b>Keys</b> <span>Translate</span><span>Right stick</span
       ><span>WASD</span> <span>Rotate</span><span>Left stick</span><span>Q / E</span>

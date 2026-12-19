@@ -30,6 +30,7 @@ import {
   type Pose,
 } from '../motion'
 import { bit, Operator, type DriverInput } from './controls'
+import { coachGrid } from './coach'
 
 export const duration = 135
 export const names = ['Blue 1', 'Blue 2', 'Blue 3', 'Red 1', 'Red 2', 'Red 3']
@@ -63,6 +64,7 @@ export type Frame = {
   robots: Robot[]
   pieces: DisplayPiece[]
   scores: number[]
+  coach: ReturnType<typeof coachGrid>[]
   time: number
 }
 export type Crew = { driver?: DriverInput; operator?: number }
@@ -155,6 +157,7 @@ export class TeamGame {
     limitedAt: 0,
     heading: i < 3 ? PI : 0,
     goal: undefined as Goal | undefined,
+    assisting: undefined as number | undefined,
     until: 0,
     waypoint: undefined as Point | undefined,
     nextRoute: 0,
@@ -501,6 +504,7 @@ export class TeamGame {
     const b = this.robots[i],
       c = this.control[i]
     const g = manualDriver ? undefined : c.goal
+    c.assisting = undefined
     if (g?.task === 'stow') {
       this.arm(i, 'stow', b.mode)
       return
@@ -514,6 +518,7 @@ export class TeamGame {
       })
       const task = g?.task ?? (row === 0 ? 'high' : row === 1 ? 'mid' : 'hybrid')
       if (abs(dock - x) < 1.3 && facing > 0.8 && (g || row !== undefined)) {
+        if (!g) c.assisting = idOf(nearest(b.held, row!, b.z))
         this.arm(i, task, b.held)
         const z = g?.z ?? target({ ...defaults, ...nearest(b.held, row!, b.z) }).z
         if (
@@ -549,6 +554,7 @@ export class TeamGame {
   changeOwner(i: number, operator: boolean) {
     const c = this.control[i]
     c.goal = undefined
+    c.assisting = undefined
     if (operator) {
       c.op = new Operator()
       c.release = false
@@ -604,6 +610,25 @@ export class TeamGame {
       }
       return points
     })
-    return { robots: this.robots, pieces, scores, time: this.time }
+    const coach = this.grids.map((grid, side) => {
+      const plans = this.robots.slice(side * 3, side * 3 + 3).map((robot, j) => {
+        const { goal, assisting, piece, end } = this.control[side * 3 + j]
+        const picking = robot.task === 'ground' || robot.task === 'single' || robot.task === 'shelf'
+        return {
+          robot,
+          target: robot.held ? (goal?.id ?? assisting) : undefined,
+          pickup: picking ? piece : goal?.piece,
+          charging: this.time >= duration || (goal?.task === 'stow' && this.time > duration - 9),
+          armPiece: piece,
+          extended: robot.q === end,
+        }
+      })
+      return coachGrid(
+        grid,
+        plans,
+        this.flights.filter((f) => Math.floor(f.i / 3) === side),
+      )
+    })
+    return { robots: this.robots, pieces, scores, coach, time: this.time }
   }
 }
