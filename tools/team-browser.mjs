@@ -33,6 +33,25 @@ async function tab(url, offline = false, usb = false) {
   }
   await page.addInitScript(() => {
     window.impacts = []
+    window.sounds = []
+    // Observe real decoded Web Audio sources, including the portable file.
+    const start = AudioBufferSourceNode.prototype.start
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      const buffer = this.buffer
+      const offset = Math.floor((args[1] || 0) * buffer.sampleRate)
+      const audible = buffer
+        .getChannelData(0)
+        .subarray(offset, offset + buffer.sampleRate)
+        .some((sample) => Math.abs(sample) > 0.01)
+      const sound = {
+        channel: this.loop ? 'crowd' : args.length === 3 ? 'coach' : 'field',
+        audible,
+        ended: false,
+      }
+      window.sounds.push(sound)
+      this.addEventListener('ended', () => (sound.ended = true))
+      return start.apply(this, args)
+    }
     window.testPads = [0, 1].map((index) => ({
       index,
       id: index ? 'PS5' : 'Xbox',
@@ -70,6 +89,22 @@ const steer = (page, axes) =>
     window.testPads[0].axes = axes
   }, axes)
 const impacts = (page) => page.evaluate(() => window.impacts)
+async function audioCheck(page) {
+  await page.waitForFunction(() => window.sounds.every((sound) => sound.ended))
+  const sounds = await page.evaluate(() => window.sounds)
+  for (const channel of ['field', 'crowd', 'coach'])
+    assert.ok(
+      sounds.some((s) => s.channel === channel && s.audible),
+      'Missing ' + channel,
+    )
+  assert.equal(sounds.filter((s) => s.channel === 'field').length, 1)
+}
+async function centered(page) {
+  const score = await page.locator('#crewScoreboard').boundingBox()
+  const field = await page.locator('#crewWorld').boundingBox()
+  assert.ok(Math.abs(score.x + score.width / 2 - field.x - field.width / 2) < 1)
+  assert.ok(await page.locator('#phase').isVisible())
+}
 async function lineup(page, numbers) {
   await page.waitForFunction(
     (teams) =>
@@ -152,6 +187,7 @@ try {
   file.search = '?mode=team&quality=low'
   const local = await tab(file.href, true)
   await ready(local)
+  await centered(local)
   await lineup(local, [2075, 973, 4607, 5419, 3655, 6672])
   assert.equal(await local.locator('#invite').isVisible(), false)
   await local.evaluate(() => {
@@ -197,9 +233,11 @@ try {
   await steer(local, [1, 0, 0, 0])
   await local.click('#crewStart')
   await local.waitForFunction(() => window.impacts.length >= 2)
+  await local.waitForFunction(() => window.sounds.some((s) => s.channel === 'coach'))
   await local.click('#crewStart')
   await steer(local, [0, 0, 0, 0])
   await local.waitForFunction(() => document.querySelector('#phase').textContent === 'PAUSED')
+  await audioCheck(local)
   const hits = await impacts(local)
   assert.deepEqual(
     hits.slice(0, 2).map((h) => h.index),
@@ -226,6 +264,7 @@ try {
   await stationary(local)
   assert.ok((await offset(local)) > 60, 'Fixed station must let the robot move off center')
   assert.deepEqual(await impacts(local), hits)
+  await local.locator('#crowdVolume').fill('0')
   await local.uncheck('#rumble')
   await local.click('#crewReset')
   await local.reload()
@@ -233,6 +272,7 @@ try {
   assert.equal(await local.inputValue('#stickLayout'), 'left')
   assert.equal(await local.inputValue('#response'), 'linear')
   assert.equal(await local.isChecked('#rumble'), false)
+  assert.equal(await local.inputValue('#crowdVolume'), '0')
   assert.equal(await local.isChecked('#invertRotation'), true)
   await local.click(seat(2))
   await local.click(seat(3))
@@ -296,6 +336,7 @@ try {
   await local.click(seat(6))
   await lineup(local, [2075, 1414, 4607, 9414, 3655, 6672])
   await local.click('#closeSeats')
+  await centered(local)
   assert.ok(await local.locator('#coach').isVisible())
   await coachCall(local, 'Column 1 · High · Cone')
   assert.ok(await local.locator('#coachPin').isVisible())
@@ -333,6 +374,7 @@ try {
     await Promise.all([scoreFeedback(host, 0), scoreFeedback(guest, 1)])
     await host.click('#crewStart')
     await guest.waitForFunction(() => document.querySelector('#phase').textContent === 'PAUSED')
+    await Promise.all([audioCheck(host), audioCheck(guest)])
     for (const id of ['blueScore', 'redScore', 'crewClock'])
       assert.equal(await host.textContent('#' + id), await guest.textContent('#' + id))
     for (const page of [host, guest]) {

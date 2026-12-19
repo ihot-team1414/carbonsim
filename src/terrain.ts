@@ -88,23 +88,20 @@ export function terrainHeight(x: number, z: number, tilts: number[] = []) {
   return 0
 }
 
-export function terrainPose(x: number, z: number, yaw: number) {
-  const tilts = stations.map(() => 0)
-  const flat = { height: 0, pitch: 0, roll: 0, tilts, surface: 'carpet' }
-  const index = stations.findIndex((station) => abs(x - station.x) < 1.6)
-  if (index < 0) return flat
-  const station = stations[index]
+function wheelFootprint(x: number, z: number, yaw: number, station: (typeof stations)[number]) {
   const c = cos(yaw),
     s = sin(yaw)
   const dx = x - station.x
-  const wheels = modules.map(([a, b]) => {
+  return modules.map(([a, b]) => {
     const u = dx + c * a - s * b
     const v = z + s * a + c * b
     const deck = smooth((halfWidth - abs(v - station.z) + 0.017) / 0.034)
     const bump = smooth((min(v - cable.minZ, cable.maxZ - v) + 0.017) / 0.034)
     return { a, b, u, deck, bump }
   })
+}
 
+function loadMoment(wheels: ReturnType<typeof wheelFootprint>) {
   // Quasi-static restoring torque. Each module carries a quarter load;
   // on a lead-in ramp the sliding foot takes part of that load. Use the
   // unloaded footprint so identical poses always give identical angles.
@@ -113,8 +110,39 @@ export function terrainPose(x: number, z: number, yaw: number) {
     const load = smooth((level.right.toeX - abs(u)) / level.right.run)
     moment += (deck * load * max(-deckHalf, min(deckHalf, u))) / 4
   }
+  return moment
+}
+
+function tiltFor(moment: number) {
   // Effective restoring stiffness is estimated. Ease into the hard stops.
-  tilts[index] = -maxTilt * sin((PI / 2) * min(1, max(-1, moment / 0.145)))
+  return -maxTilt * sin((PI / 2) * min(1, max(-1, moment / 0.145)))
+}
+
+// Sum the wheel moments before applying the nonlinear spring and stops.
+// Normalize to one typical robot so two opposite loads can level the deck.
+export function stationTilts(
+  robots: readonly { x: number; z: number; yaw: number; mass: number }[],
+) {
+  return stations.map((s) => {
+    let moment = 0
+    for (const b of robots) {
+      if (abs(b.x - s.x) < 1.6 && abs(b.z - s.z) < halfWidth + 0.5)
+        moment += (loadMoment(wheelFootprint(b.x, b.z, b.yaw, s)) * b.mass) / 52
+    }
+    return tiltFor(moment)
+  })
+}
+
+export function terrainPose(x: number, z: number, yaw: number, shared?: number[]) {
+  const tilts = shared ?? stations.map(() => 0)
+  const flat = { height: 0, pitch: 0, roll: 0, tilts, surface: 'carpet' }
+  const index = stations.findIndex((station) => abs(x - station.x) < 1.6)
+  if (index < 0) return flat
+  const station = stations[index]
+  const c = cos(yaw),
+    s = sin(yaw)
+  const wheels = wheelFootprint(x, z, yaw, station)
+  if (!shared) tilts[index] = tiltFor(loadMoment(wheels))
   const p = tilts[index] ? stationProfile(tilts[index]) : level
   let pitch = 0,
     roll = 0,

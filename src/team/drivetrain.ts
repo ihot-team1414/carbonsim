@@ -25,7 +25,7 @@ const { driveMotor: m, currentLimit, driveRatio, efficiency, wheelRadius } = tea
 const launchTorque = (m.stall * (currentLimit - m.idle)) / (m.amps - m.idle)
 export const teamLimits: DriveLimits = {
   maxSpeed: 4.8,
-  maxOmega: 2 * Math.PI,
+  maxOmega: 2.2 * Math.PI,
   acceleration: traction,
   angularAcceleration: traction / (Math.SQRT2 * teamDrive.wheelbase),
   maxForce: (4 * launchTorque * driveRatio * efficiency) / wheelRadius,
@@ -37,9 +37,9 @@ export const bumperMaterial = { give: 0.024, resetGap: 0.11, wallFriction: 0.21 
 export const bumperRebound = (speed: number) =>
   0.225 * Math.min(1, Math.max(0, (speed - 0.45) / 1.85))
 
-export function grade({ x, z, yaw }: Base) {
+export function grade({ x, z, yaw }: Base, tilts?: number[]) {
   if (stations.every((s) => Math.abs(x - s.x) > 1.6)) return
-  const { pitch, roll } = terrainPose(x, z, yaw)
+  const { pitch, roll } = terrainPose(x, z, yaw, tilts)
   if (!pitch && !roll) return
   const along = -9.80665 * Math.sin(pitch)
   const across = 9.80665 * Math.sin(roll) * Math.cos(pitch)

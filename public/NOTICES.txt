@@ -301,3 +301,37 @@ DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
 THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Carbon 2023 multiplayer practice audio
+Teleop bells, endgame whistle and match buzzer from Team 254 Cheesy Arena
+https://github.com/Team254/cheesy-arena/tree/main/static/audio
+Unchanged resume.wav, warning.wav and end.wav. Team 254 license follows.
+Copyright (c) 2014, Team 254
+All rights reserved.
+
+This software may be used and redistributed subject to the following conditions:
+
+1. The software may be used without restriction for testing, scrimmages,
+   off-season events, and for evaluation purposes.
+2. The software may be modified for such use, but the modifications may not be
+   redistributed without permission from Team 254.
+3. Redistribution for the purpose of contributing to the original project (e.g.
+   forking on GitHub and submitting pull requests) is permitted.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Crowd ambience derived from two recordings of the 2026 Einstein field.
+FRC Team 1676, 2026 Houston FRC World Championship, Einstein Finals 1
+https://www.youtube.com/watch?v=_AXB8Vk2IjQ
+Orbit Archive, FRC Einstein 2026 Match 13, Driver Station POV
+https://www.youtube.com/watch?v=6-5wnuUB7cw
+Coach speech generated with OpenAI gpt-realtime-2.1-mini, Marin voice.

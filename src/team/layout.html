@@ -4,10 +4,12 @@
 </div>
 <div class="crewBar">
   <a id="leaveCrew" title="Return to the simulator">‹ Carbon</a>
+  <button id="showSeats" aria-controls="crewPanel" aria-expanded="true">Seats</button>
+</div>
+<div id="crewScoreboard" class="crewBar" aria-label="Match score">
   <div class="score blue">Blue <b id="blueScore">0</b></div>
   <div class="timer"><small id="phase">LOBBY</small><b id="crewClock">2:15</b></div>
   <div class="score red">Red <b id="redScore">0</b></div>
-  <button id="showSeats" aria-controls="crewPanel" aria-expanded="true">Seats</button>
 </div>
 <div class="crewView">
   <select aria-label="Watch robot" id="crewFollow"></select>
@@ -45,8 +47,18 @@
   <div id="seats"></div>
   <p id="seatNote">
     Tap again to release a seat. Hold RB / R1 / Shift to align near a piece or node. The AI operator
-    picks up and places. Drop anywhere with RT / R2 / V.
+    picks up and places. Drop anywhere with RT / R2 / V. In endgame, hold X / □ / Z to auto-dock.
+    Release to steer.
   </p>
+  <div class="crewTitle">
+    <h2>Match audio</h2>
+    <span id="audioState">AI-generated coach voice</span>
+  </div>
+  <div class="padRow matchAudio">
+    <label>Coach<input type="range" min="0" max="100" id="coachVolume" /></label>
+    <label>Field sounds<input type="range" min="0" max="100" id="fieldVolume" /></label>
+    <label>Crowd<input type="range" min="0" max="100" id="crowdVolume" /></label>
+  </div>
   <div class="crewTitle">
     <h2>Controllers</h2>
     <span id="padCount" role="status"></span>
@@ -103,7 +115,7 @@
       ><span id="rotateStick">Left stick</span><span>Q / E</span> <span>Brake & lock</span
       ><span>LB / L1</span><span>Space</span> <span>Hold to align</span><span>RB / R1</span
       ><span>Shift</span> <span>Zero heading</span><span>Start / Options</span><span>H</span>
-      <span>Balance</span><span>X / □</span><span>Z</span> <span>Drop piece</span
+      <span>Hold to balance</span><span>X / □</span><span>Z</span> <span>Drop piece</span
       ><span>RT / R2</span><span>V</span> <b>Operator</b><b>Gamepad</b><b>Keys</b>
       <span>Piece mode</span><span>Back / Create</span><span>C</span> <span>High</span
       ><span>Y / △</span><span>Y</span> <span>Mid</span><span>X / □</span><span>X</span>
@@ -118,11 +130,12 @@
     </p>
     <p>
       Drive forward away from your alliance wall. Zero heading sets forward to the robot’s current
-      heading. Hold balance on your ramp. Hold operator presets for at least 0.1 s. A / ✕ takes a
-      cube from the floor or a cone from the single substation. Use D-pad down for a floor cone.
-      Near the target, ease off both sticks and hold RB / R1 / Shift. Release to steer. Drive and
-      turn speeds drop to 70% while the arm extends beyond the bumpers. With a human operator, hold
-      Place until the piece leaves the gripper.
+      heading. During the final 30 seconds, hold Balance to return and climb. Before then it only
+      works at your ramp. Hold operator presets for at least 0.1 s. A / ✕ takes a cube from the
+      floor or a cone from the single substation. Use D-pad down for a floor cone. Near the target,
+      ease off both sticks and hold RB / R1 / Shift. Release to steer. Drive and turn speeds drop to
+      70% while the arm extends beyond the bumpers. With a human operator, hold Place until the
+      piece leaves the gripper.
     </p>
   </details>
   <div id="hostActions">

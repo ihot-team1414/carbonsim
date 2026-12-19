@@ -1,12 +1,14 @@
 import { DriveWorld, stop, swerve, type Body, type Twist } from '../../shared/physics'
 import type { Point } from '../../shared/planning'
+import { Docking, docked, endgame, returnTime } from './balance'
+import { ZebraPilot } from './zebraPilot'
 import { homeLane, route } from './routes'
 import { FIELD_CENTER_X as center, stations } from '../fieldLayout'
 import { Match, nodeInfo, idOf } from '../match'
 import { weights } from '../physics'
 import { feedTime, launchPiece, stroke, type ContactFlight, type DisplayPiece } from './placement'
 import { ROLLER_RADIUS, STEP } from '../kinematics'
-import { terrainPose, levelLimit } from '../terrain'
+import { stationTilts, levelLimit } from '../terrain'
 import {
   BUMPER,
   HIGH_X,
@@ -64,6 +66,7 @@ export type Robot = Body & {
   mode: Piece
   held: Piece | null
   status: string
+  docking?: string
   alignment?: string
   hit?: { time: number; strength: number }
   collectedAt?: number
@@ -74,6 +77,8 @@ export type Robot = Body & {
 export type Frame = {
   robots: Robot[]
   pieces: DisplayPiece[]
+  floorCount?: number
+  tilts?: number[]
   scores: number[]
   coach: ReturnType<typeof coachGrid>[]
   time: number
@@ -171,10 +176,12 @@ export class TeamGame {
   grids = [new Match(), new Match()]
   floor: Cargo[] = []
   time = 0
+  private docking = stations.map((_, i) => new Docking(i))
+  private tilts = [0, 0]
   private world = new DriveWorld(field, limits, teamDrive, {
     rebound: bumperRebound,
     material: bumperMaterial,
-    grade,
+    grade: (b) => grade(b, this.tilts),
     wallHit: (i, dv) => this.impact(i, dv),
   })
   private impact(i: number, dv: number) {
@@ -190,6 +197,7 @@ export class TeamGame {
   private landed = [new Map<number, DisplayPiece>(), new Map<number, DisplayPiece>()]
   private misses: DisplayPiece[] = []
   private control = this.robots.map((b, i) => ({
+    zebra: new ZebraPilot(i),
     op: new Operator(),
     piece: b.mode,
     heading: i < 3 ? PI : 0,
@@ -465,10 +473,6 @@ export class TeamGame {
     const yaw = i < 3 ? 0 : PI
     if (manualOperator && b.task === 'single' && !b.held)
       return { x: reflect(chute.x, i), z: chute.z, yaw: PI / 2, task: 'single', piece: 'cone' }
-    if (!manualOperator && (this.time > duration - 9 || this.grid(i).full)) {
-      const s = stations[i < 3 ? 0 : 1]
-      return { x: s.x, z: s.z + ((i % 3) - 1) * 0.94, yaw, task: 'stow', piece: p }
-    }
     if (b.held) {
       const options: Goal[] = []
       for (let id = 0; id < 27; id++) {
@@ -624,6 +628,8 @@ export class TeamGame {
     )
     let vx = (dx * v) / Math.max(0.001, distance),
       vz = (dz * v) / Math.max(0.001, distance)
+    const recorded = c.zebra.follow(b, c.waypoint!, this.time, v)
+    if (recorded) ({ vx, vz } = recorded)
     // Give a crossing robot room and steer around a head-on obstruction.
     for (const other of this.robots) {
       if (b === other) continue
@@ -726,6 +732,7 @@ export class TeamGame {
   }
   changeOwner(i: number, operator: boolean) {
     const c = this.control[i]
+    c.zebra.reset()
     c.goal = undefined
     c.assist = undefined
     c.aligning = false
@@ -745,6 +752,17 @@ export class TeamGame {
     this.advanceFlights(dt)
     this.outtakes.step(dt, this.robots, this.floor)
     this.feeds.step(this.time, dt, this.floor)
+    const left = duration - this.time
+    this.docking.forEach((controller, team) => {
+      const members = [0, 1, 2]
+        .map((n) => team * 3 + n)
+        .filter((i) => {
+          const driver = seats[i]?.driver
+          if (!driver) return left <= returnTime || this.grid(i).full
+          return left <= endgame && driver.balance && !driver.lock && !driver.zero
+        })
+      controller.update(members, this.robots)
+    })
     const requests = this.robots.map((b, i) => {
       const seat = seats[i] ?? {}
       b.alignment = undefined
@@ -755,7 +773,15 @@ export class TeamGame {
         return seat.driver ? driveRequest(b, i, seat.driver, c.heading) : stop
       }
       b.rollerAngle = undefined
-      const pilot = seat.driver ? undefined : this.pilot(i, seat.operator !== undefined)
+      const team = Math.floor(i / 3)
+      const docking = this.docking[team].drive(i, this.robots, this.time, this.tilts[team])
+      if (docking || b.docking) {
+        c.assist = c.goal = undefined
+        c.aligning = false
+        c.zebra.reset()
+      }
+      b.docking = docking?.status
+      const pilot = seat.driver || docking ? undefined : this.pilot(i, seat.operator !== undefined)
       c.automatic = seat.operator === undefined
       c.practice = !seat.driver && c.automatic
       const newAlign = !!seat.driver?.align && !c.alignHeld
@@ -774,6 +800,16 @@ export class TeamGame {
         c.release = false
         c.assist = undefined
         this.arm(i, 'stow', b.mode)
+      }
+      if (docking) {
+        if (c.automatic) {
+          c.release = false
+          this.arm(i, 'stow', b.held ?? b.mode)
+        }
+        this.moveArm(i, dt)
+        const scale = b.limited ? 0.7 : 1
+        const { vx, vz, omega } = docking.cmd
+        return { vx: vx * scale, vz: vz * scale, omega: omega * scale }
       }
       const correction = outtaking ? undefined : this.assist(i, seat.driver, dt)
       this.moveArm(i, dt)
@@ -796,8 +832,10 @@ export class TeamGame {
       this.impact(i, hit.impulse / this.robots[i].mass)
       this.impact(j, hit.impulse / this.robots[j].mass)
     })
+    this.tilts = stationTilts(this.robots)
   }
   frame(): Frame {
+    const tilts = stationTilts(this.robots)
     const pieces: DisplayPiece[] = this.floor.map((p) => ({ y: 0, roll: 0, ...p }))
     pieces.push(...this.feeds.pieces(), ...this.outtakes.pieces(), ...this.misses)
     for (const [i, grid] of this.grids.entries()) {
@@ -820,8 +858,7 @@ export class TeamGame {
       if (this.time >= duration) {
         const s = stations[i]
         for (const b of this.robots.slice(i * 3, i * 3 + 3)) {
-          if (abs(b.x - s.x) < 0.52 && abs(b.z - s.z) < 1.04)
-            points += abs(terrainPose(b.x, b.z, b.yaw).tilts[i]) <= levelLimit ? 10 : 6
+          if (docked(b, s)) points += abs(tilts[i]) <= levelLimit ? 10 : 6
         }
       }
       return points
@@ -834,7 +871,7 @@ export class TeamGame {
           robot,
           target: robot.held ? (goal?.id ?? assist?.id) : undefined,
           pickup: picking ? piece : goal?.piece,
-          charging: this.time >= duration || (goal?.task === 'stow' && this.time > duration - 9),
+          charging: this.time >= duration - returnTime || !!robot.docking,
           armPiece: piece,
           extended: robot.q === end,
         }
@@ -845,6 +882,14 @@ export class TeamGame {
         this.flights.filter((f) => Math.floor(f.i / 3) === side),
       )
     })
-    return { robots: this.robots, pieces, scores, coach, time: this.time }
+    return {
+      robots: this.robots,
+      pieces,
+      floorCount: this.floor.length,
+      scores,
+      coach,
+      tilts,
+      time: this.time,
+    }
   }
 }

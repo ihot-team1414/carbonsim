@@ -8,6 +8,8 @@ import { lineup, Session, type Snapshot } from './session'
 import { names, duration } from './game'
 import { driveSetup, idle, readControls } from './controls'
 import { rumbleControls } from './rumble'
+import { matchAudio } from './sound'
+import { endgame } from './balance'
 import { driveCoach } from './coachView'
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
@@ -51,6 +53,7 @@ export async function playTeam() {
   const start = button('crewStart')
   const seats = el('seats')
   const panel = el('crewPanel')
+  const audio = matchAudio()
   const coach = driveCoach(el('coach'))
   const network = (msg: string) => label('network', msg)
   el('hostActions').hidden = !host
@@ -414,7 +417,18 @@ export async function playTeam() {
     wasRunning = running
     const left = Math.ceil(duration - frame.time)
     label('crewClock', Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0'))
-    label('phase', !left ? 'FINAL' : running ? 'TELEOP' : frame.time ? 'PAUSED' : 'LOBBY')
+    label(
+      'phase',
+      !left
+        ? 'FINAL'
+        : running
+          ? left <= endgame
+            ? 'ENDGAME'
+            : 'TELEOP'
+          : frame.time
+            ? 'PAUSED'
+            : 'LOBBY',
+    )
     label('blueScore', String(frame.scores[0]))
     label('redScore', String(frame.scores[1]))
     label(
@@ -427,6 +441,20 @@ export async function playTeam() {
       followed,
       snapshot?.owners[2 * followed + 1] != null,
       !!mySeats.length || frame.time > 0 || camera.value === 'station' || camera.value === 'fixed',
+      snapshot?.owners[2 * followed] != null,
+    )
+    const pad = pads[0].selectedOptions[0]?.text ?? ''
+    audio(
+      frame,
+      running,
+      followed,
+      call,
+      snapshot?.owners[2 * followed + 1] != null,
+      !pads[0].value
+        ? 'keys'
+        : /DualSense|PlayStation|PS5|054c|Wireless Controller/i.test(pad) && !/Xbox/i.test(pad)
+          ? 'ps'
+          : 'xbox',
     )
     const roles = ['Driver', 'Operator'].filter((_, i) => owned(i) >> 1 === followed)
     const readout = [
@@ -434,7 +462,7 @@ export async function playTeam() {
       roles.join(' + ') || 'Watching',
       b.held ? 'Holding ' + b.held : 'Empty',
       b.mode + ' mode',
-      b.status,
+      b.docking ?? b.status,
       b.limited ? '70% drive' : '',
     ]
     label('crewReadout', readout.filter(Boolean).join(' · '))
@@ -458,7 +486,7 @@ export async function playTeam() {
     if (snapshot) {
       roster()
       drawFrame(snapshot)
-    }
+    } else audio(undefined, false, followed, null, false, 'keys')
     requestAnimationFrame(render)
   }
   setInterval(pump, 1000 / 60)

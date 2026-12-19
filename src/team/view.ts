@@ -182,17 +182,17 @@ export async function teamView(host: HTMLElement) {
       // Only the sightline moves. Keep the same eye behind the glass
       // even when crossing the charging station or switching direction.
       controls.target.copy(target)
-      controls.target.y += terrainPose(robot.x, robot.z, robot.yaw).height
+      controls.target.y += terrainPose(robot.x, robot.z, robot.yaw, frame.tilts).height
       camera.lookAt(controls.target)
     }
     prev.copy(target)
-    const tilts = [0, 0]
+    const tilts = frame.tilts ?? [0, 0]
     frame.robots.forEach((b, i) => {
       const { carbon, npc, parts, cargo, identify } = bots[i]
       identify(teams[i])
       const base = carbon.visible ? carbon : npc.base
-      const ground = terrainPose(b.x, b.z, b.yaw)
-      ground.tilts.forEach((angle, j) => (tilts[j] += angle))
+      const ground = terrainPose(b.x, b.z, b.yaw, frame.tilts)
+      if (!frame.tilts) ground.tilts.forEach((angle, j) => (tilts[j] += angle))
       base.position.set(b.x, ground.height, b.z)
       base.rotation.set(ground.roll, -b.yaw, ground.pitch, 'YZX')
       cargo.cube.visible = b.held === 'cube'
