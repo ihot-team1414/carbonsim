@@ -432,15 +432,20 @@
 
 /* A fixed callout survives a column disappearing below the driver's sightline. */
 #coach,
+#pickupPin,
 #coachPin {
   position: absolute;
   pointer-events: none;
   --cue: var(--mist-100);
 }
+#coachNext[data-piece='cone'],
+#pickupPin[data-piece='cone'],
 #coach[data-piece='cone'],
 #coachPin[data-piece='cone'] {
   --cue: #ffce51;
 }
+#coachNext[data-piece='cube'],
+#pickupPin[data-piece='cube'],
 #coach[data-piece='cube'],
 #coachPin[data-piece='cube'] {
   --cue: #c3a4ff;
@@ -476,11 +481,12 @@
   background: #101618f5;
   border-radius: 16px;
   padding: 13px 15px 14px;
-  width: min(304px, calc(100vw - 2 * var(--inset)));
+  width: min(350px, calc(100vw - 2 * var(--inset)));
   box-shadow: var(--ring);
   font-size: 12px;
 }
 #coach .crewTitle {
+  gap: 12px;
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.08em;
@@ -500,8 +506,80 @@
 #coachCue {
   color: var(--mist-200);
 }
-#coachGrid {
+#pickupPin {
+  z-index: 1;
+  transform: translate(-50%, -100%);
+  background: #0d1418f0;
+  color: var(--cue);
+  border: 1px solid currentColor;
+  font-size: 11px;
+  font-weight: 720;
+  padding: 3px 7px;
+  border-radius: 7px;
+  margin-top: -9px;
+}
+#pickupPin::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  border: 5px solid transparent;
+  border-top: 7px solid currentColor;
+}
+#coachNext {
+  display: flex;
+  gap: 8px;
+  align-items: center;
   margin-top: 9px;
+  font-size: 12px;
+}
+#pickupName {
+  color: var(--cue);
+  font-weight: 650;
+}
+#pickupLabel {
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--mist-400);
+}
+#pickupRange {
+  color: var(--mist-300);
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+#coachStats {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 9px;
+  margin-top: 11px;
+  padding-top: 9px;
+  border-top: 1px solid #ffffff17;
+}
+#crewPlaced {
+  display: grid;
+  grid-template-rows: 14px repeat(3, 15px);
+  gap: 3px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--mist-100);
+  border-left: 1px solid #ffffff24;
+  padding-left: 9px;
+}
+#placedTotal {
+  font-weight: 620;
+  font-size: 10.5px;
+  color: var(--mist-200);
+}
+#coachGrid .ours {
+  box-shadow: inset 0 0 0 1px #e8f5ff99;
+}
+#coachGrid {
+  grid-template-rows: 14px repeat(3, 15px);
   display: grid;
   grid-template-columns: 44px repeat(9, 1fr);
   gap: 3px;
@@ -569,13 +647,48 @@
   #coachGrid {
     display: none;
   }
+  #coachStats {
+    display: block;
+    margin-top: 6px;
+    padding-top: 5px;
+  }
+  #crewPlaced {
+    display: flex;
+    gap: 10px;
+    align-items: baseline;
+    border: 0;
+    padding: 0;
+  }
+  #crewPlaced span::before {
+    font-weight: 450;
+    color: var(--mist-300);
+    font-size: 11px;
+  }
+  #placedHigh::before {
+    content: 'High ';
+  }
+  #placedMid::before {
+    content: 'Mid ';
+  }
+  #placedHybrid::before {
+    content: 'Hybrid ';
+  }
   #coach {
     padding: 10px 12px;
     width: fit-content;
+    max-width: calc(100% - 2 * var(--inset));
   }
   #coachCall {
     margin: 3px 0;
     font-size: 14px;
+  }
+}
+
+@media (max-width: 600px) and (min-height: 681px) {
+  #coach {
+    top: auto;
+    bottom: calc(var(--inset) + 72px);
+    width: calc(100% - 2 * var(--inset));
   }
 }
 

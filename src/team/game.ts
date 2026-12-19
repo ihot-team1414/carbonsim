@@ -30,6 +30,7 @@ import {
   type Pose,
 } from '../motion'
 import { bit, Operator, type DriverInput } from './controls'
+import { planPickups } from './nextPiece'
 import { coachGrid, nodeZ } from './coach'
 import {
   align,
@@ -71,6 +72,7 @@ export type Robot = Body & {
   hit?: { time: number; strength: number }
   collectedAt?: number
   scoredAt?: number
+  placed: number[]
   limited: boolean
   rollerAngle?: number
 }
@@ -143,6 +145,7 @@ export function driveRequest(b: Robot, i: number, d: DriverInput, heading: numbe
 }
 
 type Flight = {
+  placed: number[]
   i: number
   id: number
   piece: Piece
@@ -166,6 +169,7 @@ function makeBot(i: number): Robot {
     limited: false,
     task: 'stow',
     status: 'Stowed',
+    placed: [],
   }
 }
 
@@ -289,7 +293,15 @@ export class TeamGame {
       cos(b.yaw) * side(i) > 0
     ) {
       if (c.automatic && (intended !== id || !settled(b, targetPose, tip.x))) return
-      this.flights.push({ i, id, piece: p, tip, t: 0, pose: stroke(b, tip, p, 0).pose })
+      this.flights.push({
+        i,
+        id,
+        placed: b.placed,
+        piece: p,
+        tip,
+        t: 0,
+        pose: stroke(b, tip, p, 0).pose,
+      })
       b.status = 'Placing'
       b.held = null
       b.alignment = undefined
@@ -330,6 +342,7 @@ export class TeamGame {
       const id = landedRow === undefined ? undefined : landedRow * 9 + (f.id % 9)
       if (id !== undefined && !grid.scores.has(id)) {
         grid.scores.set(id, config(id, f.piece))
+        f.placed.push(id)
         b.scoredAt = this.time
         this.landed[Math.floor(f.i / 3)].set(id, f.pose)
         b.status = 'Scored'
@@ -882,6 +895,14 @@ export class TeamGame {
         this.flights.filter((f) => Math.floor(f.i / 3) === side),
       )
     })
+    planPickups(
+      this.robots,
+      this.control,
+      this.floor,
+      this.grids,
+      coach,
+      duration - returnTime - this.time,
+    )
     return {
       robots: this.robots,
       pieces,

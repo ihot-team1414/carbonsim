@@ -208,6 +208,10 @@ try {
     assert.ok(await local.locator('#coachPin').isVisible())
     assert.equal(await local.locator('#coachGrid .selected').count(), 1)
     assert.equal(await local.locator('#coachGrid span[class]').count(), 27)
+    assert.equal(await local.textContent('#placedTotal'), '0 placed')
+    assert.equal(await local.textContent('#pickupLabel'), 'Next')
+    assert.match(await local.textContent('#pickupName'), /^(Cone|Cube) · Midfield/)
+    assert.match(await local.textContent('#pickupRange'), /^\d+\.\d m$/)
   }
   await local.click(seat(2))
   await local.selectOption('#crewCamera', 'top')
@@ -380,11 +384,21 @@ try {
     for (const page of [host, guest]) {
       assert.ok(await page.locator('#coachGrid .cube.filled[title^="High 5"]').isVisible())
       assert.notEqual(await page.textContent('#coachCall'), 'Column 5 · High · Cube')
+      assert.equal(await page.textContent('#pickupLabel'), 'Get')
+      assert.equal(await page.textContent('#placedTotal'), '1 placed')
+      assert.deepEqual(await page.locator('#crewPlaced span').allTextContents(), ['1', '0', '0'])
+      assert.equal(await page.locator('#coachGrid .cube.filled.ours').count(), 1)
     }
     assert.equal(await host.textContent('#coachCall'), await guest.textContent('#coachCall'))
     await host.selectOption('#crewCamera', 'field')
     await stationary(guest)
     await host.click('#crewReset')
+    for (const page of [host, guest]) {
+      await page.waitForFunction(
+        () => document.querySelector('#placedTotal').textContent === '0 placed',
+      )
+      assert.equal(await page.locator('#coachGrid .ours').count(), 0)
+    }
     await steer(host, [0, 0, 1, 0])
     await host.click('#crewStart')
     await guest.waitForFunction(() => window.impacts.length > 0)

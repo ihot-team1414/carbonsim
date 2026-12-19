@@ -100,16 +100,18 @@ test('spoken calls use the followed driver’s column, hand off from intake to p
   expect(options(f, 0, call, false, 'keys')).toContain('node1')
   expect(options(f, 3, { ...call, id: 0 }, false, 'keys')).toContain('node1')
   expect(options(f, 3, { ...call, id: 26 }, false, 'keys')).toContain('node27')
+  expect(director.choose(f, 0, call, false, 'xbox')).toBe('nextConeMidCenter')
   b.held = null
-  expect(director.choose(f, 0, call, false, 'xbox')).toBe('doubleCone')
+  expect(options(f, 0, { ...call, pending: true }, false, 'keys')).toEqual(['nextConeMidCenter'])
+  f.time += 0.1
+  expect(director.choose(f, 0, { ...call, pending: true }, false, 'xbox', true)).toBeUndefined()
   f.time = 34
-  expect(director.choose(f, 0, call, false, 'xbox')).not.toBe('doubleCone')
+  expect(director.choose(f, 0, call, false, 'xbox')).not.toBe('nextConeMidCenter')
   b.task = 'ground'
   expect(options(f, 0, call, false, 'keys')[0]).toBe('pickupCone')
   b.held = 'cone'
   b.collectedAt = f.time
-  expect(director.choose(f, 0, call, false, 'keys')).toBe('gotCone')
-  expect(options(f, 0, { ...call, pending: true }, false, 'keys')).toEqual([])
+  expect(director.choose(f, 0, call, false, 'keys', true)).toBe('node1')
   f.time = duration - endgame
   expect(options(f, 0, call, false, 'keys')[0]).toBe('endgame')
   f.time = duration - returnTime

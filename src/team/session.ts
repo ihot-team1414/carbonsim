@@ -29,8 +29,13 @@ export class Session {
   private remainder = 0
   private teams = lineup([])
   seats = new Seats(names.length, idle, (seat) => {
-    this.game.changeOwner(Math.floor(seat / 2), !!(seat % 2))
-    this.teams = lineup(this.seats.owners, this.teams)
+    const i = Math.floor(seat / 2)
+    this.game.changeOwner(i, !!(seat % 2))
+    const teams = lineup(this.seats.owners, this.teams)
+    // A new crew starts at zero. A partner joining or leaving keeps the tally.
+    // Flights keep their release-time tally until they settle.
+    if (teams[i] !== this.teams[i]) this.game.robots[i].placed = []
+    this.teams = teams
   })
   // Guest IDs come from the host's data channels, never the packet.
   receive(player: number, data: unknown, now: number) {

@@ -1,5 +1,6 @@
 import { nodeInfo, type Match } from '../match'
 import { laneZ, matches, type Piece } from '../motion'
+import type { Pickup } from './nextPiece'
 import type { Robot } from './game'
 
 // Column 1 is on the driver's left, even when viewing from overhead.
@@ -27,6 +28,7 @@ export type Call = {
   link: boolean
   arm: 'select' | 'moving' | 'ready'
   pending: boolean
+  pickup?: Pickup
 }
 
 // Run once on the host for both seats. Don't change the AI's destinations

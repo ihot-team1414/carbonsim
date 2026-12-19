@@ -1,4 +1,5 @@
-import { returnTime } from './balance'
+import { describePickup } from './nextPiece'
+import { endgame, returnTime } from './balance'
 import { column, nodeZ, rows, type Call } from './coach'
 import { dock, duration, reflect, side, type Frame, type Robot } from './game'
 import { gridGoal, settled } from './alignment'
@@ -18,6 +19,11 @@ export function instruction(b: Robot, i: number, call: Call, operator: boolean) 
     if (b.task === 'shelf') return say('Double substation · Hold RB / R1 / Shift to align')
     if (b.task === 'ground')
       return say('Pick up a ' + call.piece + ' · Hold RB / R1 / Shift to align')
+    if (operator && b.mode !== call.piece)
+      return say(
+        'Switch to ' + call.piece + ' mode · View / Create / C',
+        'switch' + (call.piece === 'cone' ? 'Cone' : 'Cube'),
+      )
     return say('Pick up a ' + call.piece + ' for this opening')
   }
   const row = Math.floor(call.id / 9)
@@ -71,6 +77,12 @@ export function driveCoach(panel: HTMLElement) {
   const title = panel.querySelector<HTMLElement>('#coachCall')!
   const hint = panel.querySelector<HTMLElement>('#coachCue')!
   const value = panel.querySelector<HTMLElement>('#coachValue')!
+  const next = panel.querySelector<HTMLElement>('#coachNext')!
+  const label = panel.querySelector<HTMLElement>('#pickupLabel')!
+  const pickup = panel.querySelector<HTMLElement>('#pickupName')!
+  const range = panel.querySelector<HTMLElement>('#pickupRange')!
+  const total = panel.querySelector<HTMLElement>('#placedTotal')!
+  const counts = rows.map((row) => panel.querySelector<HTMLElement>('#placed' + row)!)
   const cells: HTMLElement[] = []
   function cell(text: string) {
     const span = document.createElement('span')
@@ -93,7 +105,11 @@ export function driveCoach(panel: HTMLElement) {
     const call = calls[i % 3]
     const b = frame.robots[i]
     const done = frame.time >= duration
-    const charge = !!b.docking || frame.time >= duration - returnTime || board.every(Boolean)
+    const charge =
+      !!b.docking ||
+      frame.time >= duration - returnTime ||
+      board.every(Boolean) ||
+      (!call && !b.held && frame.time >= duration - endgame)
     const message = done
       ? 'Match complete'
       : call
@@ -104,10 +120,35 @@ export function driveCoach(panel: HTMLElement) {
             : 'Return to station · Hold X / □ / Z to auto-dock'
           : 'Wait for an opening or switch pieces'
     if (hint.textContent !== message) hint.textContent = message
-    const key = JSON.stringify([i, board, call, done, charge, charge && frame.tilts])
+    const target = call?.pickup
+    if (target && !charge) {
+      const distance = Math.hypot(target.x - b.x, target.z - b.z)
+      const meters = distance.toFixed(1) + ' m'
+      if (range.textContent !== meters) range.textContent = meters
+    }
+    const placed = b.placed ?? []
+    const tilt =
+      charge && !done && frame.tilts
+        ? Math.abs((frame.tilts[+(i >= 3)] * 180) / Math.PI).toFixed(1) + '° tilt'
+        : ''
+    if (charge && value.textContent !== tilt) value.textContent = tilt
+    const key = JSON.stringify([i, board, call, done, charge, placed, b.held])
     if (key === previous) return call
     previous = key
     panel.dataset.piece = call?.piece ?? ''
+    next.hidden = !target || charge
+    if (target && !charge) {
+      label.textContent = b.held || call.pending ? 'Next' : 'Get'
+      pickup.textContent =
+        (target.piece === 'cone' ? 'Cone' : 'Cube') + ' · ' + describePickup(target, i).label
+      next.dataset.piece = target.piece
+    }
+    total.textContent = placed.length + ' placed'
+    counts.forEach((count, row) => {
+      const n = placed.filter((id) => Math.floor(id / 9) === row).length
+      count.textContent = String(n)
+      count.setAttribute('aria-label', rows[row] + ' ' + n)
+    })
     title.textContent = done
       ? 'Final grid'
       : call
@@ -123,9 +164,7 @@ export function driveCoach(panel: HTMLElement) {
     value.textContent =
       call && !done && !call.pending
         ? (call.link ? 'Link · ' : '') + '+' + call.points + ' pts'
-        : charge && !done && frame.tilts
-          ? Math.abs((frame.tilts[+(i >= 3)] * 180) / Math.PI).toFixed(1) + '° tilt'
-          : ''
+        : tilt
     board.forEach((piece, id) => {
       const row = Math.floor(id / 9)
       const slot = cells[9 * row + column(i, id) - 1]
@@ -133,13 +172,20 @@ export function driveCoach(panel: HTMLElement) {
       const kind =
         piece ?? (selected ? call.piece : row === 2 ? 'either' : id % 3 === 1 ? 'cube' : 'cone')
       slot.className = kind + (piece ? ' filled' : selected ? ' selected' : '')
+      slot.classList.toggle('ours', placed.includes(id))
       slot.title =
         rows[row] +
         ' ' +
         column(i, id) +
         ' · ' +
         kind +
-        (piece ? ' scored' : selected ? ' target' : ' open')
+        (placed.includes(id)
+          ? ' scored by your crew'
+          : piece
+            ? ' scored'
+            : selected
+              ? ' target'
+              : ' open')
     })
     return call
   }

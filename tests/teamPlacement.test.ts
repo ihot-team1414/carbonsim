@@ -43,8 +43,10 @@ test('each preset scores only after settling on the correct row, mirrored across
       tick(7)
       expect(grid.scores.size).toBe(0)
       expect(b.scoredAt).toBeUndefined()
+      expect(b.placed).toEqual([])
       tick(90)
       expect(b.scoredAt).toBeGreaterThan(0)
+      expect(b.placed).toEqual([id])
       expect(grid.scores.get(id)?.piece).toBe(initial.piece)
       const landed = structuredClone(piece())
       expect(reflect(landed.x, i)).toBeGreaterThan(GRID)
@@ -56,11 +58,12 @@ test('each preset scores only after settling on the correct row, mirrored across
 
 test('a short high cube can catch the lower tray and earn only its three points', () => {
   for (const i of [1, 4]) {
-    const { tick, grid, piece } = release(i, 0.3)
+    const { tick, grid, piece, b } = release(i, 0.3)
     tick(100)
     expect(grid.scores.has(4)).toBe(false)
     expect(grid.scores.get(13)?.piece).toBe('cube')
     expect(grid.points).toBe(3)
+    expect(b.placed).toEqual([13])
     expect(piece().y).toBeCloseTo(0.523, 2)
     expect(Math.hypot(...piece().orientation!)).toBeCloseTo(1)
   }
@@ -75,6 +78,7 @@ test('a caught cube keeps its offset on the shelf and a wide shot tumbles past t
     const wide = release(i, 0, -0.3)
     wide.tick(175)
     expect(wide.grid.scores.size).toBe(0)
+    expect(wide.b.placed).toEqual([])
     expect(wide.b.scoredAt).toBeUndefined()
     expect(wide.piece().y).toBeLessThan(0.1)
   }
@@ -89,6 +93,7 @@ test('a glancing cone can slide onto the post but the rim can also glance off', 
     const wide = release(i, 0, -0.13)
     wide.tick(140)
     expect(wide.grid.scores.size).toBe(0)
+    expect(wide.b.placed).toEqual([])
     expect(wide.piece().y).toBeLessThan(0.16)
     expect(Math.abs(wide.piece().roll)).toBeGreaterThan(1)
   }

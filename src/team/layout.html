@@ -1,6 +1,7 @@
 <div id="crewWorld">
   <div id="loading"><span></span>Loading Carbon…</div>
   <div id="coachPin" aria-hidden="true" hidden></div>
+  <div id="pickupPin" aria-hidden="true" hidden></div>
 </div>
 <div class="crewBar">
   <a id="leaveCrew" title="Return to the simulator">‹ Carbon</a>
@@ -25,7 +26,19 @@
   <div class="crewTitle"><span>Drive coach · 1–9 from left</span><span id="coachValue"></span></div>
   <strong id="coachCall" aria-live="polite"></strong>
   <div id="coachCue"></div>
-  <div id="coachGrid" aria-label="Scoring grid from your station"></div>
+  <div id="coachNext" hidden>
+    <span id="pickupLabel">Next</span><strong id="pickupName"></strong
+    ><span id="pickupRange"></span>
+  </div>
+  <div id="coachStats">
+    <div id="coachGrid" aria-label="Scoring grid from your station"></div>
+    <div id="crewPlaced" aria-label="Pieces placed by this crew">
+      <strong id="placedTotal"></strong>
+      <span id="placedHigh"></span>
+      <span id="placedMid"></span>
+      <span id="placedHybrid"></span>
+    </div>
+  </div>
 </section>
 <div id="crewReadout" class="crewBar"></div>
 <section id="crewPanel" aria-label="Multiplayer">

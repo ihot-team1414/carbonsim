@@ -93,6 +93,7 @@ export async function teamView(host: HTMLElement) {
   let lastPin: string
   const prev = new T.Vector3()
   const tag = new T.Vector3()
+  const pickupPin = host.querySelector<HTMLElement>('#pickupPin')!
   const pin = host.querySelector<HTMLElement>('#coachPin')!
   const resize = () => {
     const w = host.clientWidth,
@@ -114,7 +115,7 @@ export async function teamView(host: HTMLElement) {
     running: boolean,
     call?: Call | null,
   ) => {
-    const marker = teams.join(',') + '/' + (call && !call.pending ? call.id + call.piece : '')
+    const marker = JSON.stringify([teams, call?.id, call?.pending, call?.pickup])
     if (
       !running &&
       lastTime === frame.time &&
@@ -257,6 +258,8 @@ export async function teamView(host: HTMLElement) {
     render()
     const w = host.clientWidth,
       h = host.clientHeight
+    let pinX = Infinity,
+      pinY = Infinity
     pin.hidden = true
     if (call && !call.pending) {
       const node = nodeTarget({ ...defaults, ...nodeInfo(call.id), piece: call.piece })
@@ -264,11 +267,29 @@ export async function teamView(host: HTMLElement) {
       const x = ((1 + tag.x) * w) / 2,
         y = ((1 - tag.y) * h) / 2
       if (Math.abs(tag.z) < 1 && x >= 16 && x <= w - 16 && y >= 44 && y <= h - 4) {
+        pinX = x
+        pinY = y
         pin.hidden = false
         pin.dataset.piece = call.piece
         pin.textContent = String(column(index, call.id))
         pin.style.left = x + 'px'
         pin.style.top = y + 'px'
+      }
+    }
+    pickupPin.hidden = true
+    const pickup = call?.pickup
+    if (pickup) {
+      const height = pickup.source === 'floor' ? 0.36 : pickup.source === 'single' ? 1.35 : 1.18
+      tag.set(pickup.x, height, pickup.z).project(camera)
+      const x = ((1 + tag.x) * w) / 2,
+        y = ((1 - tag.y) * h) / 2
+      const overlap = Math.abs(x - pinX) < 45 && Math.abs(y - pinY) < 40
+      if (!overlap && Math.abs(tag.z) < 1 && x > 29 && x < w - 29 && y > 64 && y < h - 5) {
+        pickupPin.hidden = false
+        pickupPin.dataset.piece = pickup.piece
+        pickupPin.textContent = pickup.piece === 'cone' ? 'Cone' : 'Cube'
+        pickupPin.style.left = x + 'px'
+        pickupPin.style.top = y + 'px'
       }
     }
     bots.forEach(({ badge, carbon, npc }, i) => {

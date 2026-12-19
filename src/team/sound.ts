@@ -157,12 +157,15 @@ export function matchAudio() {
     }
     if (!running) return
     if (!active.crowd) play('stands', 'crowd')
-    if (!volume.coach || !buffers.coach || active.coach || time < next || duration - time < 1.2)
-      return
-    const id = director.choose(frame, i, call, operator, device)
+    if (!volume.coach || !buffers.coach || duration - time < 0.9) return
+    const id = director.choose(frame, i, call, operator, device, !!active.coach || time < next)
+    if (id === '') {
+      stop('coach')
+      next = time + 0.06
+    }
     if (id && clips[id]) {
       play('coach', 'coach', clips[id])
-      next = time + clips[id][1] + 0.42
+      next = time + clips[id][1] + 0.16
     }
   }
 }

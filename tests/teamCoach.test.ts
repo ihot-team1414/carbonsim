@@ -2,9 +2,12 @@ import { expect, test } from 'bun:test'
 import { nodeInfo } from '../src/match'
 import { defaults, matches } from '../src/motion'
 import { column, nodeZ } from '../src/team/coach'
+import { Session } from '../src/team/session'
+import { Commentary, options } from '../src/team/commentary'
+import { describePickup } from '../src/team/nextPiece'
 import { cue } from '../src/team/coachView'
 import { bit, idle } from '../src/team/controls'
-import { TeamGame, duration, names, type Crew } from '../src/team/game'
+import { TeamGame, duration, names, reflect, type Crew } from '../src/team/game'
 
 function practice() {
   const game = new TeamGame()
@@ -65,7 +68,10 @@ test('presets update the row, and a released cube is reserved until it actually 
   expect(blue.board[13]).toBe('cube')
   expect(blue.calls.every((c) => c?.id !== 13)).toBe(true)
   expect(game.frame().coach[1].board[13]).toBeNull()
-  expect(cue(game.robots[1], 1, call(), true)).toContain('Pick up')
+  expect(cue(game.robots[1], 1, call(), false)).toContain('Pick up')
+  expect(cue(game.robots[1], 1, call(), true)).toContain(
+    call().piece === game.robots[1].mode ? 'Pick up' : 'Switch to',
+  )
 })
 
 test('changing mode after raising the wrong preset requires selecting the right arm pose', () => {
@@ -137,3 +143,104 @@ test('AI routes and piece choices stay legal and unique on each grid', () => {
     }
   }
 }, 15000)
+
+test('floor directions mirror with the station and all six forecasts target different pieces', () => {
+  const { game } = practice()
+  const calls = game.frame().coach.flatMap((c) => c.calls)
+  const targets = calls.map((c) => c!.pickup!)
+  expect(targets.every((t) => t.source === 'floor')).toBe(true)
+  expect(new Set(targets.map((t) => [t.x, t.z].join())).size).toBe(6)
+  const p = { ...targets[0], z: 1.5 }
+  expect(describePickup(p, 0).label).toBe('Midfield left')
+  expect(describePickup({ ...p, x: reflect(p.x, 3) }, 3).label).toBe('Midfield right')
+  expect(describePickup({ ...p, x: reflect(p.x, 3), z: -p.z }, 3)).toEqual(describePickup(p, 0))
+})
+
+test('a driver hears the next pickup before release, and keeps it while the preload lands', () => {
+  for (let i = 0; i < 6; i++) {
+    const g = new TeamGame()
+    const seats = names.map((_, j) => (i === j ? { driver: idle().drive } : {}))
+    const step = (n: number) => {
+      for (let k = 0; k < n; k++) g.step(1 / 60, seats)
+      return g.frame()
+    }
+    const start = step(30)
+    const team = Math.floor(i / 3)
+    const call = start.coach[team].calls[i % 3]!
+    expect(g.robots[i].held).toBeTruthy()
+    expect(new Commentary().choose(start, i, call, false, 'xbox')).toBe(
+      describePickup(call.pickup!, i).voice,
+    )
+    const flight = step(20).coach[team].calls[i % 3]!
+    expect(flight.pending).toBe(true)
+    expect(flight.pickup).toEqual(call.pickup)
+    expect(g.robots[i].placed).toEqual([])
+    const landed = step(54).coach[team].calls[i % 3]!
+    expect(landed.pickup).toEqual(call.pickup)
+    expect(g.robots[i].placed).toEqual([call.id])
+  }
+})
+
+test('the coach drops a taken pickup mid-sentence and immediately calls the column on intake', () => {
+  const { game } = practice()
+  const b = game.robots[0]
+  b.held = null
+  game.time = 10
+  const director = new Commentary()
+  const say = (busy = false) => {
+    const f = game.frame()
+    return director.choose(f, 0, f.coach[0].calls[0], false, 'keys', busy)
+  }
+  const first = game.frame().coach[0].calls[0]!.pickup!
+  expect(say()).toBe(describePickup(first, 0).voice)
+  game.floor = [
+    { x: 200, z: 200, piece: 'cube' },
+    { ...first, source: 1 },
+  ]
+  game.time += 0.04
+  expect(say(true)).toBe('')
+  game.time += 0.07
+  expect(say()).toBeUndefined()
+  game.time += 0.07
+  const redirected = game.frame().coach[0].calls[0]!.pickup!
+  expect(redirected.source).not.toBe('floor')
+  expect(say()).toBe(describePickup(redirected, 0).voice)
+  b.held = 'cube'
+  game.time += 0.04
+  b.collectedAt = game.time
+  const id = game.frame().coach[0].calls[0]!.id
+  expect(say(true)).toBe('node' + (9 * Math.floor(id / 9) + column(0, id)))
+  game.time = duration - 16
+  expect(game.frame().coach[0].calls[0]?.pickup).toBeUndefined()
+  b.held = null
+  const late = game.frame()
+  expect(late.coach[0].calls[0]).toBeNull()
+  expect(options(late, 0, late.coach[0].calls[0], false, 'xbox')).toContain('dock')
+})
+
+test('only the releasing crew gets the settled piece, including a mid-flight handoff', () => {
+  const s = new Session()
+  s.receive(0, { seat: 2 }, 0)
+  const score = () => {
+    const seats = names.map((_, j) => (j === 1 ? { driver: idle().drive } : {}))
+    for (let k = 0; k < 50; k++) s.game.step(1 / 60, seats)
+    expect(s.game.frame().coach[0].calls[1]?.pending).toBe(true)
+    return () => {
+      for (let k = 0; k < 60; k++) s.game.step(1 / 60, seats)
+    }
+  }
+  const land = score()
+  s.receive(1, { seat: 3 }, 0)
+  land()
+  expect(s.game.robots[1].placed).toEqual([4])
+  s.seats.leave(1)
+  expect(s.game.robots[1].placed).toEqual([4])
+  s.reset()
+  expect(s.game.robots[1].placed).toEqual([])
+  const finish = score()
+  s.seats.leave(0)
+  s.receive(2, { seat: 2 }, 0)
+  finish()
+  expect(s.game.robots[1].placed).toEqual([])
+  expect(s.game.frame().coach[0].board[4]).toBe('cube')
+})
