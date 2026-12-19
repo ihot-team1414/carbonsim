@@ -38,9 +38,11 @@ test('station numbering starts at the driver’s left for every row and both all
     expect(cue(b, i + 1, call, true)).toContain('Y / △')
     expect(cue(b, i + 1, call, false)).toContain('AI operator')
     b.z = nodeZ(call.id) + (i ? -0.3 : 0.3)
-    expect(cue(b, i + 1, call, true)).toBe('Slide right 0.30 m')
+    expect(cue(b, i + 1, call, true)).toContain('RB / R1 / Shift')
+    b.z *= 2
+    expect(cue(b, i + 1, call, true)).toBe('Slide right 0.60 m')
     b.z *= -1
-    expect(cue(b, i + 1, call, true)).toBe('Slide left 0.30 m')
+    expect(cue(b, i + 1, call, true)).toBe('Slide left 0.60 m')
   }
 })
 

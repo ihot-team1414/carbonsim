@@ -1,26 +1,38 @@
 import { column, nodeZ, rows, type Call } from './coach'
 import { dock, duration, reflect, side, type Frame, type Robot } from './game'
+import { gridGoal, settled } from './alignment'
+import { fk } from '../kinematics'
 
 export function cue(b: Robot, i: number, call: Call, operator: boolean) {
   if (call.pending) return 'Released · Waiting for the piece to settle'
+  if (
+    b.alignment &&
+    (!operator || !b.held || !settled(b, gridGoal(i, call.id, b.held), fk(b.q, b.held).x))
+  )
+    return b.alignment
   if (!b.held) {
-    if (b.task === 'single') return 'Collect a cone at the single substation'
-    if (b.task === 'shelf') return 'Collect a ' + call.piece + ' at the double substation'
-    if (b.task === 'ground') return 'Pick up a ' + call.piece + ' from the floor'
+    if (b.task === 'single') return 'Single substation · Hold RB / R1 / Shift to align'
+    if (b.task === 'shelf') return 'Double substation · Hold RB / R1 / Shift to align'
+    if (b.task === 'ground') return 'Pick up a ' + call.piece + ' · Hold RB / R1 / Shift to align'
     return 'Pick up a ' + call.piece + ' for this opening'
   }
-  if (!operator && b.alignment) return b.alignment
   const row = Math.floor(call.id / 9)
   const right = (b.z - nodeZ(call.id)) * side(i)
   const depth = dock - reflect(b.x, i)
   if (depth > 2) return 'Return to your grid'
-  if (Math.abs(right) > 0.065)
+  if (
+    Math.hypot(right, depth) <= 0.55 &&
+    Math.cos(b.yaw) * side(i) > 0.79 &&
+    !settled(b, gridGoal(i, call.id, b.held), fk(b.q, b.held).x)
+  )
+    return 'Hold RB / R1 / Shift to align to grid'
+  if (Math.abs(right) > (b.held === 'cone' && row !== 2 ? 0.033 : 0.06))
     return 'Slide ' + (right > 0 ? 'right' : 'left') + ' ' + Math.abs(right).toFixed(2) + ' m'
-  if (Math.cos(b.yaw) * side(i) <= 0.999) return 'Turn to face your grid squarely'
-  if (Math.abs(depth) > 0.05)
+  if (Math.cos(b.yaw) * side(i) <= Math.cos(0.035)) return 'Turn to face your grid squarely'
+  if (Math.abs(depth) > 0.025)
     return depth > 0 ? 'Move closer to the grid' : 'Back away from the grid'
-  if (Math.hypot(b.vx, b.vz) >= 0.28) return 'Stop at the grid'
-  if (!operator) return 'Hold position · AI operator handles placement'
+  if (Math.hypot(b.vx, b.vz) >= 0.12 || Math.abs(b.omega) >= 0.12) return 'Stop at the grid'
+  if (!operator) return 'Ease off both sticks · AI operator handles placement'
   if (b.mode !== b.held && row !== 2) return 'Switch to ' + b.held + ' mode · View / Create / C'
   if (row === 2) {
     if (b.task === 'hybrid') return 'Keep holding LB / L1 / F to place'
@@ -29,6 +41,8 @@ export function cue(b: Robot, i: number, call: Call, operator: boolean) {
   }
   if (call.arm === 'select') return 'Aligned · Raise arm with ' + (row ? 'X / □' : 'Y / △')
   if (call.arm === 'moving') return 'Hold position · Arm moving'
+  if (!settled(b, gridGoal(i, call.id, b.held), fk(b.q, b.held).x))
+    return 'Hold RB / R1 / Shift to align'
   return 'Ready · Place with LB / L1 / F'
 }
 

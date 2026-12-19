@@ -1,5 +1,5 @@
 import type { Base, Twist } from './drive'
-import type { Rebound } from './bumpers'
+import { ContactPatches, type ContactMaterial, type Rebound } from './bumpers'
 
 // All dimensions are physical inside faces in metres, without robot padding.
 // Segments are two-sided, including the finite tips. Place bodies on the
@@ -196,7 +196,7 @@ function first(start: Footprint, end: Footprint, reserve: boolean, barriers: Wal
 // Tangent coordinates of the contact patch relative to the chassis centre.
 // A guard tip bears on a bumper face, a broad rail on a bumper corner.
 // At parallel faces only the overlapping part can carry pressure.
-function patch(world: Footprint, wall: Wall, axis: number) {
+function patch(world: Footprint, wall: Wall, axis: number, give = 0) {
   const p = aligned(world, wall)
   const { c, s, h } = p
   const sign = axis % 2 ? -1 : 1
@@ -206,8 +206,23 @@ function patch(world: Footprint, wall: Wall, axis: number) {
     v = nz * c - nx * s
   let lo = -h,
     hi = h
-  if (abs(u) > 1e-10 && abs(v) > 1e-10) lo = hi = h * (Math.sign(u) * v - Math.sign(v) * u)
-  else if (wall.rail === undefined) {
+  if (abs(u) > 1e-10 && abs(v) > 1e-10) {
+    lo = hi = h * (Math.sign(u) * v - Math.sign(v) * u)
+    // A near-square impact loads a strip of the bumper. A milliradian
+    // of yaw must not move the centre of pressure to the outermost bolt.
+    if (give) {
+      const along = max(abs(u), abs(v))
+      const width = along * min(2 * h, give / min(abs(u), abs(v)))
+      if (lo > 0) lo -= width
+      else hi += width
+      if (wall.rail === undefined) {
+        const mid = (wall.z - p.z) * nx - (wall.x - p.x) * nz
+        const span = abs(nx) * wall.d + abs(nz) * wall.w
+        lo = max(lo, mid - span)
+        hi = min(hi, mid + span)
+      }
+    }
+  } else if (wall.rail === undefined) {
     const x = wall.x - p.x + Math.sign(nx) * wall.w,
       z = wall.z - p.z + Math.sign(nz) * wall.d
     const t = z * nx - x * nz
@@ -281,20 +296,45 @@ function brake(b: Twist, contact: ReturnType<typeof patch>) {
 // A rigid wall has zero inverse mass. Use the bumper patch's actual
 // moment arm so a corner transfers momentum into yaw. For two parallel
 // faces, distribute pressure over the patch to arrest relative spin.
-function wallBounce(b: Bumper, contact: ReturnType<typeof patch>, rebound: Rebound) {
+function wallBounce(
+  b: Bumper,
+  contact: ReturnType<typeof patch>,
+  rebound: Rebound,
+  patches: ContactPatches<Wall> | undefined,
+  wall: Wall,
+  hit?: (dv: number) => void,
+) {
   const { nx, nz, lo, hi } = contact
   const approach = -(b.vx * nx + b.vz * nz)
   const inverseInertia = 1.5 / (b.half * b.half) // mass / I for the square
   const center = approach > 0 ? b.omega / (inverseInertia * approach) : b.omega > 0 ? hi : lo
   const t = min(hi, max(lo, center))
   const speed = approach + b.omega * t
-  if (speed <= 0) return false
-  const e = min(1, max(0, rebound(speed)))
-  if (!e) return false
+  if (speed <= 1e-10) return false
+  const fresh = !patches || patches.begin(b, wall)
+  const e = fresh ? min(1, max(0, rebound(speed))) : 0
+  if (!patches && !e) return false
   const change = ((1 + e) * speed) / (1 + inverseInertia * t * t)
   b.vx += nx * change
   b.vz += nz * change
   b.omega -= inverseInertia * t * change
+  if (patches) {
+    // Coulomb drag at the contacting corner. A broad face can shift
+    // pressure within the loaded strip to resist the torque from sliding.
+    const radius =
+      b.half * (abs(nx * cos(b.yaw) + nz * sin(b.yaw)) + abs(nz * cos(b.yaw) - nx * sin(b.yaw)))
+    const slip = b.vz * nx - b.vx * nz - b.omega * radius
+    const limit = patches.material.wallFriction * change
+    const drag = max(-limit, min(limit, slip / (1 + inverseInertia * radius * radius)))
+    b.vx += nz * drag
+    b.vz -= nx * drag
+    b.omega += inverseInertia * radius * drag
+    // Shift the pressure centre only as far as needed to absorb the
+    // remaining spin. Cancelling all drag torque can add kinetic energy.
+    const shift = max(lo - t, min(hi - t, b.omega / (inverseInertia * change)))
+    b.omega -= inverseInertia * shift * change
+  }
+  if (fresh) hit?.(change)
   return true
 }
 
@@ -302,13 +342,16 @@ function wallBounce(b: Bumper, contact: ReturnType<typeof patch>, rebound: Rebou
 // conservative fast clearance test and recovery for invalid starting poses.
 export class FieldContacts {
   private readonly barriers: Wall[]
+  private readonly patches?: ContactPatches<Wall>
   constructor(
     field: Field,
     private readonly clear?: (x: number, z: number, radius: number) => boolean,
     private readonly recover?: (b: Bumper, radius: number) => void,
     private readonly rebound?: Rebound,
+    material?: ContactMaterial,
   ) {
     this.barriers = walls(field)
+    if (material) this.patches = new ContactPatches(material)
   }
 
   // Test support in a specific direction using the same face normals as
@@ -328,11 +371,19 @@ export class FieldContacts {
 
   // A caller storing only a straight chord needs a clear chord. The
   // simulator and its replay instead follow a rotating corner on a wall.
-  constrain(b: Bumper, from?: Base, exposed = false, followFace = true) {
+  constrain(
+    b: Bumper,
+    from?: Base,
+    exposed = false,
+    followFace = true,
+    impact?: (dv: number) => void,
+  ) {
     const barriers = this.barriers
     const { half } = b
     let end = footprint(b.x, b.z, b.yaw, half)
     const start = from ? footprint(from.x, from.z, from.yaw, half) : end
+    const give = this.patches?.material.give
+    this.patches?.release(b, (wall) => max(...gaps(start, wall)))
     const da = end.yaw - start.yaw
     const span =
       max(abs(end.x - start.x), abs(end.z - start.z)) / 2 +
@@ -346,9 +397,10 @@ export class FieldContacts {
         const hit = first(start, end, exposed, barriers)
         if (!hit) break
         const at = between(start, end, hit.t)
-        const contact = patch(at, hit.wall, hit.axis)
+        const contact = patch(at, hit.wall, hit.axis, give)
         const face = followFace && !pass && onFace(start, end, hit, exposed, barriers)
-        const bounced = this.rebound && wallBounce(b, contact, this.rebound)
+        const bounced =
+          this.rebound && wallBounce(b, contact, this.rebound, this.patches, hit.wall, impact)
         if (face) {
           if (!bounced) slide(b, contact)
           end = face
@@ -385,10 +437,10 @@ export class FieldContacts {
         if (gap > 1e-10) continue
         // A corner touching at two faces can still slide along either.
         // Brake only if the contact is closing on every separating axis.
-        let contact = patch(end, wall, wall.rail ?? axes.indexOf(gap))
+        let contact = patch(end, wall, wall.rail ?? axes.indexOf(gap), give)
         for (let i = 0; i < axes.length; i++) {
           if (axes[i] < gap - 1e-10 || wall.rail !== undefined) continue
-          const other = patch(end, wall, i)
+          const other = patch(end, wall, i, give)
           if (closing(b, other) < closing(b, contact)) contact = other
         }
         const flat =
@@ -396,7 +448,7 @@ export class FieldContacts {
           (wall.rail !== undefined ||
             (wall.frame ? axes.indexOf(gap) < 4 : abs(contact.nx * contact.nz) < 1e-12))
         if (
-          (this.rebound && wallBounce(b, contact, this.rebound)) ||
+          (this.rebound && wallBounce(b, contact, this.rebound, this.patches, wall, impact)) ||
           (flat ? slide(b, contact) : brake(b, contact))
         )
           changed = true

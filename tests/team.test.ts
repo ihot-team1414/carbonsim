@@ -35,7 +35,13 @@ test('justin/rerefactor standard pads use independent axes, bumpers and face but
   expect(drive.right).toBeCloseTo(0)
   expect(drive.turn).toBeCloseTo(0.5)
   expect(drive.balance && drive.lock && drive.zero).toBe(true)
-  expect(readControls(keys, pad([5])).drive.lock).toBe(true)
+  expect(readControls(keys, pad([5])).drive).toMatchObject({ align: true, lock: false })
+  expect(readControls(keys, pad([4])).drive).toMatchObject({ align: false, lock: true })
+  expect(readControls(keys, pad([7])).drive.drop).toBe(true)
+  expect(readControls(new Set(['ShiftLeft', 'KeyV'])).drive).toMatchObject({
+    align: true,
+    drop: true,
+  })
   expect(buttons).toBe(bit('shelf') | bit('toggle'))
   for (const [i, index] of [8, 3, 2, 1, 0, 5, 4, 13].entries()) {
     expect(readControls(keys, undefined, pad([index])).buttons).toBe(bit(actions[i]))
@@ -56,6 +62,8 @@ test('invalid input is refused, late controls go neutral and a spectator has no 
   const seats = new Seats(6, idle, () => {})
   const input = readControls(new Set(['KeyW', 'KeyF']))
   expect(parseInput({ drive: { ...input.drive, turn: Infinity }, buttons: 0 })).toBeUndefined()
+  expect(parseInput({ drive: { ...input.drive, drop: 1 }, buttons: 0 })).toBeUndefined()
+  expect(parseInput({ drive: { ...input.drive, align: 'yes' }, buttons: 0 })).toBeUndefined()
   expect(parseInput({ ...input, buttons: 256 })).toBeUndefined()
   expect(parseInput({ drive: null })).toBeUndefined()
   expect(seats.claim(2, -1)).toBe(false)
@@ -85,7 +93,7 @@ function match() {
   }
   return { game, seats, play }
 }
-test('field relative drive, stow delay, locking and zero keep physical yaw intact', () => {
+test('field relative drive, arm overhang, locking and zero keep physical yaw intact', () => {
   const { game, seats, play } = match()
   const b = game.robots[0]
   const drive = { ...idle().drive, forward: 1, turn: 1 }
@@ -94,9 +102,10 @@ test('field relative drive, stow delay, locking and zero keep physical yaw intac
   expect(driveRequest(b, 0, { ...drive, forward: 0 }, Math.PI).omega).toBeCloseTo(2 * Math.PI)
   expect(Math.max(...swerve(full, b.yaw).map((w) => w.speed))).toBeCloseTo(4.8)
   expect(full.omega / full.vx).toBeCloseTo((2 * Math.PI) / -4.8)
-  play(60, bit('high'))
+  play(6, bit('high'))
   expect(b.limited).toBe(false)
-  play(10)
+  play(45)
+  expect(b.limited).toBe(true)
   const slow = driveRequest(b, 0, drive, Math.PI)
   expect(slow.vx).toBeCloseTo(full.vx * 0.7)
   expect(slow.omega).toBeCloseTo(full.omega * 0.7)
@@ -112,12 +121,19 @@ test('field relative drive, stow delay, locking and zero keep physical yaw intac
   play(80, bit('stow'))
   expect(b.limited).toBe(false)
 })
-test('cube high stays in the fast configuration and mid uses the slow setting', () => {
+test('cube high and mid limit both sticks until the wrist is inside the bumpers', () => {
   const { game, play } = match()
+  const b = game.robots[1]
   play(80, bit('high'), 1)
-  expect(game.robots[1].limited).toBe(false)
+  expect(b.limited).toBe(true)
+  expect(driveRequest(b, 1, { ...idle().drive, forward: 1 }, 0).vx).toBeCloseTo(3.36)
+  expect(driveRequest(b, 1, { ...idle().drive, turn: 1 }, 0).omega).toBeCloseTo(1.4 * Math.PI)
   play(80, bit('mid'), 1)
-  expect(game.robots[1].limited).toBe(true)
+  expect(b.limited).toBe(true)
+  play(8, bit('stow'), 1)
+  expect(b.limited).toBe(true)
+  play(80, 0, 1)
+  expect(b.limited).toBe(false)
 })
 test('operator presets hold the preload until release, then the contact solver scores on both grids', () => {
   const { game, play } = match()
@@ -211,8 +227,21 @@ test('guests cannot operate another seat, change the clock or reset the match', 
 })
 test('open seats play a full fixed-step teleop with deliveries beyond the preloads', () => {
   const game = new TeamGame()
-  for (let i = 0; i < duration * 60 + 1; i++) game.step(1 / 60, [])
-  for (const grid of game.grids) expect(grid.scores.size).toBeGreaterThan(6)
+  const deliveries = names.map(() => 0)
+  for (let i = 0; i < duration * 60 + 1; i++) {
+    const prior = game.robots.map((b) => b.status)
+    game.step(1 / 60, [])
+    game.robots.forEach((b, j) => {
+      if (b.status === 'Scored' && prior[j] !== 'Scored') deliveries[j]++
+    })
+  }
+  for (const [index, grid] of game.grids.entries()) {
+    const team = deliveries.slice(index * 3, index * 3 + 3)
+    expect(team.reduce((a, b) => a + b)).toBe(grid.scores.size)
+    expect(grid.scores.size).toBeGreaterThanOrEqual(18)
+    expect(grid.scores.size).toBeLessThanOrEqual(21)
+    for (const count of team) expect([6, 7]).toContain(count)
+  }
   expect(game.time).toBe(duration)
   const end = JSON.stringify(game.frame())
   game.step(1, [])

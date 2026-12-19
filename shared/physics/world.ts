@@ -9,7 +9,14 @@ import {
   type SwerveDrive,
 } from './drive'
 import { FieldContacts, type Field } from './field'
-import { resolveContacts, type Body, type Hit, type Rebound } from './bumpers'
+import {
+  ContactPatches,
+  resolveContacts,
+  type Body,
+  type Hit,
+  type Rebound,
+  type ContactMaterial,
+} from './bumpers'
 
 // A field owns geometry, never the robot state. Integrate all commands
 // before resolving pairs, so an impact cannot become a motor command.
@@ -19,13 +26,26 @@ export class DriveWorld {
     this.profiles.set(body, profile)
   }
   private readonly walls: FieldContacts
+  private readonly patches?: ContactPatches<Body>
   constructor(
     field: Field,
     private limits = defaultLimits,
     private drive = defaultDrive,
-    private response?: { rebound: Rebound; wallHit?: (i: number, speedChange: number) => void },
+    private response?: {
+      rebound: Rebound
+      material?: ContactMaterial
+      wallHit?: (i: number, speedChange: number) => void
+      grade?: (b: Body) => { ax: number; az: number } | undefined
+    },
   ) {
-    this.walls = new FieldContacts(field, undefined, undefined, response?.rebound)
+    if (response?.material) this.patches = new ContactPatches(response.material)
+    this.walls = new FieldContacts(
+      field,
+      undefined,
+      undefined,
+      response?.rebound,
+      response?.material,
+    )
   }
   step(
     bodies: Body[],
@@ -48,8 +68,14 @@ export class DriveWorld {
           vz: vz * scale,
           omega: Math.max(-maxOmega, Math.min(omega, maxOmega)),
         }
+        // Account for gravity before asking the velocity controller for
+        // wheel force. Holding on an incline consumes traction and current.
+        const grade = this.response?.grade?.(b)
+        const coast = grade
+          ? { vx: b.vx + dt * grade.ax, vz: b.vz + dt * grade.az, omega: b.omega }
+          : b
         const { twist, motors } = driveDemand(
-          b,
+          coast,
           cmd,
           b.yaw,
           dt,
@@ -61,17 +87,22 @@ export class DriveWorld {
         effort?.(i, motors)
         integrate(b, b, twist, dt)
       })
+      const wallHit = this.response?.wallHit
       resolveContacts(
         bodies,
         (b, i) => {
-          const { vx, vz } = b
-          this.walls.constrain(b, prior[i])
-          if (vx !== b.vx || vz !== b.vz)
-            this.response?.wallHit?.(i, Math.hypot(b.vx - vx, b.vz - vz))
+          this.walls.constrain(
+            b,
+            prior[i],
+            false,
+            true,
+            wallHit ? (dv) => wallHit(i, dv) : undefined,
+          )
         },
         impact,
         undefined,
         this.response?.rebound,
+        this.patches,
       )
     })
   }

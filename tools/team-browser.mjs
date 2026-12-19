@@ -57,12 +57,12 @@ const ready = async (page) => {
   await page.locator('#loading').waitFor({ state: 'hidden' })
   assert.equal(await page.locator('canvas.world').count(), 1)
 }
-const press = async (page, index, down) =>
+const press = async (page, index, down, pad = 1) =>
   page.evaluate(
-    ([index, down]) => {
-      window.testPads[1].buttons[index].pressed = down
+    ([index, down, pad]) => {
+      window.testPads[pad].buttons[index].pressed = down
     },
-    [index, down],
+    [index, down, pad],
   )
 const seat = (n) => '[data-seat="' + n + '"]'
 const steer = (page, axes) =>
@@ -217,6 +217,22 @@ try {
   await status(local, '70% drive')
   assert.deepEqual(await impacts(local), [])
   await steer(local, [0, 0, 0, 0])
+  await press(local, 7, true, 0)
+  await status(local, 'Dropped')
+  await status(local, 'Empty')
+  await press(local, 7, false, 0)
+  await local.click('#crewReset')
+  await local.click(seat(3))
+  await press(local, 5, true, 0)
+  await local.click('#crewStart')
+  await local.waitForFunction(() =>
+    document.querySelector('#coachCue').textContent.includes('Aligning'),
+  )
+  await status(local, '70% drive')
+  await status(local, 'Scored')
+  await press(local, 5, false, 0)
+  await local.click('#crewReset')
+  await local.click(seat(3))
   await local.evaluate(() => (window.testPads[0] = null))
   await local.waitForFunction(() => document.querySelector('#driverPad').value === '')
   assert.equal(await local.inputValue('#operatorPad'), '1')

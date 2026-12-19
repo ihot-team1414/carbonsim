@@ -16,13 +16,13 @@ export function supportsRumble(pad: FeedbackPad) {
 }
 
 export async function vibrate(pad: FeedbackPad, strength: number) {
-  const duration = Math.round(80 + 140 * strength)
+  const duration = Math.round(40 + 180 * strength)
   const motor = pad.vibrationActuator
   if (motor?.playEffect) {
     const grip = {
       duration,
       startDelay: 0,
-      weakMagnitude: Math.sqrt(strength),
+      weakMagnitude: 0.75 * strength,
       strongMagnitude: strength,
     }
     if (motor.effects?.includes('trigger-rumble')) {

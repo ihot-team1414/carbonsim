@@ -225,7 +225,12 @@ export async function teamView(host: HTMLElement) {
       const obj = list[slot]
       obj.visible = true
       obj.position.set(p.x, p.y, p.z)
-      obj.rotation.set(0, p.red ? Math.PI : 0, p.piece === 'cone' ? p.roll : 0, 'YXZ')
+      obj.rotation.set(
+        0,
+        p.yaw === undefined ? (p.red ? Math.PI : 0) : -p.yaw,
+        p.piece === 'cone' ? p.roll : 0,
+        'YXZ',
+      )
       if (p.piece === 'cube') {
         if (p.orientation) obj.children[0].quaternion.fromArray(p.orientation)
         else obj.children[0].rotation.set(0, 0, p.roll)

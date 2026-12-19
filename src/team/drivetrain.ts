@@ -1,4 +1,5 @@
-import { swerveDrive, type DriveLimits } from '../../shared/physics'
+import { swerveDrive, type Base, type DriveLimits } from '../../shared/physics'
+import { terrainPose, stations } from '../terrain'
 
 // SDS MK5i R2, 14T pinion and 4-inch tire. Use the unrounded endpoints
 // of CTR's Kraken X60 FOC dyno CSV. See README for the links and assumptions.
@@ -28,4 +29,22 @@ export const teamLimits: DriveLimits = {
   acceleration: traction,
   angularAcceleration: traction / (Math.SQRT2 * teamDrive.wheelbase),
   maxForce: (4 * launchTorque * driveRatio * efficiency) / wheelRadius,
+}
+
+// Recover only a fraction of the normal approach speed on fresh impacts.
+// The cover, foam and carpet dissipate the rest. These are estimates.
+export const bumperMaterial = { give: 0.024, resetGap: 0.11, wallFriction: 0.21 }
+export const bumperRebound = (speed: number) =>
+  0.225 * Math.min(1, Math.max(0, (speed - 0.45) / 1.85))
+
+export function grade({ x, z, yaw }: Base) {
+  if (stations.every((s) => Math.abs(x - s.x) > 1.6)) return
+  const { pitch, roll } = terrainPose(x, z, yaw)
+  if (!pitch && !roll) return
+  const along = -9.80665 * Math.sin(pitch)
+  const across = 9.80665 * Math.sin(roll) * Math.cos(pitch)
+  return {
+    ax: along * Math.cos(yaw) - across * Math.sin(yaw),
+    az: along * Math.sin(yaw) + across * Math.cos(yaw),
+  }
 }

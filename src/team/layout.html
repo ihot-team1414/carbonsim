@@ -44,8 +44,8 @@
   </div>
   <div id="seats"></div>
   <p id="seatNote">
-    Tap again to release a seat. With an AI operator, line up and stop at the grid for automatic
-    placement.
+    Tap again to release a seat. Hold RB / R1 / Shift to align near a piece or node. The AI operator
+    picks up and places. Drop anywhere with RT / R2 / V.
   </p>
   <div class="crewTitle">
     <h2>Controllers</h2>
@@ -64,7 +64,7 @@
       </select></label
     >
     <label
-      >Response<select id="response">
+      >Translation curve<select id="response">
         <option value="cubic">Cubic</option>
         <option value="linear">Linear</option>
       </select></label
@@ -96,26 +96,29 @@
     <div class="bindingList">
       <b>Driver</b><b>Gamepad</b><b>Keys</b> <span>Translate</span
       ><span id="translateStick">Right stick</span><span>WASD</span> <span>Rotate</span
-      ><span id="rotateStick">Left stick</span><span>Q / E</span> <span>Lock</span
-      ><span>Either bumper</span><span>Space</span> <span>Zero heading</span
-      ><span>Start / Options</span><span>H</span> <span>Balance</span><span>X / □</span
-      ><span>Z</span> <b>Operator</b><b>Gamepad</b><b>Keys</b> <span>Piece mode</span
-      ><span>Back / Create</span><span>C</span> <span>High</span><span>Y / △</span><span>Y</span>
-      <span>Mid</span><span>X / □</span><span>X</span> <span>Double shelf</span><span>B / ○</span
-      ><span>B</span> <span>Cube / single</span><span>A / ✕</span><span>G</span>
-      <span>Ground cone</span><span>D-pad down</span><span>↓</span> <span>Stow</span
-      ><span>RB / R1</span><span>R</span> <span>Place & retract</span><span>LB / L1</span
-      ><span>F</span>
+      ><span id="rotateStick">Left stick</span><span>Q / E</span> <span>Brake & lock</span
+      ><span>LB / L1</span><span>Space</span> <span>Hold to align</span><span>RB / R1</span
+      ><span>Shift</span> <span>Zero heading</span><span>Start / Options</span><span>H</span>
+      <span>Balance</span><span>X / □</span><span>Z</span> <span>Drop piece</span
+      ><span>RT / R2</span><span>V</span> <b>Operator</b><b>Gamepad</b><b>Keys</b>
+      <span>Piece mode</span><span>Back / Create</span><span>C</span> <span>High</span
+      ><span>Y / △</span><span>Y</span> <span>Mid</span><span>X / □</span><span>X</span>
+      <span>Double shelf</span><span>B / ○</span><span>B</span> <span>Cube / single</span
+      ><span>A / ✕</span><span>G</span> <span>Ground cone</span><span>D-pad down</span
+      ><span>↓</span> <span>Stow</span><span>RB / R1</span><span>R</span>
+      <span>Place & retract</span><span>LB / L1</span><span>F</span>
     </div>
     <p>
       Station · track turns to follow your robot from the driver wall. Station · fixed keeps the
-      same view. Cubic response gives finer control near center. The other stick turns the robot.
+      same view. Cubic translation gives finer control near center. Rotation is always linear.
     </p>
     <p>
       Drive forward away from your alliance wall. Zero heading sets forward to the robot’s current
       heading. Hold balance on your ramp. Hold operator presets for at least 0.1 s. A / ✕ takes a
       cube from the floor or a cone from the single substation. Use D-pad down for a floor cone.
-      Align with a matching node and use place to release.
+      Near the target, ease off both sticks and hold RB / R1 / Shift. Release to steer. Drive and
+      turn speeds drop to 70% while the arm extends beyond the bumpers. With a human operator, hold
+      Place until the piece leaves the gripper.
     </p>
   </details>
   <div id="hostActions">

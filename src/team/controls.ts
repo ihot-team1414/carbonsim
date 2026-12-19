@@ -7,8 +7,10 @@ export type DriverInput = {
   right: number
   turn: number
   lock: boolean
+  align: boolean
   zero: boolean
   balance: boolean
+  drop: boolean
 }
 export const actions = [
   'toggle',
@@ -23,7 +25,16 @@ export const actions = [
 export type Action = (typeof actions)[number]
 export type Input = { drive: DriverInput; buttons: number }
 export const idle = (): Input => ({
-  drive: { forward: 0, right: 0, turn: 0, lock: false, zero: false, balance: false },
+  drive: {
+    forward: 0,
+    right: 0,
+    turn: 0,
+    lock: false,
+    align: false,
+    zero: false,
+    balance: false,
+    drop: false,
+  },
   buttons: 0,
 })
 export type Pad = Pick<Gamepad, 'axes' | 'buttons'>
@@ -61,10 +72,12 @@ export function readControls(
     drive: {
       forward: digital('KeyW', 'KeyS') || -(cubic ? y * gain : deadband(y)),
       right: digital('KeyD', 'KeyA') || (cubic ? x * gain : deadband(x)),
-      turn: digital('KeyE', 'KeyQ') || (cubic ? t ** 3 : t),
-      lock: down(4) || down(5) || keys.has('Space'),
+      turn: digital('KeyE', 'KeyQ') || t,
+      lock: down(4) || keys.has('Space'),
+      align: down(5) || keys.has('ShiftLeft') || keys.has('ShiftRight'),
       zero: down(9) || keys.has('KeyH'),
       balance: down(2) || keys.has('KeyZ'),
+      drop: down(7) || keys.has('KeyV'),
     },
     buttons,
   }
@@ -91,11 +104,11 @@ export function parseInput(value: unknown): Input | undefined {
   if (!value || typeof value !== 'object') return
   const { drive, buttons } = value as Input
   if (!drive || !Number.isInteger(buttons) || buttons < 0 || buttons > 255) return
-  const { forward, right, turn, lock, zero, balance } = drive
+  const { forward, right, turn, lock, zero, balance, drop = false, align = false } = drive
   if (
     ![forward, right, turn].every((n) => Number.isFinite(n) && Math.abs(n) <= 1.001) ||
-    ![lock, zero, balance].every((v) => typeof v === 'boolean')
+    ![lock, zero, balance, drop, align].every((v) => typeof v === 'boolean')
   )
     return
-  return { drive: { forward, right, turn, lock, zero, balance }, buttons }
+  return { drive: { forward, right, turn, lock, zero, balance, drop, align }, buttons }
 }

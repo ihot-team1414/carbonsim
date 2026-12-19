@@ -8,13 +8,13 @@ import {
   stop,
   type Body,
 } from '../shared/physics'
-import { FIELD_CENTER_X, FIELD_MIN_Z, FIELD_MAX_Z } from '../src/fieldLayout'
+import { FIELD_CENTER_X, FIELD_MIN_Z, FIELD_MAX_Z, stations } from '../src/fieldLayout'
 import { GRID } from '../src/motion'
 import { cue } from '../src/team/coachView'
 import { idle, readControls } from '../src/team/controls'
 import { bumperRebound, dock, duration, names, side, TeamGame, type Crew } from '../src/team/game'
 import { impactRumble, vibrate } from '../src/team/haptics'
-import { teamDrive, teamLimits } from '../src/team/drivetrain'
+import { bumperMaterial, grade, teamDrive, teamLimits } from '../src/team/drivetrain'
 
 function practice() {
   const game = new TeamGame()
@@ -25,12 +25,15 @@ function practice() {
   return { game, seats, tick }
 }
 
-test('AI places from the actual stop on either side and leaves occupied operator seats alone', () => {
+test('AI waits at an offset stop, then aligns both alliances and respects human operators', () => {
   const { game, seats, tick } = practice()
   for (const i of [0, 1, 3, 4]) {
     seats[i].operator = undefined
     game.robots[i].x -= side(i) * 0.08
   }
+  tick(90)
+  expect(game.frame().scores).toEqual([0, 0])
+  for (const seat of seats) seat.driver!.align = true
   tick(150)
   expect(game.frame().scores).toEqual([10, 10])
   expect(game.robots.map((b) => b.held)).toEqual([null, null, 'cone', null, null, 'cone'])
@@ -55,6 +58,8 @@ test('driver inputs alone can run a full floor cycle and score mid under the pre
     d.forward = axis((b.x - x) * 0.7 + b.vx * 0.15)
     d.right = axis((b.z - z) * 0.7 + b.vz * 0.15)
     d.turn = axis(Math.atan2(Math.sin(angle), Math.cos(angle)) * 0.68 - b.omega * 0.22)
+    d.align = Math.hypot(b.x - x, b.z - z) < 0.5
+    if (d.align && Math.abs(d.turn) < 0.15) d.turn = 0
     tick(1)
   }
   expect(acquired).toBe(true)
@@ -73,13 +78,18 @@ test('a cone whose projected tip misses the post is held until the driver correc
   tick(150)
   expect(b.held).toBe('cone')
   const hint = () => cue(b, 0, game.frame().coach[0].calls[0]!, false)
-  expect(hint()).toContain('Slide right')
+  expect(hint()).toContain('RB / R1 / Shift')
   b.z = z - 0.08
-  b.x = dock - 0.4
+  b.x = dock - 0.66
+  b.yaw = 0
+  b.z = z
+  seats[0].driver!.align = true
   tick(90)
   expect(hint()).toContain('closer')
   expect(b.held).toBe('cone')
-  b.x = dock - 0.1
+  b.x = dock - 0.28
+  b.z = z - 0.15
+  b.yaw = 0.12
   tick(150)
   expect(game.grids[0].scores.get(8)?.piece).toBe('cone')
 })
@@ -133,7 +143,7 @@ test('cubic controls preserve direction, soften aim, swap sticks and still hit f
   const right = read([0.55, 0.99, 0.33, -0.44])
   expect(right.right / right.forward).toBeCloseTo(0.75)
   expect(Math.hypot(right.forward, right.right)).toBeCloseTo(0.125)
-  expect(right.turn).toBeCloseTo(0.125)
+  expect(right.turn).toBeCloseTo(0.5)
   expect(read([0.33, -0.44, 0.55, -0.9], 'left')).toEqual(right)
   const full = read([-1, 0, 1, -1])
   expect(Math.hypot(full.forward, full.right)).toBeCloseTo(1)
@@ -198,7 +208,7 @@ test('full throttle launches on tire grip then tapers as the four modules load t
   expect(maxSupply).toBeLessThanOrEqual(power.supplyLimit)
   expect(minBus).toBeLessThan(11)
 })
-test('wall rebound is visible under continued forward power without jittering at rest', () => {
+test('one compression under power settles against a rail, with a fresh impact after clearing it', () => {
   const { game, seats, tick } = practice()
   const b = game.robots[1]
   const face = FIELD_MIN_Z + b.half
@@ -209,10 +219,16 @@ test('wall rebound is visible under continued forward power without jittering at
     tick(1)
     clearance = Math.max(clearance, b.z - face)
   }
-  expect(clearance).toBeGreaterThan(0.18)
-  expect(clearance).toBeLessThan(0.22)
+  expect(clearance).toBeGreaterThan(0.02)
+  expect(clearance).toBeLessThan(0.06)
+  expect(b.hit?.time).toBeCloseTo(1 / 60)
   expect(b.z).toBeCloseTo(face, 4)
   expect(b.vz).toBeCloseTo(0, 4)
+  seats[1].driver!.right = -1
+  tick(15)
+  seats[1].driver!.right = 1
+  tick(45)
+  expect(b.hit!.time).toBeGreaterThan(1.3)
 })
 test('fast bumpers separate with conserved momentum, sustained slow pushes do not bounce', () => {
   for (const v of [0.15, 2.5]) {
@@ -222,21 +238,30 @@ test('fast bumpers separate with conserved momentum, sustained slow pushes do no
     const hit = collide(a, b, bumperRebound)!
     expect(hit.closing).toBeCloseTo(2 * v)
     expect(a.vx + b.vx).toBeCloseTo(0)
-    expect(b.vx - a.vx).toBeCloseTo(v === 0.15 ? 0 : 2 * v * 0.52)
+    expect(b.vx - a.vx).toBeCloseTo(v === 0.15 ? 0 : 2 * v * 0.225)
     expect(energy(a) + energy(b)).toBeLessThan(incoming)
   }
 })
-test('a rail reverses the normal, keeps the tangent, and a corner hit turns the chassis', () => {
-  const wall = new FieldContacts({ bounds: [0, 10, -5, 5] }, undefined, undefined, bumperRebound)
-  for (const yaw of [0, 0.22, -0.22]) {
+test('rail friction allows sliding, the bumper shares pressure and genuine corner strikes turn', () => {
+  const wall = new FieldContacts(
+    { bounds: [0, 10, -5, 5] },
+    undefined,
+    undefined,
+    bumperRebound,
+    bumperMaterial,
+  )
+  for (const yaw of [0, 0.003, -0.003, 0.22, -0.22]) {
     const b = { ...body(0, -4), yaw, vz: 1 }
     b.x = b.half * (Math.cos(yaw) + Math.abs(Math.sin(yaw)))
     const before = energy(b)
     wall.constrain(b)
-    expect(b.vz).toBe(1)
     expect(energy(b)).toBeLessThan(before)
-    if (!yaw) expect(b.vx).toBeCloseTo(4 * 0.52)
-    else expect(Math.abs(b.omega)).toBeGreaterThan(1)
+    if (Math.abs(yaw) < 0.01) {
+      expect(b.vz).toBeGreaterThan(0)
+      expect(b.vz).toBeLessThan(1)
+      expect(b.vx).toBeCloseTo(4 * 0.225)
+      expect(b.omega).toBeCloseTo(0)
+    } else expect(Math.abs(b.omega)).toBeGreaterThan(1)
   }
 })
 test('host reports peer and grid impacts only on the affected robots', () => {
@@ -317,4 +342,105 @@ test('trigger effects fall back to handles and pulse on browser errors', async (
   expect(ok).toBeTrue()
   expect(calls).toEqual(['trigger-rumble', 'dual-rumble', 'pulse'])
   expect(await vibrate({ id: 'No motors', index: 1 }, 1)).toBeFalse()
+})
+
+test('the charge station costs uphill wheel force and braking holds the robot on the incline', () => {
+  const s = stations[0]
+  const world = new DriveWorld({ bounds: [-20, 20, -20, 20] }, teamLimits, teamDrive, {
+    rebound: bumperRebound,
+    grade,
+  })
+  const uphill = { ...body(s.x - 0.8, 0), z: s.z }
+  const downhill = { ...body(s.x + 0.8, 0), z: s.z }
+  const flat = body(-5, 0)
+  const x = uphill.x
+  let torque = 0
+  world.step([uphill], [stop], 0.1, undefined, (_, wheels) => {
+    torque = Math.abs(wheels[0].torque)
+  })
+  expect(torque).toBeGreaterThan(0.5)
+  expect(uphill.x).toBeCloseTo(x, 7)
+  for (const robot of [uphill, flat, downhill]) world.step([robot], [{ ...stop, vx: 4.8 }], 1 / 60)
+  expect(uphill.vx).toBeLessThan(flat.vx)
+  expect(flat.vx).toBeLessThan(downhill.vx)
+})
+test('a fast rail slide does not shake the driver like a direct hit or ring continuously', async () => {
+  const effects: { duration: number; strongMagnitude: number }[] = []
+  for (const speed of [0.1, 0.9, 2.4, 4.8]) {
+    const { game, seats, tick } = practice()
+    const b = game.robots[1]
+    Object.assign(b, { x: -4, z: FIELD_MIN_Z + b.half + 0.0001, vx: -1.3, vz: -speed })
+    seats[1].driver!.right = 1
+    seats[1].driver!.forward = 0.45
+    tick(1)
+    if (speed < 0.3) {
+      expect(b.hit).toBeUndefined()
+      continue
+    }
+    const hit = b.hit!
+    expect(hit.strength).toBeGreaterThanOrEqual(0.12)
+    expect(hit.strength).toBeLessThanOrEqual(1)
+    await vibrate(
+      {
+        index: 0,
+        id: 'test',
+        vibrationActuator: {
+          async playEffect(_, p) {
+            effects.push({ duration: p.duration!, strongMagnitude: p.strongMagnitude! })
+            return 'complete'
+          },
+        },
+      },
+      hit.strength,
+    )
+    tick(70)
+    expect(b.hit!.time).toBeCloseTo(1 / 60)
+    expect(b.x).toBeLessThan(-4.4)
+  }
+  expect(effects).toHaveLength(3)
+  for (let i = 1; i < effects.length; i++) {
+    expect(effects[i].duration).toBeGreaterThan(effects[i - 1].duration)
+    expect(effects[i].strongMagnitude).toBeGreaterThan(effects[i - 1].strongMagnitude)
+  }
+})
+test('glancing and spinning strikes never gain kinetic energy', () => {
+  const wall = new FieldContacts(
+    { bounds: [0, 10, -5, 5] },
+    undefined,
+    undefined,
+    bumperRebound,
+    bumperMaterial,
+  )
+  for (const yaw of [0, 0.003, -0.02, 0.052436, 0.31, -0.55, 0.78])
+    for (const omega of [-6.0956, -2, 0, 2, 6])
+      for (const vx of [-4.8, -1.2, -0.142, 0.2])
+        for (const vz of [-2.46, 0, 1.2, 3.2]) {
+          const b = { ...body(0, vx), vz, omega, yaw }
+          b.x = b.half * (Math.cos(yaw) + Math.abs(Math.sin(yaw)))
+          const before = energy(b)
+          wall.constrain(b)
+          expect(energy(b)).toBeLessThanOrEqual(before + 1e-8)
+        }
+})
+test('a sustained two-robot shove settles once and separates under reverse drive', () => {
+  const world = new DriveWorld({ bounds: [-10, 10, -10, 10] }, teamLimits, teamDrive, {
+    rebound: bumperRebound,
+    material: bumperMaterial,
+  })
+  const a = body(-0.46, 4),
+    b = body(0.46, -4)
+  const drive = [
+    { ...stop, vx: 4 },
+    { ...stop, vx: -4 },
+  ]
+  let hits = 0
+  for (let k = 0; k < 120; k++) {
+    world.step([a, b], drive, 1 / 60, () => hits++)
+    expect(b.x - a.x).toBeGreaterThanOrEqual(0.89999)
+  }
+  expect(hits).toBe(1)
+  expect(b.x - a.x).toBeCloseTo(0.9)
+  expect(Math.abs(a.vx) + Math.abs(b.vx)).toBeCloseTo(0)
+  world.step([a, b], drive.reverse(), 0.3)
+  expect(b.x - a.x).toBeGreaterThan(1.5)
 })

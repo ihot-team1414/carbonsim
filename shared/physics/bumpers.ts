@@ -7,6 +7,29 @@ export type Body = Base & Twist & { mass: number; half: number }
 // used the second body's face. It is independent of the patch location.
 export type Hit = { impulse: number; closing: number; x: number; z: number; nx: number; nz: number }
 export type Rebound = (closing: number) => number
+export type ContactMaterial = {
+  give: number // depth of cloth/foam sharing the impact, m
+  resetGap: number // separation before a new strike, m
+  wallFriction: number
+}
+
+// The first compression can return stored energy. A drive pressing back
+// into the same face must settle, even across solver passes and substeps.
+export class ContactPatches<T> {
+  private active = new WeakMap<object, Set<T>>()
+  constructor(readonly material: ContactMaterial) {}
+  release(body: object, gap: (other: T) => number) {
+    const set = this.active.get(body)
+    if (set) for (const other of set) if (gap(other) > this.material.resetGap) set.delete(other)
+  }
+  begin(body: object, other: T) {
+    let set = this.active.get(body)
+    if (!set) this.active.set(body, (set = new Set()))
+    if (set.has(other)) return false
+    set.add(other)
+    return true
+  }
+}
 
 const { abs, cos, sin, max, min } = Math
 // Signed distance on the most separated bumper axis (negative for overlap).
@@ -48,7 +71,7 @@ function face(a: Body, b: Body, projection: number) {
 
 // Report the normal impulse (N s), pre-impact closing speed (m/s) and
 // center of pressure. Touching or separating pairs can have zero impulse.
-export function collide(a: Body, b: Body, rebound?: Rebound): Hit | undefined {
+export function collide(a: Body, b: Body, rebound?: Rebound, compression = give): Hit | undefined {
   const dx = b.x - a.x,
     dz = b.z - a.z
   if (dx * dx + dz * dz > 2 * (a.half + b.half) ** 2 + 1e-10) return
@@ -58,8 +81,8 @@ export function collide(a: Body, b: Body, rebound?: Rebound): Hit | undefined {
   if (first.depth < -1e-10) return
   const second = face(b, a, projection)
   if (second.depth < -1e-10) return
-  if (first.depth <= second.depth) return resolve(a, b, first, rebound)
-  const hit = resolve(b, a, second, rebound)
+  if (first.depth <= second.depth) return resolve(a, b, first, rebound, compression)
+  const hit = resolve(b, a, second, rebound, compression)
   hit.nx = -hit.nx
   hit.nz = -hit.nz
   return hit
@@ -69,7 +92,8 @@ function resolve(
   a: Body,
   b: Body,
   { nx, nz, depth, reach }: ReturnType<typeof face>,
-  rebound?: Rebound,
+  rebound: Rebound | undefined,
+  give: number,
 ) {
   const ma = 1 / a.mass,
     mb = 1 / b.mass
@@ -154,6 +178,7 @@ export function resolveContacts(
   onImpact?: (i: number, j: number, hit: Hit, vx: number, vz: number) => void,
   tracked?: number,
   rebound?: Rebound,
+  patches?: ContactPatches<Body>,
 ) {
   function gap(a: Body, b: Body) {
     return bumperClearance(a, b, a.half, b.half)
@@ -166,6 +191,7 @@ export function resolveContacts(
         if (gap(bodies[i], bodies[j]) < -0.001) return true
     return false
   }
+  if (patches) for (const a of bodies) patches.release(a, (b) => gap(a, b))
   for (let pass = 0; pass < 36; pass++) {
     let touched = false
     for (let i = 0; i < bodies.length; i++) {
@@ -178,10 +204,19 @@ export function resolveContacts(
         for (let j = 0; j < i; j++) if (gap(bodies[j], a) < 0) touched = true
       for (let j = i + 1; j < bodies.length; j++) {
         const { vx, vz } = a
-        const hit = collide(a, bodies[j], rebound)
+        const b = bodies[j]
+        let fresh = true
+        const response =
+          patches && rebound
+            ? (speed: number) => {
+                fresh = patches.begin(a, b)
+                return fresh ? rebound(speed) : 0
+              }
+            : rebound
+        const hit = collide(a, b, response, patches?.material.give)
         if (!hit) continue
         touched = true
-        if (hit.impulse > 0) onImpact?.(i, j, hit, vx, vz)
+        if (fresh && hit.impulse > 0) onImpact?.(i, j, hit, vx, vz)
       }
     }
     if (!touched) break
