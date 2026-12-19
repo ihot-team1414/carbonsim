@@ -35,6 +35,13 @@ export async function teamView(host: HTMLElement) {
   // OrbitControls applies drag input synchronously. Damping otherwise
   // advances a leftover turn or pan on every idle network heartbeat.
   controls.enableDamping = false
+  // Both loading bays sit in the darker edge of the arena lighting rig.
+  // Keep fill local to the shelves, human player chute and approach carpet.
+  for (const end of [-1, 1]) {
+    const fill = new T.PointLight(0xfff4de, 32, 5.8, 2)
+    fill.position.set(cx + end * 6.65, 2.95, cz + 2.65)
+    scene.add(fill)
+  }
   const terrain = createTerrain(scene)
   const rig = carbonRig(scene)
   const details = robotDetails(rig.base, rig.upper, rig.lower, rig.hand)

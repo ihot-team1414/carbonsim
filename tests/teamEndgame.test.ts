@@ -89,7 +89,7 @@ test('field sounds follow clock edges once, including a stopped final snapshot a
   expect(matchSound(-1, 135, false)).toBeUndefined()
 })
 
-test('spoken calls use the followed driver’s column, hand off from intake to placement and quiet down at rest', () => {
+test('spoken calls use the followed driver’s column, hand off from intake to placement and keep pushing at rest', () => {
   expect(Object.keys(clips).sort()).toEqual(Object.keys(lines).sort())
   const g = new TeamGame(),
     f = g.frame(),
@@ -111,7 +111,9 @@ test('spoken calls use the followed driver’s column, hand off from intake to p
   expect(options(f, 0, call, false, 'keys')[0]).toBe('pickupCone')
   b.held = 'cone'
   b.collectedAt = f.time
-  expect(director.choose(f, 0, call, false, 'keys', true)).toBe('node1')
+  expect(director.choose(f, 0, call, false, 'keys', true)).toBeUndefined()
+  f.time += 1.7
+  expect(director.choose(f, 0, call, false, 'keys')).toBe('direct1')
   f.time = duration - endgame
   expect(options(f, 0, call, false, 'keys')[0]).toBe('endgame')
   f.time = duration - returnTime

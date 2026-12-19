@@ -1,5 +1,6 @@
+import { endgame } from './balance'
 import { duration, type Frame } from './game'
-import { endgame, returnTime } from './balance'
+import { robotAudio } from './robotAudio'
 import { Commentary, type Controls } from './commentary'
 import type { Call } from './coach'
 import offsets from './audio/coach.json'
@@ -21,8 +22,8 @@ export function matchSound(before: number, time: number, running: boolean) {
 }
 
 export function matchAudio() {
-  const channels = ['coach', 'field', 'crowd'] as const
-  const volume = { coach: 0.85, field: 0.7, crowd: 0.32 }
+  const channels = ['coach', 'field', 'crowd', 'robots'] as const
+  const volume = { coach: 0.89, field: 0.7, crowd: 0.25, robots: 0.72 }
   type Channel = keyof typeof volume
   let ctx: AudioContext | undefined
   const buffers: Partial<Record<Sound, AudioBuffer>> = {}
@@ -31,7 +32,7 @@ export function matchAudio() {
   let last = -1,
     followed = -1,
     next = 0
-  let previousDocking = false
+  let machines: ReturnType<typeof robotAudio> | undefined
   let director = new Commentary()
   const status = document.getElementById('audioState')!
   const unlock = () => {
@@ -66,6 +67,10 @@ export function matchAudio() {
   window.addEventListener('pointerdown', unlock)
   window.addEventListener('keydown', unlock)
   function stop(channel: Channel) {
+    if (channel === 'robots') {
+      machines?.stop()
+      machines = undefined
+    }
     active[channel]?.stop()
     delete active[channel]
   }
@@ -78,7 +83,11 @@ export function matchAudio() {
     node.connect(gains[channel]!)
     node.loop = channel === 'crowd'
     node.onended = () => {
-      if (active[channel] === node) delete active[channel]
+      if (active[channel] !== node) return
+      delete active[channel]
+      // A full breath after the *actual* end, measured on the audio clock.
+      // Network and simulation timestamps can jump while the audio plays.
+      if (channel === 'coach') next = node.context.currentTime + 0.16
     }
     if (clip) node.start(0, clip[0], clip[1])
     else if (node.loop) node.start(0, last % buffer.duration)
@@ -131,41 +140,35 @@ export function matchAudio() {
     // the bells have decoded instead of consuming it on a silent frame.
     if (running && last < 0 && time < 0.9 && !buffers.bells && volume.field) return
     const sound = matchSound(last, time, running)
-    const change = (boundary: number) => last < boundary && time >= boundary
-    const docking = !!frame.robots[i].docking
-    if (
-      i !== followed ||
-      docking !== previousDocking ||
-      change(duration - endgame) ||
-      (change(duration - returnTime) && !docking)
-    ) {
+    if (i !== followed) {
       stop('coach')
       director = new Commentary()
-      next = time
+      next = ctx.currentTime + 0.15
       followed = i
-      previousDocking = docking
     }
     last = time
     if (!running) {
+      stop('robots')
       stop('crowd')
       stop('coach')
       if (time < duration) stop('field')
     }
     if (sound) {
       play(sound, 'field')
-      next = time + (sound === 'bells' ? 0.65 : 0.45)
+      next = Math.max(next, ctx.currentTime + (sound === 'bells' ? 0.48 : 0.25))
     }
     if (!running) return
     if (!active.crowd) play('stands', 'crowd')
-    if (!volume.coach || !buffers.coach || duration - time < 0.9) return
-    const id = director.choose(frame, i, call, operator, device, !!active.coach || time < next)
-    if (id === '') {
-      stop('coach')
-      next = time + 0.06
+    if (volume.robots) {
+      machines ??= robotAudio(ctx, gains.robots!)
+      machines.update(frame, i)
     }
-    if (id && clips[id]) {
+    if (!volume.coach || !buffers.coach || duration - time < 0.65) return
+    const busy = !!active.coach || ctx.currentTime < next
+    const id = director.choose(frame, i, call, operator, device, busy)
+    // Exclusively one complete performance. No queued fragments, timer
+    // estimates or preemption when a target changes mid-sentence.
+    if (!busy && id && clips[id] && clips[id][1] <= duration - time + 0.05)
       play('coach', 'coach', clips[id])
-      next = time + clips[id][1] + 0.16
-    }
   }
 }

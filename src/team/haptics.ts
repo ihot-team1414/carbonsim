@@ -61,6 +61,7 @@ export function impactRumble(
   let priorSeat = -1,
     priorPad = -1,
     priorId = '',
+    scrapeAt = 0,
     secondBeat = 0,
     priorTime = 0
   return (
@@ -83,6 +84,7 @@ export function impactRumble(
       time < priorTime
     ) {
       secondBeat = 0
+      scrapeAt = 0
     } else {
       const clock = now()
       const hit = robot.hit
@@ -91,6 +93,7 @@ export function impactRumble(
       if (fresh(robot.scoredAt)) {
         output(pad, 0.42)
         secondBeat = clock + 195
+        scrapeAt = clock + 400
       } else if (secondBeat) {
         if (clock >= secondBeat) {
           if (clock - secondBeat < 200) output(pad, 0.8)
@@ -98,8 +101,21 @@ export function impactRumble(
         }
       } else if (fresh(robot.collectedAt)) {
         output(pad, 0.38)
+        scrapeAt = clock + 155
       } else if (hit && fresh(hit.time) && Number.isFinite(hit.strength) && hit.strength > 0) {
         output(pad, Math.min(1, hit.strength))
+        scrapeAt = clock + 80 + 160 * hit.strength
+      } else if (clock >= scrapeAt) {
+        const { scrape, cubeHit } = robot
+        if (cubeHit && fresh(cubeHit.time)) {
+          output(pad, 0.12 + 0.2 * Math.min(1, cubeHit.strength))
+          scrapeAt = clock + 112
+        } else if (scrape && fresh(scrape.time) && scrape.strength > 0) {
+          // Separate short pulses still feel textured on the byte-only USB bridge.
+          const load = Math.min(1, scrape.strength)
+          output(pad, 0.13 + load * 0.34)
+          scrapeAt = clock + 168 - load * 78
+        }
       }
     }
     priorTime = time

@@ -35,6 +35,7 @@ export class DriveWorld {
       rebound: Rebound
       material?: ContactMaterial
       wallHit?: (i: number, speedChange: number) => void
+      wallScrape?: (i: number, slip: number, speedChange: number) => void
       grade?: (b: Body) => { ax: number; az: number } | undefined
     },
   ) {
@@ -88,6 +89,7 @@ export class DriveWorld {
         integrate(b, b, twist, dt)
       })
       const wallHit = this.response?.wallHit
+      const scrape = this.response?.wallScrape
       resolveContacts(
         bodies,
         (b, i) => {
@@ -97,6 +99,7 @@ export class DriveWorld {
             false,
             true,
             wallHit ? (dv) => wallHit(i, dv) : undefined,
+            scrape ? (slip, dv) => scrape(i, slip, dv) : undefined,
           )
         },
         impact,

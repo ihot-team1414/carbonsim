@@ -303,6 +303,7 @@ function wallBounce(
   patches: ContactPatches<Wall> | undefined,
   wall: Wall,
   hit?: (dv: number) => void,
+  scrape?: (slip: number, dv: number) => void,
 ) {
   const { nx, nz, lo, hi } = contact
   const approach = -(b.vx * nx + b.vz * nz)
@@ -324,6 +325,7 @@ function wallBounce(
     const radius =
       b.half * (abs(nx * cos(b.yaw) + nz * sin(b.yaw)) + abs(nz * cos(b.yaw) - nx * sin(b.yaw)))
     const slip = b.vz * nx - b.vx * nz - b.omega * radius
+    if (abs(slip) > 0.18) scrape?.(abs(slip), change)
     const limit = patches.material.wallFriction * change
     const drag = max(-limit, min(limit, slip / (1 + inverseInertia * radius * radius)))
     b.vx += nz * drag
@@ -377,6 +379,7 @@ export class FieldContacts {
     exposed = false,
     followFace = true,
     impact?: (dv: number) => void,
+    scrape?: (slip: number, dv: number) => void,
   ) {
     const barriers = this.barriers
     const { half } = b
@@ -400,7 +403,8 @@ export class FieldContacts {
         const contact = patch(at, hit.wall, hit.axis, give)
         const face = followFace && !pass && onFace(start, end, hit, exposed, barriers)
         const bounced =
-          this.rebound && wallBounce(b, contact, this.rebound, this.patches, hit.wall, impact)
+          this.rebound &&
+          wallBounce(b, contact, this.rebound, this.patches, hit.wall, impact, scrape)
         if (face) {
           if (!bounced) slide(b, contact)
           end = face
@@ -448,7 +452,8 @@ export class FieldContacts {
           (wall.rail !== undefined ||
             (wall.frame ? axes.indexOf(gap) < 4 : abs(contact.nx * contact.nz) < 1e-12))
         if (
-          (this.rebound && wallBounce(b, contact, this.rebound, this.patches, wall, impact)) ||
+          (this.rebound &&
+            wallBounce(b, contact, this.rebound, this.patches, wall, impact, scrape)) ||
           (flat ? slide(b, contact) : brake(b, contact))
         )
           changed = true

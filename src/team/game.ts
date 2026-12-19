@@ -8,7 +8,7 @@ import { Match, nodeInfo, idOf } from '../match'
 import { weights } from '../physics'
 import { feedTime, launchPiece, stroke, type ContactFlight, type DisplayPiece } from './placement'
 import { ROLLER_RADIUS, STEP } from '../kinematics'
-import { stationTilts, levelLimit } from '../terrain'
+import { stationTilts, levelLimit, terrainHeight } from '../terrain'
 import {
   BUMPER,
   HIGH_X,
@@ -51,6 +51,8 @@ import {
   type Task,
   type Goal,
 } from './alignment'
+import { DrivePlan } from './strategy'
+import { LooseCubes } from './looseCubes'
 import { Outtakes } from './outtake'
 export { side, reflect, dock } from './alignment'
 import { CubeFeeds, type Cargo } from './feeds'
@@ -69,9 +71,12 @@ export type Robot = Body & {
   status: string
   docking?: string
   alignment?: string
-  hit?: { time: number; strength: number }
+  hit?: { time: number; strength: number; wall?: boolean }
+  scrape?: { time: number; strength: number }
+  cubeHit?: { time: number; strength: number }
   collectedAt?: number
   scoredAt?: number
+  linkedAt?: number
   placed: number[]
   limited: boolean
   rollerAngle?: number
@@ -175,6 +180,7 @@ function makeBot(i: number): Robot {
 
 export class TeamGame {
   robots = names.map((_, i) => makeBot(i))
+  private cubes = new LooseCubes(field)
   private outtakes = new Outtakes(field)
   private feeds = new CubeFeeds(this.robots)
   grids = [new Match(), new Match()]
@@ -186,15 +192,23 @@ export class TeamGame {
     rebound: bumperRebound,
     material: bumperMaterial,
     grade: (b) => grade(b, this.tilts),
-    wallHit: (i, dv) => this.impact(i, dv),
+    wallHit: (i, dv) => this.impact(i, dv, true),
+    wallScrape: (i, slip, dv) => {
+      const b = this.robots[i]
+      const strength = Math.min(1, slip / 3.6) * Math.min(1, Math.sqrt(dv / 0.035))
+      if (strength < 0.045) return
+      // Keep the strongest sample in this tick for slower network snapshots.
+      if (b.scrape?.time !== this.time || strength > b.scrape.strength)
+        b.scrape = { time: this.time, strength }
+    },
   })
-  private impact(i: number, dv: number) {
+  private impact(i: number, dv: number, wall = false) {
     if (dv < 0.32) return
     const b = this.robots[i]
     // Use the impulse per unit mass, so grazing a wall or being tapped
     // by a lighter chassis feels different from a full-speed head-on hit.
     const strength = 0.12 + 0.88 * clamp((dv - 0.32) / 5.45, 0, 1)
-    if (!b.hit || this.time - b.hit.time > 0.12) b.hit = { time: this.time, strength }
+    if (!b.hit || this.time - b.hit.time > 0.12) b.hit = { time: this.time, strength, wall }
     else if (strength > b.hit.strength) b.hit.strength = strength
   }
   private flights: Flight[] = []
@@ -202,6 +216,7 @@ export class TeamGame {
   private misses: DisplayPiece[] = []
   private control = this.robots.map((b, i) => ({
     zebra: new ZebraPilot(i),
+    plan: new DrivePlan(),
     op: new Operator(),
     piece: b.mode,
     heading: i < 3 ? PI : 0,
@@ -341,6 +356,7 @@ export class TeamGame {
       const landedRow = f.motion.settledRow()
       const id = landedRow === undefined ? undefined : landedRow * 9 + (f.id % 9)
       if (id !== undefined && !grid.scores.has(id)) {
+        if (grid.gain(nodeInfo(id)).bonus) b.linkedAt = this.time
         grid.scores.set(id, config(id, f.piece))
         f.placed.push(id)
         b.scoredAt = this.time
@@ -746,6 +762,7 @@ export class TeamGame {
   changeOwner(i: number, operator: boolean) {
     const c = this.control[i]
     c.zebra.reset()
+    c.plan = new DrivePlan()
     c.goal = undefined
     c.assist = undefined
     c.aligning = false
@@ -841,16 +858,29 @@ export class TeamGame {
       if (correction && seat.driver?.turn) correction.omega = cmd.omega
       return correction ?? cmd
     })
+    const before = this.robots.map(({ x, z, yaw }) => ({ x, z, yaw }))
     this.world.step(this.robots, requests, dt, (i, j, hit) => {
       this.impact(i, hit.impulse / this.robots[i].mass)
       this.impact(j, hit.impulse / this.robots[j].mass)
     })
     this.tilts = stationTilts(this.robots)
+    this.cubes.step(dt, this.floor, before, this.robots, this.tilts, (i, strength) => {
+      this.robots[i].cubeHit = { time: this.time, strength }
+    })
   }
   frame(): Frame {
     const tilts = stationTilts(this.robots)
-    const pieces: DisplayPiece[] = this.floor.map((p) => ({ y: 0, roll: 0, ...p }))
-    pieces.push(...this.feeds.pieces(), ...this.outtakes.pieces(), ...this.misses)
+    const pieces: DisplayPiece[] = this.floor.map((p) => ({
+      y: terrainHeight(p.x, p.z, tilts),
+      roll: 0,
+      ...p,
+    }))
+    pieces.push(
+      ...this.cubes.pieces(),
+      ...this.feeds.pieces(),
+      ...this.outtakes.pieces(),
+      ...this.misses,
+    )
     for (const [i, grid] of this.grids.entries()) {
       for (const [id, c] of grid.scores) {
         const v = target(c)
@@ -878,10 +908,11 @@ export class TeamGame {
     })
     const coach = this.grids.map((grid, side) => {
       const plans = this.robots.slice(side * 3, side * 3 + 3).map((robot, j) => {
-        const { goal, assist, piece, end } = this.control[side * 3 + j]
+        const { goal, assist, piece, end, plan, practice } = this.control[side * 3 + j]
         const picking = robot.task === 'ground' || robot.task === 'single' || robot.task === 'shelf'
         return {
           robot,
+          preferredNode: practice ? undefined : plan.node,
           target: robot.held ? (goal?.id ?? assist?.id) : undefined,
           pickup: picking ? piece : goal?.piece,
           charging: this.time >= duration - returnTime || !!robot.docking,
@@ -903,6 +934,20 @@ export class TeamGame {
       coach,
       duration - returnTime - this.time,
     )
+    for (const [i, c] of this.control.entries()) {
+      if (c.practice) continue
+      const team = Math.floor(i / 3)
+      c.plan.review(
+        i,
+        this.robots,
+        coach[team].calls,
+        this.grids[team],
+        this.floor,
+        this.time,
+        duration - returnTime - this.time,
+        !!c.assist || !!c.goal || ['ground', 'single', 'shelf'].includes(this.robots[i].task),
+      )
+    }
     return {
       robots: this.robots,
       pieces,

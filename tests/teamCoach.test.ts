@@ -181,7 +181,7 @@ test('a driver hears the next pickup before release, and keeps it while the prel
   }
 })
 
-test('the coach drops a taken pickup mid-sentence and immediately calls the column on intake', () => {
+test('the coach finishes speech, discards taken targets and calls the latest column at the next gap', () => {
   const { game } = practice()
   const b = game.robots[0]
   b.held = null
@@ -198,18 +198,20 @@ test('the coach drops a taken pickup mid-sentence and immediately calls the colu
     { ...first, source: 1 },
   ]
   game.time += 0.04
-  expect(say(true)).toBe('')
+  expect(say(true)).toBeUndefined()
   game.time += 0.07
   expect(say()).toBeUndefined()
-  game.time += 0.07
+  game.time += 1.4
   const redirected = game.frame().coach[0].calls[0]!.pickup!
   expect(redirected.source).not.toBe('floor')
   expect(say()).toBe(describePickup(redirected, 0).voice)
-  b.held = 'cube'
+  b.held = redirected.piece
   game.time += 0.04
   b.collectedAt = game.time
   const id = game.frame().coach[0].calls[0]!.id
-  expect(say(true)).toBe('node' + (9 * Math.floor(id / 9) + column(0, id)))
+  expect(say(true)).toBeUndefined()
+  game.time += 1.6
+  expect(say()).toBe('node' + (9 * Math.floor(id / 9) + column(0, id)))
   game.time = duration - 16
   expect(game.frame().coach[0].calls[0]?.pickup).toBeUndefined()
   b.held = null
@@ -243,4 +245,83 @@ test('only the releasing crew gets the settled piece, including a mid-flight han
   finish()
   expect(s.game.robots[1].placed).toEqual([])
   expect(s.game.frame().coach[0].board[4]).toBe('cube')
+})
+
+test('coach pushes for the link through a wrong intake, then adapts when the opening closes', () => {
+  const { game, fill } = practice()
+  const b = game.robots[0]
+  Object.assign(b, { held: null, x: -4, z: 1.6 })
+  fill(6)
+  fill(7)
+  game.time = 14
+  const director = new Commentary()
+  const update = (dt: number, busy = false) => {
+    game.time += dt
+    const f = game.frame(),
+      call = f.coach[0].calls[0]!
+    return { call, voice: director.choose(f, 0, call, false, 'xbox', busy) }
+  }
+  const decision = update(0)
+  expect(decision.call).toMatchObject({ id: 8, piece: 'cone', link: true })
+  expect(decision.voice).toMatch(/^next.*Cone/)
+  b.held = 'cube'
+  b.collectedAt = game.time + 0.2
+  expect(update(0.2, true).voice).toBeUndefined()
+  const objection = update(1.35)
+  expect(objection.voice).toBe('wrongCone')
+  expect(objection.call.objection).toBe(true)
+  expect(cue(b, 0, objection.call, false)).toContain('RT / R2 / V')
+  expect(update(2.6).voice).toBe('againCone')
+  fill(8)
+  expect(update(0.12, true).call.objection).toBeUndefined()
+  expect(update(2.8).voice).toBe('acceptCube')
+  expect(update(0.5, true).call.piece).toBe('cube')
+  expect(b.held).toBe('cube')
+})
+
+test('a driver finding a different link earns an immediate change of plan', () => {
+  const { game, fill } = practice()
+  const b = game.robots[0]
+  Object.assign(b, { held: null, x: -4, z: 1.6 })
+  fill(6)
+  fill(7)
+  game.time = 20
+  expect(game.frame().coach[0].calls[0]?.piece).toBe('cone')
+  fill(0)
+  fill(2)
+  b.held = 'cube'
+  b.collectedAt = game.time
+  const f = game.frame(),
+    call = f.coach[0].calls[0]!
+  expect(call).toMatchObject({ link: true, piece: 'cube', alternative: true })
+  expect(new Commentary().choose(f, 0, call, false, 'xbox')).toBe('agreeCube')
+})
+
+test('aiming the AI intake at a cube keeps a requested cone visible through the actual grab', () => {
+  const { game, fill, seats, tick } = practice()
+  const b = game.robots[0]
+  Object.assign(b, { held: null, x: -2.25, yaw: Math.PI, z: 0.6 })
+  game.time = 12
+  seats[0].operator = undefined
+  fill(6)
+  fill(7)
+  const call = () => game.frame().coach[0].calls[0]!
+  expect(call()).toMatchObject({ id: 8, piece: 'cone', link: true })
+  const cube = game.floor.find((p) => p.x > -5 && p.piece === 'cube')!
+  b.z = cube.z
+  b.x = cube.x + 1.58
+  const driver = seats[0].driver!
+  driver.align = true
+  for (let j = 0; j < 100 && !b.held; j++) {
+    driver.forward = j < 24 ? 0.36 : 0
+    game.step(1 / 60, seats)
+    const c = call()
+    expect(c.piece).toBe('cone')
+    if (!b.held) expect(cue(b, 0, c, false)).not.toContain('Drop')
+  }
+  expect(b.held).toBe('cube')
+  expect(call().objection).toBe(true)
+  expect(cue(b, 0, call(), false)).toContain('Drop')
+  tick(320, 1)
+  expect(call()).toMatchObject({ alternative: true, piece: 'cube' })
 })

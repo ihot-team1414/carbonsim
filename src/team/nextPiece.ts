@@ -5,9 +5,10 @@ import { chute, dock, floorGoal, reflect, shelfReach, shelves, side, type Goal }
 import { endgame, returnTime } from './balance'
 import { nodeZ, type Call } from './coach'
 import type { Cargo } from './feeds'
+import { samePickup, type DrivePlan } from './strategy'
 import type { Robot } from './game'
 
-type Control = { goal?: Goal; assist?: Goal; dropped?: Cargo; practice: boolean }
+type Control = { goal?: Goal; assist?: Goal; dropped?: Cargo; practice: boolean; plan: DrivePlan }
 export type Pickup = {
   piece: Piece
   source: 'floor' | 'single' | 'double'
@@ -77,6 +78,7 @@ export function planPickups(
       goal = goals[i]
     if (!call || b.docking) continue
     const forecasting = !!b.held || call.pending
+    const wanted = controls[i].practice ? undefined : controls[i].plan.request
     if (!b.held) {
       if (goal?.item && floor.includes(goal.item)) {
         call.pickup = onFloor(goal.item)
@@ -119,7 +121,11 @@ export function planPickups(
         const node = nodeInfo(n)
         if (!matches(piece, node.row, node.col)) continue
         const gain = grid.gain(node)
-        const merit = gain.total - 0.45 * abs(nodeZ(n) - z) + (piece === call.piece ? 0.4 : 0)
+        const merit =
+          gain.total -
+          0.45 * abs(nodeZ(n) - z) +
+          (piece === call.piece ? 0.4 : 0) +
+          (n === wanted?.id ? 0.9 : 0)
         if (merit > value) {
           value = merit
           id = n
@@ -132,7 +138,12 @@ export function planPickups(
         // Leave room to stop, grip, return and release before the climb.
         if ((distance + back) / 3.5 + 2.4 > seconds) return
         const score =
-          controls[i].practice && item ? 30 - distance : value - 0.34 * (distance + back) - penalty
+          controls[i].practice && item
+            ? 30 - distance
+            : value -
+              0.34 * (distance + back) -
+              penalty +
+              (samePickup(wanted?.pickup, p) ? 1.65 : 0)
         if (score > best) {
           best = score
           choice = { pickup: p, item, id }
@@ -175,6 +186,7 @@ export function planPickups(
     const { pickup, item, id } = choice
     if (item) claimed.add(item)
     call.pickup = pickup
+    call.pickupId = id
     if (!forecasting && (id !== call.id || pickup.piece !== call.piece)) {
       busy[team].delete(call.id)
       const gain = grids[team].gain(nodeInfo(id))

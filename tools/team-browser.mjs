@@ -44,12 +44,19 @@ async function tab(url, offline = false, usb = false) {
         .subarray(offset, offset + buffer.sampleRate)
         .some((sample) => Math.abs(sample) > 0.01)
       const sound = {
-        channel: this.loop ? 'crowd' : args.length === 3 ? 'coach' : 'field',
+        channel: this.loop
+          ? buffer.duration === 2
+            ? 'robots'
+            : 'crowd'
+          : args.length === 3
+            ? 'coach'
+            : 'field',
+        start: this.context.currentTime,
         audible,
         ended: false,
       }
       window.sounds.push(sound)
-      this.addEventListener('ended', () => (sound.ended = true))
+      this.addEventListener('ended', () => (sound.ended = this.context.currentTime))
       return start.apply(this, args)
     }
     window.testPads = [0, 1].map((index) => ({
@@ -92,12 +99,15 @@ const impacts = (page) => page.evaluate(() => window.impacts)
 async function audioCheck(page) {
   await page.waitForFunction(() => window.sounds.every((sound) => sound.ended))
   const sounds = await page.evaluate(() => window.sounds)
-  for (const channel of ['field', 'crowd', 'coach'])
+  for (const channel of ['field', 'crowd', 'coach', 'robots'])
     assert.ok(
       sounds.some((s) => s.channel === channel && s.audible),
       'Missing ' + channel,
     )
   assert.equal(sounds.filter((s) => s.channel === 'field').length, 1)
+  const speech = sounds.filter((s) => s.channel === 'coach')
+  for (let i = 1; i < speech.length; i++)
+    assert.ok(speech[i].start >= speech[i - 1].ended + 0.14, 'Coach interrupted another line')
 }
 async function centered(page) {
   const score = await page.locator('#crewScoreboard').boundingBox()

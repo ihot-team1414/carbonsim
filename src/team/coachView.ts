@@ -8,6 +8,10 @@ import { fk } from '../kinematics'
 // The visual cue and its spoken equivalent follow the same decision.
 export function instruction(b: Robot, i: number, call: Call, operator: boolean) {
   const say = (text: string, voice?: string) => ({ text, voice })
+  if (call.objection && !b.held)
+    return say('Stay on the ' + call.piece + (call.link ? ' for the link' : ''))
+  if (call.objection)
+    return say('Drop with RT / R2 / V · Get the ' + call.piece + (call.link ? ' for the link' : ''))
   if (call.pending) return say('Released · Waiting for the piece to settle')
   if (
     b.alignment &&
@@ -138,7 +142,7 @@ export function driveCoach(panel: HTMLElement) {
     panel.dataset.piece = call?.piece ?? ''
     next.hidden = !target || charge
     if (target && !charge) {
-      label.textContent = b.held || call.pending ? 'Next' : 'Get'
+      label.textContent = !call.objection && (b.held || call.pending) ? 'Next' : 'Get'
       pickup.textContent =
         (target.piece === 'cone' ? 'Cone' : 'Cube') + ' · ' + describePickup(target, i).label
       next.dataset.piece = target.piece

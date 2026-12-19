@@ -15,6 +15,7 @@ export function nodeZ(id: number) {
 type Plan = {
   robot: Robot
   target?: number
+  preferredNode?: number
   pickup?: Piece
   charging: boolean
   armPiece: Piece
@@ -29,6 +30,9 @@ export type Call = {
   arm: 'select' | 'moving' | 'ready'
   pending: boolean
   pickup?: Pickup
+  pickupId?: number
+  objection?: boolean
+  alternative?: boolean
 }
 
 // Run once on the host for both seats. Don't change the AI's destinations
@@ -76,6 +80,7 @@ export function coachGrid(grid: Match, plans: Plan[], flights: Pending[]) {
       // the grid. Use the actual node ID for points, never the displayed number.
       const value =
         (n.id === target ? 100 : 0) +
+        (n.id === plans[i].preferredNode ? 1.35 : 0) +
         (b.held && n.row === row ? 30 : 0) +
         (piece === preferred ? 1 : 0) +
         n.points -
