@@ -1,3 +1,4 @@
+import { sceneReady } from '../scene-ready.mjs'
 // Exercise the actual portable build through a horn with the default match loop.
 import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
@@ -18,7 +19,7 @@ try {
   const url = pathToFileURL(resolve('output/Arm Lab 2024.html'))
   url.search = '?seed=51&speed=4&view=field&defense=flex'
   await page.goto(url.href)
-  await page.locator('#loading').waitFor({ state: 'hidden' })
+  await sceneReady(page)
   const read = (id) => page.locator('#' + id).textContent()
   const seed = async () =>
     new URL(await page.locator('#repeatRun').getAttribute('href')).searchParams.get('seed')
@@ -242,15 +243,17 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)
   url.search = '?seed=51&paused=1'
   await page.goto(url.href)
-  await page.locator('#loading').waitFor({ state: 'hidden' })
+  await sceneReady(page)
   assert.equal(await page.locator('#homeDefense').inputValue(), 'adaptive')
   assert.equal(await page.locator('#defense').inputValue(), 'random')
   assert.equal(await read('opponentRead'), 'Starts in Teleop')
   assert.equal(await read('livePlan'), 'Double passing')
   assert.match(await read('teamPlan'), /P1 passes through the Stage/)
-  url.search = '?homeDefense=adaptive&defense=double&role=stage&seed=1414&speed=4&view=field'
+  // As in encoreScout.test, leave the Amp charged so the opening relay trial
+  // expires even if the alliance could keep renewing successful windows.
+  url.search = '?homeDefense=adaptive&defense=double&role=stage&timing=manual&seed=1414&speed=4&view=field'
   await page.goto(url.href)
-  await page.locator('#loading').waitFor({ state: 'hidden' })
+  await sceneReady(page)
   await page.locator('#strategy').click()
   await page.waitForFunction(
     () => document.querySelector('#livePlan').textContent === 'Single + defense',
@@ -283,7 +286,7 @@ try {
   assert.equal(await page.locator('#scouting').isVisible(), false)
   url.search = '?seed=930&role=cycler&homeDefense=steal&defense=double&view=field&speed=4'
   await page.goto(url.href)
-  await page.locator('#loading').waitFor({ state: 'hidden' })
+  await sceneReady(page)
   assert.match(
     await read('teamPlan'),
     /P1 cycles from cleanup.*1414 hunts loose Notes.*P2 guards the rail/,
@@ -318,7 +321,7 @@ try {
   url.search =
     '?seed=1414&homeDefense=adaptive&defense=adaptive&difficulty=overpowered&comms=noisy&view=field&speed=4'
   await page.goto(url.href)
-  await page.locator('#loading').waitFor({ state: 'hidden' })
+  await sceneReady(page)
   await page.locator('#strategy').click()
   await page.waitForFunction(
     () => document.querySelector('#radioDetail').textContent.includes('average'),

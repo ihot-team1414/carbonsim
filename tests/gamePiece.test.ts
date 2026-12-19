@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import * as T from 'three'
-import { cubeSkin, gamePiece, setCubePrintFrame } from '../src/gamePiece'
-import { REAR_HALF_SPACING } from '../src/intake'
+import { cubeSkin, gamePiece, setCubePrintFrame } from '../src/2023/renderer/gamePiece'
+import { REAR_HALF_SPACING } from '../src/2023/intake'
 import {
   CONE_HEIGHT,
   CONE_REACH,
@@ -14,7 +14,7 @@ import {
   REAR_ROLLER,
   ROLLER_HALF_SPACING,
   ROLLER_RADIUS,
-} from '../src/kinematics'
+} from '../src/2023/kinematics'
 
 // Project each triangle edge into the plane perpendicular to the roller.
 // A chord can cut through the tread even when both endpoints are clear.

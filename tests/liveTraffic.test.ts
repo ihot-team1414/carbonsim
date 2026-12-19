@@ -1,10 +1,10 @@
 import { expect, test } from 'bun:test'
-import { clearance, steer } from '../src/avoidance'
-import { LiveContact } from '../src/contacts'
-import { Driver } from '../src/drive'
-import { defaults, DRIVE_SPEED } from '../src/motion'
-import { stop } from '../src/physics'
-import { Traffic } from '../src/traffic'
+import { clearance, steer } from '../src/2023/avoidance'
+import { LiveContact } from '../src/2023/contacts'
+import { Driver } from '../src/2023/drive'
+import { defaults, DRIVE_SPEED } from '../src/2023/motion'
+import { stop } from '../src/2023/physics'
+import { Traffic } from '../src/2023/traffic'
 
 const open = { x: -6, z: 1, yaw: 0 }
 const forward = { vx: DRIVE_SPEED, vz: 0, omega: 0 }

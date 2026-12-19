@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
-import { createCapture, MAX_FEED_ERROR } from '../src/capture'
-import { FIELD_MAX_Z } from '../src/fieldLayout'
-import { rollerContact } from '../src/intake'
+import { createCapture, MAX_FEED_ERROR } from '../src/2023/capture'
+import { FIELD_MAX_Z } from '../src/2023/fieldLayout'
+import { rollerContact } from '../src/2023/intake'
 import {
   BUMPER,
   CONE_HEIGHT,
@@ -12,7 +12,7 @@ import {
   sourcePoint,
   startingBase,
   type Pose,
-} from '../src/motion'
+} from '../src/2023/motion'
 
 for (const source of ['low', 'high', 'floor'] as const)
   for (const piece of ['cube', 'cone'] as const) {

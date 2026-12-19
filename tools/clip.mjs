@@ -1,3 +1,4 @@
+import { sceneReady } from './scene-ready.mjs'
 import { chromium } from 'playwright'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -21,7 +22,7 @@ try {
   })
   const app = pathToFileURL(resolve('output/Arm Lab.html')).href
   await page.goto(app + '?seed=1414')
-  await page.locator('#loading').waitFor({ state: 'hidden' })
+  await sceneReady(page)
   mkdirSync('output/frames', { recursive: true })
   let n = 0
   const press = (k) => page.keyboard.press(k)
@@ -78,7 +79,7 @@ try {
   await capture(0.4, true)
   // Replay the unassisted collision at normal speed, then slow down.
   await page.goto(app + '?assist=0&seed=0')
-  await page.locator('#loading').waitFor({ state: 'hidden' })
+  await sceneReady(page)
   await press('Backslash')
   await capture(2.44)
   await press('BracketLeft')
@@ -127,7 +128,7 @@ try {
   await capture(0.55, true)
   // Show an unsuccessful feed at normal speed, then collect the same cone.
   await page.goto(pathToFileURL(resolve('output/Arm Lab.html')).href + '?seed=0&traffic=0&feed=32')
-  await page.locator('#loading').waitFor({ state: 'hidden' })
+  await sceneReady(page)
   await capture(1.2)
   console.log('Miss', await read('#status'))
   await capture(1.28)

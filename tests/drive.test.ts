@@ -20,10 +20,10 @@ import {
   STEP,
   RAD,
   type Config,
-} from '../src/motion'
-import { Driver, INCH, extent } from '../src/drive'
-import { chassis, swerve, dynamics } from '../src/physics'
-import { outfeed } from '../src/pieceMotion'
+} from '../src/2023/motion'
+import { Driver, INCH, extent } from '../src/2023/drive'
+import { chassis, swerve, dynamics } from '../src/2023/physics'
+import { outfeed } from '../src/2023/pieceMotion'
 test('swerve inverse and forward maps round trip field-relative body twists', () => {
   for (const yaw of [-2.7, -0.52, 0, 0.5, 3])
     for (const t of [

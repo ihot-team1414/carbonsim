@@ -1,12 +1,12 @@
 import { expect, test } from 'bun:test'
-import { TeamGame, names } from '../src/team/game'
-import { idle } from '../src/team/controls'
-import { impactRumble } from '../src/team/haptics'
-import { driveSound } from '../src/team/robotAudio'
-import { FIELD_MIN_Z, stations } from '../src/fieldLayout'
-import { LooseCubes } from '../src/team/looseCubes'
-import type { Cargo } from '../src/team/feeds'
-import { field } from '../src/team/alignment'
+import { TeamGame, names } from '../src/2023/team/game'
+import { idle } from '../src/2023/team/controls'
+import { impactRumble } from '../src/2023/ui/team/haptics'
+import { driveSound } from '../src/2023/ui/team/robotAudio'
+import { FIELD_MIN_Z, stations } from '../src/2023/fieldLayout'
+import { LooseCubes } from '../src/2023/team/looseCubes'
+import type { Cargo } from '../src/2023/team/feeds'
+import { field } from '../src/2023/team/alignment'
 
 function strike(speed: number, offset = 0) {
   const cube: Cargo = { piece: 'cube', x: -5, z: 0, source: 0 }

@@ -1,7 +1,7 @@
-import { zebraMatches } from '../src/zebra'
-import { defaults, plan, GRID, BUMPER, laneZ } from '../src/motion'
-import { nodeInfo } from '../src/match'
-import { draw } from '../src/variation'
+import { zebraMatches } from '../src/2023/zebra'
+import { defaults, plan, GRID, BUMPER, laneZ } from '../src/2023/motion'
+import { nodeInfo } from '../src/2023/match'
+import { draw } from '../src/2023/variation'
 export const sf8 = zebraMatches.find((m) => m.match.endsWith('sf8m1'))!
 export const witnesses = [
   {

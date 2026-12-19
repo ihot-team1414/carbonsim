@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import * as T from 'three'
-import { HAND, L1, L2, ROLLER_HALF_SPACING, ROLLER_RADIUS } from '../src/kinematics'
-import { bindRayLighting } from '../src/rayLighting'
+import { HAND, L1, L2, ROLLER_HALF_SPACING, ROLLER_RADIUS } from '../src/2023/kinematics'
+import { bindRayLighting } from '../src/2023/renderer/rayLighting'
 
 function rig() {
   const base = new T.Group(),

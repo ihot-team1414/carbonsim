@@ -12,8 +12,8 @@ import {
   objectRoll,
   plan,
   type Piece,
-} from '../src/motion'
-import { outfeed, releaseMotion } from '../src/pieceMotion'
+} from '../src/2023/motion'
+import { outfeed, releaseMotion } from '../src/2023/pieceMotion'
 
 function placement(piece: Piece, row: number, gap = 0, seed = 0) {
   const col = piece === 'cube' ? 1 : 2

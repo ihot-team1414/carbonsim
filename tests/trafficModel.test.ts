@@ -1,10 +1,10 @@
 import { expect, test } from 'bun:test'
 import * as T from 'three'
-import { stations, terrainPose } from '../src/terrain'
-import { trafficModel } from '../src/trafficModel'
-import { BUMPER, folded, grip, ik, RAD } from '../src/kinematics'
-import { practiceModels } from '../src/team/fleet'
-import { zebraMatches } from '../src/zebra'
+import { stations, terrainPose } from '../src/2023/terrain'
+import { trafficModel } from '../src/2023/renderer/trafficModel'
+import { BUMPER, folded, grip, ik, RAD } from '../src/2023/kinematics'
+import { practiceModels } from '../src/2023/renderer/team/fleet'
+import { zebraMatches } from '../src/2023/zebra'
 
 const teams = [123, 456, 789, 2345, 6789].map((team, i) => ({
   team,

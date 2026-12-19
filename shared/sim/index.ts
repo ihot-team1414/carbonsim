@@ -18,3 +18,6 @@ export {
   type Robot,
   type Track,
 } from './perception'
+
+// Planned samples are also carried by recordings when rendering is disabled.
+export type RoutePoint = { x: number; z: number; plannedSpeed?: number }

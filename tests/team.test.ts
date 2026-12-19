@@ -9,11 +9,11 @@ import {
   parseInput,
   readControls,
   type Pad,
-} from '../src/team/controls'
-import { driveRequest, duration, names, TeamGame, type Crew } from '../src/team/game'
-import { lineup, Session } from '../src/team/session'
-import { defaults, startingBase, HIGH_X, CONE_Z } from '../src/motion'
-import { stations } from '../src/fieldLayout'
+} from '../src/2023/team/controls'
+import { driveRequest, duration, names, TeamGame, type Crew } from '../src/2023/team/game'
+import { lineup, Session } from '../src/2023/team/session'
+import { defaults, startingBase, HIGH_X, CONE_Z } from '../src/2023/motion'
+import { stations } from '../src/2023/fieldLayout'
 
 const pad = (pressed: number[] = [], axes: number[] = []): Pad => ({
   axes,
@@ -321,4 +321,34 @@ test('all twelve seats can be controlled independently and vacated mid-match', (
   s.seats.leave(11)
   expect(s.seats.read(11, 170)).toBeUndefined()
   expect(s.seats.read(10, 170)?.drive.forward).toBe(1)
+})
+
+test('players can rename only themselves and retain names through a reset', () => {
+  const s = new Session()
+  s.receive(0, { name: 'Maya' }, 0)
+  s.receive(4, { player: 0, name: '  Lex\u202e   42\n' }, 0)
+  expect(s.snapshot().players).toEqual({ 0: 'Maya', 4: 'Lex 42' })
+  s.receive(4, { seat: 3 }, 0)
+  s.reset()
+  expect(s.snapshot().players?.[4]).toBe('Lex 42')
+  s.disconnect(4)
+  expect(s.snapshot().players).toEqual({ 0: 'Maya' })
+  expect(s.snapshot().owners[3]).toBeNull()
+})
+
+test('the horn freezes the result, rematches use the remaining players', () => {
+  const s = new Session()
+  s.receive(3, { name: 'A'.repeat(100) }, 0)
+  s.receive(3, { seat: 2 }, 0)
+  s.game.time = duration - 1 / 60
+  s.running = true
+  s.advance(10, 0.1)
+  expect(s.running).toBeFalse()
+  s.disconnect(3)
+  expect(s.snapshot().players?.[3]).toBe('A'.repeat(16))
+  expect(s.snapshot().owners[2]).toBe(3)
+  s.reset()
+  expect(s.snapshot().frame.time).toBe(0)
+  expect(s.snapshot().owners[2]).toBeNull()
+  expect(s.snapshot().players?.[3]).toBeUndefined()
 })

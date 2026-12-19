@@ -9,7 +9,7 @@ import {
   redirect,
   fromBase,
   endBase,
-} from '../src/match'
+} from '../src/2023/match'
 import {
   defaults,
   DRIVE_ACCEL,
@@ -22,10 +22,10 @@ import {
   extent,
   matches,
   type Config,
-} from '../src/motion'
-import { stations, terrainPose } from '../src/terrain'
-import { fieldClear } from '../src/navigation'
-import { Driver } from '../src/drive'
+} from '../src/2023/motion'
+import { stations, terrainPose } from '../src/2023/terrain'
+import { fieldClear } from '../src/2023/navigation'
+import { Driver } from '../src/2023/drive'
 
 test('links can span sections but cannot share a piece or wrap rows', () => {
   for (const [nodes, n] of [

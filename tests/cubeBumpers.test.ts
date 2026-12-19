@@ -1,12 +1,12 @@
 import { expect, test } from 'bun:test'
 import { Quaternion, Vector3 } from 'three'
-import type { Forecast } from '../src/avoidance'
-import { cubeBumpers, type Surface } from '../src/cubeBumpers'
-import { deflectedThrow, freeThrowClear, restoreDeflection, throwFor } from '../src/cubeThrow'
-import { cubeTumble, support } from '../src/cubeTumble'
-import { FIELD_MAX_Z, HIGH_X } from '../src/fieldLayout'
-import { grip } from '../src/kinematics'
-import { zebraMatches } from '../src/zebra'
+import type { Forecast } from '../src/2023/avoidance'
+import { cubeBumpers, type Surface } from '../src/2023/cubeBumpers'
+import { deflectedThrow, freeThrowClear, restoreDeflection, throwFor } from '../src/2023/cubeThrow'
+import { cubeTumble, support } from '../src/2023/cubeTumble'
+import { FIELD_MAX_Z, HIGH_X } from '../src/2023/fieldLayout'
+import { grip } from '../src/2023/kinematics'
+import { zebraMatches } from '../src/2023/zebra'
 
 const half = grip('cube')
 const stationary = { x: 0, z: 0, yaw: 0, vx: 0, vz: 0 }

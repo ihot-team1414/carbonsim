@@ -460,7 +460,7 @@ test('wing raids return the same Note, Source pressure draws screens, offense st
 
 test('each traffic shooter follows its own mechanism on either alliance', async () => {
   const { Scene, Group } = await import('three')
-  const { createTraffic } = await import('../src/2024/arena')
+  const { createTraffic } = await import('../src/2024/renderer/arena')
   const scene = new Scene()
   const traffic = createTraffic(scene)
   const robots = scene.getObjectByName('Match traffic')!.children

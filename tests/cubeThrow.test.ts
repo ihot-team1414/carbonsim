@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test'
 import { Euler, Matrix4, Quaternion, Vector3 } from 'three'
-import { cubeLanding, cubeThrow, throwFor } from '../src/cubeThrow'
-import { FIELD_MAX_Z, HIGH_X, LOW_X } from '../src/fieldLayout'
-import { cubeExtent, grip, RAD } from '../src/kinematics'
+import { cubeLanding, cubeThrow, throwFor } from '../src/2023/cubeThrow'
+import { FIELD_MAX_Z, HIGH_X, LOW_X } from '../src/2023/fieldLayout'
+import { cubeExtent, grip, RAD } from '../src/2023/kinematics'
 
 const { at, impact, duration } = cubeThrow
 const half = grip('cube')

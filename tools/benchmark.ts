@@ -1,9 +1,9 @@
 // bun tools/benchmark.ts [seed] [cycles] [match index] [team index]
 // Mirror Auto's handoffs, observations and collision clock. The launch
 // interval starts at the preceding release and ends at 0.2 m/s.
-import { Traffic } from '../src/traffic'
-import { terrainPose } from '../src/terrain'
-import { Match, departure, endBase, idOf, launchTime } from '../src/match'
+import { Traffic } from '../src/2023/traffic'
+import { terrainPose } from '../src/2023/terrain'
+import { Match, departure, endBase, idOf, launchTime } from '../src/2023/match'
 import {
   defaults,
   startingBase,
@@ -13,14 +13,14 @@ import {
   fk,
   folded,
   type Plan,
-} from '../src/motion'
-import { trafficRisk } from '../src/avoidance'
-import { draw, nextDelivery } from '../src/variation'
-import { zebraMatches } from '../src/zebra'
-import { checkRoute, retryThrow, rejoin } from '../src/rejoin'
-import { resumeSource } from '../src/recovery'
-import { openingTime } from '../src/opening'
-import { Compliance } from '../src/compliance'
+} from '../src/2023/motion'
+import { trafficRisk } from '../src/2023/avoidance'
+import { draw, nextDelivery } from '../src/2023/variation'
+import { zebraMatches } from '../src/2023/zebra'
+import { checkRoute, retryThrow, rejoin } from '../src/2023/rejoin'
+import { resumeSource } from '../src/2023/recovery'
+import { openingTime } from '../src/2023/opening'
+import { Compliance } from '../src/2023/compliance'
 import { routeClear } from '../tests/routeClearance'
 
 const seed = Number(process.argv[2] ?? 0) >>> 0

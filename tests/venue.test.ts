@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import * as T from 'three'
-import { createVenue } from '../src/venue'
-import { FIELD_CENTER_X as cx, FIELD_CENTER_Z as cz } from '../src/fieldLayout'
+import { createVenue } from '../src/2023/renderer/venue'
+import { FIELD_CENTER_X as cx, FIELD_CENTER_Z as cz } from '../src/2023/fieldLayout'
 
 test('one static riser batch shades the feet of all eight seats in each bank', () => {
   const scene = new T.Scene()

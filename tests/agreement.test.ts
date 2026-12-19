@@ -1,10 +1,10 @@
 import { expect, test } from 'bun:test'
 import { existsSync, readFileSync } from 'node:fs'
-import { gridAgreement, priorGridVisits } from '../src/agreement'
-import { FIELD_MAX_X, FIELD_MAX_Z, FIELD_MIN_X, FIELD_MIN_Z, GRID } from '../src/fieldLayout'
-import { STEP } from '../src/kinematics'
-import { zebraMatches } from '../src/zebra'
-import { zebraData } from '../src/zebraData'
+import { gridAgreement, priorGridVisits } from '../src/2023/agreement'
+import { FIELD_MAX_X, FIELD_MAX_Z, FIELD_MIN_X, FIELD_MIN_Z, GRID } from '../src/2023/fieldLayout'
+import { STEP } from '../src/2023/kinematics'
+import { zebraMatches } from '../src/2023/zebra'
+import { zebraData } from '../src/2023/zebraData'
 
 const matchKey = (sf: number) => `2023cmptx_sf${sf}m1`
 

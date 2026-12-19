@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test'
-import { Alliance, type AllyPickup, type Roster } from '../src/alliance'
-import { Match, idOf, nodeInfo, type Placement } from '../src/match'
-import { defaults, laneZ, matches, plan, startingBase, target } from '../src/motion'
-import { Traffic } from '../src/traffic'
-import { zebraMatches } from '../src/zebra'
+import { Alliance, type AllyPickup, type Roster } from '../src/2023/alliance'
+import { Match, idOf, nodeInfo, type Placement } from '../src/2023/match'
+import { defaults, laneZ, matches, plan, startingBase, target } from '../src/2023/motion'
+import { Traffic } from '../src/2023/traffic'
+import { zebraMatches } from '../src/2023/zebra'
 import { allianceTotals, gameOptions } from '../tools/game'
 
 const shelf: AllyPickup = { team: 973, source: 'shelf-left', x: -12.4, z: 3.3 }

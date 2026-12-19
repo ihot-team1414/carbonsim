@@ -1,8 +1,8 @@
 import { test, expect } from 'bun:test'
-import { Driver } from '../src/drive'
-import { fieldClear } from '../src/navigation'
-import { BUMPER, GRID, defaults, extent, laneZ, plan } from '../src/motion'
-import { stations, terrainPose } from '../src/terrain'
+import { Driver } from '../src/2023/drive'
+import { fieldClear } from '../src/2023/navigation'
+import { BUMPER, GRID, defaults, extent, laneZ, plan } from '../src/2023/motion'
+import { stations, terrainPose } from '../src/2023/terrain'
 
 test('the cable lane crosses the protector in both directions and clears the station guards', () => {
   for(const source of ['low','high','floor'] as const)
