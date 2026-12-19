@@ -1,11 +1,20 @@
 import { expect, test } from 'bun:test'
-import { collide, FieldContacts, stop, type Body } from '../shared/physics'
+import {
+  busVoltage,
+  collide,
+  DriveWorld,
+  dynoMotor,
+  FieldContacts,
+  stop,
+  type Body,
+} from '../shared/physics'
 import { FIELD_CENTER_X, FIELD_MIN_Z, FIELD_MAX_Z } from '../src/fieldLayout'
 import { GRID } from '../src/motion'
 import { cue } from '../src/team/coachView'
 import { idle, readControls } from '../src/team/controls'
 import { bumperRebound, dock, duration, names, side, TeamGame, type Crew } from '../src/team/game'
-import { impactRumble } from '../src/team/haptics'
+import { impactRumble, vibrate } from '../src/team/haptics'
+import { teamDrive, teamLimits } from '../src/team/drivetrain'
 
 function practice() {
   const game = new TeamGame()
@@ -118,14 +127,13 @@ test('delivered cubes are real pickup targets for the AI operator on each allian
   expect(game.floor.some((p) => p.source !== undefined)).toBe(false)
 })
 
-test('progressive controls preserve direction, soften aim, swap sticks and still hit full scale', () => {
+test('cubic controls preserve direction, soften aim, swap sticks and still hit full scale', () => {
   const read = (axes: number[], translation: 'right' | 'left' = 'right') =>
-    readControls(new Set(), { axes, buttons: [] }, undefined, { translation, curve: 'progressive' })
-      .drive
+    readControls(new Set(), { axes, buttons: [] }, undefined, { translation, curve: 'cubic' }).drive
   const right = read([0.55, 0.99, 0.33, -0.44])
   expect(right.right / right.forward).toBeCloseTo(0.75)
-  expect(Math.hypot(right.forward, right.right)).toBeCloseTo(0.2825)
-  expect(right.turn).toBeCloseTo(0.2375)
+  expect(Math.hypot(right.forward, right.right)).toBeCloseTo(0.125)
+  expect(right.turn).toBeCloseTo(0.125)
   expect(read([0.33, -0.44, 0.55, -0.9], 'left')).toEqual(right)
   const full = read([-1, 0, 1, -1])
   expect(Math.hypot(full.forward, full.right)).toBeCloseTo(1)
@@ -145,6 +153,67 @@ const body = (x: number, vx: number): Body => ({
 })
 const energy = (b: Body) =>
   0.5 * b.mass * (b.vx * b.vx + b.vz * b.vz + (2 / 3) * b.half * b.half * b.omega * b.omega)
+test('MK5 R2 wheel speed and loaded torque match the X60 FOC dyno sweep', () => {
+  const d = teamDrive
+  const speed = (rpm: number) => (rpm * Math.PI * d.wheelRadius) / (30 * d.driveRatio)
+  expect(d.driveRatio).toBeCloseTo(6.026786, 5)
+  expect(speed(5800) / 0.3048).toBeCloseTo(16.8, 1)
+  // RPM, Nm at the motor shaft, stator amps at 12 V from CTR's CSV.
+  for (const [rpm, nm, amps] of [
+    [0, 9.361526464, 476.0982479],
+    [2900, 4.6683409454, 239.169924941],
+    [5000, 1.269827294, 67.60113935],
+    [5784.64811118, 0, 3.49584242],
+  ]) {
+    const motor = dynoMotor(d, speed(rpm), nm * d.driveRatio * d.efficiency)
+    expect(motor.current).toBeCloseTo(amps, 6)
+    expect(motor.volts).toBeCloseTo(12, 6)
+  }
+})
+test('full throttle launches on tire grip then tapers as the four modules load the battery', () => {
+  const robot = body(0, 0)
+  const world = new DriveWorld({ bounds: [-20, 20, -20, 20] }, teamLimits, teamDrive)
+  const samples: number[] = []
+  let minBus = Infinity,
+    maxAmps = 0,
+    maxSupply = 0
+  const power = teamDrive.power!
+  for (let k = 1; k <= 72; k++) {
+    world.step([robot], [{ ...stop, vx: 4.8 }], 1 / 60, undefined, (_, wheels) => {
+      const watts = wheels.reduce((sum, w) => sum + Math.max(0, w.current * w.volts), 0)
+      const bus = busVoltage(power, watts)
+      minBus = Math.min(minBus, bus)
+      for (const w of wheels) {
+        maxAmps = Math.max(maxAmps, w.current)
+        maxSupply = Math.max(maxSupply, (w.current * w.volts) / bus)
+        expect(w.volts).toBeLessThanOrEqual(bus + 1e-6)
+      }
+    })
+    if (k % 6 === 0) samples.push(robot.vx)
+  }
+  expect(samples[0]).toBeCloseTo(0.1 * 9.80665 * power.grip, 2)
+  expect(samples[4] - samples[3]).toBeLessThan(samples[1] - samples[0])
+  expect(samples[6]).toBeCloseTo(4.8, 4)
+  expect(maxAmps).toBeLessThanOrEqual(teamDrive.currentLimit)
+  expect(maxSupply).toBeLessThanOrEqual(power.supplyLimit)
+  expect(minBus).toBeLessThan(11)
+})
+test('wall rebound is visible under continued forward power without jittering at rest', () => {
+  const { game, seats, tick } = practice()
+  const b = game.robots[1]
+  const face = FIELD_MIN_Z + b.half
+  Object.assign(b, { x: -5, z: face + 0.001, vz: -4 })
+  seats[1].driver!.right = 1
+  let clearance = 0
+  for (let j = 0; j < 65; j++) {
+    tick(1)
+    clearance = Math.max(clearance, b.z - face)
+  }
+  expect(clearance).toBeGreaterThan(0.18)
+  expect(clearance).toBeLessThan(0.22)
+  expect(b.z).toBeCloseTo(face, 4)
+  expect(b.vz).toBeCloseTo(0, 4)
+})
 test('fast bumpers separate with conserved momentum, sustained slow pushes do not bounce', () => {
   for (const v of [0.15, 2.5]) {
     const a = body(0, v),
@@ -153,7 +222,7 @@ test('fast bumpers separate with conserved momentum, sustained slow pushes do no
     const hit = collide(a, b, bumperRebound)!
     expect(hit.closing).toBeCloseTo(2 * v)
     expect(a.vx + b.vx).toBeCloseTo(0)
-    expect(b.vx - a.vx).toBeCloseTo(v === 0.15 ? 0 : 2 * v * 0.28)
+    expect(b.vx - a.vx).toBeCloseTo(v === 0.15 ? 0 : 2 * v * 0.52)
     expect(energy(a) + energy(b)).toBeLessThan(incoming)
   }
 })
@@ -166,7 +235,7 @@ test('a rail reverses the normal, keeps the tangent, and a corner hit turns the 
     wall.constrain(b)
     expect(b.vz).toBe(1)
     expect(energy(b)).toBeLessThan(before)
-    if (!yaw) expect(b.vx).toBeCloseTo(4 * 0.28)
+    if (!yaw) expect(b.vx).toBeCloseTo(4 * 0.52)
     else expect(Math.abs(b.omega)).toBeGreaterThan(1)
   }
 })
@@ -219,4 +288,33 @@ test('rumble uses the seat, ignores replays, muted hits and late joins, and re-a
   frame.robots[1].hit = { time: 0.1, strength: 0.25 }
   tick(0.12)
   expect(effects).toEqual([0.6, 0.25])
+})
+test('trigger effects fall back to handles and pulse on browser errors', async () => {
+  const calls: string[] = []
+  const ok = await vibrate(
+    {
+      id: 'Xbox',
+      index: 0,
+      vibrationActuator: {
+        effects: ['dual-rumble', 'trigger-rumble'],
+        async playEffect(type) {
+          calls.push(type)
+          if (type === 'trigger-rumble') throw new Error('unsupported')
+          return 'not-supported'
+        },
+      },
+      hapticActuators: [
+        {
+          async pulse() {
+            calls.push('pulse')
+            return true
+          },
+        },
+      ],
+    },
+    0.8,
+  )
+  expect(ok).toBeTrue()
+  expect(calls).toEqual(['trigger-rumble', 'dual-rumble', 'pulse'])
+  expect(await vibrate({ id: 'No motors', index: 1 }, 1)).toBeFalse()
 })

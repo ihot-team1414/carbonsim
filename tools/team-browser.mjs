@@ -10,14 +10,27 @@ const browser = await chromium.launch({
 })
 const site = 'http://localhost:5187/'
 const errors = []
-async function tab(url, offline = false) {
+async function tab(url, offline = false, usb = false) {
   const page = await browser.newPage({ offline, viewport: { width: 1280, height: 780 } })
   page.on('pageerror', (e) => errors.push(e.message))
   page.setDefaultTimeout(25000)
-  await page.route(site + '**', (route) => {
+  // All simulator assets come from dist, even when exercising the helper's
+  // production-origin check. No browser settings persist outside this test.
+  await page.route((usb ? 'https://carbon.ihot1414.com/' : site) + '**', (route) => {
     const path = new URL(route.request().url()).pathname
     return route.fulfill({ path: resolve('dist' + (path === '/' ? '/index.html' : path)) })
   })
+  if (usb) {
+    const cdp = await page.context().newCDPSession(page)
+    const { targetInfo } = await cdp.send('Target.getTargetInfo')
+    for (const name of ['local-network-access', 'loopback-network']) {
+      await cdp.send('Browser.setPermission', {
+        permission: { name },
+        setting: 'granted',
+        browserContextId: targetInfo.browserContextId,
+      })
+    }
+  }
   await page.addInitScript(() => {
     window.impacts = []
     window.testPads = [0, 1].map((index) => ({
@@ -82,6 +95,35 @@ async function drag(page) {
 const coachCall = (page, text) =>
   page.waitForFunction((s) => document.querySelector('#coachCall').textContent === s, text)
 try {
+  // Requires a wired Series pad and the running helper. Exercises the
+  // physical output twice. Only stick inputs are synthetic here.
+  if (process.argv.includes('--usb')) {
+    const p = await tab('https://carbon.ihot1414.com/?mode=team&quality=low', false, true)
+    await ready(p)
+    await p.click(seat(2))
+    await p.click(seat(3))
+    const replies = []
+    p.on('websocket', (ws) =>
+      ws.on('framereceived', ({ payload }) => replies.push(String(payload))),
+    )
+    await p.selectOption('#rumbleOutput', '0')
+    await p.waitForFunction(() =>
+      document.querySelector('#rumbleState').textContent.includes('connected'),
+    )
+    assert.deepEqual(replies, ['ready'])
+    await p.click('#testRumble')
+    await p.waitForTimeout(450)
+    assert.deepEqual(replies, ['ready', 'pulse'])
+    await steer(p, [0, 0, 1, 0])
+    await p.click('#crewStart')
+    await p.waitForFunction(() => window.impacts.length > 0)
+    await p.click('#crewStart')
+    await p.waitForTimeout(250)
+    assert.equal(replies[2], 'pulse')
+    assert.ok((await impacts(p)).every((h) => h.index === 1))
+    console.log('USB helper', replies)
+    await p.close()
+  }
   const file = pathToFileURL(resolve('output/Arm Lab.html'))
   file.search = '?mode=team&quality=low'
   const local = await tab(file.href, true)
@@ -118,7 +160,7 @@ try {
   await local.evaluate(() => (window.testPads = window.paired))
   await local.waitForFunction(() => document.querySelector('#operatorPad').value === '1')
   assert.equal(await local.inputValue('#driverPad'), '0')
-  assert.equal(await local.inputValue('#response'), 'progressive')
+  assert.equal(await local.inputValue('#response'), 'cubic')
   await local.selectOption('#stickLayout', 'left')
   await local.selectOption('#response', 'linear')
   assert.equal(await local.textContent('#translateStick'), 'Left stick')
@@ -165,7 +207,7 @@ try {
   await local.click(seat(2))
   await local.click(seat(3))
   await local.selectOption('#stickLayout', 'right')
-  await local.selectOption('#response', 'progressive')
+  await local.selectOption('#response', 'cubic')
   await local.click('#crewStart')
   await press(local, 2, true)
   await status(local, 'Mid node')

@@ -64,6 +64,8 @@ if __name__ == "__main__":
                 ".bin",
                 ".mjs",
                 ".py",
+                ".swift",
+                ".sh",
             }
         )
     archive("source", source, ".")

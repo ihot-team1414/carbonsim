@@ -27,8 +27,8 @@ export const idle = (): Input => ({
   buttons: 0,
 })
 export type Pad = Pick<Gamepad, 'axes' | 'buttons'>
-export type DriveSetup = { translation: 'right' | 'left'; curve: 'linear' | 'progressive' }
-export const driveSetup: DriveSetup = { translation: 'right', curve: 'progressive' }
+export type DriveSetup = { translation: 'right' | 'left'; curve: 'linear' | 'cubic' }
+export const driveSetup: DriveSetup = { translation: 'right', curve: 'cubic' }
 const deadband = (x: number) => Math.sign(x) * Math.max(0, (Math.abs(clamp(x, -1, 1)) - 0.1) / 0.9)
 const operatorKeys = ['KeyC', 'KeyY', 'KeyX', 'KeyB', 'KeyG', 'KeyR', 'KeyF', 'ArrowDown']
 const operatorButtons = [8, 3, 2, 1, 0, 5, 4, 13]
@@ -47,12 +47,11 @@ export function readControls(
   const x = driver?.axes[stick] ?? 0,
     y = driver?.axes[stick + 1] ?? 0
   const t = deadband(driver?.axes[2 - stick] ?? 0)
-  const progressive = setup.curve === 'progressive'
-  // Preserve diagonal heading using one radial dead zone. The turn stick
-  // gets a lighter center for small yaw corrections at the grid.
+  const cubic = setup.curve === 'cubic'
+  // Cube the post-deadband magnitude once, preserving diagonal heading.
   const r = Math.hypot(x, y)
   const u = deadband(r)
-  const gain = r ? (u * (0.42 + 0.58 * u * u)) / r : 0
+  const gain = r ? u ** 3 / r : 0
   let buttons = 0
   for (let i = 0; i < actions.length; i++) {
     if (keys.has(operatorKeys[i]) || operator?.buttons[operatorButtons[i]]?.pressed)
@@ -60,9 +59,9 @@ export function readControls(
   }
   return {
     drive: {
-      forward: digital('KeyW', 'KeyS') || -(progressive ? y * gain : deadband(y)),
-      right: digital('KeyD', 'KeyA') || (progressive ? x * gain : deadband(x)),
-      turn: digital('KeyE', 'KeyQ') || (progressive ? t * (0.3 + 0.7 * t * t) : t),
+      forward: digital('KeyW', 'KeyS') || -(cubic ? y * gain : deadband(y)),
+      right: digital('KeyD', 'KeyA') || (cubic ? x * gain : deadband(x)),
+      turn: digital('KeyE', 'KeyQ') || (cubic ? t ** 3 : t),
       lock: down(4) || down(5) || keys.has('Space'),
       zero: down(9) || keys.has('KeyH'),
       balance: down(2) || keys.has('KeyZ'),

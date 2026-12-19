@@ -15,7 +15,15 @@ const hardware = {
   voltageLimit: 11.5,
   currentLimit: 50,
 }
-export function swerveDrive(options: Partial<typeof hardware> = {}) {
+// Optional for live driving. The planner's original fixed bus and ideal
+// traction stay in effect until a season supplies a measured motor curve.
+export type DrivePower = {
+  grip: number
+  openVolts: number
+  resistance: number
+  supplyLimit: number
+}
+export function swerveDrive(options: Partial<typeof hardware> & { power?: DrivePower } = {}) {
   const drive = { ...hardware, ...options }
   const modules = [
     [-1, -1],
@@ -36,6 +44,30 @@ export const defaultLimits = {
   maxForce: 324, // N
 }
 export type DriveLimits = typeof defaultLimits
+
+// Fit the two straight lines in CTR's 12 V dynamometer data, including
+// the measured current at zero shaft torque. Current is signed under braking.
+export function dynoMotor(drive: SwerveDrive, speed: number, torque: number) {
+  const { driveMotor: m, wheelRadius, driveRatio, efficiency, currentLimit, voltageLimit } = drive
+  const rpm = (speed * driveRatio * 30) / (PI * wheelRadius)
+  const shaft = torque / (driveRatio * efficiency)
+  const current = (shaft / m.stall) * (m.amps - m.idle) + (speed > 0 || shaft > 0 ? m.idle : 0)
+  const volts = 12 * (current / m.amps + ((1 - m.idle / m.amps) * rpm) / m.rpm)
+  return {
+    rpm,
+    current,
+    volts,
+    torque,
+    usage: max(abs(volts) / voltageLimit, abs(current) / currentLimit),
+  }
+}
+
+// One battery feeds all four modules. At a given electrical load P, solve
+// V = Voc - R P/V on the high-voltage branch. Ignore regenerative credit.
+export function busVoltage(power: DrivePower, watts: number) {
+  const half = power.openVolts / 2
+  return half + Math.sqrt(max(0, half * half - power.resistance * watts))
+}
 
 export function motor(
   type: typeof neo,
@@ -86,6 +118,12 @@ export function swerve(
     const speed = hypot(dx, dz)
     const angle = speed > 0.00001 ? atan2(dz, dx) : atan2(fz, fx)
     const torque = wheelRadius * (fx * cos(angle) + fz * sin(angle))
+    if (drive.power) {
+      const wheel = dynoMotor(drive, speed, torque)
+      // Lateral grip and yaw share each tire's force budget with acceleration.
+      wheel.usage = max(wheel.usage, (4 * hypot(fx, fz)) / (mass * 9.80665 * drive.power.grip))
+      return { angle, speed, ...wheel }
+    }
     return {
       angle,
       speed,
@@ -101,6 +139,18 @@ export function swerve(
       ),
     }
   })
+  if (drive.power) {
+    const p = drive.power
+    const watts = wheels.reduce((sum, w) => sum + max(0, w.volts * w.current), 0)
+    const bus = busVoltage(p, watts)
+    for (const w of wheels)
+      w.usage = max(
+        w.usage,
+        abs(w.volts) / bus,
+        (w.volts * w.current) / (bus * p.supplyLimit),
+        (4 * p.resistance * watts) / (p.openVolts * p.openVolts),
+      )
+  }
   return wheels
 }
 // Both the pilot and the Live joystick command the same physical modules.

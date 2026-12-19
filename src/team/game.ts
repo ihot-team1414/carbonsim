@@ -1,11 +1,4 @@
-import {
-  DriveWorld,
-  defaultLimits,
-  stop,
-  swerve,
-  type Body,
-  type Twist,
-} from '../../shared/physics'
+import { DriveWorld, stop, swerve, type Body, type Twist } from '../../shared/physics'
 import { expandBox, shortestPath, type Point } from '../../shared/planning'
 import { FIELD_CENTER_X as center, FIELD_MIN_Z, FIELD_MAX_Z, stations } from '../fieldLayout'
 import { fieldBarriers, oppositeBay } from '../navigation'
@@ -39,16 +32,15 @@ import {
 import { bit, Operator, type DriverInput } from './controls'
 import { coachGrid } from './coach'
 import { CubeFeeds, type Cargo } from './feeds'
+import { teamDrive, teamLimits as limits } from './drivetrain'
 
 export const duration = 135
 export const names = ['Blue 1', 'Blue 2', 'Blue 3', 'Red 1', 'Red 2', 'Red 3']
 export const side = (i: number) => (i < 3 ? 1 : -1)
 export const reflect = (x: number, i: number) => (i < 3 ? x : 2 * center - x)
 export const dock = GRID - BUMPER - 0.04
-// DriveConstants and RobotState.transition on 1414's justin/rerefactor.
-const limits = { ...defaultLimits, maxSpeed: 4.8, maxOmega: 2 * Math.PI }
 // Estimated cloth/foam recovery. Sliding and sustained shoves stay quiet.
-export const bumperRebound = (speed: number) => 0.28 * clamp((speed - 0.35) / 2.15, 0, 1)
+export const bumperRebound = (speed: number) => 0.52 * clamp((speed - 0.35) / 1.65, 0, 1)
 const [chuteX, chuteY, chuteZ] = sourcePoint(defaults)
 const chute = startingBase(defaults)
 const shelfReach = 0.97
@@ -128,7 +120,9 @@ export function driveRequest(b: Robot, i: number, d: DriverInput, heading: numbe
   // Desaturate the four modules together, preserving the requested
   // curvature even when driving and turning at full stick.
   if (request.omega && (request.vx || request.vz)) {
-    const peak = Math.max(...swerve(request, b.yaw).map((wheel) => wheel.speed))
+    const peak = Math.max(
+      ...swerve(request, b.yaw, 0, 0, b.mass, 0, teamDrive).map((wheel) => wheel.speed),
+    )
     const gain = Math.min(1, (limits.maxSpeed * scale) / peak)
     request.vx *= gain
     request.vz *= gain
@@ -181,7 +175,7 @@ export class TeamGame {
   private world = new DriveWorld(
     { bounds: [HIGH_X, reflect(HIGH_X, 3), FIELD_MIN_Z, FIELD_MAX_Z], obstacles: barriers },
     limits,
-    undefined,
+    teamDrive,
     { rebound: bumperRebound, wallHit: (i, dv) => this.impact(i, dv) },
   )
   private impact(i: number, dv: number) {

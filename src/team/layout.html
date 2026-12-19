@@ -65,16 +65,29 @@
     >
     <label
       >Response<select id="response">
-        <option value="progressive">Progressive</option>
+        <option value="cubic">Cubic</option>
         <option value="linear">Linear</option>
       </select></label
     >
   </div>
-  <label class="rumbleOption"
-    ><input id="rumble" type="checkbox" checked /> Impact rumble <span id="rumbleState"></span
-  ></label>
+  <div class="rumbleOption">
+    <label><input id="rumble" type="checkbox" checked /> Impact rumble</label>
+    <select id="rumbleOutput" hidden aria-label="Rumble output"></select>
+    <button id="testRumble" disabled>Test</button>
+  </div>
+  <div id="rumbleState" role="status"></div>
   <details id="bindings">
     <summary>Xbox, PS5 & keyboard controls</summary>
+    <p id="usbHelp" hidden>
+      Wired Xbox Series on Mac? Open Carbon Xbox Rumble, choose Xbox USB for your pad, allow local
+      network access and press Test.
+      <a
+        href="https://github.com/ihot-team1414/carbonsim#carbon-multiplayer--2023"
+        target="_blank"
+        rel="noreferrer"
+        >Helper setup</a
+      >
+    </p>
     <p>
       Plug in a USB data cable, or pair in Bluetooth settings. On Xbox, hold Pair until the logo
       flashes. On PS5, hold Create and PS together until the light flashes. Return here and press a
@@ -96,8 +109,7 @@
     </div>
     <p>
       Station · track turns to follow your robot from the driver wall. Station · fixed keeps the
-      same view. Progressive response gives finer control near center. The other stick turns the
-      robot.
+      same view. Cubic response gives finer control near center. The other stick turns the robot.
     </p>
     <p>
       Drive forward away from your alliance wall. Zero heading sets forward to the robot’s current

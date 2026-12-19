@@ -7,7 +7,7 @@ import { teamView } from './view'
 import { Session, type Snapshot } from './session'
 import { names, duration, type Frame } from './game'
 import { driveSetup, idle, readControls } from './controls'
-import { impactRumble, supportsRumble } from './haptics'
+import { rumbleControls } from './rumble'
 import { driveCoach } from './coachView'
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
@@ -75,7 +75,6 @@ export async function playTeam() {
   const stick = select('stickLayout'),
     curve = select('response')
   const rumble = el<HTMLInputElement>('rumble')
-  const feedback = [impactRumble(), impactRumble()]
   const preferences = 'carbon.team.drive'
   try {
     const saved = JSON.parse(localStorage.getItem(preferences) ?? '{}')
@@ -87,11 +86,12 @@ export async function playTeam() {
   }
   function configure() {
     setup.translation = stick.value === 'left' ? 'left' : 'right'
-    setup.curve = curve.value === 'linear' ? 'linear' : 'progressive'
+    setup.curve = curve.value === 'linear' ? 'linear' : 'cubic'
     label('translateStick', setup.translation === 'left' ? 'Left stick' : 'Right stick')
     label('rotateStick', setup.translation === 'left' ? 'Right stick' : 'Left stick')
   }
   configure()
+  const { update: updateRumble, feedback } = rumbleControls(rumble)
   for (const menu of [stick, curve, rumble]) {
     menu.onchange = () => {
       configure()
@@ -377,6 +377,7 @@ export async function playTeam() {
   function pump() {
     const now = performance.now()
     const devices = updatePads()
+    updateRumble(devices)
     const [driver, op] = pads.map((menu) => devices.find((p) => String(p.index) === menu.value))
     const input = document.hidden ? idle() : readControls(controls.keys, driver, op, setup)
     if (session) {
@@ -393,13 +394,6 @@ export async function playTeam() {
     const enabled = rumble.checked && !document.hidden && !!snapshot?.running
     feedback[0](snapshot?.frame, owned(0), driver, enabled)
     feedback[1](snapshot?.frame, owned(1), op, enabled)
-    const assigned = [driver, op].filter((pad): pad is Gamepad => !!pad)
-    label(
-      'rumbleState',
-      rumble.checked && assigned.length && !assigned.some(supportsRumble)
-        ? 'Unavailable on these pads'
-        : '',
-    )
     before = now
   }
   function drawFrame(frame: Frame, running: boolean) {

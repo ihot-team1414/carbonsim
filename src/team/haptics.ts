@@ -1,8 +1,12 @@
 import type { Frame } from './game'
 
-type FeedbackPad = Pick<Gamepad, 'index' | 'id'> & {
+export type FeedbackPad = Pick<Gamepad, 'index' | 'id'> & {
   vibrationActuator?: {
-    playEffect?: (type: 'dual-rumble', params: GamepadEffectParameters) => Promise<unknown>
+    effects?: readonly string[]
+    playEffect?: (
+      type: 'dual-rumble' | 'trigger-rumble',
+      params: GamepadEffectParameters,
+    ) => Promise<unknown>
   } | null
   hapticActuators?: readonly { pulse?: (intensity: number, duration: number) => Promise<unknown> }[]
 }
@@ -11,26 +15,46 @@ export function supportsRumble(pad: FeedbackPad) {
   return !!(pad.vibrationActuator?.playEffect || pad.hapticActuators?.[0]?.pulse)
 }
 
-async function vibrate(pad: FeedbackPad, strength: number) {
-  const duration = Math.round(45 + 100 * strength)
-  try {
-    const motor = pad.vibrationActuator
-    if (motor?.playEffect) {
-      await motor.playEffect('dual-rumble', {
-        duration,
-        startDelay: 0,
-        weakMagnitude: Math.sqrt(strength),
-        strongMagnitude: strength,
-      })
-    } else await pad.hapticActuators?.[0]?.pulse?.(strength, duration)
-  } catch {
-    // Controllers can disconnect or reject vibration in a background tab.
+export async function vibrate(pad: FeedbackPad, strength: number) {
+  const duration = Math.round(80 + 140 * strength)
+  const motor = pad.vibrationActuator
+  if (motor?.playEffect) {
+    const grip = {
+      duration,
+      startDelay: 0,
+      weakMagnitude: Math.sqrt(strength),
+      strongMagnitude: strength,
+    }
+    if (motor.effects?.includes('trigger-rumble')) {
+      try {
+        const params = { ...grip, leftTrigger: strength * 0.55, rightTrigger: strength * 0.55 }
+        const result = await motor.playEffect('trigger-rumble', params)
+        if (result === 'complete' || result === 'preempted') return true
+      } catch {
+        /* Try the grip motors below. */
+      }
+    }
+    try {
+      const result = await motor.playEffect('dual-rumble', grip)
+      if (result === 'complete' || result === 'preempted') return true
+    } catch {
+      /* Some browsers only implement pulse. */
+    }
   }
+  const legacy = pad.hapticActuators?.[0]
+  if (legacy?.pulse) {
+    try {
+      return (await legacy.pulse(strength, duration)) !== false
+    } catch {
+      return false
+    }
+  }
+  return false
 }
 
 // One cursor per local role. Only the host can generate a hit. A guest
 // receiving the same snapshot twice must never replay the vibration.
-export function impactRumble() {
+export function impactRumble(output: (pad: FeedbackPad, strength: number) => void = vibrate) {
   let priorSeat = -1,
     priorPad = -1,
     priorTime = 0
@@ -55,7 +79,7 @@ export function impactRumble() {
       Number.isFinite(hit.strength) &&
       hit.strength > 0
     ) {
-      void vibrate(pad, Math.min(1, hit.strength))
+      output(pad, Math.min(1, hit.strength))
     }
     priorTime = time
     priorSeat = seat
