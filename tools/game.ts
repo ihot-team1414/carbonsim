@@ -1,15 +1,15 @@
 // bun tools/game.ts [--allies=0|1] [--pickup=...] [seed[:recording[:slot]] ...]
-import { GAME_SECONDS, gameStats } from '../src/game'
-import type { GridAgreement } from '../src/agreement'
-import { Traffic } from '../src/traffic'
-import { Match, departure, endBase, idOf, launchTime, type Placement } from '../src/match'
-import { defaults, startingBase, type Config, type Plan } from '../src/motion'
-import { draw, nextDelivery } from '../src/variation'
-import { zebraMatches } from '../src/zebra'
-import { checkRoute, retryThrow, rejoin, type Recording, type Run } from '../src/rejoin'
-import { resumeSource, retryMiss } from '../src/recovery'
-import { openingTime } from '../src/opening'
-import type { Continuation, Impact } from '../src/contacts'
+import { GAME_SECONDS, gameStats } from '../src/2023/game'
+import type { GridAgreement } from '../src/2023/agreement'
+import { Traffic } from '../src/2023/traffic'
+import { Match, departure, endBase, idOf, launchTime, type Placement } from '../src/2023/match'
+import { defaults, startingBase, type Config, type Plan } from '../src/2023/motion'
+import { draw, nextDelivery } from '../src/2023/variation'
+import { zebraMatches } from '../src/2023/zebra'
+import { checkRoute, retryThrow, rejoin, type Recording, type Run } from '../src/2023/rejoin'
+import { resumeSource, retryMiss } from '../src/2023/recovery'
+import { openingTime } from '../src/2023/opening'
+import type { Continuation, Impact } from '../src/2023/contacts'
 
 export const seeds = [1, 4, 8, 11, 13, 1414, 1416, 2023]
 const pickups = {

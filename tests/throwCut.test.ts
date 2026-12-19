@@ -1,10 +1,10 @@
 import { expect, test } from 'bun:test'
-import { clearance } from '../src/avoidance'
-import { defaults, plan } from '../src/motion'
-import { framePeriod, latency, visible } from '../src/perception'
-import { checkRoute, restoreRun, type Recording } from '../src/rejoin'
-import { packContact, unpackContact } from '../src/trafficWorker'
-import { draw } from '../src/variation'
+import { clearance } from '../src/2023/avoidance'
+import { defaults, plan } from '../src/2023/motion'
+import { framePeriod, latency, visible } from '../src/2023/perception'
+import { checkRoute, restoreRun, type Recording } from '../src/2023/rejoin'
+import { packContact, unpackContact } from '../src/2023/trafficWorker'
+import { draw } from '../src/2023/variation'
 
 test('a throw reaction preserves the measured contact between ticks and the delayed camera clock', () => {
   const raw = plan(

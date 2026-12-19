@@ -1,9 +1,9 @@
 import { test, expect } from 'bun:test'
-import { TeamGame, names, side, dock, reflect, type Crew } from '../src/team/game'
-import { bit, idle } from '../src/team/controls'
-import { chute, shelves, shelfReach, gridGoal, settled } from '../src/team/alignment'
-import { HIGH_X, fk } from '../src/motion'
-import { Session } from '../src/team/session'
+import { TeamGame, names, side, dock, reflect, type Crew } from '../src/2023/team/game'
+import { bit, idle } from '../src/2023/team/controls'
+import { chute, shelves, shelfReach, gridGoal, settled } from '../src/2023/team/alignment'
+import { HIGH_X, fk } from '../src/2023/motion'
+import { Session } from '../src/2023/team/session'
 
 function practice(index: number) {
   const game = new TeamGame()

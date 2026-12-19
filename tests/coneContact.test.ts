@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { coneContact } from '../src/coneContact'
+import { coneContact } from '../src/2023/coneContact'
 
 function release(row: number, degrees: number, speed = row === 0 ? 0.45 : 0.65) {
   const roll = (degrees * Math.PI) / 180

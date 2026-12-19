@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
-import { HIGH_X, stations } from '../src/fieldLayout'
-import { intercept } from '../src/intercept'
+import { HIGH_X, stations } from '../src/2023/fieldLayout'
+import { intercept } from '../src/2023/intercept'
 import {
   BUMPER,
   DRIVE_ACCEL,
@@ -15,13 +15,13 @@ import {
   startingBase,
   type Config,
   type Pose,
-} from '../src/motion'
-import { fieldClear, fitField, lanePath, restoreLine } from '../src/navigation'
-import { draw, offset, nextDelivery } from '../src/variation'
-import { Traffic } from '../src/traffic'
-import { zebraMatches } from '../src/zebra'
-import { Match, departure, launchTime, nodeInfo, endBase } from '../src/match'
-import { checkRoute } from '../src/rejoin'
+} from '../src/2023/motion'
+import { fieldClear, fitField, lanePath, restoreLine } from '../src/2023/navigation'
+import { draw, offset, nextDelivery } from '../src/2023/variation'
+import { Traffic } from '../src/2023/traffic'
+import { zebraMatches } from '../src/2023/zebra'
+import { Match, departure, launchTime, nodeInfo, endBase } from '../src/2023/match'
+import { checkRoute } from '../src/2023/rejoin'
 import { routeClear } from './routeClearance'
 
 type Line = NonNullable<ReturnType<typeof lanePath>>

@@ -18,6 +18,9 @@ def archive(name, files, base):
             assert {
                 "shared/package.json",
                 "src/2024/game.ts",
+                "src/2024/ui/entry.tsx",
+                "src/2023/ui/entry.tsx",
+                "AGENTS.md",
                 "public/2024/robot.bin",
                 "shared/cad/step.py",
             } <= entries
@@ -41,6 +44,7 @@ if __name__ == "__main__":
             "tsconfig.json",
             "vite.config.ts",
             "README.md",
+            "AGENTS.md",
             "TEACHING.md",
             ".gitignore",
             ".vercelignore",
@@ -57,6 +61,10 @@ if __name__ == "__main__":
                 ".html",
                 ".json",
                 ".ts",
+                ".tsx",
+                ".webp",
+                ".wav",
+                ".mp3",
                 ".svg",
                 ".css",
                 ".txt",

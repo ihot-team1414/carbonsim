@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test'
-import { FIELD_CENTER_X } from '../src/fieldLayout'
-import { BUMPER, extent } from '../src/kinematics'
-import { fieldClear } from '../src/navigation'
-import { zebraMatches, zebraPeriod, zebraPose, zebraSource, zebraTeams } from '../src/zebra'
-import { zebraData, zebraHz } from '../src/zebraData'
+import { FIELD_CENTER_X } from '../src/2023/fieldLayout'
+import { BUMPER, extent } from '../src/2023/kinematics'
+import { fieldClear } from '../src/2023/navigation'
+import { zebraMatches, zebraPeriod, zebraPose, zebraSource, zebraTeams } from '../src/2023/zebra'
+import { zebraData, zebraHz } from '../src/2023/zebraData'
 
 test('the original replay omits only blue 2075 from Einstein playoff 6', () => {
   expect(zebraSource).toEqual({

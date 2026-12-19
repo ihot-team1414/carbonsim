@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { endBase } from '../src/match'
+import { endBase } from '../src/2023/match'
 import {
   blocked,
   BUMPER,
@@ -16,9 +16,9 @@ import {
   ROLLER_RADIUS,
   startingBase,
   type Plan,
-} from '../src/motion'
-import { recoverPiece } from '../src/recovery'
-import { rollerMotor } from '../src/physics'
+} from '../src/2023/motion'
+import { recoverPiece } from '../src/2023/recovery'
+import { rollerMotor } from '../src/2023/physics'
 
 // Lower corner of the beveled rim against the rounded blue strip in scene.ts.
 function trimGap({ cargo, roll }: ReturnType<Plan['sample']>) {

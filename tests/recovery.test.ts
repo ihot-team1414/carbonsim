@@ -1,7 +1,7 @@
 import {expect,test} from 'bun:test'
-import { Match, endBase } from '../src/match'
-import {defaults,minReach,plan,startingBase} from '../src/motion'
-import {recoverPiece,resumeSource,retryCone} from '../src/recovery'
+import { Match, endBase } from '../src/2023/match'
+import {defaults,minReach,plan,startingBase} from '../src/2023/motion'
+import {recoverPiece,resumeSource,retryCone} from '../src/2023/recovery'
 
 for(const source of ['low','high','floor'] as const)for(const piece of ['cone','cube'] as const){
   test(`${source} ${piece} stays at the measured landing until recaptured and scores exactly once`,()=>{

@@ -166,7 +166,7 @@ def main():
             output.append('      ],')
         output.extend(['    ],', '  },'])
     output.append(']')
-    (ROOT / 'src/zebraData.ts').write_text('\n'.join(output) + '\n')
+    (ROOT / 'src/2023/zebraData.ts').write_text('\n'.join(output) + '\n')
 
 
 if __name__ == '__main__':

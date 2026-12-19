@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { Scene, Color, Mesh, Vector3, type ShaderMaterial, type BufferAttribute } from 'three'
-import { DriveRibbon, speedColor, Trails, objectCenter } from '../src/trails'
+import { DriveRibbon, speedColor, Trails, objectCenter } from '../src/2023/renderer/trails'
 import {
   plan,
   defaults,
@@ -12,18 +12,18 @@ import {
   startingBase,
   type Plan,
   type Pose,
-} from '../src/motion'
-import { stations, terrainHeight, terrainPose, maxTilt } from '../src/terrain'
-import { Match, nodeInfo, redirect } from '../src/match'
-import { Driver } from '../src/drive'
-import { contactReplay, observedDrive, restoreContact, type ContactData } from '../src/contacts'
-import { revise } from '../src/rolling'
-import { interval, type Intent } from '../src/passing'
-import { decisionPeriod } from '../src/perception'
-import { playback } from '../src/rejoin'
-import { Traffic } from '../src/traffic'
-import { packContact, unpackContact } from '../src/trafficWorker'
-import { zebraMatches } from '../src/zebra'
+} from '../src/2023/motion'
+import { stations, terrainHeight, terrainPose, maxTilt } from '../src/2023/terrain'
+import { Match, nodeInfo, redirect } from '../src/2023/match'
+import { Driver } from '../src/2023/drive'
+import { contactReplay, observedDrive, restoreContact, type ContactData } from '../src/2023/contacts'
+import { revise } from '../src/2023/rolling'
+import { interval, type Intent } from '../src/2023/passing'
+import { decisionPeriod } from '../src/2023/perception'
+import { playback } from '../src/2023/rejoin'
+import { Traffic } from '../src/2023/traffic'
+import { packContact, unpackContact } from '../src/2023/trafficWorker'
+import { zebraMatches } from '../src/2023/zebra'
 
 test('speed colors run from cyan through mint, yellow and orange to red', () => {
   const scale = [0x66e5ff, 0x72ffb9, 0xe8ff76, 0xffbc72, 0xff5558]

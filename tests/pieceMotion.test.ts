@@ -1,7 +1,7 @@
 import {test, expect} from 'bun:test'
-import {Match,idOf} from '../src/match'
-import {defaults,plan,ROLLER_RADIUS,sourcePoint} from '../src/motion'
-import {cubePickup} from '../src/pieceMotion'
+import {Match,idOf} from '../src/2023/match'
+import {defaults,plan,ROLLER_RADIUS,sourcePoint} from '../src/2023/motion'
+import {cubePickup} from '../src/2023/pieceMotion'
 
 test('the powered rollers lift the cube off its support before the wrist reaches the pocket',()=>{
  const powered=cubePickup(.32,.071),idle=cubePickup(.32,.071,0)

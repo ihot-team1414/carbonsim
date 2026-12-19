@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { folded } from '../src/kinematics'
+import { folded } from '../src/2023/kinematics'
 import { routeClear } from './routeClearance'
 
 const tolerance = 2e-6

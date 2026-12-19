@@ -1,0 +1,456 @@
+@font-face {
+  font-family: Barlow;
+  src: url('@fontsource/barlow-condensed/files/barlow-condensed-latin-800-normal.woff2')
+    format('woff2');
+  font-weight: 800;
+  font-display: swap;
+}
+:root {
+  --lime: #c0fa4c;
+  --sport: Barlow, Impact, sans-serif;
+  --plate: #11161ef5;
+  --round: 8px;
+  --ring: 0 0 0 1px #d8edff26, 0 6px 25px #0003;
+}
+.launch,
+.locker {
+  position: fixed;
+  inset: 0;
+  overflow: auto;
+  color: white;
+  isolation: isolate;
+  --margin: clamp(24px, 6vw, 120px);
+  padding: max(22px, env(safe-area-inset-top)) var(--margin) max(26px, env(safe-area-inset-bottom));
+  background: radial-gradient(ellipse at 77% 36%, #445468, #141e2b 44%, #080c12 80%);
+  display: flex;
+  flex-direction: column;
+}
+.launch::before,
+.launchArt::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+}
+.launch::before {
+  background:
+    repeating-linear-gradient(112deg, transparent 0 100px, #ffffff04 101px 102px),
+    linear-gradient(90deg, #070b10 0%, #070b10b8 33%, transparent 64%);
+}
+.launchArt {
+  position: fixed;
+  z-index: -1;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.launchArt::after {
+  inset: 65% -30% -50% 0;
+  transform: perspective(360px) rotateX(62deg);
+  transform-origin: 50% 0;
+  background:
+    linear-gradient(90deg, #90add31e 1px, transparent 1px),
+    linear-gradient(#90add31e 1px, transparent 1px);
+  background-size: 80px 50px;
+  mask-image: radial-gradient(ellipse at center, black, transparent 67%);
+}
+.launchArt img {
+  position: absolute;
+  width: min(65vw, 106vh);
+  right: 1%;
+  top: 50%;
+  transform: translateY(-50%);
+  filter: drop-shadow(0 22px 25px #0008);
+}
+.launchArt span {
+  position: absolute;
+  right: 6%;
+  top: 49%;
+  transform: translateY(-57%) skewX(-10deg);
+  font: 800 min(59vw, 92vh)/1 var(--sport);
+  color: transparent;
+  -webkit-text-stroke: 1px #dff2ff30;
+  letter-spacing: -0.04em;
+}
+.season2024 .launchArt img {
+  width: min(56vw, 89vh);
+  right: 5%;
+  mask-image:
+    linear-gradient(90deg, transparent, #000 10%, #000 92%, transparent),
+    linear-gradient(transparent, #000 6%, #000 92%, transparent);
+  mask-composite: intersect;
+  filter: contrast(1.08);
+}
+.season2024 {
+  background: radial-gradient(ellipse at 75% 23%, #313b50, #0b101a 50%, #06090e 72%);
+}
+.launchTop,
+.teamLogo,
+.seasonPicker,
+.playerName,
+.launchCaption,
+.seasonKicker {
+  display: flex;
+  align-items: center;
+}
+.launchTop {
+  justify-content: space-between;
+  gap: 15px;
+  margin-bottom: 28px;
+}
+.teamLogo,
+.seasonKicker,
+.launchCaption {
+  font-weight: 780;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  font-size: 12px;
+  gap: 9px;
+}
+.teamLogo b,
+.launchCaption b {
+  font: 800 italic 30px/1 var(--sport);
+  letter-spacing: 0;
+}
+.teamLogo i {
+  width: 23px;
+  height: 21px;
+  background: repeating-linear-gradient(90deg, var(--lime) 0 5px, transparent 5px 9px);
+  transform: skew(-19deg);
+}
+.seasonPicker {
+  background: #090d14b0;
+  border: 1px solid #ffffff26;
+  border-radius: 10px;
+  padding: 4px;
+  gap: 4px;
+}
+.seasonPicker a {
+  padding: 10px 19px;
+  font-weight: 650;
+  font-size: 13px;
+  text-decoration: none;
+  color: #b3bfcb;
+  border-radius: 6px;
+}
+.seasonPicker a[aria-current],
+.seasonPicker a:hover {
+  color: white;
+  background: #323e4e;
+}
+.playerName {
+  background: #131b25;
+  gap: 10px;
+  border: 1px solid #ffffff30;
+  border-radius: 8px;
+  padding: 0 13px;
+  min-height: 44px;
+  color: #b8c8d8;
+}
+.playerName:focus-within {
+  border-color: var(--lime);
+}
+.playerName input {
+  width: 135px;
+  background: none;
+  border: none;
+  outline: none !important;
+  color: white;
+  padding: 0;
+  font-size: 14px;
+}
+.playerName input::placeholder {
+  color: #aab6c3;
+}
+.launchBody {
+  margin: auto 0;
+  width: clamp(324px, 30vw, 470px);
+  display: grid;
+  gap: 14px;
+  padding-bottom: 2vh;
+}
+.seasonKicker {
+  color: var(--lime);
+  font-size: 13px;
+  letter-spacing: 0.18em;
+}
+.seasonKicker em {
+  height: 1px;
+  width: 34px;
+  background: currentColor;
+}
+.launch h1,
+.locker h1 {
+  font: 800 clamp(84px, min(10vw, 15vh), 178px)/0.84 var(--sport);
+  text-transform: uppercase;
+  letter-spacing: -0.025em;
+  transform: skew(-9deg);
+  width: max-content;
+  margin: 0 0 18px;
+}
+.modeList {
+  display: grid;
+  gap: 7px;
+}
+.modeList button,
+.primaryPlay {
+  width: 100%;
+  padding: 13px 18px;
+  min-height: 60px;
+  gap: 16px;
+  border-radius: 7px;
+  display: flex;
+  text-align: left;
+  color: #ced7e0;
+  justify-content: start;
+  background: #141c27ec;
+  border: 1px solid #ffffff1c;
+}
+.modeList button span {
+  flex: 1;
+  font-size: 17px;
+  font-weight: 710;
+}
+.modeList small {
+  display: block;
+  color: #a3b1c0;
+  font:
+    500 12px/1.6 Inter,
+    sans-serif;
+}
+.modeList button[aria-pressed='true'] {
+  border-color: #bffa4cb0;
+  background: #222d2c;
+  color: white;
+  box-shadow: inset 3px 0 var(--lime);
+}
+.modeList button[aria-pressed='true'] svg {
+  color: var(--lime);
+}
+.primaryPlay {
+  background: var(--lime);
+  border: 0;
+  color: #111805;
+  justify-content: space-between;
+  min-height: 58px;
+  font: 800 24px/1 var(--sport);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.primaryPlay:hover:enabled {
+  background: #d2ff79;
+}
+.launchCaption {
+  position: fixed;
+  right: 6%;
+  bottom: 6%;
+  font-size: 10px;
+  color: #ccd7e1;
+  line-height: 1.5;
+}
+.launchCaption b {
+  font-size: 39px;
+  color: white;
+  border-right: 1px solid #ffffff40;
+  padding-right: 14px;
+}
+.preflight summary {
+  cursor: pointer;
+  color: #ced8e2;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 6px;
+}
+.preflight > div {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  padding: 10px 0;
+}
+.preflight label {
+  display: grid;
+  color: #b6c8dd;
+  font-size: 12px;
+  gap: 6px;
+}
+.preflight :is(select, input) {
+  min-width: 0;
+  width: 100%;
+  height: 36px;
+  appearance: auto;
+  background: #1e2937;
+  color: white;
+  border: 1px solid #ffffff1f;
+  border-radius: 6px;
+  padding-inline: 8px;
+}
+@media (max-width: 830px) {
+  .launch {
+    --margin: 20px;
+  }
+  .teamLogo {
+    font-size: 0;
+    gap: 4px;
+  }
+  .launchTop {
+    gap: 8px;
+  }
+  .seasonPicker a {
+    padding: 9px 11px;
+  }
+  .seasonPicker span {
+    display: none;
+  }
+  .playerName input {
+    width: 105px;
+  }
+  .launchCaption {
+    display: none;
+  }
+}
+@media (max-width: 670px) {
+  .launch {
+    background: radial-gradient(ellipse at 75% 23%, #374456, #090d14 53%);
+    padding-top: max(14px, env(safe-area-inset-top));
+  }
+  .launchTop {
+    margin-bottom: 0;
+  }
+  .launchArt {
+    position: absolute;
+    top: 53px;
+    height: clamp(250px, 41dvh, 405px);
+  }
+  .launchArt img,
+  .season2024 .launchArt img {
+    height: 100%;
+    width: auto;
+    right: -7%;
+  }
+  .launchArt span {
+    font-size: 36vh;
+  }
+  .launchArt:after {
+    display: none;
+  }
+  .launchBody {
+    width: 100%;
+    margin-top: auto;
+    padding-top: clamp(80px, 21dvh, 230px);
+    padding-bottom: 0;
+    gap: 10px;
+  }
+  .launch h1 {
+    font-size: clamp(63px, 16vw, 96px);
+    text-shadow: 0 3px 20px #0009;
+    margin-bottom: 8px;
+  }
+  .seasonKicker {
+    font-size: 10px;
+    text-shadow: 0 2px 4px black;
+    gap: 6px;
+  }
+  .seasonKicker em {
+    width: 14px;
+  }
+  .modeList button {
+    min-height: 54px;
+    padding: 8px 14px;
+  }
+  .modeList button span {
+    font-size: 15px;
+  }
+  .primaryPlay {
+    min-height: 52px;
+  }
+  .launchTop .playerName {
+    padding: 0 8px;
+    gap: 4px;
+    min-height: 40px;
+  }
+  .launchTop .playerName input {
+    width: 82px;
+    font-size: 13px;
+  }
+  .teamLogo b {
+    font-size: 23px;
+  }
+  .teamLogo i {
+    width: 15px;
+    height: 17px;
+  }
+}
+
+/* Keep the controls near the field edges. Use the same clock and score type in each game. */
+body.quiet header,
+body:not(.teamMode) header {
+  border-radius: 11px;
+  background: var(--surface);
+  box-shadow: var(--ring);
+}
+body:not(.teamMode) :is(.floating, .menu, aside, dialog) {
+  border-radius: 13px;
+}
+body:not(.teamMode) #scoreboard {
+  font-weight: 660;
+  letter-spacing: 0.015em;
+  font-size: 10px;
+  color: #c5cdd6;
+  gap: 9px;
+}
+body:not(.teamMode) #scoreboard b {
+  font: 800 20px/0.98 var(--sport);
+  letter-spacing: 0.012em;
+}
+body:not(.teamMode) #scoreboard > .clockStat {
+  color: var(--lime);
+}
+body:not(.teamMode) #scoreboard #gameTime {
+  color: white;
+}
+body:not(.teamMode) #scoreboard :is(#gameTime, #gamePieces, #awayPoints) {
+  font-size: 24px;
+}
+.menuExit {
+  display: block;
+  padding: 9px;
+  font-weight: 640;
+  text-decoration: none;
+  color: var(--lime);
+  font-size: 12px;
+}
+body:not(.teamMode) .scrub #play {
+  color: #0b151a;
+  background: var(--lime);
+}
+@media (max-width: 560px) {
+  body:not(.teamMode) #scoreboard {
+    gap: 4px;
+    font-size: 9px;
+  }
+  body:not(.teamMode) #scoreboard b {
+    font-size: 16px;
+  }
+  body:not(.teamMode) #scoreboard :is(#gameTime, #gamePieces, #awayPoints) {
+    font-size: 18px;
+  }
+}
+@media (max-width: 670px) and (min-height: 670px) {
+  .launchBody {
+    margin-top: 0;
+    padding-top: clamp(183px, 29dvh, 315px);
+  }
+  .launchArt {
+    height: clamp(195px, 32dvh, 345px);
+  }
+  .launchArt img,
+  .season2024 .launchArt img {
+    right: 0;
+  }
+}
+
+header a.team-mark {
+  color: white;
+  text-decoration: none;
+}

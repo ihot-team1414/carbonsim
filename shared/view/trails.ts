@@ -1,4 +1,7 @@
 import * as T from 'three'
+import type { RoutePoint } from '../sim'
+export type { RoutePoint } from '../sim'
+
 const V = T.Vector3
 const palette = [0x66e5ff, 0x72ffb9, 0xe8ff76, 0xffbc72, 0xff5558].map((v) => new T.Color(v))
 export function speedColor(speed: number, result = new T.Color(), limit: number) {
@@ -14,7 +17,6 @@ const columns = 5
 const capRows = 4
 const vertices = (capacity + 2 * capRows) * columns
 const kernel = Array.from({ length: 11 }, (_, i) => Math.exp(-0.5 * (i / 4) ** 2))
-export type RoutePoint = { x: number; z: number; plannedSpeed?: number }
 export type DrivePoint = { x: number; z: number; speed: number }
 type Sample = DrivePoint & { manual: boolean; span?: number }
 export type Bookmark = { rows: number; remainder: number; tip?: Sample }

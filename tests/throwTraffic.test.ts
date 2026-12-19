@@ -1,23 +1,23 @@
 import { expect, test } from 'bun:test'
 import { Euler, Quaternion } from 'three'
-import type { Forecast } from '../src/avoidance'
-import { brakeFrom } from '../src/braking'
-import { observedDrive, type Continuation } from '../src/contacts'
-import { FloorCubes } from '../src/cubeFloor'
-import { deflectedThrow, freeThrowClear, restoreDeflection, throwFor } from '../src/cubeThrow'
-import { folded, inside, jointTime } from '../src/kinematics'
-import { Lookahead } from '../src/lookahead'
-import { Match, departure, endBase, idOf, launchTime, nodeInfo, redirect } from '../src/match'
-import { BUMPER, GRID, LOW_X, defaults, extent, laneZ, minReach, plan, type Plan, type Pose } from '../src/motion'
-import { fieldClear } from '../src/navigation'
-import { checkRoute, restoreRun, retryThrow, type Recording, type Run } from '../src/rejoin'
-import { switchField } from '../src/switching'
-import { cameraRange, framePeriod, latency, visible } from '../src/perception'
-import { pendingThrow, reactToThrow, releasedCube } from '../src/throwTraffic'
-import { Traffic } from '../src/traffic'
-import { packContact, unpackContact, type Reply } from '../src/trafficWorker'
-import { draw, nextDelivery } from '../src/variation'
-import { zebraMatches } from '../src/zebra'
+import type { Forecast } from '../src/2023/avoidance'
+import { brakeFrom } from '../src/2023/braking'
+import { observedDrive, type Continuation } from '../src/2023/contacts'
+import { FloorCubes } from '../src/2023/cubeFloor'
+import { deflectedThrow, freeThrowClear, restoreDeflection, throwFor } from '../src/2023/cubeThrow'
+import { folded, inside, jointTime } from '../src/2023/kinematics'
+import { Lookahead } from '../src/2023/lookahead'
+import { Match, departure, endBase, idOf, launchTime, nodeInfo, redirect } from '../src/2023/match'
+import { BUMPER, GRID, LOW_X, defaults, extent, laneZ, minReach, plan, type Plan, type Pose } from '../src/2023/motion'
+import { fieldClear } from '../src/2023/navigation'
+import { checkRoute, restoreRun, retryThrow, type Recording, type Run } from '../src/2023/rejoin'
+import { switchField } from '../src/2023/switching'
+import { cameraRange, framePeriod, latency, visible } from '../src/2023/perception'
+import { pendingThrow, reactToThrow, releasedCube } from '../src/2023/throwTraffic'
+import { Traffic } from '../src/2023/traffic'
+import { packContact, unpackContact, type Reply } from '../src/2023/trafficWorker'
+import { draw, nextDelivery } from '../src/2023/variation'
+import { zebraMatches } from '../src/2023/zebra'
 
 // Freeze the prior grid, delivery and clock so an unrelated route change
 // earlier in the match cannot silently turn a strike into an empty-field test.
@@ -436,7 +436,7 @@ test('SF8 wakes a resting cube, the worker transfers the rebound and a new goal 
     [8, 6],
     49.103350159768674,
   )
-  const worker = new Worker(new URL('../src/trafficWorker.ts', import.meta.url))
+  const worker = new Worker(new URL('../src/2023/trafficWorker.ts', import.meta.url))
   try {
     const ahead = new Lookahead(() => worker)
     const reply = new Promise<Reply>((resolve, reject) => {
@@ -754,7 +754,7 @@ test('SF6 worker and scrub keep the withheld pass separate from the next owned d
   traffic.now = 38.17697 - handoff
   traffic.startPrepared()
   const next = board.projected(prev)
-  const worker = new Worker(new URL('../src/trafficWorker.ts', import.meta.url))
+  const worker = new Worker(new URL('../src/2023/trafficWorker.ts', import.meta.url))
   try {
     const ahead = new Lookahead(() => worker)
     const response = () => new Promise<Reply>((resolve, reject) => {

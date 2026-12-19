@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test'
-import { otherHalf } from '../src/avoidance'
-import { collide } from '../src/bumperContact'
-import { BUMPER, defaults, DRIVE_ACCEL } from '../src/motion'
-import { driveDemand, driveMotor, stop, swerve, weights } from '../src/physics'
+import { otherHalf } from '../src/2023/avoidance'
+import { collide } from '../src/2023/bumperContact'
+import { BUMPER, defaults, DRIVE_ACCEL } from '../src/2023/motion'
+import { driveDemand, driveMotor, stop, swerve, weights } from '../src/2023/physics'
 
 const dt = 1 / 180
 

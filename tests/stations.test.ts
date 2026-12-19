@@ -1,9 +1,9 @@
 import { test, expect } from 'bun:test'
 import { PerspectiveCamera, Vector3 } from 'three'
 import { stationCamera } from '../shared/view/stations'
-import { stations as charged } from '../src/stations'
-import { stations as crescendo } from '../src/2024/stations'
-import { FIELD_MAX_X, FIELD_MIN_X, FIELD_MIN_Z, FIELD_MAX_Z } from '../src/fieldLayout'
+import { stations as charged } from '../src/2023/renderer/stations'
+import { stations as crescendo } from '../src/2024/renderer/stations'
+import { FIELD_MAX_X, FIELD_MIN_X, FIELD_MIN_Z, FIELD_MAX_Z } from '../src/2023/fieldLayout'
 import { LENGTH, WIDTH, SOURCES, sign } from '../src/2024/field'
 import { cycleTimes, clockText } from '../shared/ui'
 for (const { name, stations, count, bounds } of [

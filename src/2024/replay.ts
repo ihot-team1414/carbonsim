@@ -2,7 +2,7 @@ import { recoveryAction } from './load'
 import type { Game2024, Aim } from './game'
 import type { Body } from '../../shared/physics'
 import type { Note } from './types'
-import type { RoutePoint } from '../../shared/view/trails'
+import type { RoutePoint } from '../../shared/sim'
 
 // Record display values, never controllers or references into the live physics world.
 // Resolve identity relationships before copying so camera changes work in replay.

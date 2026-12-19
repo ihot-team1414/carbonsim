@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
-import { clearance, type Forecast } from '../src/avoidance'
-import { departure, idOf, Match, nodeInfo } from '../src/match'
+import { clearance, type Forecast } from '../src/2023/avoidance'
+import { departure, idOf, Match, nodeInfo } from '../src/2023/match'
 import {
   BUMPER,
   clamp,
@@ -12,13 +12,13 @@ import {
   startingBase,
   STEP,
   type Plan,
-} from '../src/motion'
-import { checkRoute, restoreRun, type Recording } from '../src/rejoin'
-import { Scoring } from '../src/scoring'
-import { switchField } from '../src/switching'
-import { Traffic } from '../src/traffic'
-import { packContact, unpackContact } from '../src/trafficWorker'
-import { zebraMatches } from '../src/zebra'
+} from '../src/2023/motion'
+import { checkRoute, restoreRun, type Recording } from '../src/2023/rejoin'
+import { Scoring } from '../src/2023/scoring'
+import { switchField } from '../src/2023/switching'
+import { Traffic } from '../src/2023/traffic'
+import { packContact, unpackContact } from '../src/2023/trafficWorker'
+import { zebraMatches } from '../src/2023/zebra'
 
 function boardWith(...nodes: number[]) {
   const board = new Match()

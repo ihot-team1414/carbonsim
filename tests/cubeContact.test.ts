@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
-import { cubeContact } from '../src/cubeContact'
-import { cubeExtent, objectRoll, RAD } from '../src/kinematics'
-import { defaults, target } from '../src/motion'
+import { cubeContact } from '../src/2023/cubeContact'
+import { cubeExtent, objectRoll, RAD } from '../src/2023/kinematics'
+import { defaults, target } from '../src/2023/motion'
 
 function release(row: number, pitch: number) {
   const goal = target({ ...defaults, piece: 'cube', col: 1, row })

@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test'
 import { Euler, Quaternion, Vector3 } from 'three'
-import { throwFor } from '../src/cubeThrow'
-import { Match, endBase, idOf, redirect } from '../src/match'
-import { recoverPiece } from '../src/recovery'
-import { BUMPER, GRID, defaults, laneZ, minReach, plan, type Plan } from '../src/motion'
+import { throwFor } from '../src/2023/cubeThrow'
+import { Match, endBase, idOf, redirect } from '../src/2023/match'
+import { recoverPiece } from '../src/2023/recovery'
+import { BUMPER, GRID, defaults, laneZ, minReach, plan, type Plan } from '../src/2023/motion'
 
 const cube = {
   ...defaults,
