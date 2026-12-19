@@ -12,7 +12,7 @@ import { FIELD_CENTER_X, FIELD_MIN_Z, FIELD_MAX_Z, stations } from '../src/field
 import { GRID } from '../src/motion'
 import { cue } from '../src/team/coachView'
 import { idle, readControls } from '../src/team/controls'
-import { bumperRebound, dock, duration, names, side, TeamGame, type Crew } from '../src/team/game'
+import { bumperRebound, dock, names, side, TeamGame, type Crew } from '../src/team/game'
 import { impactRumble, vibrate } from '../src/team/haptics'
 import { bumperMaterial, grade, teamDrive, teamLimits } from '../src/team/drivetrain'
 
@@ -94,12 +94,12 @@ test('a cone whose projected tip misses the post is held until the driver correc
   expect(game.grids[0].scores.get(8)?.piece).toBe('cone')
 })
 
-test('both single substations throw airborne cubes all match, even when nobody collects', () => {
+test('each substation pauses at two loose cubes and independently replenishes a cleared lane', () => {
   const { game, tick } = practice()
   const seen = [0, 0]
   const times: number[][] = [[], []]
   let prior = game.floor.length
-  for (let t = 0; t < duration * 10; t++) {
+  for (let t = 0; t < 70 * 10; t++) {
     tick(6)
     for (const p of game.frame().pieces) {
       if (p.source !== undefined && p.y > 0.5) seen[p.source]++
@@ -110,10 +110,10 @@ test('both single substations throw airborne cubes all match, even when nobody c
     }
   }
   for (const i of [0, 1]) {
-    expect(seen[i]).toBeGreaterThan(20)
-    expect(times[i].length).toBeGreaterThanOrEqual(19)
+    expect(seen[i]).toBeGreaterThan(0)
+    expect(times[i]).toHaveLength(2)
     expect(times[i][0]).toBeLessThan(5)
-    expect(times[i].at(-1)!).toBeGreaterThan(duration - 8)
+    expect(times[i][1]).toBeGreaterThan(times[i][0] + 4)
     for (const p of game.floor.filter((p) => p.source === i)) {
       expect(p.piece).toBe('cube')
       expect(Math.hypot(...p.orientation!)).toBeCloseTo(1)
@@ -122,6 +122,18 @@ test('both single substations throw airborne cubes all match, even when nobody c
       expect((FIELD_CENTER_X - p.x) * side(3 * i)).toBeGreaterThan(0)
     }
   }
+  // A pickup, then a deflection, each free exactly one slot. Long
+  // blocked periods must not build up a backlog of rapid throws.
+  const count = (source: number) => game.floor.filter((p) => p.source === source).length
+  game.floor.splice(
+    game.floor.findIndex((p) => p.source === 0),
+    1,
+  )
+  tick(720)
+  expect([count(0), count(1)]).toEqual([2, 2])
+  game.floor.find((p) => p.source === 1)!.z = 1.5
+  tick(720)
+  expect([count(0), count(1)]).toEqual([2, 3])
 }, 15000)
 
 test('delivered cubes are real pickup targets for the AI operator on each alliance', () => {

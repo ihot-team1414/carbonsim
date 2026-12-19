@@ -12,6 +12,7 @@ export function instruction(b: Robot, i: number, call: Call, operator: boolean) 
     return say('Stay on the ' + call.piece + (call.link ? ' for the link' : ''))
   if (call.objection)
     return say('Drop with RT / R2 / V · Get the ' + call.piece + (call.link ? ' for the link' : ''))
+  if (call.blocked) return say('Give them room to clear the grid', 'waitGrid')
   if (call.pending) return say('Released · Waiting for the piece to settle')
   if (
     b.alignment &&

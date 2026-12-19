@@ -1,3 +1,5 @@
+import { stations } from '../src/fieldLayout'
+import { dock, side } from '../src/team/alignment'
 import { expect, test } from 'bun:test'
 import { nodeInfo } from '../src/match'
 import { defaults, matches } from '../src/motion'
@@ -204,7 +206,7 @@ test('the coach finishes speech, discards taken targets and calls the latest col
   game.time += 1.4
   const redirected = game.frame().coach[0].calls[0]!.pickup!
   expect(redirected.source).not.toBe('floor')
-  expect(say()).toBe(describePickup(redirected, 0).voice)
+  expect(say()).toBe(describePickup(redirected, 0).voice.replace('next', 'change'))
   b.held = redirected.piece
   game.time += 0.04
   b.collectedAt = game.time
@@ -324,4 +326,88 @@ test('aiming the AI intake at a cube keeps a requested cone visible through the 
   expect(cue(b, 0, call(), false)).toContain('Drop')
   tick(320, 1)
   expect(call()).toMatchObject({ alternative: true, piece: 'cube' })
+})
+
+test('a parked robot changes the route and then the scoring column for either alliance', () => {
+  for (const i of [1, 4]) {
+    const { game } = practice(),
+      team = Math.floor(i / 3),
+      b = game.robots[i],
+      other = game.robots[i === 1 ? 4 : 1]
+    const station = stations[team]
+    const director = new Commentary()
+    Object.assign(b, { x: station.x - 3 * side(i), z: station.z, collectedAt: 1 })
+    // Both side paths initially available.
+    for (const [j, p] of game.robots.entries())
+      if (p !== b && p !== other) Object.assign(p, { x: -8 + j * 1.08, z: 4.65 })
+    const say = (t: number, busy = false) => {
+      game.time = t
+      const f = game.frame(),
+        c = f.coach[team].calls[1]!
+      return { c, id: director.choose(f, i, c, false, 'xbox', busy) }
+    }
+    expect(say(2).id).toBe('node5')
+    Object.assign(other, { x: station.x, z: station.z })
+    say(2.25, true)
+    expect(['clearLane', 'cableLane']).toContain(say(4).id)
+    expect(say(8).id).toBeUndefined()
+    Object.assign(other, { x: reflect(dock, i), z: nodeZ(4) })
+    expect(say(9.1).c.id).toBe(4)
+    const moved = say(9.9, true)
+    expect(moved.c.id).not.toBe(4)
+    expect(moved.c.piece).toBe('cube')
+    const newCall = say(10.5)
+    expect(newCall.id).toBe('redirect' + column(i, newCall.c.id))
+    expect(say(16).id).toBeUndefined()
+  }
+})
+
+test('unchanged plans leave space, including at the grid and after a miss', () => {
+  const { game } = practice(),
+    b = game.robots[1]
+  const f = game.frame(),
+    c = f.coach[0].calls[1]!
+  const director = new Commentary()
+  const listen = (start: number) => {
+    const speech: string[] = []
+    for (let n = 0; n < 300; n++) {
+      f.time = start + n * 0.1
+      const id = director.choose(f, 1, c, true, 'xbox')
+      if (id) speech.push(id)
+    }
+    return speech
+  }
+  Object.assign(b, { task: 'high', mode: 'cube' })
+  c.arm = 'ready'
+  const ready = listen(5)
+  expect(ready.filter((x) => x === 'place')).toHaveLength(1)
+  expect(ready.length).toBeLessThanOrEqual(3)
+  Object.assign(b, { held: null, task: 'stow', status: 'Missed' })
+  const empty = listen(36)
+  expect(empty.filter((x) => x === 'miss' || x === 'reset')).toHaveLength(1)
+  expect(empty.length).toBeLessThanOrEqual(2)
+  expect(new Set([...ready, ...empty]).size).toBe(ready.length + empty.length)
+})
+
+test('a moving cut across the route gets a wait, then clears without a stale detour', () => {
+  const { game } = practice()
+  const b = game.robots[1],
+    cross = game.robots[4]
+  Object.assign(b, { x: -5, z: 0, vx: 1.4, collectedAt: 2 })
+  Object.assign(cross, { x: -3.66, z: 1.3, vz: -1.25 })
+  const f = game.frame(),
+    call = f.coach[0].calls[1]!
+  const d = new Commentary()
+  const at = (t: number, busy = false) => {
+    f.time = t
+    return d.choose(f, 1, call, false, 'xbox', busy)
+  }
+  expect(at(3)).toBe('node5')
+  at(3.1, true)
+  expect(at(3.5)).toBe('waitCross')
+  b.vx = 0
+  cross.z = -2
+  at(4, true)
+  expect(at(6.5)).toBe('open')
+  expect(at(7)).toBeUndefined()
 })

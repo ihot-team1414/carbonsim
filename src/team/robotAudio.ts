@@ -45,6 +45,11 @@ export function robotAudio(ctx: AudioContext, destination: AudioNode) {
     const tire = band(365, 0.65),
       scrape = band(2100, 0.85),
       rattle = band(1150, 0.45)
+    // The sheet metal rings at several resonances. The high partials
+    // decay first so hitting a hinge has a different tail from a bumper.
+    const steel = band(590, 8),
+      clank = band(1740, 4),
+      deck = band(188, 1.3)
     const drum = ctx.createOscillator()
     const thud = ctx.createGain()
     thud.gain.value = 0
@@ -52,8 +57,10 @@ export function robotAudio(ctx: AudioContext, destination: AudioNode) {
     drum.start()
     tone.start()
     bed.start(0, i * 0.29)
-    function strike(now: number, amp: number, kind: 'cube' | 'wall' | 'robot') {
-      const pitch = kind === 'cube' ? 205 : kind === 'wall' ? 124 : 84
+    function strike(now: number, amp: number, kind: 'cube' | 'wall' | 'robot' | 'station') {
+      const station = kind === 'station'
+      const heavy = kind === 'robot' || kind === 'wall' ? amp ** 3 : 0
+      const pitch = station ? 148 : kind === 'cube' ? 205 : kind === 'wall' ? 124 : 84
       drum.frequency.setValueAtTime(pitch * 1.5, now)
       drum.frequency.setTargetAtTime(pitch * 0.62, now, 0.032)
       function burst(gain: AudioParam, level: number, decay: number) {
@@ -62,8 +69,20 @@ export function robotAudio(ctx: AudioContext, destination: AudioNode) {
         gain.linearRampToValueAtTime(level, now + 0.005)
         gain.setTargetAtTime(0, now + 0.006, decay)
       }
-      burst(thud.gain, amp * (kind === 'cube' ? 0.115 : 0.32), kind === 'cube' ? 0.035 : 0.055)
-      burst(rattle, amp * (kind === 'wall' ? 0.86 : 0.48), kind === 'robot' ? 0.036 : 0.023)
+      burst(
+        thud.gain,
+        amp * (kind === 'cube' ? 0.115 : station ? 0.46 : 0.32) + 0.29 * heavy,
+        kind === 'cube' ? 0.035 : 0.055 + 0.046 * heavy,
+      )
+      if (station || heavy > 0.06) {
+        burst(steel, station ? 2.1 * amp : heavy * 0.84, station ? 0.16 : 0.068)
+        burst(clank, station ? 1.6 * amp : heavy * 1.18, station ? 0.062 : 0.034)
+      }
+      burst(
+        rattle,
+        amp * (kind === 'wall' ? 0.86 : 0.48) + heavy * 0.43,
+        kind === 'robot' ? 0.036 : 0.023,
+      )
     }
     let previous = -1,
       priorSpeed = 0
@@ -84,8 +103,17 @@ export function robotAudio(ctx: AudioContext, destination: AudioNode) {
         tire.setTargetAtTime(power * (0.32 + load * 0.15), now, 0.04)
         const grinding = b.scrape && frame.time - b.scrape.time < 0.08 ? b.scrape.strength : 0
         scrape.setTargetAtTime(grinding * (0.42 + 0.12 * Math.sin(83 * frame.time)), now, 0.019)
+        // The panel chatter follows distance travelled over the deck.
+        const chatter = 0.65 + 0.35 * Math.cos(35 * b.x)
+        deck.setTargetAtTime(
+          b.onStation ? Math.min(1, speed / 1.6) * 0.68 * chatter : 0,
+          now,
+          0.025,
+        )
         const fresh = (t: number) => previous >= 0 && t > previous && frame.time - t < 0.16
         if (b.hit && fresh(b.hit.time)) strike(now, b.hit.strength, b.hit.wall ? 'wall' : 'robot')
+        else if (b.stationHit && fresh(b.stationHit.time))
+          strike(now, b.stationHit.strength, 'station')
         else if (b.cubeHit && fresh(b.cubeHit.time)) strike(now, b.cubeHit.strength, 'cube')
         priorSpeed = speed
         previous = frame.time

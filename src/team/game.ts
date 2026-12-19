@@ -56,6 +56,7 @@ import { LooseCubes } from './looseCubes'
 import { Outtakes } from './outtake'
 export { side, reflect, dock } from './alignment'
 import { CubeFeeds, type Cargo } from './feeds'
+import { stationRequest, stationContact } from './crossing'
 import { bumperMaterial, bumperRebound, grade, teamDrive, teamLimits as limits } from './drivetrain'
 export { bumperRebound } from './drivetrain'
 
@@ -73,6 +74,8 @@ export type Robot = Body & {
   alignment?: string
   hit?: { time: number; strength: number; wall?: boolean }
   scrape?: { time: number; strength: number }
+  stationHit?: { time: number; strength: number }
+  onStation?: boolean
   cubeHit?: { time: number; strength: number }
   collectedAt?: number
   scoredAt?: number
@@ -187,6 +190,7 @@ export class TeamGame {
   floor: Cargo[] = []
   time = 0
   private docking = stations.map((_, i) => new Docking(i))
+  private parkedAt = names.map(() => Infinity)
   private tilts = [0, 0]
   private world = new DriveWorld(field, limits, teamDrive, {
     rebound: bumperRebound,
@@ -207,9 +211,11 @@ export class TeamGame {
     const b = this.robots[i]
     // Use the impulse per unit mass, so grazing a wall or being tapped
     // by a lighter chassis feels different from a full-speed head-on hit.
-    const strength = 0.12 + 0.88 * clamp((dv - 0.32) / 5.45, 0, 1)
+    // At high closing speeds run both motors hard, including head-on
+    // robot contacts where the two chassis share the collision impulse.
+    const strength = 0.12 + 0.88 * clamp((dv - 0.32) / 4.6, 0, 1)
     if (!b.hit || this.time - b.hit.time > 0.12) b.hit = { time: this.time, strength, wall }
-    else if (strength > b.hit.strength) b.hit.strength = strength
+    else if (strength > b.hit.strength) b.hit = { time: b.hit.time, strength, wall }
   }
   private flights: Flight[] = []
   private landed = [new Map<number, DisplayPiece>(), new Map<number, DisplayPiece>()]
@@ -476,6 +482,19 @@ export class TeamGame {
         abs(reflect(other.x, i) - dock) < 0.91 &&
         abs(other.z - z) < 0.93,
     )
+  }
+  private gridTraffic(i: number, z: number): 'blocked' | 'detour' | undefined {
+    const b = this.robots[i]
+    let detour = false
+    for (const [j, p] of this.robots.entries()) {
+      if (i === j || this.time - this.parkedAt[j] < 0.65 || abs(reflect(p.x, i) - dock) >= 0.91)
+        continue
+      if (abs(p.z - z) < 0.93) return 'blocked'
+      // A lateral slide across a parked partner requires leaving the wall
+      // and circling back. Favor an opening on this side of the obstruction.
+      if (abs(reflect(b.x, i) - dock) < 1.2 && (b.z - p.z) * (z - p.z) < 0) detour = true
+    }
+    return detour ? 'detour' : undefined
   }
   private useful(i: number, piece: Piece, checkLane = false) {
     for (let id = 0; id < 27; id++) {
@@ -781,7 +800,10 @@ export class TeamGame {
     this.time += dt
     this.advanceFlights(dt)
     this.outtakes.step(dt, this.robots, this.floor)
-    this.feeds.step(this.time, dt, this.floor)
+    this.feeds.step(this.time, dt, this.floor, () => [
+      ...this.cubes.pieces(),
+      ...this.outtakes.pieces(),
+    ])
     const left = duration - this.time
     this.docking.forEach((controller, team) => {
       const members = [0, 1, 2]
@@ -847,7 +869,7 @@ export class TeamGame {
         // Unstaffed partners use cautious speeds and wait before extending.
         // Scale requests only. External impulses still act on the full mass.
         const scale = b.limited ? 0.7 : 1
-        const speed = scale * (c.practice ? 0.39 : 1)
+        const speed = scale * (c.practice ? 0.41 : 1)
         return {
           vx: pilot.vx * speed,
           vz: pilot.vz * speed,
@@ -858,12 +880,29 @@ export class TeamGame {
       if (correction && seat.driver?.turn) correction.omega = cmd.omega
       return correction ?? cmd
     })
-    const before = this.robots.map(({ x, z, yaw }) => ({ x, z, yaw }))
+    const before = this.robots.map(({ x, z, yaw }, i) => {
+      const b = this.robots[i]
+      const contact = stationContact(b, this.tilts)
+      if (contact) requests[i] = stationRequest(requests[i], contact)
+      return { x, z, yaw, contact, speed: hypot(b.vx, b.vz) }
+    })
     this.world.step(this.robots, requests, dt, (i, j, hit) => {
       this.impact(i, hit.impulse / this.robots[i].mass)
       this.impact(j, hit.impulse / this.robots[j].mass)
     })
     this.tilts = stationTilts(this.robots)
+    this.robots.forEach((b, i) => {
+      const prior = before[i]
+      const contact = stationContact(b, this.tilts)
+      b.onStation = !!contact
+      // The ramp foot, pivot and landing are distinct transients. Use the
+      // incoming speed for the first hit, before the wheels have braked.
+      const pivot = contact && prior.contact && contact.end !== prior.contact.end
+      if (!!contact === !!prior.contact && !pivot) return
+      const speed = Math.max(prior.speed, hypot(b.vx, b.vz))
+      if (speed < 0.22 || (b.stationHit && this.time - b.stationHit.time < 0.2)) return
+      b.stationHit = { time: this.time, strength: Math.min(1, (pivot ? 0.42 : 0.24) + speed / 5) }
+    })
     this.cubes.step(dt, this.floor, before, this.robots, this.tilts, (i, strength) => {
       this.robots[i].cubeHit = { time: this.time, strength }
     })
@@ -906,12 +945,20 @@ export class TeamGame {
       }
       return points
     })
+    // Ignore short stops and crossing traffic when choosing a different
+    // scoring column. Recheck the position even on repeated snapshots.
+    this.robots.forEach((b, j) => {
+      const nearGrid = abs(dock - reflect(b.x, b.x > center ? 0 : 3)) < 0.91
+      this.parkedAt[j] =
+        nearGrid && hypot(b.vx, b.vz) < 0.5 ? Math.min(this.time, this.parkedAt[j]) : Infinity
+    })
     const coach = this.grids.map((grid, side) => {
       const plans = this.robots.slice(side * 3, side * 3 + 3).map((robot, j) => {
         const { goal, assist, piece, end, plan, practice } = this.control[side * 3 + j]
         const picking = robot.task === 'ground' || robot.task === 'single' || robot.task === 'shelf'
         return {
           robot,
+          traffic: practice ? undefined : (z: number) => this.gridTraffic(side * 3 + j, z),
           preferredNode: practice ? undefined : plan.node,
           target: robot.held ? (goal?.id ?? assist?.id) : undefined,
           pickup: picking ? piece : goal?.piece,

@@ -1,7 +1,7 @@
 import { cubeBumpers } from '../cubeBumpers'
 import { cubeBody, support } from '../cubeTumble'
 import { playerToss, throwFor } from '../cubeThrow'
-import { FIELD_CENTER_X as center, FIELD_MAX_Z } from '../fieldLayout'
+import { FIELD_CENTER_X as center, FIELD_CENTER_Z, FIELD_MAX_Z } from '../fieldLayout'
 import { grip, type Piece } from '../kinematics'
 import { draw } from '../../shared/sim'
 import type { Body } from '../../shared/physics'
@@ -53,9 +53,18 @@ export class CubeFeeds {
     })
   }
 
-  step(time: number, dt: number, floor: Cargo[]) {
+  step(time: number, dt: number, floor: Cargo[], moving: () => Cargo[] = () => []) {
     for (const source of [0, 1]) {
       if (time < this.next[source]) continue
+      // Count by current position, including loose and outtaken cubes. The
+      // midfield staging marks and the opposite loading lane don't count.
+      const inLane = (p: Cargo) =>
+        p.piece === 'cube' && p.z >= FIELD_CENTER_Z + 1.2 && (p.x < center ? 0 : 1) === source
+      const waiting = floor.filter(inLane).length + moving().filter(inLane).length
+      if (waiting + this.active.filter((t) => t.source === source).length >= 2) {
+        this.next[source] = time + 0.35
+        continue
+      }
       // Vary placement, favoring an open patch over a pile of unclaimed cubes.
       const key = 1414 + source * 10000 + this.count[source]++ * 11
       let seed = key,
@@ -73,7 +82,7 @@ export class CubeFeeds {
         }
         if (best > 0.36) break
       }
-      this.next[source] += 5.5 + 1.5 * draw(key, 68)
+      this.next[source] = time + 5.5 + 1.5 * draw(key, 68)
       this.active.push({ body: launch(source, seed), source })
     }
     this.active = this.active.filter(({ body, source }) => {

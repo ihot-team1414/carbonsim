@@ -3,7 +3,7 @@ import { TeamGame, names } from '../src/team/game'
 import { idle } from '../src/team/controls'
 import { impactRumble } from '../src/team/haptics'
 import { driveSound } from '../src/team/robotAudio'
-import { FIELD_MIN_Z } from '../src/fieldLayout'
+import { FIELD_MIN_Z, stations } from '../src/fieldLayout'
 import { LooseCubes } from '../src/team/looseCubes'
 import type { Cargo } from '../src/team/feeds'
 import { field } from '../src/team/alignment'
@@ -111,4 +111,68 @@ test('swerve motor noise tracks module speed including rotation in place', () =>
   expect(turning.power).toBeGreaterThan(0.1)
   b.vx = 4
   expect(driveSound(b).pitch).toBeGreaterThan(turning.pitch)
+})
+
+test('both decks brake full stick through traction, clank three times and leave the cable lane fast', () => {
+  for (const i of [1, 4])
+    for (const offset of [0, -2, 2]) {
+      const game = new TeamGame(),
+        seats = names.map(() => ({ driver: idle().drive, operator: 0 }))
+      const b = game.robots[i],
+        s = stations[Math.floor(i / 3)],
+        direction = i === 1 ? 1 : -1
+      game.floor = []
+      Object.assign(b, { x: s.x - 2.8 * direction, z: s.z + offset, vx: 4.8 * direction })
+      seats[i].driver.forward = -1
+      const jolts = new Set<number>()
+      let center = 0,
+        hitSpeed = 0
+      for (let tick = 0; tick < 180 && (b.x - s.x) * direction < 1.43; tick++) {
+        game.step(1 / 60, seats)
+        if (b.stationHit) {
+          if (!jolts.size) hitSpeed = Math.abs(b.vx)
+          jolts.add(b.stationHit.time)
+        }
+        if (Math.abs(b.x - s.x) < 0.05) center = Math.abs(b.vx)
+      }
+      if (offset) {
+        expect(jolts.size).toBe(0)
+        expect(center).toBeGreaterThan(4.5)
+      } else {
+        expect(jolts.size).toBe(3)
+        expect(hitSpeed).toBeGreaterThan(4)
+        expect(center).toBeGreaterThan(1.6)
+        expect(center).toBeLessThan(2.2)
+        expect(b.onStation).toBe(false)
+        expect(b.hit).toBeUndefined()
+      }
+    }
+})
+
+test('a hard crash has a softer aftershock and no retrigger from duplicate snapshots', () => {
+  const game = new TeamGame()
+  const b = game.robots[1]
+  Object.assign(b, { x: -4, z: FIELD_MIN_Z + b.half + 0.001, vz: -4.8 })
+  let ms = 0
+  const effects: number[] = []
+  const feedback = impactRumble(
+    (_, strength) => effects.push(strength),
+    () => ms,
+  )
+  const tick = (t: number) => {
+    ms = t
+    feedback(game.frame(), 2, { index: 0, id: 'test' }, true)
+  }
+  tick(0)
+  game.step(
+    1 / 60,
+    names.map(() => ({ driver: idle().drive, operator: 0 })),
+  )
+  tick(16)
+  tick(20)
+  tick(320)
+  expect(effects).toEqual([1])
+  tick(350)
+  tick(450)
+  expect(effects).toEqual([1, 0.46])
 })

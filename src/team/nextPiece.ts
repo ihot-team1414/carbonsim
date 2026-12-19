@@ -140,10 +140,7 @@ export function planPickups(
         const score =
           controls[i].practice && item
             ? 30 - distance
-            : value -
-              0.34 * (distance + back) -
-              penalty +
-              (samePickup(wanted?.pickup, p) ? 1.65 : 0)
+            : value - 0.34 * (distance + back) - penalty + (samePickup(wanted?.pickup, p) ? 2.6 : 0)
         if (score > best) {
           best = score
           choice = { pickup: p, item, id }
@@ -153,6 +150,7 @@ export function planPickups(
         if (
           item.piece !== piece ||
           claimed.has(item) ||
+          (!controls[i].practice && blocked(item.x, item.z)) ||
           controls[i].dropped === item ||
           (item.source !== undefined && item.source !== team)
         )

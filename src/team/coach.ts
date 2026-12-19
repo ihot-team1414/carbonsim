@@ -15,6 +15,7 @@ export function nodeZ(id: number) {
 type Plan = {
   robot: Robot
   target?: number
+  traffic?: (z: number) => 'blocked' | 'detour' | undefined
   preferredNode?: number
   pickup?: Piece
   charging: boolean
@@ -33,6 +34,7 @@ export type Call = {
   pickupId?: number
   objection?: boolean
   alternative?: boolean
+  blocked?: boolean
 }
 
 // Run once on the host for both seats. Don't change the AI's destinations
@@ -78,7 +80,10 @@ export function coachGrid(grid: Match, plans: Plan[], flights: Pending[]) {
       if ((b.held || pickup) && piece !== preferred) continue
       // Favor the operator's preset, completing links and short slides along
       // the grid. Use the actual node ID for points, never the displayed number.
+      const traffic = b.held && plans[i].traffic?.(n.z)
+      const blocked = traffic === 'blocked'
       const value =
+        (blocked ? -18 : traffic === 'detour' ? -4 : 0) +
         (n.id === target ? 100 : 0) +
         (n.id === plans[i].preferredNode ? 1.35 : 0) +
         (b.held && n.row === row ? 30 : 0) +
@@ -88,7 +93,15 @@ export function coachGrid(grid: Match, plans: Plan[], flights: Pending[]) {
       if (value <= best) continue
       best = value
       const arm = n.row !== row || armPiece !== b.held ? 'select' : extended ? 'ready' : 'moving'
-      calls[i] = { id: n.id, piece, points: n.points, link: n.link, arm, pending: false }
+      calls[i] = {
+        id: n.id,
+        piece,
+        points: n.points,
+        link: n.link,
+        arm,
+        pending: false,
+        blocked: blocked || undefined,
+      }
     }
     if (calls[i]) taken.add(calls[i].id)
   }
