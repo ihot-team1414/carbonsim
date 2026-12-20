@@ -1,3 +1,5 @@
+import { Crosshair } from 'lucide-react'
+import { Badge } from '../../../../shared/ui/components'
 import { Fragment } from 'react'
 import { describePickup } from '../../team/nextPiece'
 import { endgame, returnTime } from '../../team/balance'
@@ -66,34 +68,45 @@ export function Coach({ snapshot, index: i }: { snapshot: Snapshot; index: numbe
   })
   return (
     <section id="coach" data-piece={call?.piece} aria-label="Drive coach">
-      <div className="crewTitle">
-        <span>Drive coach</span>
-        <span id="coachValue">{value}</span>
-      </div>
-      <strong id="coachCall" aria-live="polite">
-        {title}
-      </strong>
-      <div id="coachCue">{hint}</div>
-      {target && !charge && (
-        <div id="coachNext" data-piece={target.piece}>
-          <span id="pickupLabel">
-            {!call.objection && (b.held || call.pending) ? 'Next' : 'Get'}
+      <div className="instructions">
+        <div className="crewTitle">
+          <span>
+            <Crosshair size={15} />
+            Drive coach
           </span>
-          <strong id="pickupName">
-            {target.piece === 'cone' ? 'Cone' : 'Cube'} · {describePickup(target, i).label}
-          </strong>
-          <span id="pickupRange">{Math.hypot(target.x - b.x, target.z - b.z).toFixed(1)} m</span>
+          {value && (
+            <Badge variant="outline" id="coachValue">
+              {value}
+            </Badge>
+          )}
         </div>
-      )}
+        <strong id="coachCall" aria-live="polite">
+          {title}
+        </strong>
+        <div id="coachCue">{hint}</div>
+        {target && !charge && (
+          <div id="coachNext" data-piece={target.piece}>
+            <span id="pickupLabel">
+              {!call.objection && (b.held || call.pending) ? 'Next' : 'Get'}
+            </span>
+            <strong id="pickupName">
+              {target.piece === 'cone' ? 'Cone' : 'Cube'} · {describePickup(target, i).label}
+            </strong>
+            <span id="pickupRange">{Math.hypot(target.x - b.x, target.z - b.z).toFixed(1)} m</span>
+          </div>
+        )}
+      </div>
       <div id="coachStats">
         <div id="coachGrid" aria-label="Scoring grid from your station">
           <span>Row</span>
           {Array.from({ length: 9 }, (_, col) => (
-            <span key={col}>{col + 1}</span>
+            <span key={col} data-target={call && column(i, call.id) === col + 1}>
+              {col + 1}
+            </span>
           ))}
           {rows.map((row, r) => (
             <Fragment key={row}>
-              <span>{row}</span>
+              <span data-target={call && Math.floor(call.id / 9) === r}>{row}</span>
               {Array.from({ length: 9 }, (_, j) => cells[r * 9 + column(i, j) - 1])}
             </Fragment>
           ))}

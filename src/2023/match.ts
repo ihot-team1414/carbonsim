@@ -1,3 +1,5 @@
+import { linkCount, values } from './gridPoints'
+export { linkCount } from './gridPoints'
 import { firstFeasible, rankByRate } from '../../shared/planning'
 import { alternatePickups, draw } from './variation'
 import type { AllyPickup } from './alliance'
@@ -52,23 +54,6 @@ export function sameSource(a: Config, b: Config) {
     (a.source !== 'floor' || a.side === b.side)
   )
 }
-// FIRST 2023 manual §6.4.1 and Table 6-2. This continuous cycling drill
-// uses TELEOP values. A run of six scores two links, four still scores one.
-const values = [5, 3, 2]
-export function linkCount(occupied: ReadonlySet<number>) {
-  let links = 0
-  for (let row = 0; row < 3; row++) {
-    let run = 0
-    for (let i = 0; i < 9; i++) {
-      run = occupied.has(9 * row + i) ? run + 1 : 0
-      if (run === 3) {
-        links++
-        run = 0
-      }
-    }
-  }
-  return links
-}
 function driveSeconds(a: Base, b: Base, passage: Config['passage']) {
   const d = Math.hypot(a.x - b.x, a.z - b.z)
   if (d < 0.001) return 0
@@ -115,8 +100,12 @@ export class Match {
   // Column assignments are fixed before driving. They never change in
   // response to a bumper, a forecast, or which team scores first.
   canScore(id: number, team = 1414) {
-    return Number.isInteger(id) && id >= 0 && id < 27 &&
+    return (
+      Number.isInteger(id) &&
+      id >= 0 &&
+      id < 27 &&
       (!this.agreement || this.agreement[id % 9] === team)
+    )
   }
   get remaining() {
     if (!this.agreement) return 27 - this.scores.size
@@ -166,9 +155,11 @@ export class Match {
     const lane = nearest('cone', 2, z)
     if (!this.canScore(idOf(lane), pickup.team)) return
     const piece =
-      pickup.source === 'chute' ? 'cone'
-      : pickup.source === 'field' ? 'cube'
-      : observed ?? (lane.col === 1 ? 'cube' : 'cone')
+      pickup.source === 'chute'
+        ? 'cone'
+        : pickup.source === 'field'
+          ? 'cube'
+          : (observed ?? (lane.col === 1 ? 'cube' : 'cone'))
     // Keep the projected node unavailable, but count only seated pieces
     // when comparing the links this delivery can complete right now.
     const settled = bouncing === undefined ? this : this.copy()
@@ -186,10 +177,14 @@ export class Match {
       }
     }
     if (!chosen) return
-    const source =
-      pickup.source === 'chute' ? 'low' : pickup.source === 'field' ? 'floor' : 'high'
+    const source = pickup.source === 'chute' ? 'low' : pickup.source === 'field' ? 'floor' : 'high'
     const placement: Placement = {
-      ...defaults, ...chosen, piece, source, distance: minReach(piece), teammate,
+      ...defaults,
+      ...chosen,
+      piece,
+      source,
+      distance: minReach(piece),
+      teammate,
     }
     if (source === 'high' && (pickup.source === 'shelf-left') !== (piece === 'cone'))
       placement.pickupVariant = 'otherShelf'
@@ -251,12 +246,11 @@ export class Match {
         high: { cone: 3.29, cube: 1.84 },
         floor: { cone: 2.1, cube: 2.51 },
       }
-      const pickup =
-        driveSeconds(base, pick, c.passage) +
-        pickupSeconds[c.source][piece]
+      const pickup = driveSeconds(base, pick, c.passage) + pickupSeconds[c.source][piece]
       for (let id = 0; id < 27; id++) {
         const node = nodeInfo(id)
-        if (!this.canScore(id) || this.scores.has(id) || !matches(piece, node.row, node.col)) continue
+        if (!this.canScore(id) || this.scores.has(id) || !matches(piece, node.row, node.col))
+          continue
         const here = { ...option, ...node }
         const dock = { x: GRID - BUMPER - c.gap, z: laneZ(node.section, node.col), yaw: 0 }
         const key = piece + ':' + dock.z
@@ -272,14 +266,19 @@ export class Match {
         candidates.push({ config: here, seconds: estimate, gain, rate: gain.total / estimate })
       }
     }
-    return rankByRate(candidates, (c) => c.gain.total, (c) => c.seconds)
+    return rankByRate(
+      candidates,
+      (c) => c.gain.total,
+      (c) => c.seconds,
+    )
   }
   nearestOpen(piece: Config['piece'], row: number, z: number) {
     let best: Node | undefined
     let dist = Infinity
     for (let i = 8; i >= 0; i--) {
       const n = nodeInfo(row * 9 + i)
-      if (!this.canScore(idOf(n)) || this.scores.has(idOf(n)) || !matches(piece, row, n.col)) continue
+      if (!this.canScore(idOf(n)) || this.scores.has(idOf(n)) || !matches(piece, row, n.col))
+        continue
       const gap = Math.abs(z - laneZ(n.section, n.col))
       if (gap < dist) {
         best = n
@@ -289,7 +288,8 @@ export class Match {
     return best
   }
   next(c: Config) {
-    if (this.canScore(idOf(c)) && !this.scores.has(idOf(c)) && matches(c.piece, c.row, c.col)) return c
+    if (this.canScore(idOf(c)) && !this.scores.has(idOf(c)) && matches(c.piece, c.row, c.col))
+      return c
     return this.choices(c, startingBase(c), false)[0]?.config ?? null
   }
   auto(c: Config, base: Base, brake?: Request['brake']) {
@@ -301,11 +301,16 @@ export class Match {
     // other stations. Only cones slide down the chute.
     // At the low station the allowed alternatives depend on the assigned
     // piece, which can differ from the piece on the previous delivery.
-    const alternatives = stop.source === 'low'
-      ? (['cone', 'cube'] as const).flatMap((piece) =>
-          alternatePickups({ ...stop, piece, distance: piece === stop.piece ? stop.distance : minReach(piece) }),
-        )
-      : alternatePickups(stop)
+    const alternatives =
+      stop.source === 'low'
+        ? (['cone', 'cube'] as const).flatMap((piece) =>
+            alternatePickups({
+              ...stop,
+              piece,
+              distance: piece === stop.piece ? stop.distance : minReach(piece),
+            }),
+          )
+        : alternatePickups(stop)
     for (const pickup of [stop, ...alternatives]) {
       const choices = this.choices(pickup, base, pickup === stop || stop.source !== 'low')
       const result = firstFeasible(
@@ -368,7 +373,8 @@ export function endBase(p: Plan, at = p.total): Base {
 // bounces, provided the next path starts at the measured dock with no twist.
 export function launchTime(p: Plan) {
   if (!Number.isFinite(p.free) || !p.flight.scored || p.req.roundTrip) return p.total
-  const t = p.c.moveArmWhileDriving === false ? p.stowed : Math.min(p.free + 0.02, p.settled, p.stowed)
+  const t =
+    p.c.moveArmWhileDriving === false ? p.stowed : Math.min(p.free + 0.02, p.settled, p.stowed)
   const s = p.sample(t)
   const before = p.sample(t - 0.001)
   if (
@@ -519,13 +525,15 @@ export function redirect(
   // A manual edit can pin a new destination once this pass is known.
   // While the image is pending, defer the same edits for a clear,
   // delayed or missing pass. The player's private clock is not a cue.
-  if (cue <= t && t < p.grab && thrown(p.c) && p.observedAt && t < (p.sightedAt ?? Infinity)) return null
+  if (cue <= t && t < p.grab && thrown(p.c) && p.observedAt && t < (p.sightedAt ?? Infinity))
+    return null
   const released = !!p.incoming && t >= p.feedStart && t < p.grab
   if (released && !sameSource(p.c, c)) return null
   const brake = stopBeforeRedirect(p, t)
   const issued = p.observedAt?.(t)
   const observed = issued?.plan ?? p
-  const waiting = !released && !state.held && observed.incoming && sameSource(observed.c, c) && t < p.feedStart
+  const waiting =
+    !released && !state.held && observed.incoming && sameSource(observed.c, c) && t < p.feedStart
   const solve = automatic ? autoPickup : plan
   const next: Plan = solve(c, {
     mode: state.held ? 'score' : mode,

@@ -1,3 +1,4 @@
+import { NativeSelectOption } from '../../../shared/ui/components'
 import { useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
 import { optionList } from '../../../shared/ui/Options'
@@ -13,9 +14,9 @@ export const replacements = optionList()
 export const tracking = optionList()
 export function Recordings() {
   return zebraMatches.map((m) => (
-    <option key={m.match} value={m.match}>
+    <NativeSelectOption key={m.match} value={m.match}>
       {matchLabel(m)}
-    </option>
+    </NativeSelectOption>
   ))
 }
 

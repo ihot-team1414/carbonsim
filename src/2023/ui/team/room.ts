@@ -1,5 +1,13 @@
 import { Table, roomName, validRoom } from '../../../../shared/multiplayer/peer'
-import { cleanName } from '../../../../shared/multiplayer/name'
+import {
+  Recorder,
+  playerLabel,
+  snapshotAt,
+  summarize,
+  type Tape,
+  type Result,
+} from '../../team/recording'
+import { loadMatch, retryPending, saveMatch, type SaveState } from './matchStore'
 import { store } from '../../../../shared/ui/store'
 import { playerName } from '../../../../shared/ui/Launch'
 import { duration } from '../../team/game'
@@ -8,7 +16,19 @@ import type { Input } from '../../team/controls'
 
 const invite = new URLSearchParams(location.hash.slice(1)).get('room')
 const portable = location.protocol === 'file:'
+export type Review = {
+  tape: Tape
+  result: Result
+  time: number
+  rate: number
+  playing: boolean
+}
 export type RoomState = {
+  archive?: boolean
+  review?: Review
+  loadingReplay?: boolean
+  replayError?: string
+  saved?: SaveState
   snapshot?: Snapshot
   player: number
   network: string
@@ -20,12 +40,19 @@ export type RoomState = {
   followed: number
 }
 export function displayName(snapshot: Snapshot, owner: number | null) {
-  return owner === null
-    ? 'AI'
-    : cleanName(snapshot.players?.[owner]) || (owner === 0 ? 'Host' : 'P' + owner)
+  return owner === null ? 'AI' : playerLabel(snapshot, owner)
 }
 export const owned = (state: RoomState, role: number) =>
   state.snapshot?.owners.findIndex((v, i) => v === state.player && i % 2 === role) ?? -1
+
+// A replay projects onto the same HUD and scene without replacing the live
+// network snapshot, permissions, or the host's simulation clock.
+export function displayState(state: RoomState): RoomState {
+  const review = state.review
+  return review
+    ? { ...state, player: -1, open: false, snapshot: snapshotAt(review.tape, review.time) }
+    : state
+}
 
 // All roster changes enter through Session.receive, including the host's own.
 // This adapter manages connectivity and the local view, never match physics.
@@ -34,6 +61,10 @@ export class Room {
   readonly canInvite = this.host && !portable
   private session = this.host ? new Session() : undefined
   private table?: Table
+  private recorder?: Recorder
+  private finished?: Tape
+  private loadVersion = 0
+  private liveView?: Pick<RoomState, 'camera' | 'followed'>
   private lastInput = 0
   private lastSync = 0
   lastFrame = 0
@@ -53,7 +84,15 @@ export class Room {
 
   start() {
     if (invite !== null) this.connect(invite)
-    else this.send({ name: this.name })
+    else {
+      this.send({ name: this.name })
+      void retryPending()
+      window.addEventListener('online', retryPending)
+      const query = new URLSearchParams(location.search)
+      const replay = query.get('replay')
+      if (query.has('archive') || replay) this.browse(true)
+      if (replay) void this.watch(replay)
+    }
   }
   rename = (name: string) => {
     this.name = name
@@ -63,19 +102,103 @@ export class Room {
     if (!this.session) this.table?.send(0, data)
     else if (this.session.receive(0, data, performance.now()) !== undefined) this.sync()
   }
+  browse = (archive: boolean) => {
+    const time = this.state.read().snapshot?.frame.time
+    if (archive && time && time < duration) return
+    ++this.loadVersion
+    this.patch({ archive, loadingReplay: false, replayError: undefined })
+    if (this.host && !portable)
+      history.replaceState(null, '', archive ? '?mode=team&archive=1' : '?mode=team')
+  }
+  watch = async (id: string, followed?: number, time = 0) => {
+    const load = ++this.loadVersion
+    this.patch({ loadingReplay: true, replayError: undefined })
+    try {
+      const tape = this.finished?.id === id ? this.finished : await loadMatch(id)
+      if (load !== this.loadVersion) return
+      const state = this.state.read()
+      const result = summarize(tape)
+      this.liveView = { camera: state.camera, followed: state.followed }
+      if (this.host && !portable) history.replaceState(null, '', '?mode=team&replay=' + tape.id)
+      this.patch({
+        loadingReplay: false,
+        review: { tape, result, time, rate: 1, playing: false },
+        camera: followed === undefined ? 'field' : 'follow',
+        followed: followed ?? (result.stints[0]?.seat ?? 2) >> 1,
+      })
+    } catch {
+      if (load === this.loadVersion)
+        this.patch({
+          loadingReplay: false,
+          replayError:
+            'Replay unavailable. If the match just ended, wait for the host to finish saving and try again.',
+        })
+    }
+  }
+  closeReplay = () => {
+    if (this.host && !portable)
+      history.replaceState(
+        null,
+        '',
+        this.state.read().archive ? '?mode=team&archive=1' : '?mode=team',
+      )
+    ++this.loadVersion
+    this.patch({
+      ...this.liveView,
+      review: undefined,
+      loadingReplay: false,
+      replayError: undefined,
+    })
+    this.liveView = undefined
+  }
+  playback = (changes: Partial<Pick<Review, 'playing' | 'time' | 'rate'>>) => {
+    const { review } = this.state.read()
+    if (!review) return
+    const next = { ...review, ...changes }
+    if (changes.playing && next.time >= duration) next.time = 0
+    next.time = Math.max(0, Math.min(next.time, duration))
+    if (next.time === duration) next.playing = false
+    this.patch({ review: next })
+  }
+  publish = async () => {
+    const tape = this.finished
+    if (!tape) return
+    this.patch({ saved: 'Saving' })
+    const saved = await saveMatch(tape)
+    if (this.finished === tape) this.patch({ saved })
+  }
+  private clear() {
+    ++this.loadVersion
+    this.recorder = undefined
+    this.finished = undefined
+    this.session?.reset()
+    this.patch({
+      saved: undefined,
+      archive: false,
+      review: undefined,
+      replayError: undefined,
+      loadingReplay: false,
+    })
+  }
   toggle = () => {
     const s = this.session
     if (!s) return
-    if (s.game.time >= duration) s.reset()
+    if (s.game.time >= duration) this.clear()
     s.running = !s.running
     this.sync()
   }
   reset = () => {
-    this.session?.reset()
+    this.clear()
     this.sync()
     this.patch({ open: true })
   }
   tick(now: number, elapsed: number, input: Input) {
+    const { review } = this.state.read()
+    if (review) {
+      if (review.playing)
+        this.playback({ time: review.time + Math.min(0.25, elapsed) * review.rate })
+      return
+    }
     if (this.session) {
       const running = this.session.running
       this.session.receive(0, input, now)
@@ -99,6 +222,17 @@ export class Room {
   private sync() {
     if (!this.session) return
     const snapshot = this.session.snapshot()
+    if (snapshot.running && !this.recorder) {
+      this.recorder = new Recorder(snapshot)
+      this.session.record = this.recorder.capture
+    }
+    this.recorder?.roster(snapshot)
+    if (this.recorder && snapshot.frame.time >= duration) {
+      this.finished = this.recorder.finish(snapshot.frame, this.session.game.plays)
+      this.session.record = undefined
+      this.recorder = undefined
+      void this.publish()
+    }
     this.accept(snapshot)
     this.table?.broadcast(snapshot)
   }
@@ -115,7 +249,17 @@ export class Room {
       next.followed = follow >> 1
       next.camera = 'station'
     }
-    if (snapshot.running && !prior.snapshot?.running) next.open = false
+    if (snapshot.running && !prior.snapshot?.running) {
+      ++this.loadVersion
+      Object.assign(next, this.liveView, {
+        open: false,
+        archive: false,
+        review: undefined,
+        loadingReplay: false,
+        replayError: undefined,
+      })
+      this.liveView = undefined
+    }
     if (!snapshot.running && snapshot.frame.time === 0 && prior.snapshot?.frame.time)
       next.open = true
     this.lastFrame = performance.now()
@@ -153,6 +297,7 @@ export class Room {
             if (!this.host) return
             if (id === 0) {
               const url = new URL(location.href)
+              url.search = '?mode=team'
               url.hash = 'room=' + room
               this.patch({ inviteUrl: url.href })
             } else {

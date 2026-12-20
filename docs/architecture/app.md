@@ -9,6 +9,8 @@ Vite builds two entry documents. Each keeps its own metadata, favicon and React 
 | URL | Screen |
 | --- | --- |
 | `/?mode=team` | Local Carbon lobby, with an optional online invite |
+| `/?mode=team&archive=1` | Browse completed Carbon multiplayer matches |
+| `/?mode=team&replay=<uuid>` | Load a recording without joining a live room |
 | `/?mode=team#room=…` | Join the host as a spectator and claim open seats |
 | `/?mode=live` | Carbon manual drive |
 | `/?mode=lab` | Carbon kinematics, with planning and dynamics available in the toolbar |
@@ -49,3 +51,15 @@ The screenshots show one local run with Pilot 14 in the Blue 2 driver seat. Use 
 To add a score category, first calculate it from the year’s game state. Cover the scoring event with a headless test. Store it in the recorded or network frame if it must survive replay or a disconnect. Read the displayed frame in the UI, format the value once, and check a seek or rematch. If it is shared across seasons, pass display values into a shared component and keep rules in the game.
 
 To add a season, start with a headless game, field and rules. Create a renderer consuming a display frame, then add its React entry, setup choices and control adapter. Register the document in [Vite](../../vite.config.ts), add a portable entry and assembly in [portable.mjs](../../tools/portable.mjs), extend the [archive manifest](../../tools/package.py), and add the season to the launch links and import test. Verify paths with the browser checks from [AGENTS.md](../../AGENTS.md).
+
+## Public match archive
+
+![Driving review with a route map, speed trace, scoring markers and scrubber](carbon-driving.webp)
+
+- **Capture.** [Room](../../src/2023/ui/team/room.ts) creates one [Recorder](../../src/2023/team/recording.ts) at kickoff. The [host](../../src/2023/team/session.ts) samples every fourth 60 Hz physics tick. The first and last frame plus the intervening samples give 2,026 frames. Pauses add no samples. The recorder clones a display frame without updating the driver's plan. Rematches receive new UUIDs.
+- **Attribution.** A roster entry records simulation time, team numbers and occupied seats with match-local IDs and display names. The game logs a play at settlement with its release timestamp. A change at the same tick as release takes effect after the play. Summaries track each uninterrupted seat assignment, splitting on name changes. Distance is integrated along the sampled positions. Peak speed is the highest sampled chassis speed. Neither metric measures controller inputs.
+- **Publication.** [matchStore](../../src/2023/ui/team/matchStore.ts) compresses JSON, stages it in IndexedDB and uploads completed games from the host. The production Vercel build and the official domain enable public saves over HTTPS. Other builds keep the same file locally. Failed uploads stay queued if storage permits. Never include invite IDs, connection details, spectators or input packets in the recording.
+- **Storage.** Deploy [the function](../../api/matches.ts) alongside Vite with a private Vercel Blob store connected as `BLOB_READ_WRITE_TOKEN` in the production environment. Keep this variable server-only. The API makes the recordings and summaries public, with no player accounts. Same-origin uploads send gzip bytes as `application/octet-stream`. [Validation](../../server/validate.ts) limits compressed and expanded sizes, strips unknown fields, checks timeline and score consistency against [the grid rules](../../src/2023/gridPoints.ts), and computes the player summaries. Host telemetry and identities remain self-reported.
+- **Reads.** `GET /api/matches` returns up to 12 newest summaries and a cursor for the next page. `GET /api/matches?id=<uuid>` reads the compressed replay. Objects live at `carbon/v1/replay/<uuid>.gz` and `carbon/v1/scores/<reverse-time>-<uuid>.json`. Each write is create-only. If a summary write fails, a retry checks the existing replay bytes before repairing the index. To remove an entry administratively, remove its summary and its recording. Cached replay bytes may persist for a day.
+- **Review.** [Archive](../../src/2023/ui/team/Archive.tsx) scrubs by simulation time. A binary search selects the latest recorded frame at or before the cursor. The [same renderer](../../src/2023/renderer/team/view.ts) and HUD receive that frame with the corresponding roster. Playback sends no historical inputs to the room. A live host starting a new match returns guests to the game.
+- **Changes.** Update the version, reader and schema together when introducing incompatible frames. Keep existing replays readable. Run [recording tests](../../tests/teamRecording.test.ts) and the offline Chrome checks before deploying. They exercise a real match, controller handoffs, score validation, pointer and keyboard seeking, and loading a saved match after a reload.

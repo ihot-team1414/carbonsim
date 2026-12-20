@@ -18,7 +18,8 @@
     "./ui/Scoreboard": "./ui/Scoreboard.tsx",
     "./ui/Playback": "./ui/Playback.tsx",
     "./ui/Options": "./ui/Options.tsx",
-    "./multiplayer/*": "./multiplayer/*.ts"
+    "./multiplayer/*": "./multiplayer/*.ts",
+    "./ui/components": "./ui/components/index.ts"
   },
   "peerDependencies": {
     "three": "^0.187.0",
@@ -27,7 +28,11 @@
     "react-dom": "^19.3.1",
     "lucide-react": "^1.94.0",
     "@fontsource/barlow-condensed": "^5.3.1",
-    "peerjs": "1.5.5"
+    "peerjs": "1.5.5",
+    "radix-ui": "^1.9.1",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "tailwind-merge": "^3.7.3"
   },
   "peerDependenciesMeta": {
     "three": {
@@ -49,6 +54,18 @@
       "optional": true
     },
     "peerjs": {
+      "optional": true
+    },
+    "radix-ui": {
+      "optional": true
+    },
+    "class-variance-authority": {
+      "optional": true
+    },
+    "clsx": {
+      "optional": true
+    },
+    "tailwind-merge": {
       "optional": true
     }
   }

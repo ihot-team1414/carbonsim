@@ -1,3 +1,4 @@
+import { NativeSelectOption } from './components'
 import { useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
 import { store } from './store'
@@ -18,8 +19,8 @@ export function optionList() {
 export function Options({ list }: { list: ReturnType<typeof optionList> }) {
   const choices = useSyncExternalStore(list.subscribe, list.read)
   return choices.map(({ value, label }) => (
-    <option key={value} value={value}>
+    <NativeSelectOption key={value} value={value}>
       {label}
-    </option>
+    </NativeSelectOption>
   ))
 }

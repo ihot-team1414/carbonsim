@@ -1,8 +1,13 @@
 import { defineConfig } from 'vite'
+import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), tailwindcss()],
   base: './',
+  resolve: { alias: { '@': new URL('./shared', import.meta.url).pathname } },
+  define: {
+    'import.meta.env.PUBLIC_ARCHIVE': JSON.stringify(process.env.VERCEL_ENV === 'production'),
+  },
   build: { rollupOptions: { input: ['index.html', '2024/index.html'] } },
   // Generating a standalone build or a benchmark report shouldn't
   // restart the match someone is watching on the development server.

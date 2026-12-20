@@ -16,6 +16,10 @@ Both games import TypeScript directly from this folder. The package is private a
 
 Take the [2024 game](../src/2024/game.ts) as the smallest complete example. Carbon keeps its own stage and replay system in [contacts.ts](../src/2023/contacts.ts). It uses the same motor, integration, wall and contact functions as Encore, with extra checks for the arm load and the charge stations.
 
+## Interface components
+
+Both seasons use the themed [shadcn/ui primitives](ui/components/index.ts). Import controls from `shared/ui/components`. [Theme tokens](ui/theme.css) and the Tailwind Vite plugin are shared with the portable builds. Utilities are generated for the component sources only, with preflight disabled to preserve canvas and instrument sizing. Keep season layouts in the season UI stylesheets. The native select and table variants keep their original DOM structure so the adapters can bind by ID. After adding a primitive, check the [registry aliases](../components.json), component exports and both Vite builds.
+
 ## Drive a new body
 
 Run this from a file at the repository root with Bun. Field axes are X/Z in metres, Y points up and positive yaw turns +X toward +Z. A body owns its measured pose and velocities. Commands use field m/s and rad/s.

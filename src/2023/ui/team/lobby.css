@@ -1,0 +1,544 @@
+.locker {
+  z-index: 5;
+  background: linear-gradient(105deg, #050910f7, #090f19d9 53%, #090f19bf);
+  backdrop-filter: blur(7px);
+  padding: 20px max(15px, env(safe-area-inset-right)) max(15px, env(safe-area-inset-bottom));
+}
+#crewPanel,
+.results {
+  width: min(100%, 1010px);
+  margin: auto;
+  font-size: 13px;
+}
+.locker p {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #bec8d6;
+  margin: 10px 0;
+}
+.crewTitle,
+.lobbyFooter,
+.alliance h3,
+#inviteArea > div,
+.crewActions,
+.crewView,
+#crewScoreboard,
+.crewActions a,
+.crewActions button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.crewTitle h2 {
+  font-size: 15px;
+  margin: 0;
+}
+.locker a {
+  color: #dae5f1;
+  text-decoration: none;
+  font-weight: 650;
+}
+.lobbyLinks {
+  margin-bottom: 18px;
+}
+#network {
+  margin-left: auto;
+  color: #bec8d6;
+  text-align: right;
+  font-size: 12px;
+}
+.lobbyHeading {
+  margin-bottom: 20px;
+}
+.locker h1 {
+  font-size: clamp(42px, 6vw, 76px);
+  margin: 10px 0 0 3px;
+}
+.locker button:not(.primaryPlay),
+.crewActions a,
+.crewActions button,
+.crewView select {
+  padding: 10px 14px;
+  color: white;
+  border-radius: 7px;
+  background: #27303d;
+  font-size: 13px;
+  font-weight: 630;
+}
+.locker button:not(.primaryPlay):enabled:hover,
+.crewActions :is(a, button):hover {
+  background: #3b4759;
+}
+.locker #closeSeats {
+  padding: 7px;
+}
+#spectate:disabled {
+  opacity: 1;
+  color: #bfcbd9;
+  background: transparent;
+}
+#seats,
+.resultTeams {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin: 10px 0;
+}
+.alliance {
+  background: #101723e8;
+  border-radius: 10px;
+  overflow: hidden;
+  min-width: 0;
+  border-top: 3px solid currentColor;
+  box-shadow: var(--ring);
+}
+.alliance h3 {
+  font: 800 20px/1 var(--sport);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 13px 15px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, currentColor 19%, transparent),
+    transparent
+  );
+  color: inherit;
+  margin: 0;
+}
+.alliance h3 span {
+  font: 600 11px Inter;
+  letter-spacing: 0.07em;
+}
+#inviteArea {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin: 14px 0;
+}
+#invitation {
+  border: 1px solid #ffffff26;
+  color: white;
+  background: #0f1420;
+  padding: 10px;
+  border-radius: 7px;
+  width: min(300px, 43vw);
+}
+#preferences {
+  border-block: 1px solid #ffffff26;
+  padding: 14px 0;
+}
+#preferences summary {
+  cursor: pointer;
+  font-weight: 660;
+}
+#preferences .crewTitle {
+  margin: 18px 0 10px;
+}
+.lobbyFooter {
+  position: sticky;
+  bottom: -15px;
+  background: linear-gradient(transparent, #0c111a 15%);
+  padding: 22px 0 12px;
+  z-index: 2;
+}
+.lobbyFooter > span,
+.lobbyFooter > a {
+  margin-right: auto;
+}
+.lobbyFooter .primaryPlay {
+  width: min(250px, 45%);
+  min-height: 49px;
+  font-size: 21px;
+}
+.results {
+  max-width: 810px;
+  text-align: center;
+}
+.results .seasonKicker,
+.results h1 {
+  margin: 0 auto 20px;
+  justify-content: center;
+}
+.results h3 strong {
+  font-size: 48px;
+  color: white;
+}
+.results table {
+  width: 100%;
+  color: white;
+  text-align: left;
+  font-size: 16px;
+  border-collapse: collapse;
+}
+.results td,
+.results th {
+  padding: 12px;
+  text-align: center;
+  border-top: 1px solid #ffffff18;
+}
+.results th:first-child {
+  text-align: left;
+}
+.results thead th,
+.results small {
+  font-size: 11px;
+  color: #acb8c7;
+}
+.results small {
+  display: block;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+}
+.locker {
+  background:
+    radial-gradient(ellipse at 5% 55%, #16427838, transparent 58%),
+    radial-gradient(ellipse at 100% 48%, #70233129, transparent 52%), #050910e6;
+  scrollbar-width: thin;
+}
+.lobbyLinks a,
+.lobbyIdentity,
+#preferences summary,
+.archiveNotice,
+.seatLabels span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.lobbyIdentity {
+  gap: 12px;
+}
+.lobbyLinks a:hover {
+  color: var(--lime);
+}
+#network::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--lime);
+  margin-right: 8px;
+}
+#network[data-error='true']::before {
+  background: var(--red);
+}
+#crewPanel [data-slot='separator'] {
+  background: #ffffff26;
+  height: 1px;
+}
+#crewPanel .pick {
+  margin: 18px 0 13px;
+}
+#crewPanel h2 {
+  font-size: 17px;
+  letter-spacing: -0.02em;
+}
+#seatNote {
+  margin: 4px 0 0;
+}
+#archiveLink {
+  background: transparent;
+  border: 1px solid #ffffff29;
+  min-height: 44px;
+}
+#seats {
+  gap: 20px;
+}
+#seats .alliance {
+  --paint: #1264c9;
+  padding: 0 0 12px;
+  gap: 0;
+  background: linear-gradient(145deg, color-mix(in srgb, var(--paint) 10%, #111823), #101620 73%);
+  border: 1px solid color-mix(in srgb, currentColor 28%, transparent);
+  box-shadow: 0 12px 25px #0002;
+}
+#seats .red {
+  --paint: #c02c44;
+}
+#seats h3 {
+  isolation: isolate;
+  position: relative;
+  overflow: hidden;
+  height: 78px;
+  padding: 0 18px;
+  color: white;
+  background: linear-gradient(
+    100deg,
+    var(--paint) 10%,
+    color-mix(in srgb, var(--paint) 36%, #101827)
+  );
+}
+#seats h3:before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  background: repeating-linear-gradient(-63deg, #fff1 0 12px, transparent 12px 20px);
+  mask-image: linear-gradient(90deg, transparent 23%, black);
+}
+#seats h3 b {
+  font: 800 31px/1 var(--sport);
+  transform: skew(-8deg);
+  text-shadow: 0 1px 5px #0003;
+}
+#seats h3 img {
+  pointer-events: none;
+  position: absolute;
+  width: 200px;
+  right: 13%;
+  top: -45px;
+  z-index: -1;
+  mix-blend-mode: luminosity;
+  opacity: 0.78;
+  transform: rotate(12deg);
+}
+#seats h3 [data-slot='badge'] {
+  background: #070e1c9c;
+  border: 1px solid #ffffff40;
+  padding: 6px 9px;
+  color: white;
+}
+.seatLabels,
+.robotSeat {
+  display: grid;
+  grid-template-columns: 70px repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  align-items: center;
+  margin: 0 14px;
+}
+.seatLabels {
+  margin-block: 14px 5px;
+  font-size: 10px;
+  letter-spacing: 0.105em;
+  text-transform: uppercase;
+  font-weight: 750;
+  color: #adbed1;
+}
+.seatLabels svg {
+  width: 15px;
+  height: 15px;
+}
+.robotSeat {
+  padding: 5px 0;
+}
+.robotSeat strong {
+  font-size: 11px;
+  line-height: 1.3;
+}
+.robotSeat strong small {
+  display: block;
+  font: 800 24px/1.1 var(--sport);
+  color: white;
+  letter-spacing: 0.02em;
+}
+#seats button {
+  background: #f0f6ff0a;
+  border: 1px solid #dcedff20;
+  padding: 0 13px;
+  min-width: 0;
+  height: 49px;
+  justify-content: flex-start;
+  color: #c0ccda;
+}
+#seats button svg:last-child {
+  margin-left: auto;
+}
+#seats button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#seats button[aria-pressed='true'] {
+  background: #c0fa4c18;
+  border-color: var(--lime);
+  color: var(--lime);
+  font-weight: 720;
+}
+#seats button:enabled:hover {
+  background: #dbeaff19;
+  border-color: currentColor;
+}
+#seats button:disabled {
+  opacity: 1;
+  color: white;
+  background: #263043;
+}
+#crewPanel .archiveNotice {
+  margin: 0 0 10px;
+  color: #cbd7e7;
+}
+.archiveNotice svg {
+  flex: none;
+}
+#preferences summary {
+  list-style: none;
+}
+#preferences summary::-webkit-details-marker {
+  display: none;
+}
+#preferences summary::after {
+  content: '+';
+  font-size: 18px;
+  margin-left: auto;
+}
+#preferences[open] summary::after {
+  content: '−';
+}
+#preferences {
+  padding: 12px 2px;
+}
+.lobbyFooter {
+  background: linear-gradient(transparent, #090f18 20%);
+  bottom: -16px;
+  padding: 20px 0 10px;
+}
+.lobbyFooter > span {
+  font-weight: 700;
+}
+.lobbyFooter small {
+  display: block;
+  font-weight: 500;
+  color: #a3b3c9;
+  margin-top: 4px;
+}
+#crewStart svg {
+  width: 22px;
+  height: 22px;
+}
+#crewPanel #inviteArea {
+  margin: 8px 0 12px;
+}
+#inviteArea p {
+  font-size: 11px;
+  margin: 0;
+}
+@media (max-height: 790px) and (min-width: 761px) {
+  .lobbyLinks,
+  .lobbyHeading {
+    margin-bottom: 10px;
+  }
+  #seats h3 {
+    height: 60px;
+  }
+  .locker h1 {
+    font-size: 52px;
+  }
+  #crewPanel .pick {
+    margin: 10px 0;
+  }
+  #seats button {
+    height: 42px;
+  }
+  .lobbyFooter {
+    padding-bottom: 4px;
+  }
+}
+@media (max-width: 760px) {
+  #seats,
+  .resultTeams {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .lobbyHeading {
+    flex-wrap: wrap;
+    margin-bottom: 13px;
+  }
+  .lobbyIdentity {
+    width: 100%;
+    justify-content: space-between;
+    gap: 5px;
+  }
+  .lobbyHeading .playerName {
+    min-height: 38px;
+    padding: 0 9px;
+  }
+  .lobbyHeading .playerName input {
+    width: min(29vw, 138px);
+  }
+  .lobbyLinks a {
+    white-space: nowrap;
+  }
+  .lobbyLinks {
+    margin-bottom: 10px;
+  }
+  #network {
+    font-size: 10px;
+  }
+  .lobbyFooter {
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .lobbyFooter .primaryPlay {
+    font-size: 17px;
+    padding: 9px;
+    gap: 4px;
+  }
+  .lobbyFooter > span {
+    font-size: 11px;
+    max-width: 39%;
+  }
+  .lobbyFooter small {
+    display: none;
+  }
+  #seats h3 {
+    height: 52px;
+    padding: 0 12px;
+  }
+  #seats h3 b {
+    font-size: 23px;
+  }
+  #seats h3 img {
+    width: 146px;
+    right: 15%;
+    top: -35px;
+  }
+  .robotSeat,
+  .seatLabels {
+    grid-template-columns: 48px repeat(2, minmax(0, 1fr));
+    margin-inline: 11px;
+    gap: 7px;
+  }
+  .seatLabels {
+    margin-block: 8px 3px;
+  }
+  #seats button {
+    height: 40px;
+    padding: 0 9px;
+    gap: 5px;
+  }
+  #archiveLink,
+  #spectate {
+    font-size: 12px;
+    min-height: 38px;
+    padding: 8px;
+  }
+  #crewPanel .pick {
+    margin: 10px 0;
+  }
+  #seatNote {
+    font-size: 11px;
+  }
+  .results .lobbyFooter {
+    justify-content: center;
+  }
+  .results .lobbyFooter a {
+    width: 100%;
+    margin-bottom: 6px;
+  }
+  .results td,
+  .results th {
+    padding: 7px;
+  }
+}
+@media (max-width: 600px) {
+  #crewPanel .lobbyFooter {
+    flex-wrap: nowrap;
+  }
+  .lobbyFooter #crewReset {
+    padding: 8px;
+  }
+  #crewPanel .lobbyFooter > span {
+    max-width: 32%;
+  }
+}

@@ -1,3 +1,4 @@
+import { NativeSelectOption, NativeSelectOptGroup } from '../../../shared/ui/components'
 import { optionList } from '../../../shared/ui/Options'
 import { isStrategy, roleName, rolesFor, strategies, strategyNames } from '../strategy'
 import type { Defense } from '../types'
@@ -19,25 +20,25 @@ export function tacticName(mode: Defense) {
 export function StrategyOptions({ home = false }: { home?: boolean }) {
   return (
     <>
-      <optgroup label="Match strategies" id={home ? undefined : 'matchStrategies'}>
+      <NativeSelectOptGroup label="Match strategies" id={home ? undefined : 'matchStrategies'}>
         {home ? (
-          <option value="adaptive">Adaptive</option>
+          <NativeSelectOption value="adaptive">Adaptive</NativeSelectOption>
         ) : (
-          <option value="random">Random · fixed</option>
+          <NativeSelectOption value="random">Random · fixed</NativeSelectOption>
         )}
         {strategies.map((key) => (
-          <option key={key} value={key}>
+          <NativeSelectOption key={key} value={key}>
             {strategyNames[key]}
-          </option>
+          </NativeSelectOption>
         ))}
-      </optgroup>
-      <optgroup label="Practice drills">
+      </NativeSelectOptGroup>
+      <NativeSelectOptGroup label="Practice drills">
         {Object.entries(drills).map(([key, label]) => (
-          <option key={key} value={key}>
+          <NativeSelectOption key={key} value={key}>
             {label}
-          </option>
+          </NativeSelectOption>
         ))}
-      </optgroup>
+      </NativeSelectOptGroup>
     </>
   )
 }

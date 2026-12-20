@@ -1,3 +1,15 @@
+import {
+  Button,
+  NativeSelect,
+  NativeSelectOption,
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+  Kbd,
+} from '../../../shared/ui/components'
 import { useRef, useState, useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
 import { X } from 'lucide-react'
@@ -47,17 +59,17 @@ export function DetailsGuide() {
           {content &&
             `${content.reviewing ? 'Replay' : 'Match'} ${content.frame.matchNumber} · ${clockText(Math.floor(content.frame.time + 1e-8))}`}
         </span>
-        <button
+        <Button
           id="guideClose"
           aria-label="Close simulation details"
           onClick={(e) => e.currentTarget.closest('dialog')?.close()}
         >
           <X className="icon" />
-        </button>
+        </Button>
       </div>
       <div className="guideTopics" role="group" aria-label="Simulation topics">
         {topics.map((name) => (
-          <button
+          <Button
             key={name}
             autoFocus={name === 'Match'}
             aria-controls={'guide' + name}
@@ -65,7 +77,7 @@ export function DetailsGuide() {
             onClick={() => select(name)}
           >
             {name === 'Vision' ? 'Sensing' : name}
-          </button>
+          </Button>
         ))}
       </div>
       <div
@@ -149,7 +161,7 @@ export function DetailsGuide() {
             shoot for two points, save the charge and find a replacement. The first clean look
             starts a timer. After eight seconds with two suppliers or twelve with one, the next
             ready shot starts the burst. With less than 14 seconds left, the scorer can activate
-            immediately. For manual timing, press <kbd>B</kbd>.
+            immediately. For manual timing, press <Kbd>B</Kbd>.
           </p>
           <h3>How we tuned the roles</h3>
           <p>
@@ -261,30 +273,30 @@ export function DetailsGuide() {
             Auto runs for 15 seconds, then Teleop runs for 135. The last 20 seconds are endgame.
             Each alliance has its own score, Amp charge and clock for amplification.
           </p>
-          <table>
-            <thead>
-              <tr>
-                <th>Goal</th>
-                <th>Auto</th>
-                <th>Teleop</th>
-                <th>Amplified</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <th>Speaker</th>
-                <td>5</td>
-                <td>2</td>
-                <td>5</td>
-              </tr>
-              <tr>
-                <th>Amp</th>
-                <td>2</td>
-                <td>1</td>
-                <td>1</td>
-              </tr>
-            </tbody>
-          </table>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Goal</TableHead>
+                <TableHead>Auto</TableHead>
+                <TableHead>Teleop</TableHead>
+                <TableHead>Amplified</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              <TableRow>
+                <TableHead>Speaker</TableHead>
+                <TableCell>5</TableCell>
+                <TableCell>2</TableCell>
+                <TableCell>5</TableCell>
+              </TableRow>
+              <TableRow>
+                <TableHead>Amp</TableHead>
+                <TableCell>2</TableCell>
+                <TableCell>1</TableCell>
+                <TableCell>1</TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
           <p>
             Two Amp goals bank a charge. In Teleop, activation lasts ten seconds or four Speaker
             goals, whichever comes first. A goal counts at the opening. Amp goals during a burst
@@ -341,43 +353,43 @@ export function DetailsGuide() {
           </p>
           <div className="heading">
             <h3>Matched starts</h3>
-            <select
+            <NativeSelect
               id="trialFilter"
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
               aria-label="Results by opponent"
             >
-              <option value="all">All opponents</option>
+              <NativeSelectOption value="all">All opponents</NativeSelectOption>
               {strategies.map((k) => (
-                <option key={k} value={k}>
+                <NativeSelectOption key={k} value={k}>
                   {strategyNames[k]}
-                </option>
+                </NativeSelectOption>
               ))}
-            </select>
+            </NativeSelect>
           </div>
-          <table>
-            <thead>
-              <tr>
-                <th>Policy</th>
-                <th>Wins</th>
-                <th>Mean score</th>
-                <th>Full boosts</th>
-              </tr>
-            </thead>
-            <tbody
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Policy</TableHead>
+                <TableHead>Wins</TableHead>
+                <TableHead>Mean score</TableHead>
+                <TableHead>Full boosts</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody
               id="guideTrials"
               data-highlight={frame?.passVision === 'area' ? 'area' : 'adapt'}
             >
               {policies(filter).map((row) => (
-                <tr key={row.key} data-policy={row.key}>
-                  <td>{row.label}</td>
-                  <td>{row.wins}</td>
-                  <td>{row.score}</td>
-                  <td>{row.boosts}</td>
-                </tr>
+                <TableRow key={row.key} data-policy={row.key}>
+                  <TableCell>{row.label}</TableCell>
+                  <TableCell>{row.wins}</TableCell>
+                  <TableCell>{row.score}</TableCell>
+                  <TableCell>{row.boosts}</TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
           <p className="guideCaption">
             A full boost means four amplified Speaker goals. Each row uses the same starts.
           </p>

@@ -1,3 +1,4 @@
+import { Label, Input, NativeSelect, NativeSelectOption } from '../../../shared/ui/components'
 import { lazy, Suspense } from 'react'
 import './style.css'
 import './details.css'
@@ -26,35 +27,35 @@ function App() {
       year={2024}
       settings={
         <>
-          <label>
+          <Label>
             Alliance
-            <select name="side">
-              <option value="blue">Blue</option>
-              <option value="red">Red</option>
-            </select>
-          </label>
-          <label>
+            <NativeSelect name="side">
+              <NativeSelectOption value="blue">Blue</NativeSelectOption>
+              <NativeSelectOption value="red">Red</NativeSelectOption>
+            </NativeSelect>
+          </Label>
+          <Label>
             Strategy
-            <select name="homeDefense">
-              <option value="adaptive">Adaptive</option>
+            <NativeSelect name="homeDefense">
+              <NativeSelectOption value="adaptive">Adaptive</NativeSelectOption>
               {strategies.map((k) => (
-                <option key={k} value={k}>
+                <NativeSelectOption key={k} value={k}>
                   {strategyNames[k]}
-                </option>
+                </NativeSelectOption>
               ))}
-            </select>
-          </label>
-          <label>
+            </NativeSelect>
+          </Label>
+          <Label>
             Rivals
-            <select name="difficulty">
-              <option value="standard">Standard</option>
-              <option value="overpowered">Overpowered</option>
-            </select>
-          </label>
-          <label>
+            <NativeSelect name="difficulty">
+              <NativeSelectOption value="standard">Standard</NativeSelectOption>
+              <NativeSelectOption value="overpowered">Overpowered</NativeSelectOption>
+            </NativeSelect>
+          </Label>
+          <Label>
             Seed
-            <input name="seed" type="number" min="0" max="4294967295" placeholder="Random" />
-          </label>
+            <Input name="seed" type="number" min="0" max="4294967295" placeholder="Random" />
+          </Label>
         </>
       }
     />

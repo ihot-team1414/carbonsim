@@ -1,3 +1,12 @@
+import {
+  Button,
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+} from '../../../shared/ui/components'
 import { Fragment, useSyncExternalStore, type CSSProperties } from 'react'
 import { flushSync } from 'react-dom'
 import { store } from '../../../shared/ui/store'
@@ -125,14 +134,14 @@ export function Captions() {
   return (
     <div id="captions">
       {phases.map(({ name, start }, i) => (
-        <button
+        <Button
           key={i}
           data-t={i ? start : 0}
           title={'Seek to ' + name}
           onClick={() => seek(i ? start : 0)}
         >
           {short[name] ?? name}
-        </button>
+        </Button>
       ))}
     </div>
   )
@@ -182,26 +191,26 @@ type Wheels = ReturnType<typeof swerve>
 export const liveWheels = store<Wheels>([])
 function WheelTable({ wheels }: { wheels: Wheels }) {
   return (
-    <table>
-      <thead>
-        <tr>
-          <th>Wheel</th>
-          <th>Angle</th>
-          <th>m/s</th>
-          <th>RPM</th>
-        </tr>
-      </thead>
-      <tbody>
+    <Table>
+      <TableHeader>
+        <TableRow>
+          <TableHead>Wheel</TableHead>
+          <TableHead>Angle</TableHead>
+          <TableHead>m/s</TableHead>
+          <TableHead>RPM</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
         {wheels.map((v, i) => (
-          <tr key={i}>
-            <td>{['Rear L', 'Rear R', 'Front L', 'Front R'][i]}</td>
-            <td>{Math.round((v.angle * 180) / Math.PI)}°</td>
-            <td>{num(v.speed)}</td>
-            <td>{Math.round(v.rpm)}</td>
-          </tr>
+          <TableRow key={i}>
+            <TableCell>{['Rear L', 'Rear R', 'Front L', 'Front R'][i]}</TableCell>
+            <TableCell>{Math.round((v.angle * 180) / Math.PI)}°</TableCell>
+            <TableCell>{num(v.speed)}</TableCell>
+            <TableCell>{Math.round(v.rpm)}</TableCell>
+          </TableRow>
         ))}
-      </tbody>
-    </table>
+      </TableBody>
+    </Table>
   )
 }
 export function DriveReadout() {
@@ -220,18 +229,18 @@ export function Modules() {
 export function Motors() {
   const f = useReading(forces)
   return (
-    <tbody id="motors">
+    <TableBody id="motors">
       {f &&
         [...f.arm, f.roller].map((v, i) => (
-          <tr key={i} className={v.usage > 1 ? 'warn' : ''}>
-            <td>{names[i] ?? 'Rollers'}</td>
-            <td>{v.torque.toFixed(1)}</td>
-            <td>{Math.round(v.rpm)}</td>
-            <td>{v.current.toFixed(1)}</td>
-            <td>{v.volts.toFixed(1)}</td>
-          </tr>
+          <TableRow key={i} className={v.usage > 1 ? 'warn' : ''}>
+            <TableCell>{names[i] ?? 'Rollers'}</TableCell>
+            <TableCell>{v.torque.toFixed(1)}</TableCell>
+            <TableCell>{Math.round(v.rpm)}</TableCell>
+            <TableCell>{v.current.toFixed(1)}</TableCell>
+            <TableCell>{v.volts.toFixed(1)}</TableCell>
+          </TableRow>
         ))}
-    </tbody>
+    </TableBody>
   )
 }
 export function Load() {

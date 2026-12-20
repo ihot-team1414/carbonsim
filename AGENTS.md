@@ -12,7 +12,9 @@ Use Bun at the repository root. Start with [the app map](docs/architecture/app.m
 | Shared Three.js code, season models and cameras | `shared/view`, then `src/<year>/renderer` |
 | Launch, menus, score, playback | `shared/ui`, then `src/<year>/ui/entry.tsx` and `Simulator.tsx` |
 | Lobby, HUD, results, gamepad and audio | `src/2023/ui/team` |
-| Replays and strategy display | `src/2024/replay.ts`, `src/2024/ui/Dashboard.tsx` |
+| shadcn/ui components and theme | `shared/ui/components`, `shared/ui/theme.css`, `components.json` |
+| Carbon multiplayer archive | `src/2023/team/recording.ts`, `src/2023/ui/team/matchStore.ts`, `api/matches.ts`, `server/validate.ts` |
+| Encore replays and strategy display | `src/2024/replay.ts`, `src/2024/ui/Dashboard.tsx` |
 
 Shared modules stay season independent. A game can import its own code and the library. Domain code stays usable from Bun without React or WebGL. A renderer consumes simulation data. The UI connects inputs and subscribes to display values. Check these edges with `bun test tests/shared.test.ts`.
 
@@ -36,6 +38,7 @@ Shared modules stay season independent. A game can import its own code and the l
 
 - Keep game clocks, units and frame conventions explicit. Use X/Z metres on the carpet and Y up. Check the year's alliance orientation. Gameplay advances on simulation time. Rendering can skip frames.
 - Use delivered observations or the defined local feedback for planning. Renderer and replay snapshots can see information the policy cannot. Do not feed those snapshots into decisions.
+- Hosted [multiplayer recordings](docs/architecture/app.md#public-match-archive) are public. Test with local or portable builds. Keep storage credentials server-side. Update the schema and replay reader together.
 - Peer packets are untrusted. The host assigns identity and advances scoring. Send seat requests and controls through the room adapter. Keep invite IDs in the URL fragment. Never use player names as HTML or authority.
 - React owns screen structure. Some season runtime adapters still bind input and update frame-level values by ID. Search the runtime and browser tests before changing a control ID. Keep one WebGL scene per page, and keep offline asset references local.
 - `output/`, `dist/`, `cad/` and local environment files are outside the review. `public/` ships to visitors. The simplified meshes are tracked there. A UI change needs no STEP re-export.

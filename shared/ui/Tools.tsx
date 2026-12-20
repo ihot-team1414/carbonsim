@@ -1,3 +1,4 @@
+import { Button, NativeSelect, NativeSelectOption, NativeSelectOptGroup } from './components'
 import { useEffect, useSyncExternalStore, type ReactNode } from 'react'
 import { Camera, ChevronDown, Gamepad2, Layers, Maximize, Minus, Plus, Scan } from 'lucide-react'
 import { cameras, popover, speedControl, zoomControl, panel, closeMenus } from './chrome'
@@ -12,7 +13,7 @@ export function Rate() {
   const open = useValue(popover) === 'speeds'
   return (
     <div className="popover">
-      <button
+      <Button
         id="rate"
         aria-expanded={open}
         aria-controls="speeds"
@@ -21,12 +22,12 @@ export function Rate() {
       >
         <span>{speed}×</span>
         <ChevronDown className="icon" />
-      </button>
+      </Button>
       <div className="menu" id="speeds" hidden={!open}>
         {rates.map((r) => (
-          <button key={r} onClick={() => choose(r)}>
+          <Button key={r} onClick={() => choose(r)}>
             {r}×
-          </button>
+          </Button>
         ))}
       </div>
     </div>
@@ -56,7 +57,7 @@ export function Tools({
   return (
     <div className="header-right">
       <div className="popover">
-        <button
+        <Button
           id="view"
           title={(current ? current + ' · ' : '') + 'Camera, layers and help'}
           aria-label="Camera, layers and help"
@@ -65,7 +66,7 @@ export function Tools({
           onClick={() => popover.publish(open ? null : 'viewMenu')}
         >
           <Camera className="icon" />
-        </button>
+        </Button>
         <div className="menu" id="viewMenu" hidden={!open}>
           <a className="menuExit" href={menuUrl()}>
             ← Main menu
@@ -79,55 +80,55 @@ export function Tools({
           </div>
           {director}
           <div id="stationWrap" className="selectWrap">
-            <select
+            <NativeSelect
               id="station"
               aria-label="Pin camera to a station"
               value={station ?? ''}
               onChange={(e) => pin(e.target.value)}
             >
-              <option value="">Pin to a field station…</option>
+              <NativeSelectOption value="">Pin to a field station…</NativeSelectOption>
               {['Blue', 'Red'].map((side) => (
-                <optgroup key={side} label={side + ' alliance'}>
+                <NativeSelectOptGroup key={side} label={side + ' alliance'}>
                   {stations
                     .filter((s) => s.id.startsWith(side.toLowerCase() + '-'))
                     .map((s) => (
-                      <option key={s.id} value={s.id}>
+                      <NativeSelectOption key={s.id} value={s.id}>
                         {side} · {s.name}
-                      </option>
+                      </NativeSelectOption>
                     ))}
-                </optgroup>
+                </NativeSelectOptGroup>
               ))}
-            </select>
+            </NativeSelect>
             <ChevronDown className="icon" />
           </div>
           <div id="views">
             {views.map((v) => (
-              <button
+              <Button
                 key={v}
                 className={v === view ? 'on' : ''}
                 aria-pressed={v === view}
                 onClick={() => select(v)}
               >
                 {v}
-              </button>
+              </Button>
             ))}
           </div>
           <div className="menu-tools">
-            <button id="home" title="Reset view (H)" aria-label="Reset view">
+            <Button id="home" title="Reset view (H)" aria-label="Reset view">
               <Scan className="icon" />
-            </button>
-            <button
+            </Button>
+            <Button
               id="minus"
               title="Zoom out (−)"
               aria-label="Zoom out"
               onClick={() => zoom(1 / 0.82)}
             >
               <Minus className="icon" />
-            </button>
-            <button id="plus" title="Zoom in (+)" aria-label="Zoom in" onClick={() => zoom(0.82)}>
+            </Button>
+            <Button id="plus" title="Zoom in (+)" aria-label="Zoom in" onClick={() => zoom(0.82)}>
               <Plus className="icon" />
-            </button>
-            <button
+            </Button>
+            <Button
               id="fullscreen"
               title="Fullscreen (F)"
               aria-label="Fullscreen"
@@ -139,7 +140,7 @@ export function Tools({
               }
             >
               <Maximize className="icon" />
-            </button>
+            </Button>
           </div>
           <div className="menu-title">
             <Layers className="icon" />
@@ -148,7 +149,7 @@ export function Tools({
           {children}
         </div>
       </div>
-      <button
+      <Button
         id="panelToggle"
         title={(expanded ? 'Hide' : 'Show') + ' controls (backslash)'}
         aria-label="Toggle driver station"
@@ -156,7 +157,7 @@ export function Tools({
         aria-expanded={expanded}
       >
         <Gamepad2 className="icon" />
-      </button>
+      </Button>
     </div>
   )
 }

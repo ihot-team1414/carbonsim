@@ -21,6 +21,8 @@ def archive(name, files, base):
                 "src/2024/ui/entry.tsx",
                 "src/2023/ui/entry.tsx",
                 "AGENTS.md",
+                "api/matches.ts",
+                "server/validate.ts",
                 "public/2024/robot.bin",
                 "shared/cad/step.py",
             } <= entries
@@ -39,6 +41,7 @@ if __name__ == "__main__":
         for p in (
             "index.html",
             "package.json",
+            "components.json",
             "bun.lock",
             "bunfig.toml",
             "tsconfig.json",
@@ -50,7 +53,7 @@ if __name__ == "__main__":
             ".vercelignore",
         )
     ]
-    for folder in ["2024", "public", "src", "tests", "tools", "shared", "docs"]:
+    for folder in ["2024", "public", "src", "tests", "tools", "api", "server", "shared", "docs"]:
         source.extend(
             p
             for p in Path(folder).rglob("*")

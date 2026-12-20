@@ -1,3 +1,4 @@
+import { Input } from '../../../shared/ui/components'
 import type { Plan } from '../motion'
 
 // Median of the peak tag speeds on 459 uninterrupted cross-field trips.
@@ -48,7 +49,7 @@ export function DriveProfile({ plan }: { plan: Plan }) {
             <circle r="3.4" fill="#59afff" stroke="white" strokeWidth="1.3" />
           </g>
         </svg>
-        <input
+        <Input
           type="range"
           aria-label="Seek by drive speed chart"
           id="speedSeek"
@@ -120,7 +121,7 @@ export function ImpactProfile({ plan: p }: { plan: Plan }) {
             {Math.round(duration * 1000)} ms
           </text>
         </svg>
-        <input
+        <Input
           type="range"
           id="impactSeek"
           aria-label="Inspect piece motion after release"

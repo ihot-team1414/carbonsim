@@ -1,3 +1,4 @@
+import { Button, Kbd } from '../../../shared/ui/components'
 import { useSyncExternalStore } from 'react'
 import { store } from '../../../shared/ui/store'
 import { clockText } from '../../../shared/ui'
@@ -69,7 +70,7 @@ export function Shortcuts() {
           {items.map(([key, label]) => (
             <div className="shortcut" key={key}>
               {label}
-              <kbd>{key}</kbd>
+              <Kbd>{key}</Kbd>
             </div>
           ))}
         </div>
@@ -156,9 +157,9 @@ export function MetricRows({ id }: { id: Group }) {
       {labels[id].map((label, i) => (
         <div className="row" key={label}>
           {id === 'partners' ? (
-            <button title={'Follow ' + label} data-track={i}>
+            <Button title={'Follow ' + label} data-track={i}>
               {label}
-            </button>
+            </Button>
           ) : (
             <span>{label}</span>
           )}
@@ -236,7 +237,7 @@ export function Statistics({ page, setPage }: { page: string; setPage: (s: strin
           totals: 'Teams',
           robotData: '1414',
         }).map(([key, label]) => (
-          <button
+          <Button
             key={key}
             data-page={key}
             className={page === key ? 'on' : ''}
@@ -244,10 +245,10 @@ export function Statistics({ page, setPage }: { page: string; setPage: (s: strin
             onClick={() => setPage(key)}
           >
             {label}
-          </button>
+          </Button>
         ))}
       </div>
-      <button id="previousMatch" hidden />
+      <Button id="previousMatch" hidden />
       <div id="compare" hidden={page !== 'compare'}>
         <div id="breakdown">
           {titles.map((title, i) => (
@@ -283,13 +284,13 @@ export function Statistics({ page, setPage }: { page: string; setPage: (s: strin
                 .slice()
                 .reverse()
                 .map((e, i) => (
-                  <button
+                  <Button
                     key={events.length - i}
                     onClick={() => data?.seek(Math.max(0, e.time - 3))}
                   >
                     <span>{clockText(Math.floor(e.time))}</span>
                     {e.label}
-                  </button>
+                  </Button>
                 ))
             : 'No plays yet'}
         </div>

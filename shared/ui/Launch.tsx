@@ -1,3 +1,4 @@
+import { Button, Label, Input } from './components'
 import { useState, type ReactNode } from 'react'
 import {
   ArrowRight,
@@ -23,9 +24,9 @@ export function playerName() {
 export function Username({ onName }: { onName?: (name: string) => void }) {
   const [name, setName] = useState(playerName)
   return (
-    <label className="playerName">
+    <Label className="playerName">
       <UserRound size={17} />
-      <input
+      <Input
         autoComplete="nickname"
         maxLength={16}
         placeholder="Username"
@@ -49,7 +50,7 @@ export function Username({ onName }: { onName?: (name: string) => void }) {
           onName?.(value)
         }}
       />
-    </label>
+    </Label>
   )
 }
 
@@ -125,14 +126,14 @@ export function Launch({
           {game} <em /> FRC {year}
         </div>
         <h1>{name}</h1>
-        <input
+        <Input
           type="hidden"
           name="mode"
           value={mode === 'drive' ? (carbon ? 'live' : 'manual') : mode}
         />
         <div className="modeList" role="group" aria-label="Play mode">
           {choices.map(([value, Icon, title, subtitle]) => (
-            <button
+            <Button
               key={value}
               type="button"
               aria-pressed={mode === value}
@@ -144,7 +145,7 @@ export function Launch({
                 <small>{subtitle}</small>
               </span>
               {mode === value ? <Check size={20} /> : <ChevronRight size={18} />}
-            </button>
+            </Button>
           ))}
         </div>
         {mode !== 'team' && (
@@ -153,7 +154,7 @@ export function Launch({
             <div>{settings}</div>
           </details>
         )}
-        <button className="primaryPlay" type="submit">
+        <Button className="primaryPlay" type="submit">
           {mode === 'team'
             ? 'Enter lobby'
             : mode === 'lab'
@@ -162,7 +163,7 @@ export function Launch({
                 ? 'Watch match'
                 : 'Start driving'}{' '}
           <ArrowRight />
-        </button>
+        </Button>
       </form>
       <div className="launchCaption" aria-hidden="true">
         <b>1414</b>

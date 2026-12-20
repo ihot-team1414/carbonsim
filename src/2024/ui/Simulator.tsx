@@ -1,3 +1,11 @@
+import {
+  Button,
+  Label,
+  Input,
+  NativeSelect,
+  NativeSelectOption,
+  Kbd,
+} from '../../../shared/ui/components'
 import { Options } from '../../../shared/ui/Options'
 import { lineup, StrategyOptions, subjects } from './MatchOptions'
 import { menuUrl } from '../../../shared/ui/Launch'
@@ -28,19 +36,19 @@ function WorkspaceBar() {
           ENC<span>O</span>RE
         </a>
         <nav aria-label="Workspace">
-          <button id="simulator" className="active" title="Simulator" aria-label="Simulator">
+          <Button id="simulator" className="active" title="Simulator" aria-label="Simulator">
             <Box className="icon" aria-hidden="true" />
             Simulator
-          </button>
-          <button id="strategy" title="Strategy" aria-label="Strategy">
+          </Button>
+          <Button id="strategy" title="Strategy" aria-label="Strategy">
             <Route className="icon" aria-hidden="true" />
             Strategy
-          </button>
-          <button id="stats" title="Match statistics" aria-label="Match statistics">
+          </Button>
+          <Button id="stats" title="Match statistics" aria-label="Match statistics">
             <Activity className="icon" aria-hidden="true" />
             Statistics
-          </button>
-          <button
+          </Button>
+          <Button
             id="details"
             title="Simulation details"
             aria-label="Simulation details"
@@ -49,7 +57,7 @@ function WorkspaceBar() {
           >
             <BookOpenText className="icon" aria-hidden="true" />
             Details
-          </button>
+          </Button>
         </nav>
         <Scoreboard alliance />
         <div id="gridTotal">
@@ -64,49 +72,49 @@ function WorkspaceBar() {
           }
           director={
             <div id="director" className="selectWrap">
-              <select id="follow" aria-label="Camera tracking">
-                <option value="1414">Follow 1414 · Encore</option>
-                <option value="roam">Roam the field</option>
-                <option value="free">Free orbit</option>
+              <NativeSelect id="follow" aria-label="Camera tracking">
+                <NativeSelectOption value="1414">Follow 1414 · Encore</NativeSelectOption>
+                <NativeSelectOption value="roam">Roam the field</NativeSelectOption>
+                <NativeSelectOption value="free">Free orbit</NativeSelectOption>
                 <Options list={subjects} />
-              </select>
+              </NativeSelect>
               <ChevronDown className="icon" aria-hidden="true" />
             </div>
           }
         >
           <div id="options">
-            <label>
-              1414 thoughts <kbd>J</kbd>
-              <input type="checkbox" id="decisionsOn" defaultChecked />
-            </label>
-            <label>
-              Rule zones <kbd>G</kbd>
-              <input type="checkbox" id="zonesOn" defaultChecked />
-            </label>
-            <label>
-              Mechanism labels <kbd>L</kbd>
-              <input type="checkbox" id="labelsOn" />
-            </label>
-            <label>
-              Note path <kbd>P</kbd>
-              <input type="checkbox" id="traceOn" defaultChecked />
-            </label>
-            <label>
-              Planned path <kbd>N</kbd>
-              <input type="checkbox" id="driveOn" defaultChecked />
-            </label>
-            <label>
-              Match bumpers <kbd>V</kbd>
-              <input type="checkbox" id="bumpersOn" defaultChecked />
-            </label>
-            <label title="Changing traffic restarts this match">
-              Match traffic <kbd>5</kbd>
-              <input type="checkbox" id="trafficOn" />
-            </label>
-            <label>
-              Traffic predictions <kbd>0</kbd>
-              <input type="checkbox" id="predictionsOn" defaultChecked />
-            </label>
+            <Label>
+              1414 thoughts <Kbd>J</Kbd>
+              <Input type="checkbox" id="decisionsOn" defaultChecked />
+            </Label>
+            <Label>
+              Rule zones <Kbd>G</Kbd>
+              <Input type="checkbox" id="zonesOn" defaultChecked />
+            </Label>
+            <Label>
+              Mechanism labels <Kbd>L</Kbd>
+              <Input type="checkbox" id="labelsOn" />
+            </Label>
+            <Label>
+              Note path <Kbd>P</Kbd>
+              <Input type="checkbox" id="traceOn" defaultChecked />
+            </Label>
+            <Label>
+              Planned path <Kbd>N</Kbd>
+              <Input type="checkbox" id="driveOn" defaultChecked />
+            </Label>
+            <Label>
+              Match bumpers <Kbd>V</Kbd>
+              <Input type="checkbox" id="bumpersOn" defaultChecked />
+            </Label>
+            <Label title="Changing traffic restarts this match">
+              Match traffic <Kbd>5</Kbd>
+              <Input type="checkbox" id="trafficOn" />
+            </Label>
+            <Label>
+              Traffic predictions <Kbd>0</Kbd>
+              <Input type="checkbox" id="predictionsOn" defaultChecked />
+            </Label>
             <div className="speed-scale">
               <span>0</span>
               <i></i>
@@ -114,10 +122,10 @@ function WorkspaceBar() {
             </div>
           </div>
           <div className="menu-help">
-            <button id="keyboard">
+            <Button id="keyboard">
               <Keyboard className="icon" aria-hidden="true" />
-              Keyboard shortcuts <kbd>?</kbd>
-            </button>
+              Keyboard shortcuts <Kbd>?</Kbd>
+            </Button>
           </div>
         </Tools>
       </header>
@@ -130,19 +138,19 @@ function DriverStation() {
       <section id="sim">
         <div className="heading">
           <h1>Driver station</h1>
-          <button id="help" title="Controls and match setup" aria-label="Controls and match setup">
+          <Button id="help" title="Controls and match setup" aria-label="Controls and match setup">
             <BookOpenText className="icon" aria-hidden="true" />
-          </button>
+          </Button>
         </div>
         <div className="seg" id="controlMode">
-          <button id="liveMode">
+          <Button id="liveMode">
             <Gamepad2 className="icon" aria-hidden="true" />
             Live drive
-          </button>
-          <button id="auto">
+          </Button>
+          <Button id="auto">
             <Route className="icon" aria-hidden="true" />
             Auto cycle
-          </button>
+          </Button>
         </div>
         <div id="decisionSummary">
           <div className="row">
@@ -180,45 +188,45 @@ function DriverStation() {
           <div className="heading">
             <h3>Alliance</h3>
             <div className="selectWrap">
-              <select id="alliance" aria-label="Alliance">
-                <option value="blue">Blue</option>
-                <option value="red">Red</option>
-              </select>
+              <NativeSelect id="alliance" aria-label="Alliance">
+                <NativeSelectOption value="blue">Blue</NativeSelectOption>
+                <NativeSelectOption value="red">Red</NativeSelectOption>
+              </NativeSelect>
               <ChevronDown className="icon" aria-hidden="true" />
             </div>
           </div>
           <div className="heading trafficHeading">
             <h3>
-              Match traffic <kbd>5</kbd>
+              Match traffic <Kbd>5</Kbd>
             </h3>
-            <button id="trafficToggle" aria-label="Match traffic">
+            <Button id="trafficToggle" aria-label="Match traffic">
               <span className="switch"></span>
-            </button>
+            </Button>
           </div>
           <div className="heading" id="homeDefenseRow">
             <h3>Our strategy</h3>
             <div className="selectWrap">
-              <select id="homeDefense" aria-label="Our strategy">
+              <NativeSelect id="homeDefense" aria-label="Our strategy">
                 <StrategyOptions home />
-              </select>
+              </NativeSelect>
               <ChevronDown className="icon" aria-hidden="true" />
             </div>
           </div>
           <div className="heading" id="roleRow">
             <h3 id="roleLabel">1414 role</h3>
             <div className="selectWrap">
-              <select id="role" aria-label="1414 role">
+              <NativeSelect id="role" aria-label="1414 role">
                 <Options list={lineup} />
-              </select>
+              </NativeSelect>
               <ChevronDown className="icon" aria-hidden="true" />
             </div>
           </div>
           <div className="heading" id="defenseRow">
             <h3 id="defenseLabel">Opponent</h3>
             <div className="selectWrap">
-              <select id="defense" aria-label="Opponent strategy">
+              <NativeSelect id="defense" aria-label="Opponent strategy">
                 <StrategyOptions />
-              </select>
+              </NativeSelect>
               <ChevronDown className="icon" aria-hidden="true" />
             </div>
           </div>
@@ -226,31 +234,35 @@ function DriverStation() {
             <div className="heading">
               <h3>Team calls</h3>
               <div className="selectWrap">
-                <select id="comms" aria-label="Team calls">
-                  <option value="noisy">Noisy</option>
-                  <option value="instant">Instant</option>
-                  <option value="classic">Classic</option>
-                </select>
+                <NativeSelect id="comms" aria-label="Team calls">
+                  <NativeSelectOption value="noisy">Noisy</NativeSelectOption>
+                  <NativeSelectOption value="instant">Instant</NativeSelectOption>
+                  <NativeSelectOption value="classic">Classic</NativeSelectOption>
+                </NativeSelect>
                 <ChevronDown className="icon" aria-hidden="true" />
               </div>
             </div>
             <div className="heading">
               <h3>Rival vision</h3>
               <div className="selectWrap">
-                <select id="difficulty" aria-label="Rival vision">
-                  <option value="standard">Standard</option>
-                  <option value="overpowered">Overpowered</option>
-                </select>
+                <NativeSelect id="difficulty" aria-label="Rival vision">
+                  <NativeSelectOption value="standard">Standard</NativeSelectOption>
+                  <NativeSelectOption value="overpowered">Overpowered</NativeSelectOption>
+                </NativeSelect>
                 <ChevronDown className="icon" aria-hidden="true" />
               </div>
             </div>
             <div className="heading">
               <h3>Pass forecasts</h3>
               <div className="selectWrap">
-                <select id="passVision" aria-label="Pass forecasts" aria-describedby="passDetail">
-                  <option value="area">1414 only</option>
-                  <option value="previous">Previous model</option>
-                </select>
+                <NativeSelect
+                  id="passVision"
+                  aria-label="Pass forecasts"
+                  aria-describedby="passDetail"
+                >
+                  <NativeSelectOption value="area">1414 only</NativeSelectOption>
+                  <NativeSelectOption value="previous">Previous model</NativeSelectOption>
+                </NativeSelect>
                 <ChevronDown className="icon" aria-hidden="true" />
               </div>
             </div>
@@ -266,17 +278,17 @@ function DriverStation() {
             <span id="intent"></span>
           </div>
           <div className="seg" id="targets">
-            <button data-aim="speaker">Speaker</button>
-            <button data-aim="amp">Amp</button>
-            <button data-aim="pass">Pass</button>
+            <Button data-aim="speaker">Speaker</Button>
+            <Button data-aim="amp">Amp</Button>
+            <Button data-aim="pass">Pass</Button>
           </div>
           <div className="heading trafficHeading">
             <h3>
-              Manual amp timing <kbd>M</kbd>
+              Manual amp timing <Kbd>M</Kbd>
             </h3>
-            <button id="timing" aria-label="Manual amp timing">
+            <Button id="timing" aria-label="Manual amp timing">
               <span className="switch"></span>
-            </button>
+            </Button>
           </div>
           <p id="simNote" className="note"></p>
           <div className="row note">
@@ -328,19 +340,19 @@ function LiveControls() {
           <i></i>
         </div>
         <div id="commands" className="floating">
-          <button data-key="KeyQ" aria-label="Rotate left">
+          <Button data-key="KeyQ" aria-label="Rotate left">
             <RotateCcw className="icon" aria-hidden="true" />
-          </button>
-          <button id="target">Speaker</button>
-          <button data-key="KeyE" aria-label="Rotate right">
+          </Button>
+          <Button id="target">Speaker</Button>
+          <Button data-key="KeyE" aria-label="Rotate right">
             <RotateCw className="icon" aria-hidden="true" />
-          </button>
-          <button data-key="KeyF">Intake</button>
-          <button data-key="KeyZ">Aim</button>
-          <button data-key="KeyX" id="shoot">
+          </Button>
+          <Button data-key="KeyF">Intake</Button>
+          <Button data-key="KeyZ">Aim</Button>
+          <Button data-key="KeyX" id="shoot">
             Shoot
-          </button>
-          <button data-key="KeyC">Climb</button>
+          </Button>
+          <Button data-key="KeyC">Climb</Button>
         </div>
       </div>
     </>
@@ -356,14 +368,14 @@ function Transport() {
         </div>
         <div id="foulBanner" role="status" hidden></div>
         <div id="review">
-          <button id="back5" title="Back five seconds (←)" aria-label="Back five seconds">
+          <Button id="back5" title="Back five seconds (←)" aria-label="Back five seconds">
             −5s
-          </button>
+          </Button>
           <span id="replayTag" hidden>
             Replay
           </span>
           <span id="elapsed">0:00</span>
-          <input
+          <Input
             type="range"
             id="seek"
             min="0"
@@ -372,27 +384,27 @@ function Transport() {
             step="any"
             aria-label="Elapsed match time"
           />
-          <button id="ahead5" title="Forward five seconds (→)" aria-label="Forward five seconds">
+          <Button id="ahead5" title="Forward five seconds (→)" aria-label="Forward five seconds">
             +5s
-          </button>
-          <button id="goLive" title="Return to current match (End)">
+          </Button>
+          <Button id="goLive" title="Return to current match (End)">
             Live
-          </button>
+          </Button>
         </div>
         <div className="scrub">
-          <button id="play" aria-label="Play match" title="Play or pause (Space)" disabled>
+          <Button id="play" aria-label="Play match" title="Play or pause (Space)" disabled>
             <PlaybackIcon />
-          </button>
-          <button id="reset" title="Restart match (R)" aria-label="Restart match">
+          </Button>
+          <Button id="reset" title="Restart match (R)" aria-label="Restart match">
             <RotateCcw className="icon" aria-hidden="true" />
-          </button>
+          </Button>
           <div id="status">
             <b id="action">Preload</b>
             <span id="detail"></span>
           </div>
-          <button id="boost" title="Amplify (B)">
-            Amplify <kbd>B</kbd>
-          </button>
+          <Button id="boost" title="Amplify (B)">
+            Amplify <Kbd>B</Kbd>
+          </Button>
           <Rate />
         </div>
       </div>
@@ -405,9 +417,9 @@ function Guide() {
       <dialog id="setup">
         <div className="heading">
           <h1>Driving Encore</h1>
-          <button id="close" aria-label="Close">
+          <Button id="close" aria-label="Close">
             <X className="icon" aria-hidden="true" />
-          </button>
+          </Button>
         </div>
         <p>
           Pick each alliance’s strategy, then choose 1414’s role. At the horn, 1414 moves to the

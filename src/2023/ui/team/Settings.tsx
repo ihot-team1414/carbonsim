@@ -1,3 +1,10 @@
+import {
+  Button,
+  Label,
+  Input,
+  NativeSelect,
+  NativeSelectOption,
+} from '../../../../shared/ui/components'
 import { Options, optionList } from '../../../../shared/ui/Options'
 export const padOptions = optionList()
 export const rumbleOptions = optionList()
@@ -10,22 +17,22 @@ export function Settings() {
         <span id="audioState">AI-generated coach voice</span>
       </div>
       <div className="padRow matchAudio">
-        <label>
+        <Label>
           Coach
-          <input type="range" min="0" max="100" id="coachVolume" />
-        </label>
-        <label>
+          <Input type="range" min="0" max="100" id="coachVolume" />
+        </Label>
+        <Label>
           Robots
-          <input type="range" min="0" max="100" id="robotsVolume" />
-        </label>
-        <label>
+          <Input type="range" min="0" max="100" id="robotsVolume" />
+        </Label>
+        <Label>
           Field sounds
-          <input type="range" min="0" max="100" id="fieldVolume" />
-        </label>
-        <label>
+          <Input type="range" min="0" max="100" id="fieldVolume" />
+        </Label>
+        <Label>
           Crowd
-          <input type="range" min="0" max="100" id="crowdVolume" />
-        </label>
+          <Input type="range" min="0" max="100" id="crowdVolume" />
+        </Label>
       </div>
       <div className="crewTitle">
         <h2>Controllers</h2>
@@ -33,51 +40,51 @@ export function Settings() {
       </div>
       <p id="padHelp"></p>
       <div id="padPicks" className="padRow">
-        <label>
+        <Label>
           Driver
-          <select id="driverPad" aria-label="Driver controller">
-            <option value="">Keyboard</option>
+          <NativeSelect id="driverPad" aria-label="Driver controller">
+            <NativeSelectOption value="">Keyboard</NativeSelectOption>
             <Options list={padOptions} />
-          </select>
-        </label>
-        <label>
+          </NativeSelect>
+        </Label>
+        <Label>
           Operator
-          <select id="operatorPad" aria-label="Operator controller">
-            <option value="">Keyboard</option>
+          <NativeSelect id="operatorPad" aria-label="Operator controller">
+            <NativeSelectOption value="">Keyboard</NativeSelectOption>
             <Options list={padOptions} />
-          </select>
-        </label>
+          </NativeSelect>
+        </Label>
       </div>
       <div className="padRow">
-        <label>
+        <Label>
           Drive stick
-          <select id="stickLayout">
-            <option value="right">Right stick</option>
-            <option value="left">Left stick</option>
-          </select>
-        </label>
-        <label>
+          <NativeSelect id="stickLayout">
+            <NativeSelectOption value="right">Right stick</NativeSelectOption>
+            <NativeSelectOption value="left">Left stick</NativeSelectOption>
+          </NativeSelect>
+        </Label>
+        <Label>
           Translation curve
-          <select id="response">
-            <option value="cubic">Cubic</option>
-            <option value="linear">Linear</option>
-          </select>
-        </label>
+          <NativeSelect id="response">
+            <NativeSelectOption value="cubic">Cubic</NativeSelectOption>
+            <NativeSelectOption value="linear">Linear</NativeSelectOption>
+          </NativeSelect>
+        </Label>
       </div>
-      <label className="padToggle">
-        <input id="invertRotation" type="checkbox" /> Invert rotation stick
-      </label>
+      <Label className="padToggle">
+        <Input id="invertRotation" type="checkbox" /> Invert rotation stick
+      </Label>
       <div className="rumbleOption">
-        <label>
-          <input id="rumble" type="checkbox" defaultChecked /> Rumble
-        </label>
-        <select id="rumbleOutput" hidden aria-label="Rumble output">
-          <option value="-1">Browser</option>
+        <Label>
+          <Input id="rumble" type="checkbox" defaultChecked /> Rumble
+        </Label>
+        <NativeSelect id="rumbleOutput" hidden aria-label="Rumble output">
+          <NativeSelectOption value="-1">Browser</NativeSelectOption>
           <Options list={rumbleOptions} />
-        </select>
-        <button id="testRumble" disabled>
+        </NativeSelect>
+        <Button id="testRumble" disabled>
           Test
-        </button>
+        </Button>
       </div>
       <div id="rumbleState" role="status"></div>
       <p>One tap on pickup, two rising pulses on a score. Harder hits rumble more.</p>

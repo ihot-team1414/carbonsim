@@ -1,3 +1,4 @@
+import { Label, Input, NativeSelect, NativeSelectOption } from '../../../shared/ui/components'
 import './style.css'
 import { createRoot } from 'react-dom/client'
 import { lazy, Suspense } from 'react'
@@ -35,33 +36,33 @@ function App() {
       year={2023}
       settings={
         <>
-          <label>
+          <Label>
             Traffic
-            <select name="traffic">
-              <option value="1">Championship</option>
-              <option value="0">Empty field</option>
-            </select>
-          </label>
-          <label>
+            <NativeSelect name="traffic">
+              <NativeSelectOption value="1">Championship</NativeSelectOption>
+              <NativeSelectOption value="0">Empty field</NativeSelectOption>
+            </NativeSelect>
+          </Label>
+          <Label>
             Route
-            <select name="route">
-              <option value="auto">Auto</option>
-              <option value="clear">Clear side</option>
-              <option value="bump">Bump side</option>
-              <option value="station">Over station</option>
-            </select>
-          </label>
-          <label>
+            <NativeSelect name="route">
+              <NativeSelectOption value="auto">Auto</NativeSelectOption>
+              <NativeSelectOption value="clear">Clear side</NativeSelectOption>
+              <NativeSelectOption value="bump">Bump side</NativeSelectOption>
+              <NativeSelectOption value="station">Over station</NativeSelectOption>
+            </NativeSelect>
+          </Label>
+          <Label>
             Arm timing
-            <select name="arm">
-              <option value="moving">Overlap</option>
-              <option value="stopped">Stopped</option>
-            </select>
-          </label>
-          <label>
+            <NativeSelect name="arm">
+              <NativeSelectOption value="moving">Overlap</NativeSelectOption>
+              <NativeSelectOption value="stopped">Stopped</NativeSelectOption>
+            </NativeSelect>
+          </Label>
+          <Label>
             Seed
-            <input name="seed" type="number" min="0" max="4294967295" placeholder="Random" />
-          </label>
+            <Input name="seed" type="number" min="0" max="4294967295" placeholder="Random" />
+          </Label>
         </>
       }
     />

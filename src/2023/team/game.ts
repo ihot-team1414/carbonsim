@@ -61,6 +61,7 @@ import { bumperMaterial, bumperRebound, grade, teamDrive, teamLimits as limits }
 export { bumperRebound } from './drivetrain'
 
 export const duration = 135
+export const practiceTarget = 5
 export const names = ['Blue 1', 'Blue 2', 'Blue 3', 'Red 1', 'Red 2', 'Red 3']
 const [chuteX, chuteY, chuteZ] = sourcePoint(defaults)
 const { abs, hypot, cos, sin, PI } = Math
@@ -152,7 +153,16 @@ export function driveRequest(b: Robot, i: number, d: DriverInput, heading: numbe
   return request
 }
 
+export type ScoredPiece = {
+  robot: number
+  node: number
+  release: number
+  time: number
+  points: number
+  piece: Piece
+}
 type Flight = {
+  release: number
   placed: number[]
   i: number
   id: number
@@ -182,6 +192,7 @@ function makeBot(i: number): Robot {
 }
 
 export class TeamGame {
+  readonly plays: ScoredPiece[] = []
   robots = names.map((_, i) => makeBot(i))
   private cubes = new LooseCubes(field)
   private outtakes = new Outtakes(field)
@@ -318,6 +329,7 @@ export class TeamGame {
         i,
         id,
         placed: b.placed,
+        release: this.time,
         piece: p,
         tip,
         t: 0,
@@ -362,7 +374,16 @@ export class TeamGame {
       const landedRow = f.motion.settledRow()
       const id = landedRow === undefined ? undefined : landedRow * 9 + (f.id % 9)
       if (id !== undefined && !grid.scores.has(id)) {
-        if (grid.gain(nodeInfo(id)).bonus) b.linkedAt = this.time
+        const gain = grid.gain(nodeInfo(id))
+        if (gain.bonus) b.linkedAt = this.time
+        this.plays.push({
+          robot: f.i,
+          node: id,
+          piece: f.piece,
+          release: f.release,
+          time: this.time,
+          points: gain.total,
+        })
         grid.scores.set(id, config(id, f.piece))
         f.placed.push(id)
         b.scoredAt = this.time
@@ -559,12 +580,20 @@ export class TeamGame {
     const desired = b.task === 'ground' ? this.control[i].piece : p
     const takeCube = manualOperator || this.useful(i, 'cube', true)
     const takeCone = manualOperator || this.useful(i, 'cone', true)
+    // Prefer a cone from the inside shelf to a low-value hybrid cube.
+    // The preload counts. Change piece when the previous cycles were all one type.
+    const scored = b.placed.map((id) => this.grid(i).scores.get(id)?.piece)
+    const preferCone =
+      !manualOperator &&
+      takeCone &&
+      scored.includes('cube') &&
+      (!scored.includes('cone') || scored.at(-1) === 'cube')
     const candidates = this.floor
       .filter((f) => (f.piece === 'cube' ? takeCube : takeCone) && f !== this.control[i].dropped)
       .filter(
         (f) =>
           (f.source === undefined ? abs(f.x - center) < 4.2 : f.source === Math.floor(i / 3)) &&
-          (!manualOperator || f.piece === desired),
+          (manualOperator ? f.piece === desired : !preferCone || f.piece === 'cone'),
       )
       .filter(
         (f) =>
@@ -588,7 +617,7 @@ export class TeamGame {
           if (!busy) return goal
         }
       }
-    let piece: Piece = manualOperator ? p : i % 3 === 1 ? 'cube' : 'cone'
+    let piece: Piece = manualOperator ? p : preferCone ? 'cone' : 'cube'
     const busy = (bay: Piece) =>
       this.robots.some(
         (other, j) =>
@@ -598,7 +627,7 @@ export class TeamGame {
           abs(other.z - shelves[bay === 'cone' ? 0 : 1]) < 0.8,
       )
     const alternative = piece === 'cone' ? 'cube' : 'cone'
-    if (!manualOperator && busy(piece) && !busy(alternative)) piece = alternative
+    if (!manualOperator && !preferCone && busy(piece) && !busy(alternative)) piece = alternative
     if (!takeCube) piece = 'cone'
     if (!takeCone) piece = 'cube'
     return {
@@ -810,7 +839,12 @@ export class TeamGame {
         .map((n) => team * 3 + n)
         .filter((i) => {
           const driver = seats[i]?.driver
-          if (!driver) return left <= returnTime || this.grid(i).full
+          if (!driver)
+            return (
+              left <= returnTime ||
+              this.grid(i).full ||
+              (seats[i]?.operator === undefined && this.robots[i].placed.length >= practiceTarget)
+            )
           return left <= endgame && driver.balance && !driver.lock && !driver.zero
         })
       controller.update(members, this.robots)
@@ -869,7 +903,7 @@ export class TeamGame {
         // Unstaffed partners use cautious speeds and wait before extending.
         // Scale requests only. External impulses still act on the full mass.
         const scale = b.limited ? 0.7 : 1
-        const speed = scale * (c.practice ? 0.41 : 1)
+        const speed = scale * (c.practice ? 0.35 : 1)
         return {
           vx: pilot.vx * speed,
           vz: pilot.vz * speed,
@@ -907,7 +941,8 @@ export class TeamGame {
       this.robots[i].cubeHit = { time: this.time, strength }
     })
   }
-  frame(): Frame {
+  // Sampling the recording must never advance the crew's decision state.
+  frame(updateCoach = true): Frame {
     const tilts = stationTilts(this.robots)
     const pieces: DisplayPiece[] = this.floor.map((p) => ({
       y: terrainHeight(p.x, p.z, tilts),
@@ -947,11 +982,12 @@ export class TeamGame {
     })
     // Ignore short stops and crossing traffic when choosing a different
     // scoring column. Recheck the position even on repeated snapshots.
-    this.robots.forEach((b, j) => {
-      const nearGrid = abs(dock - reflect(b.x, b.x > center ? 0 : 3)) < 0.91
-      this.parkedAt[j] =
-        nearGrid && hypot(b.vx, b.vz) < 0.5 ? Math.min(this.time, this.parkedAt[j]) : Infinity
-    })
+    if (updateCoach)
+      this.robots.forEach((b, j) => {
+        const nearGrid = abs(dock - reflect(b.x, b.x > center ? 0 : 3)) < 0.91
+        this.parkedAt[j] =
+          nearGrid && hypot(b.vx, b.vz) < 0.5 ? Math.min(this.time, this.parkedAt[j]) : Infinity
+      })
     const coach = this.grids.map((grid, side) => {
       const plans = this.robots.slice(side * 3, side * 3 + 3).map((robot, j) => {
         const { goal, assist, piece, end, plan, practice } = this.control[side * 3 + j]
@@ -981,20 +1017,21 @@ export class TeamGame {
       coach,
       duration - returnTime - this.time,
     )
-    for (const [i, c] of this.control.entries()) {
-      if (c.practice) continue
-      const team = Math.floor(i / 3)
-      c.plan.review(
-        i,
-        this.robots,
-        coach[team].calls,
-        this.grids[team],
-        this.floor,
-        this.time,
-        duration - returnTime - this.time,
-        !!c.assist || !!c.goal || ['ground', 'single', 'shelf'].includes(this.robots[i].task),
-      )
-    }
+    if (updateCoach)
+      for (const [i, c] of this.control.entries()) {
+        if (c.practice) continue
+        const team = Math.floor(i / 3)
+        c.plan.review(
+          i,
+          this.robots,
+          coach[team].calls,
+          this.grids[team],
+          this.floor,
+          this.time,
+          duration - returnTime - this.time,
+          !!c.assist || !!c.goal || ['ground', 'single', 'shelf'].includes(this.robots[i].task),
+        )
+      }
     return {
       robots: this.robots,
       pieces,

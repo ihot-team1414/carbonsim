@@ -1,3 +1,12 @@
+import {
+  Button,
+  Label,
+  Input,
+  Table,
+  TableHeader,
+  TableRow,
+  TableHead,
+} from '../../../shared/ui/components'
 import { Load, Modules, Motors } from './Instruments'
 import { useSyncExternalStore, type CSSProperties } from 'react'
 import { flushSync } from 'react-dom'
@@ -69,7 +78,7 @@ export function Slider({
   color?: string
 }) {
   return (
-    <label className="slider" style={{ '--c': color } as CSSProperties}>
+    <Label className="slider" style={{ '--c': color } as CSSProperties}>
       <span className="row">
         <span>{label}</span>
         <output id={id + 'Val'}>
@@ -77,7 +86,7 @@ export function Slider({
           {unit}
         </output>
       </span>
-      <input
+      <Input
         type="range"
         aria-label={label}
         min={min}
@@ -87,7 +96,7 @@ export function Slider({
         id={id}
         style={{ '--progress': (100 * (value - min)) / (max - min) + '%' } as CSSProperties}
       />
-    </label>
+    </Label>
   )
 }
 function Kinematics({ lab, piece, forward, colors }: Extract<Lesson, { tab: 'kin' }>) {
@@ -96,17 +105,17 @@ function Kinematics({ lab, piece, forward, colors }: Extract<Lesson, { tab: 'kin
     <>
       <div className="heading">
         <h1>Kinematics</h1>
-        <button id="resetLab" title="Reset lab">
+        <Button id="resetLab" title="Reset lab">
           <RotateCcw className="icon" />
-        </button>
+        </Button>
       </div>
       <div className="seg">
-        <button id="forward" className={forward ? 'on' : ''}>
+        <Button id="forward" className={forward ? 'on' : ''}>
           Forward
-        </button>
-        <button id="inverse" className={!forward ? 'on' : ''}>
+        </Button>
+        <Button id="inverse" className={!forward ? 'on' : ''}>
           Inverse
-        </button>
+        </Button>
       </div>
       <p>
         {forward
@@ -168,9 +177,9 @@ function Planning({ cycle, config }: PlanProps) {
     <>
       <div className="heading">
         <h1>Path planning</h1>
-        <button id="resetPlan" title="Reset planner">
+        <Button id="resetPlan" title="Reset planner">
           <RotateCcw className="icon" />
-        </button>
+        </Button>
       </div>
       <p>
         The arm moves in one plane. Try a 2″ error in each direction and watch which part of the
@@ -194,9 +203,9 @@ function Planning({ cycle, config }: PlanProps) {
         unit="″"
         step={0.5}
       />
-      <button className="inlineAction" id="offsetDemo">
+      <Button className="inlineAction" id="offsetDemo">
         Try 2″ back and 2″ to the side
-      </button>
+      </Button>
       <div className="tip">
         {Math.abs(actual - config.gap / INCH) > 0.01
           ? 'Beyond reach. Swerve closes the gap to ' + actual.toFixed(1) + '″.'
@@ -221,9 +230,9 @@ function Planning({ cycle, config }: PlanProps) {
             unit=" m"
             step={0.01}
           />
-          <button id="optimize" className="inlineAction">
+          <Button id="optimize" className="inlineAction">
             Find best pickup distance
-          </button>
+          </Button>
         </>
       )}
       <Slider
@@ -250,10 +259,10 @@ function Planning({ cycle, config }: PlanProps) {
       </p>
       <div className="steps">
         {phases.map((ph) => (
-          <button key={cycle.phases.indexOf(ph)} data-phase={cycle.phases.indexOf(ph)}>
+          <Button key={cycle.phases.indexOf(ph)} data-phase={cycle.phases.indexOf(ph)}>
             {ph.name}
             <span className="mono">{num(ph.start)} s</span>
-          </button>
+          </Button>
         ))}
       </div>
       <p className="note">
@@ -270,9 +279,9 @@ function Dynamics({ cycle, config }: PlanProps) {
     <>
       <div className="heading">
         <h1>Dynamics</h1>
-        <button id="resetPower" title="Reset estimates">
+        <Button id="resetPower" title="Reset estimates">
           <RotateCcw className="icon" />
-        </button>
+        </Button>
       </div>
       <p>
         Blue marks the center of mass. Orange marks the load on the carpet. The blue planes follow
@@ -281,14 +290,14 @@ function Dynamics({ cycle, config }: PlanProps) {
       <h3>Roller release</h3>
       <div className="seg releases">
         {(['cone', 'cube'] as const).map((piece) => (
-          <button
+          <Button
             key={piece}
             data-release={piece}
             className={config.piece === piece ? 'on' : ''}
             aria-pressed={config.piece === piece}
           >
             {piece === 'cone' ? 'Cone' : 'Cube'}
-          </button>
+          </Button>
         ))}
       </div>
       <Slider
@@ -304,12 +313,12 @@ function Dynamics({ cycle, config }: PlanProps) {
         <ImpactProfile plan={cycle} />
       </div>
       <div className="row replayActions">
-        <button className="secondary" id="watchGrip">
+        <Button className="secondary" id="watchGrip">
           Intake
-        </button>
-        <button className="secondary" id="watchExit">
+        </Button>
+        <Button className="secondary" id="watchExit">
           <Play className="icon" /> Replay release
-        </button>
+        </Button>
       </div>
       <p className="note">
         Drag the chart to inspect each impact. Above the dashed line, the{' '}
@@ -319,18 +328,18 @@ function Dynamics({ cycle, config }: PlanProps) {
       <DriveProfile plan={cycle} />
       <Load />
       <h3>Arm motors</h3>
-      <table>
-        <thead>
-          <tr>
-            <th>Joint</th>
-            <th>N·m</th>
-            <th>RPM</th>
-            <th>A</th>
-            <th>V</th>
-          </tr>
-        </thead>
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Joint</TableHead>
+            <TableHead>N·m</TableHead>
+            <TableHead>RPM</TableHead>
+            <TableHead>A</TableHead>
+            <TableHead>V</TableHead>
+          </TableRow>
+        </TableHeader>
         <Motors />
-      </table>
+      </Table>
       <p className="note">
         Torque is at the output. Speed, current and voltage are per motor. Negative values indicate
         direction.

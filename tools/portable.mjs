@@ -1,3 +1,4 @@
+import tailwindcss from '@tailwindcss/vite'
 import { mkdirSync, readFileSync as read, writeFileSync as write } from 'node:fs'
 import { basename } from 'node:path'
 import { build } from 'vite'
@@ -13,6 +14,7 @@ for (const [entry, assembly, name] of [
   // all imports, including inline workers, from the same entry in memory.
   const { output } = await build({
     configFile: false,
+    plugins: [tailwindcss()],
     publicDir: false,
     base: './',
     logLevel: 'error',

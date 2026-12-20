@@ -1,7 +1,7 @@
 import { driveController } from '../../../../shared/ui/controller'
 import { readControls, idle } from '../../team/controls'
 import { devices } from './devices'
-import { owned, type Room } from './room'
+import { displayState, owned, type Room } from './room'
 import { matchAudio } from './sound'
 import { teamView } from '../../renderer/team/view'
 
@@ -10,9 +10,28 @@ export async function runTeam(room: Room, host: HTMLElement) {
   const audio = matchAudio()
   const seat = (role: number) => owned(room.state.read(), role)
   const { setup, feedback, rumble, poll } = devices(seat)
-  const view = await teamView(host)
   room.start()
+  const view = await teamView(host)
   window.addEventListener('keydown', (e) => {
+    const { review, archive } = room.state.read()
+    if (review) {
+      if (e.code === 'Escape') room.closeReplay()
+      if (
+        e.target instanceof HTMLSelectElement ||
+        (e.target as HTMLElement)?.closest('[role=slider],button')
+      )
+        return
+      if (e.code === 'Space') room.playback({ playing: !review.playing })
+      else if (e.code === 'ArrowLeft' || e.code === 'ArrowRight')
+        room.playback({ time: review.time + (e.code === 'ArrowLeft' ? -5 : 5) })
+      else return
+      e.preventDefault()
+      return
+    }
+    if (archive) {
+      if (e.code === 'Escape') room.browse(false)
+      return
+    }
     if (e.code === 'Escape') {
       room.patch({ open: !room.state.read().open })
       return
@@ -56,12 +75,19 @@ export async function runTeam(room: Room, host: HTMLElement) {
   }, 1000 / 60)
 
   function draw() {
-    const { snapshot, followed, camera } = room.state.read()
+    const { snapshot, followed, camera, review } = displayState(room.state.read())
     if (!snapshot) audio(undefined, false, followed, null, false, 'keys')
     else {
       const { frame, running, teams, owners } = snapshot
       const call = frame.coach?.[+(followed >= 3)]?.calls[followed % 3]
-      audio(frame, running, followed, call, owners[2 * followed + 1] != null, soundPad)
+      audio(
+        review ? undefined : frame,
+        running,
+        followed,
+        call,
+        owners[2 * followed + 1] != null,
+        soundPad,
+      )
       // Guest extrapolation affects the renderer only, for at most one network interval.
       const lag =
         room.host || !running ? 0 : Math.min(0.05, (performance.now() - room.lastFrame) / 1000)

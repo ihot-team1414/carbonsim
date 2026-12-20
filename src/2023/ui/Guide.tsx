@@ -1,3 +1,4 @@
+import { Button, Kbd } from '../../../shared/ui/components'
 import { useSyncExternalStore } from 'react'
 import { Gamepad2, Play, Camera, X } from 'lucide-react'
 import { store } from '../../../shared/ui/store'
@@ -86,7 +87,7 @@ function Shortcuts() {
                 <span>{text}</span>
                 <div className="keys">
                   {keys.split(' ').map((k, i) => (
-                    <kbd key={i}>{k}</kbd>
+                    <Kbd key={i}>{k}</Kbd>
                   ))}
                 </div>
               </div>
@@ -333,13 +334,13 @@ export function Guide() {
     >
       <div className="heading">
         <h1>{title}</h1>
-        <button
+        <Button
           aria-label="Close guide"
           id="close"
           onClick={(e) => e.currentTarget.closest('dialog')?.close()}
         >
           <X className="icon" />
-        </button>
+        </Button>
       </div>
       <div id="article">
         {message ? <p>{message}</p> : title === 'Keyboard shortcuts' ? <Shortcuts /> : <Teaching />}

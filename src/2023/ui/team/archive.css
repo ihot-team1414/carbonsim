@@ -1,0 +1,342 @@
+.reviewActions,
+.playerSearch,
+.reviewTransport,
+.archiveRow summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.reviewActions {
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.reviewActions [role='status'] {
+  color: var(--lime);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#archive {
+  margin: 0 auto;
+  width: min(100%, 970px);
+  padding: 3vh 0;
+  font-size: 13px;
+}
+#archive .crewTitle {
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 28px;
+}
+#archive [data-slot='badge'] {
+  color: #bdc8da;
+  background: #202938;
+  padding: 6px 11px;
+}
+.playerSearch {
+  padding: 0 12px;
+  background: var(--plate);
+  border: 1px solid #ffffff30;
+  border-radius: 8px;
+}
+.playerSearch input {
+  background: none;
+  padding: 10px 2px;
+  border: 0;
+  font-size: 14px;
+  color: white;
+}
+.archiveRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  padding: 14px 18px;
+  margin: 10px 0;
+  gap: 16px;
+  background: #131b27;
+  border-radius: 12px;
+}
+.archiveRow summary {
+  list-style: none;
+  cursor: pointer;
+  min-height: 37px;
+  gap: 14px;
+  font-weight: 650;
+}
+.archiveRow summary::-webkit-details-marker {
+  display: none;
+}
+.archiveRow summary strong {
+  font: 800 29px/1 var(--sport);
+  min-width: 116px;
+}
+.archiveRow summary span:not([class]) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.archiveRow summary time {
+  color: #abb9ce;
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 500;
+}
+.archiveRow summary svg {
+  flex-shrink: 0;
+}
+.archiveRow details[open] summary svg {
+  transform: rotate(180deg);
+}
+.emptyLog {
+  text-align: center;
+  color: #b8c9dc;
+}
+.statScroll {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.statScroll table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.statScroll td,
+.statScroll th {
+  padding: 8px 10px;
+  text-align: right;
+  color: #e2ecff;
+  border-bottom: 1px solid #ffffff14;
+}
+.statScroll :is(td, th):first-child {
+  text-align: left;
+}
+.statScroll th {
+  font-weight: 600;
+  color: #b7c3d3;
+  font-size: 11px;
+}
+.statScroll button {
+  color: var(--lime);
+}
+#archive .statScroll button {
+  color: var(--lime);
+  padding: 6px 10px;
+}
+.matchHud[data-review='true'] #coach {
+  bottom: calc(102px + var(--inset));
+}
+.matchHud[data-review='true'] #crewReadout {
+  bottom: auto;
+  top: var(--inset);
+  max-width: 255px;
+  overflow-wrap: anywhere;
+}
+#replayBar {
+  position: absolute;
+  z-index: 4;
+  bottom: max(10px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  background: #0c121bf9;
+  box-shadow: var(--ring);
+  color: white;
+  border-radius: 13px;
+  padding: 12px 18px;
+  width: min(930px, 100vw - 20px);
+  font-size: 13px;
+}
+#replayBar [data-slot='tabs'] {
+  max-height: 42vh;
+  overflow: auto;
+  scrollbar-width: thin;
+  padding: 5px 0 14px;
+}
+#replayBar [data-slot='tabs-list'] {
+  background: #212e41;
+  min-height: 36px;
+}
+#replayBar [data-state='active'][role='tab'] {
+  background: white;
+  color: #121922;
+}
+#replayBar p {
+  font-size: 12px;
+  color: #adbed1;
+  margin-top: 8px;
+}
+.plays {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.matchScrub {
+  position: relative;
+  margin: 2px 8px 12px;
+}
+.matchScrub [data-slot='slider'] {
+  display: flex;
+  align-items: center;
+  position: relative;
+  height: 17px;
+  touch-action: none;
+  cursor: pointer;
+}
+.matchScrub [data-slot='slider-track'] {
+  background: #425269;
+  height: 6px;
+  flex-grow: 1;
+  border-radius: 5px;
+}
+.matchScrub [data-slot='slider-range'] {
+  background: var(--lime);
+}
+.matchScrub [data-slot='slider-thumb'] {
+  display: block;
+  background: white;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+}
+.matchScrub i {
+  position: absolute;
+  width: 3px;
+  height: 6px;
+  background: currentColor;
+  pointer-events: none;
+}
+.matchScrub i.blue {
+  top: -4px;
+}
+.matchScrub i.red {
+  bottom: -4px;
+}
+.reviewTransport output {
+  margin-right: auto;
+  font-weight: 650;
+}
+.reviewTransport output span {
+  color: #8e9db2;
+}
+#replayBar button,
+.reviewTransport select {
+  background: #243042;
+  color: white;
+  padding: 8px 12px;
+  border: 0;
+  cursor: pointer;
+  border-radius: 7px;
+  font-size: 13px;
+}
+#replayBar button:hover {
+  background: #394860;
+}
+#replayBar button[aria-label$=' replay']:not(:last-child) {
+  background: var(--lime);
+  color: #121922;
+}
+@media (max-width: 940px) {
+  .matchHud[data-review='true'] #crewReadout {
+    top: calc(var(--inset) + 75px);
+    font-size: 12px;
+    padding: 6px 12px;
+    max-width: 50%;
+  }
+}
+@media (max-width: 700px) {
+  .matchHud[data-review='true'] #crewReadout {
+    max-width: calc(100% - 18px);
+    top: calc(var(--inset) + 115px);
+  }
+  .archiveRow {
+    padding: 10px;
+    gap: 6px;
+    position: relative;
+    display: block;
+  }
+  #archive h1 {
+    font-size: 44px;
+  }
+  .archiveRow summary {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 4px;
+    margin-right: 88px;
+  }
+  .archiveRow summary strong {
+    min-width: 0;
+    font-size: 24px;
+  }
+  .archiveRow summary time {
+    margin: 0;
+    font-size: 10px;
+  }
+  .archiveRow summary span:not([class]) {
+    grid-row: 2;
+    grid-column: 1/-1;
+  }
+  .archiveRow summary svg {
+    display: none;
+  }
+  .archiveRow > button {
+    position: absolute;
+    right: 8px;
+    top: 14px;
+  }
+  #replayBar {
+    padding: 8px 9px;
+  }
+  #replayBar .reviewTransport {
+    gap: 4px;
+  }
+  #replayBar .reviewTransport button,
+  .reviewTransport select {
+    padding: 7px 6px;
+    font-size: 12px;
+    width: auto;
+  }
+  .reviewTransport button span,
+  .reviewTransport output span {
+    display: none;
+  }
+  .reviewTransport button:has(.lucide-link) {
+    font-size: 0 !important;
+    gap: 0;
+  }
+  .matchHud[data-review='true'] #coach {
+    bottom: 100px;
+  }
+}
+@media (max-height: 650px) {
+  .matchHud[data-review='true'] #coach {
+    display: none;
+  }
+}
+
+.driving {
+  display: grid;
+  grid-template-columns: 1fr 1.6fr;
+  align-items: center;
+  gap: 20px;
+  padding: 4px;
+}
+.driving svg {
+  width: 100%;
+  display: block;
+  background: #18212e;
+  border-radius: 5px;
+}
+.driving strong {
+  font-size: 16px;
+}
+#replayBar .driving p {
+  margin: 6px 0;
+}
+@media (max-width: 580px) {
+  .driving {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .driving > svg {
+    max-height: 128px;
+  }
+}

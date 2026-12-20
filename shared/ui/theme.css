@@ -1,0 +1,31 @@
+/* shadcn/ui. Scope utility generation to components. Keep native canvas, plot
+   and form geometry intact by loading the theme without Tailwind preflight. */
+@layer theme, base, components, utilities;
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities) source(none);
+@source './components';
+@custom-variant dark (&:where(.dark, .dark *));
+@theme inline {
+  --color-background: #0a0e14;
+  --color-foreground: #f5f8ff;
+  --color-muted: #202938;
+  --color-muted-foreground: #a2afc1;
+  --color-card: #131b27;
+  --color-card-foreground: #f5f8ff;
+  --color-primary: var(--lime);
+  --color-primary-foreground: #101706;
+  --color-secondary: #273143;
+  --color-secondary-foreground: #eff5ff;
+  --color-accent: #2d3949;
+  --color-accent-foreground: #ffffff;
+  --color-destructive: #ef445d;
+  --color-border: #ffffff21;
+  --color-input: #354052;
+  --color-ring: var(--lime);
+  --font-sans: Inter, system-ui, sans-serif;
+}
+@layer base {
+  [data-slot] {
+    border: 0 solid #ffffff21;
+  }
+}

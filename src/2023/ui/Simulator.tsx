@@ -1,3 +1,11 @@
+import {
+  Button,
+  Label,
+  Input,
+  NativeSelect,
+  NativeSelectOption,
+  Kbd,
+} from '../../../shared/ui/components'
 import { ColumnOwners, Partners, Recordings, tracking, replacements } from './Alliance'
 import { Options } from '../../../shared/ui/Options'
 import { menuUrl } from '../../../shared/ui/Launch'
@@ -50,10 +58,10 @@ function WorkspaceBar() {
           <img className="team-mark" src={logo} width="90" height="24" alt="CARBON" />
         </a>
         <nav aria-label="Workspace">
-          <button data-tab="sim" className="active" aria-current="page" title="Simulator">
+          <Button data-tab="sim" className="active" aria-current="page" title="Simulator">
             <Box className="icon" aria-hidden="true" />
             Simulator
-          </button>
+          </Button>
           <a
             id="teamLink"
             href="?mode=team"
@@ -63,21 +71,21 @@ function WorkspaceBar() {
             <Users className="icon" aria-hidden="true" />
             <span>Multiplayer</span>
           </a>
-          <button data-tab="kin" title="Kinematics">
+          <Button data-tab="kin" title="Kinematics">
             <Axis3d className="icon" aria-hidden="true" />
             Kinematics
-          </button>
-          <button data-tab="plan" title="Planning">
+          </Button>
+          <Button data-tab="plan" title="Planning">
             <Route className="icon" aria-hidden="true" />
             Planning
-          </button>
-          <button data-tab="power" title="Dynamics">
+          </Button>
+          <Button data-tab="power" title="Dynamics">
             <Activity className="icon" aria-hidden="true" />
             Dynamics
-          </button>
+          </Button>
         </nav>
         <Scoreboard>
-          <button
+          <Button
             id="previousCycle"
             aria-label="Previous cycle"
             title="Previous cycle (Shift + R)"
@@ -85,7 +93,7 @@ function WorkspaceBar() {
             disabled
           >
             <SkipBack className="icon" aria-hidden="true" />
-          </button>
+          </Button>
         </Scoreboard>
         <div
           id="gridTotal"
@@ -104,40 +112,40 @@ function WorkspaceBar() {
           }
           director={
             <div id="director" className="selectWrap">
-              <select id="follow" aria-label="Camera tracking">
-                <option value="1414">Follow 1414</option>
-                <option value="free">Free camera</option>
-                <option value="roam">Roam field</option>
+              <NativeSelect id="follow" aria-label="Camera tracking">
+                <NativeSelectOption value="1414">Follow 1414</NativeSelectOption>
+                <NativeSelectOption value="free">Free camera</NativeSelectOption>
+                <NativeSelectOption value="roam">Roam field</NativeSelectOption>
                 <Options list={tracking} />
-              </select>
+              </NativeSelect>
               <ChevronDown className="icon" aria-hidden="true" />
             </div>
           }
         >
           <div id="options">
-            <label>
-              Joint labels <kbd>B</kbd>
-              <input id="labelsOn" type="checkbox" />
-            </label>
-            <label>
-              <span id="traceLabel">Game piece path</span> <kbd>T</kbd>
-              <input id="traceOn" type="checkbox" defaultChecked />
-            </label>
-            <label>
-              Drivetrain path <kbd>N</kbd>
-              <input id="driveOn" type="checkbox" defaultChecked />
-            </label>
-            <label id="trafficLayer" title="Drive with five robots from the 2023 championship">
-              Match traffic <kbd>5</kbd>
-              <input id="trafficOn" type="checkbox" />
-            </label>
-            <label
+            <Label>
+              Joint labels <Kbd>B</Kbd>
+              <Input id="labelsOn" type="checkbox" />
+            </Label>
+            <Label>
+              <span id="traceLabel">Game piece path</span> <Kbd>T</Kbd>
+              <Input id="traceOn" type="checkbox" defaultChecked />
+            </Label>
+            <Label>
+              Drivetrain path <Kbd>N</Kbd>
+              <Input id="driveOn" type="checkbox" defaultChecked />
+            </Label>
+            <Label id="trafficLayer" title="Drive with five robots from the 2023 championship">
+              Match traffic <Kbd>5</Kbd>
+              <Input id="trafficOn" type="checkbox" />
+            </Label>
+            <Label
               id="predictionLayer"
               title="Fading bumper tracks show the expected motion of nearby robots over the next 1.6 seconds."
             >
-              Traffic predictions <kbd>0</kbd>
-              <input id="predictionsOn" type="checkbox" />
-            </label>
+              Traffic predictions <Kbd>0</Kbd>
+              <Input id="predictionsOn" type="checkbox" />
+            </Label>
             <div className="speed-scale">
               <span>0</span>
               <i></i>
@@ -145,14 +153,14 @@ function WorkspaceBar() {
             </div>
           </div>
           <div className="menu-help">
-            <button id="guide">
+            <Button id="guide">
               <BookOpenText className="icon" aria-hidden="true" />
               Teaching guide
-            </button>
-            <button id="keyboard">
+            </Button>
+            <Button id="keyboard">
               <Keyboard className="icon" aria-hidden="true" />
-              Keyboard shortcuts <kbd>?</kbd>
-            </button>
+              Keyboard shortcuts <Kbd>?</Kbd>
+            </Button>
           </div>
         </Tools>
       </header>
@@ -166,56 +174,56 @@ function DriverStation() {
         <div className="heading">
           <h1>Driver station</h1>
           <span id="scoreCount" hidden></span>
-          <button title="Reset setup" aria-label="Reset setup" id="defaults">
+          <Button title="Reset setup" aria-label="Reset setup" id="defaults">
             <RotateCcw className="icon" aria-hidden="true" />
-          </button>
+          </Button>
         </div>
         <div className="seg" id="controlMode">
-          <button id="liveMode">
+          <Button id="liveMode">
             <Gamepad2 className="icon" aria-hidden="true" />
             Live drive
-          </button>
-          <button id="auto">
+          </Button>
+          <Button id="auto">
             <Route className="icon" aria-hidden="true" />
             Auto cycle
-          </button>
+          </Button>
         </div>
         <div className="heading pieceTitle">
           <h3>
-            Game piece <kbd>C</kbd>
+            Game piece <Kbd>C</Kbd>
           </h3>
-          <button id="preload">
-            <span>Preload</span> <kbd>P</kbd>
-          </button>
+          <Button id="preload">
+            <span>Preload</span> <Kbd>P</Kbd>
+          </Button>
         </div>
         <Pieces />
         <div className="heading pickup-heading">
           <h3>
-            <span id="pickupLabel">Preferred pickup</span> <kbd>X</kbd>
+            <span id="pickupLabel">Preferred pickup</span> <Kbd>X</Kbd>
           </h3>
           <span id="pickupUsed" role="status"></span>
         </div>
         <div id="sources">
-          <button data-source="rear">
+          <Button data-source="rear">
             <ArrowLeft className="icon" aria-hidden="true" />
             Rear floor
-          </button>
-          <button data-source="front">
+          </Button>
+          <Button data-source="front">
             <ArrowRight className="icon" aria-hidden="true" />
             Front floor
-          </button>
-          <button data-source="low">
+          </Button>
+          <Button data-source="low">
             <ChevronsDown className="icon" aria-hidden="true" />
             <span id="lowSource">Low chute</span>
-          </button>
-          <button data-source="high">
+          </Button>
+          <Button data-source="high">
             <ChevronsUp className="icon" aria-hidden="true" />
             Double shelf
-          </button>
+          </Button>
         </div>
-        <button className="inlineAction" id="findPiece" hidden>
-          Recover a dropped piece <kbd>8</kbd>
-        </button>
+        <Button className="inlineAction" id="findPiece" hidden>
+          Recover a dropped piece <Kbd>8</Kbd>
+        </Button>
         <div className="heading grid-heading">
           <h3 id="gridHeading">Alliance grid 1</h3>
           <span id="destination"></span>
@@ -224,39 +232,39 @@ function DriverStation() {
         <ColumnOwners />
         <ScoringGrid />
         <Partners />
-        <button id="snap">
+        <Button id="snap">
           <Crosshair className="icon" aria-hidden="true" />
-          Auto snap <kbd>G</kbd>
+          Auto snap <Kbd>G</Kbd>
           <span className="switch"></span>
-        </button>
+        </Button>
         <p className="note" id="simNote"></p>
         <p id="agreementNote" className="note" hidden></p>
         <div className="heading routeHeading">
           <h3>
-            Preferred route <kbd>4</kbd>
+            Preferred route <Kbd>4</Kbd>
           </h3>
           <div className="selectWrap">
-            <select id="passage" aria-label="Preferred route">
-              <option value="auto">Auto</option>
-              <option value="bump">Bump side</option>
-              <option value="clear">Clear side</option>
-              <option value="station">Over station</option>
-            </select>
+            <NativeSelect id="passage" aria-label="Preferred route">
+              <NativeSelectOption value="auto">Auto</NativeSelectOption>
+              <NativeSelectOption value="bump">Bump side</NativeSelectOption>
+              <NativeSelectOption value="clear">Clear side</NativeSelectOption>
+              <NativeSelectOption value="station">Over station</NativeSelectOption>
+            </NativeSelect>
             <ChevronDown className="icon" aria-hidden="true" />
           </div>
         </div>
         <div className="heading trafficHeading">
           <h3>
-            Match traffic <kbd>5</kbd>
+            Match traffic <Kbd>5</Kbd>
           </h3>
-          <button
+          <Button
             id="trafficToggle"
             aria-label="Enable match traffic"
             aria-pressed="false"
             aria-controls="trafficNote"
           >
             <span className="switch"></span>
-          </button>
+          </Button>
         </div>
         <div id="trafficNote" hidden>
           <div
@@ -264,50 +272,50 @@ function DriverStation() {
             title="Assign columns before play and infer teammate pickups and scores from replay stops."
           >
             <h3>Teammate scoring</h3>
-            <button
+            <Button
               id="allies"
               aria-label="Teammate scoring"
               aria-pressed="true"
               aria-controls="teammates"
             >
               <span className="switch"></span>
-            </button>
+            </Button>
           </div>
           <div className="heading trafficHeading">
             <h3>
-              Passing assist <kbd>9</kbd>
+              Passing assist <Kbd>9</Kbd>
             </h3>
-            <button id="assist" aria-label="Passing assist" aria-pressed="true">
+            <Button id="assist" aria-label="Passing assist" aria-pressed="true">
               <span className="switch"></span>
-            </button>
+            </Button>
           </div>
           <div
             className="heading trafficHeading"
             title="Fading tracks show predicted travel, turning and bumper width."
           >
             <h3>
-              Predictions <kbd>0</kbd>
+              Predictions <Kbd>0</Kbd>
             </h3>
             <span id="predictionState"></span>
-            <button id="predictions" aria-label="Show traffic predictions" aria-pressed="true">
+            <Button id="predictions" aria-label="Show traffic predictions" aria-pressed="true">
               <span className="switch"></span>
-            </button>
+            </Button>
           </div>
           <div className="replaySelects">
-            <label>
+            <Label>
               Replay
-              <select id="matchSelect" aria-label="Replay match">
+              <NativeSelect id="matchSelect" aria-label="Replay match">
                 <Recordings />
-              </select>
+              </NativeSelect>
               <ChevronDown className="icon" aria-hidden="true" />
-            </label>
-            <label>
+            </Label>
+            <Label>
               Replace
-              <select id="teamSelect" aria-label="Robot to replace">
+              <NativeSelect id="teamSelect" aria-label="Robot to replace">
                 <Options list={replacements} />
-              </select>
+              </NativeSelect>
               <ChevronDown className="icon" aria-hidden="true" />
-            </label>
+            </Label>
           </div>
           <div className="note row">
             <a id="matchLink" target="_blank" rel="noreferrer">
@@ -321,7 +329,7 @@ function DriverStation() {
         </div>
         <details id="intakeLab">
           <summary>
-            Feed alignment <kbd>7</kbd>
+            Feed alignment <Kbd>7</Kbd>
             <span id="feedState"></span>
             <ChevronDown className="icon" aria-hidden="true" />
           </summary>
@@ -344,12 +352,12 @@ function DriverStation() {
             <a id="compareRun" title="Restart with the same seed and the other arm timing"></a>
           </div>
           <div className="row">
-            <button className="inlineAction" id="offCenter">
+            <Button className="inlineAction" id="offCenter">
               Test a miss
-            </button>
-            <button className="inlineAction" id="centerFeed">
+            </Button>
+            <Button className="inlineAction" id="centerFeed">
               Center feed
-            </button>
+            </Button>
           </div>
           <p className="note">
             Offset one feed across the rollers. Auto can recover a fallen cone or request another
@@ -382,30 +390,30 @@ function LiveControls() {
     <>
       <div id="pilot" hidden>
         <div className="keygrid">
-          <button data-key="KeyQ" aria-label="Rotate left (Q)" title="Rotate left (Q)">
+          <Button data-key="KeyQ" aria-label="Rotate left (Q)" title="Rotate left (Q)">
             <RotateCcw className="icon" aria-hidden="true" />
             <span>Q</span>
-          </button>
-          <button data-key="KeyW" aria-label="Strafe left (W)" title="Strafe left (W)">
+          </Button>
+          <Button data-key="KeyW" aria-label="Strafe left (W)" title="Strafe left (W)">
             <ArrowUp className="icon" aria-hidden="true" />
             <span>W</span>
-          </button>
-          <button data-key="KeyE" aria-label="Rotate right (E)" title="Rotate right (E)">
+          </Button>
+          <Button data-key="KeyE" aria-label="Rotate right (E)" title="Rotate right (E)">
             <RotateCw className="icon" aria-hidden="true" />
             <span>E</span>
-          </button>
-          <button data-key="KeyA" aria-label="Back up (A)" title="Back up (A)">
+          </Button>
+          <Button data-key="KeyA" aria-label="Back up (A)" title="Back up (A)">
             <ArrowLeft className="icon" aria-hidden="true" />
             <span>A</span>
-          </button>
-          <button data-key="KeyS" aria-label="Strafe right (S)" title="Strafe right (S)">
+          </Button>
+          <Button data-key="KeyS" aria-label="Strafe right (S)" title="Strafe right (S)">
             <ArrowDown className="icon" aria-hidden="true" />
             <span>S</span>
-          </button>
-          <button data-key="KeyD" aria-label="Drive forward (D)" title="Drive forward (D)">
+          </Button>
+          <Button data-key="KeyD" aria-label="Drive forward (D)" title="Drive forward (D)">
             <ArrowRight className="icon" aria-hidden="true" />
             <span>D</span>
-          </button>
+          </Button>
         </div>
         <div className="pilottext">
           <div className="driveTitle">
@@ -417,10 +425,10 @@ function LiveControls() {
           </div>
           <div id="gap"></div>
         </div>
-        <button id="pickup" className="go">
+        <Button id="pickup" className="go">
           <span>Intake</span>
-          <kbd>Space</kbd>
-        </button>
+          <Kbd>Space</Kbd>
+        </Button>
       </div>
     </>
   )
@@ -431,29 +439,29 @@ function Transport() {
       <div className="transport" role="group" aria-label="Playback" hidden>
         <div id="status" hidden></div>
         <div className="scrub">
-          <button
+          <Button
             className="primary"
             id="play"
             aria-label="Play cycle"
             title="Play or pause (Space)"
           >
             <PlaybackIcon />
-          </button>
-          <button aria-label="Restart" title="Restart" id="reset">
+          </Button>
+          <Button aria-label="Restart" title="Restart" id="reset">
             <RotateCcw className="icon" aria-hidden="true" />
-          </button>
+          </Button>
           <div id="clock" className="mono">
             <b />
             <span />
           </div>
           <div className="timeline">
             <Ticks />
-            <input id="time" aria-label="Cycle time" type="range" min="0" max="1000" step="any" />
+            <Input id="time" aria-label="Cycle time" type="range" min="0" max="1000" step="any" />
             <Captions />
           </div>
-          <button aria-label="Loop cycle" id="loop" title="Loop cycle">
+          <Button aria-label="Loop cycle" id="loop" title="Loop cycle">
             <Repeat className="icon" aria-hidden="true" />
-          </button>
+          </Button>
           <Rate />
         </div>
       </div>
@@ -472,12 +480,12 @@ export function Simulator() {
             </div>
             <JointLabels />
             <ColumnOwners projected />
-            <button
+            <Button
               id="handle"
               hidden
               title="Drag the grip point"
               aria-label="Drag the grip point"
-            ></button>
+            ></Button>
             <Axes />
           </div>
           <div id="cue" hidden aria-hidden="true">

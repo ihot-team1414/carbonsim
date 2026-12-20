@@ -279,7 +279,7 @@ test('guests cannot operate another seat, change the clock or reset the match', 
   expect(session.game.time).toBe(0)
   expect(session.seats.owners.slice(0, 2)).toEqual([4, 3])
 })
-test('open seats play a full fixed-step teleop with deliveries beyond the preloads', () => {
+test('each unstaffed robot places both kinds of pieces and balances after its fifth delivery', () => {
   const game = new TeamGame()
   const deliveries = names.map(() => 0)
   for (let i = 0; i < duration * 60 + 1; i++) {
@@ -292,9 +292,13 @@ test('open seats play a full fixed-step teleop with deliveries beyond the preloa
   for (const [index, grid] of game.grids.entries()) {
     const team = deliveries.slice(index * 3, index * 3 + 3)
     expect(team.reduce((a, b) => a + b)).toBe(grid.scores.size)
-    expect(grid.scores.size).toBeGreaterThanOrEqual(18)
-    expect(grid.scores.size).toBeLessThanOrEqual(21)
-    for (const count of team) expect([6, 7]).toContain(count)
+    expect(team).toEqual([5, 5, 5])
+    for (const b of game.robots.slice(index * 3, index * 3 + 3)) {
+      expect(new Set(b.placed.map((id) => grid.scores.get(id)?.piece))).toEqual(
+        new Set(['cone', 'cube']),
+      )
+      expect(b.docking).toBeDefined()
+    }
   }
   expect(game.time).toBe(duration)
   const end = JSON.stringify(game.frame())

@@ -13,6 +13,7 @@ export type Snapshot = {
   owners: Owners
   teams: number[]
   players?: Record<number, string>
+  matchId?: string
 }
 
 // Allocate once per robot, including operator-only crews. Reserve all existing
@@ -30,8 +31,25 @@ export function lineup(owners: Owners, prior?: number[]) {
   return teams.map((team) => team || next.next().value!)
 }
 
+// crypto.randomUUID is restricted to secure contexts. LAN hosts still
+// need a unique local ID for each game.
+function newMatchId() {
+  if (crypto.randomUUID) return crypto.randomUUID()
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  bytes[6] = (bytes[6] & 15) | 64
+  bytes[8] = (bytes[8] & 63) | 128
+  return Array.from(
+    bytes,
+    (byte, i) => ([4, 6, 8, 10].includes(i) ? '-' : '') + byte.toString(16).padStart(2, '0'),
+  ).join('')
+}
+
 export class Session {
   game = new TeamGame()
+  matchId = newMatchId()
+  // Sample on physics ticks so frame drops cannot skip a section of the replay.
+  record?: (frame: Frame) => void
+  private tick = 0
   running = false
   private players = new Map<number, string>()
   private final?: Snapshot
@@ -68,7 +86,10 @@ export class Session {
     if (input) this.seats.input(player, input, now)
   }
   reset() {
+    this.record = undefined
     this.final = undefined
+    this.matchId = newMatchId()
+    this.tick = 0
     this.game = new TeamGame()
     this.remainder = 0
     this.running = false
@@ -82,6 +103,8 @@ export class Session {
     }))
     while (this.remainder >= 1 / 60) {
       this.game.step(1 / 60, seats)
+      if (++this.tick % 4 === 0 && this.game.time < duration - 1e-6)
+        this.record?.(this.game.frame(false))
       this.remainder -= 1 / 60
     }
     if (this.game.time >= duration) {
@@ -93,6 +116,7 @@ export class Session {
   snapshot(): Snapshot {
     return (
       this.final ?? {
+        matchId: this.matchId,
         players: Object.fromEntries(this.players),
         frame: this.game.frame(),
         owners: this.seats.owners.slice(),

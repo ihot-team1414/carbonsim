@@ -1,3 +1,4 @@
+import { Button, Kbd } from '../../../shared/ui/components'
 import { Fragment, useSyncExternalStore } from 'react'
 import { LayoutGrid } from 'lucide-react'
 import { store } from '../../../shared/ui/store'
@@ -37,14 +38,14 @@ function Cube() {
 export function Pieces() {
   return (
     <div id="pieces">
-      <button data-piece="cone">
+      <Button data-piece="cone">
         <Cone id="big" />
         Cone
-      </button>
-      <button data-piece="cube">
+      </Button>
+      <Button data-piece="cube">
         <Cube />
         Cube
-      </button>
+      </Button>
     </div>
   )
 }
@@ -69,15 +70,15 @@ export function ScoringGrid() {
       ))}
       {rows.map((label, row) => (
         <Fragment key={label}>
-          <button className="rowBtn" data-row={row}>
-            <kbd>{3 - row}</kbd>
+          <Button className="rowBtn" data-row={row}>
+            <Kbd>{3 - row}</Kbd>
             {label}
-          </button>
+          </Button>
           {Array.from({ length: 9 }, (_, col) => {
             const id = row * 9 + col
             const piece = row === 2 ? (pieces[col] ?? 'hybrid') : col % 3 === 1 ? 'cube' : 'cone'
             return (
-              <button key={id} data-node={String(row) + col} data-id={id}>
+              <Button key={id} data-node={String(row) + col} data-id={id}>
                 {piece === 'cone' ? (
                   <Cone id={'node' + id} />
                 ) : piece === 'cube' ? (
@@ -85,7 +86,7 @@ export function ScoringGrid() {
                 ) : (
                   <LayoutGrid className="icon" />
                 )}
-              </button>
+              </Button>
             )
           })}
         </Fragment>
