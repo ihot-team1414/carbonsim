@@ -17,6 +17,7 @@ import { matchResults } from '../../team/results'
 import { endgame } from '../../team/balance'
 import { Coach } from './DriveCoach'
 import { Archive, ReplayBar, ResultActions } from './Archive'
+import { Connection } from './Connection'
 import { Lobby } from './Lobby'
 import { Room, displayState, displayName, owned, type RoomState } from './room'
 import { runTeam } from './runtime'
@@ -109,6 +110,11 @@ function Results({ room, s, state }: { room: Room; s: Snapshot; state: RoomState
           )}
         </div>
         <p>Crew rows show the final lineup. Alliance totals include earlier crews.</p>
+        {state.error && (
+          <p role="alert">
+            {state.network} <a href="?mode=team">New lobby</a>
+          </p>
+        )}
         <ResultActions room={room} state={state} />
         <div className="lobbyFooter">
           <a href={menuUrl()}>Main menu</a>
@@ -170,7 +176,7 @@ function MatchHud({ room, state, ready }: { room: Room; state: RoomState; ready:
               <Button
                 id="matchToggle"
                 aria-label={s?.running ? 'Pause' : s?.frame.time ? 'Resume' : 'Start match'}
-                disabled={!ready}
+                disabled={!ready || state.creating}
                 onClick={room.toggle}
               >
                 {s?.running ? <Pause size={17} /> : <Play size={17} />}
@@ -187,6 +193,7 @@ function MatchHud({ room, state, ready }: { room: Room; state: RoomState; ready:
           )}
         </div>
       )}
+      {!review && !open && room.arena && <Connection client={room.arena} running={!!s?.running} />}
       <div id="crewScoreboard" aria-label="Match score">
         <div className="blue">
           Blue<b id="blueScore">{s?.frame.scores[0] ?? 0}</b>

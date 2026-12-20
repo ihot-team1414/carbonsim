@@ -76,7 +76,11 @@ export function ResultActions({ room, state }: { room: Room; state: RoomState })
           </span>
         )}
         {id && (room.host || online) && (
-          <Button id="watchMatch" disabled={loadingReplay} onClick={() => room.watch(id)}>
+          <Button
+            id="watchMatch"
+            disabled={loadingReplay || !!(room.arena && !saved)}
+            onClick={() => room.watch(id)}
+          >
             <CirclePlay />
             {loadingReplay ? 'Loading…' : 'Watch replay'}
           </Button>

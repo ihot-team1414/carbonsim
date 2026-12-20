@@ -68,7 +68,7 @@ export class Session {
     if (teams[i] !== this.teams[i]) this.game.robots[i].placed = []
     this.teams = teams
   })
-  // Guest IDs come from the host's data channels, never the packet.
+  // The authority assigns player IDs. Never read an ID from a control packet.
   receive(player: number, data: unknown, now: number) {
     if (!data || typeof data !== 'object') return
     if ('name' in data) {
@@ -87,6 +87,7 @@ export class Session {
   }
   reset() {
     this.record = undefined
+    this.seats.clearInputs()
     this.final = undefined
     this.matchId = newMatchId()
     this.tick = 0

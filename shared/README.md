@@ -10,7 +10,7 @@ Both games import TypeScript directly from this folder. The package is private a
 | [physics](physics/index.ts) | Four-module swerve kinematics, motor and acceleration limits, swept walls, square bumper impulses and friction | Mass, bumper size, geometry and control requests. Override hardware with `swerveDrive` if needed |
 | [planning](planning/index.ts) | Rate ranking, feasible alternatives, weighted A*, box inflation, visibility routing and time parameterization | Objectives, legal poses, margins, mechanism state space and the policy for changing plans |
 | [view](view/index.ts) | Mesh decoder, materials, renderer, lights, cloth, cameras, planned paths, reflections, fading bumper forecasts and traffic bodies | Assembly groups, pivots, field fixtures, lighting inputs and camera targets |
-| [multiplayer](multiplayer/room.ts) | Seat ownership, neutral inputs on stale connections, name handling and optional [PeerJS transport](multiplayer/peer.ts) | Match duration, control packets, lineups and authoritative scoring |
+| [multiplayer](multiplayer/room.ts) | Seat ownership, neutral inputs on stale connections, name handling, invite IDs and [regional selection](multiplayer/regions.ts) | Match duration, control packets, lineups and authoritative scoring |
 | [ui](ui/index.ts) | Score display, camera menu, controls panel, playback and season links | Score interpretation, mechanism readouts, keyboard bindings and touch commands |
 | [cad](cad/assembly.py) | Python STEP traversal, component extraction, mesh batching, occlusion and gzip format | The assembly selection, part IDs, simplification and calibration for each robot |
 
@@ -45,7 +45,7 @@ console.log(robot.x, robot.vx)
 3. Use the resulting pose for pickup, discharge and scoring. A selected objective is an intention. Award points when the object satisfies the season's scoring test. A replay should read recorded state without advancing the controller.
 4. Register the new page in [Vite](../vite.config.ts), its embedded assets in [portable.mjs](../tools/portable.mjs) and the source folder in [package.py](../tools/package.py). Check the package boundary and both existing games with `bun test --timeout 100000 tests`. Run `bun run build` to produce static and offline artifacts.
 
-The package exports are listed in [package.json](package.json). For a separate project, use a local directory dependency on this folder with a TypeScript-capable bundler. Install the optional peers for the modules you use. Online invites need PeerJS. Local seat allocation and name handling can run by themselves. Some of the shared shaders and styles already know about specific piece shapes or scoreboard widgets. Extend those at the rendering boundary when a new game needs a different shape.
+The package exports are listed in [package.json](package.json). For a separate project, use a local directory dependency on this folder with a TypeScript-capable bundler. Install the optional peers for the modules you use. Local seat allocation and name handling can run by themselves. Some of the shared shaders and styles already know about specific piece shapes or scoreboard widgets. Extend those at the rendering boundary when a new game needs a different shape.
 
 ## Follow a live route
 

@@ -1,0 +1,8 @@
+{
+  "functions": {
+    "api/rooms.ts": {
+      "includeFiles": "server/build/arena.cjs",
+      "maxDuration": 30
+    }
+  }
+}

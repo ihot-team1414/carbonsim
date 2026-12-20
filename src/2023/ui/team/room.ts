@@ -1,4 +1,3 @@
-import { Table } from '../../../../shared/multiplayer/peer'
 import { inviteFor, roomName, validRoom } from '../../../../shared/multiplayer/invite'
 import {
   Recorder,
@@ -12,13 +11,18 @@ import { loadMatch, retryPending, saveMatch, type SaveState } from './matchStore
 import { store } from '../../../../shared/ui/store'
 import { playerName } from '../../../../shared/ui/Launch'
 import { duration } from '../../team/game'
-import { lineup, Session, type Snapshot } from '../../team/session'
+import { Session, type Snapshot } from '../../team/session'
 import type { Input } from '../../team/controls'
 
-const invite = new URLSearchParams(location.hash.slice(1)).get('room')
-const relay =
+import { ArenaClient, directory } from './arena'
+import { regions } from '../../../../shared/multiplayer/regions'
+
+const params = new URLSearchParams(location.hash.slice(1))
+const invite = params.get('room')
+const node = params.get('arena')
+const hosted =
   location.protocol === 'https:' &&
-  (location.hostname === 'carbon.ihot1414.com' || import.meta.env.GAME_RELAY === true)
+  (location.hostname === 'carbon.ihot1414.com' || import.meta.env.GAME_ROOMS === true)
 const portable = location.protocol === 'file:'
 export type Review = {
   tape: Tape
@@ -61,15 +65,16 @@ export function displayState(state: RoomState): RoomState {
 // All roster changes enter through Session.receive, including the host's own.
 // This adapter manages connectivity and the local view, never match physics.
 export class Room {
-  readonly host = invite === null
-  readonly canInvite = this.host && !portable
+  host = invite === null
+  arena?: ArenaClient
+  get canInvite() {
+    return this.host && hosted
+  }
   private session = this.host ? new Session() : undefined
-  private table?: Table
   private recorder?: Recorder
   private finished?: Tape
   private loadVersion = 0
   private liveView?: Pick<RoomState, 'camera' | 'followed'>
-  private lastInput = 0
   private lastSync = 0
   lastFrame = 0
   private name = playerName()
@@ -79,19 +84,24 @@ export class Room {
     camera: 'field',
     followed: 1,
     network: this.host
-      ? portable
+      ? !hosted
         ? 'Offline practice · Invites require the hosted site'
         : 'Local practice · Ready to host'
-      : 'Joining host…',
+      : 'Locating room…',
   })
   patch = (changes: Partial<RoomState>) => this.state.publish({ ...this.state.read(), ...changes })
 
   start() {
-    if (invite !== null) this.connect(invite)
+    void retryPending()
+    window.addEventListener('online', retryPending)
+    if (invite !== null && node !== null) void this.connectArena(invite, node)
+    else if (invite !== null)
+      this.patch({
+        error: true,
+        network: 'Old invite. Ask for a new link from the multiplayer lobby.',
+      })
     else {
       this.send({ name: this.name })
-      void retryPending()
-      window.addEventListener('online', retryPending)
       const query = new URLSearchParams(location.search)
       const replay = query.get('replay')
       if (query.has('archive') || replay) this.browse(true)
@@ -103,15 +113,18 @@ export class Room {
     this.send({ name })
   }
   send(data: Input | { name: string } | { seat: number } | { spectate: true }) {
-    if (!this.session) this.table?.send(0, data)
-    else if (this.session.receive(0, data, performance.now()) !== undefined) this.sync()
+    if (this.arena && !this.session) {
+      if ('drive' in data) this.arena.control(data, performance.now())
+      else this.arena.send(data)
+    } else if (this.session && this.session.receive(0, data, performance.now()) !== undefined)
+      this.sync()
   }
   browse = (archive: boolean) => {
     const time = this.state.read().snapshot?.frame.time
     if (archive && time && time < duration) return
     ++this.loadVersion
     this.patch({ archive, loadingReplay: false, replayError: undefined })
-    if (this.host && !portable)
+    if (this.host && !portable && !this.arena)
       history.replaceState(null, '', archive ? '?mode=team&archive=1' : '?mode=team')
   }
   watch = async (id: string, followed?: number, time = 0) => {
@@ -123,7 +136,8 @@ export class Room {
       const state = this.state.read()
       const result = summarize(tape)
       this.liveView = { camera: state.camera, followed: state.followed }
-      if (this.host && !portable) history.replaceState(null, '', '?mode=team&replay=' + tape.id)
+      if (this.host && !portable && !this.arena)
+        history.replaceState(null, '', '?mode=team&replay=' + tape.id)
       this.patch({
         loadingReplay: false,
         review: { tape, result, time, rate: 1, playing: false },
@@ -140,7 +154,7 @@ export class Room {
     }
   }
   closeReplay = () => {
-    if (this.host && !portable)
+    if (this.host && !portable && !this.arena)
       history.replaceState(
         null,
         '',
@@ -169,6 +183,7 @@ export class Room {
     if (!tape) return
     this.patch({ saved: 'Saving' })
     const saved = await saveMatch(tape)
+    if (saved === 'Published') this.arena?.send({ saved: tape.id })
     if (this.finished === tape) this.patch({ saved })
   }
   private clear() {
@@ -185,6 +200,12 @@ export class Room {
     })
   }
   toggle = () => {
+    const { creating, snapshot } = this.state.read()
+    if (creating || !this.host) return
+    if (this.arena) {
+      this.arena.send({ command: snapshot?.running ? 'pause' : 'start' })
+      return
+    }
     const s = this.session
     if (!s) return
     if (s.game.time >= duration) this.clear()
@@ -192,6 +213,12 @@ export class Room {
     this.sync()
   }
   reset = () => {
+    if (this.state.read().creating || !this.host) return
+    if (this.arena) {
+      this.arena.send({ command: 'reset' })
+      this.patch({ open: true })
+      return
+    }
     this.clear()
     this.sync()
     this.patch({ open: true })
@@ -203,23 +230,16 @@ export class Room {
         this.playback({ time: review.time + Math.min(0.25, elapsed) * review.rate })
       return
     }
-    if (this.session) {
+    if (this.arena && !this.session) {
+      const { snapshot, player } = this.state.read()
+      if (snapshot?.running && snapshot.owners.includes(player)) this.arena.control(input, now)
+    } else if (this.session) {
       const running = this.session.running
       this.session.receive(0, input, now)
       this.session.advance(now, elapsed)
       if (running !== this.session.running || now - this.lastSync > (running ? 40 : 500)) {
         this.lastSync = now
         this.sync()
-      }
-    } else {
-      const state = this.state.read()
-      if (
-        state.player >= 0 &&
-        now - this.lastInput > 24 &&
-        state.snapshot?.owners.includes(state.player)
-      ) {
-        this.lastInput = now
-        this.send(input)
       }
     }
   }
@@ -238,7 +258,6 @@ export class Room {
       void this.publish()
     }
     this.accept(snapshot)
-    this.table?.broadcast(snapshot)
   }
   private accept(snapshot: Snapshot) {
     const prior = this.state.read()
@@ -269,118 +288,87 @@ export class Room {
     this.lastFrame = performance.now()
     this.state.publish(next)
   }
-  createInvite = async () => {
-    if (!this.host || this.state.read().creating) return
+  createInvite = async (region = 'auto') => {
+    const { creating, snapshot } = this.state.read()
+    if (!this.canInvite || creating || this.arena) return
+    if (snapshot?.running || snapshot?.frame.time) return
     const secret = roomName()
-    this.connect(relay ? await inviteFor(secret) : roomName(), relay ? secret : undefined)
+    await this.connectArena(await inviteFor(secret), null, secret, region)
   }
-  private connect(room: string, secret?: string) {
-    const fail = (network: string) => this.patch({ network, error: true, creating: false })
-    if (!validRoom(room)) return fail('Invalid invite. Ask the host for a new link.')
-    this.table?.close()
+
+  private async connectArena(room: string, node: string | null, secret?: string, region = 'auto') {
+    const fail = (network: string) => {
+      // A failed allocation leaves local practice and its seats usable.
+      if (this.session) {
+        this.arena?.close()
+        this.arena = undefined
+      }
+      this.patch({ creating: false, error: true, network, open: true })
+    }
+    if (!hosted || !validRoom(room)) return fail('Invalid invite. Open the link on Carbon.')
     this.patch({
       creating: true,
       error: false,
-      network: this.host ? 'Creating invite…' : 'Joining host…',
+      network: secret ? 'Starting regional server…' : 'Locating room…',
     })
-    let player = -1
-    let reclaim: number[] = []
-    const peers = new Set<number>()
-    const announce = () =>
-      this.patch({
-        network:
-          'Hosting · ' +
-          peers.size +
-          ' remote ' +
-          (peers.size === 1 ? 'player' : 'players') +
-          ' · Keep this tab open',
-        error: false,
-        creating: false,
-      })
     try {
-      this.table = new Table(
+      const route = await directory(node === null ? { region } : { node })
+      const url = new URL(location.href)
+      url.search = '?mode=team'
+      url.hash = new URLSearchParams({ room, arena: route.node }).toString()
+      const state = this.state.read()
+      const seats = [owned(state, 0), owned(state, 1)].filter((n) => n >= 0)
+      this.patch({ network: 'Connecting to ' + regions[route.region][0] + '…' })
+      this.arena = new ArenaClient(
+        route,
         room,
+        () => this.name,
         {
-          connected: (id) => {
-            if (!this.host) {
-              player = -1
-              return
-            }
-            if (id === 0) {
-              const url = new URL(location.href)
-              url.search = '?mode=team'
-              url.hash = 'room=' + room
-              this.patch({ inviteUrl: url.href })
-            } else {
-              peers.add(id)
-              this.table?.send(id, { you: id })
-              this.sync()
-            }
-            announce()
+          status: (network, failed) => {
+            if (failed) fail(network)
+            else this.patch({ network, creating: true, error: false })
           },
-          received: (id, data) => {
-            if (!data || typeof data !== 'object') return
-            if (this.session) {
-              if (this.session.receive(id, data, performance.now()) !== undefined) this.sync()
-            } else if ('you' in data && typeof data.you === 'number' && data.you > 0) {
-              player = data.you
-              this.send({ name: this.name })
-            } else if (player > 0 && 'frame' in data && 'owners' in data) {
-              const incoming = data as Snapshot
-              if (
-                !Array.isArray(incoming.owners) ||
-                incoming.owners.length !== 12 ||
-                !Array.isArray(incoming.frame?.robots) ||
-                incoming.frame.robots.length !== 6
-              )
-                return
-              incoming.teams = lineup(incoming.owners, incoming.teams)
-              if (this.state.read().player !== player) {
-                this.table?.confirm()
-                this.patch({
-                  player,
-                  network:
-                    (this.table?.viaRelay ? 'Connected via relay' : 'Connected') +
-                    ' · Player ' +
-                    player,
-                  creating: false,
-                  error: false,
-                })
-                // A fresh connection has a fresh identity. Ask the host for
-                // only the seats that are still free after the interruption.
-                for (const seat of reclaim) if (incoming.owners[seat] === null) this.send({ seat })
-                reclaim = []
-              }
-              this.accept(incoming)
+          update: (player, { leader, snapshot, saved }) => {
+            const previous = this.state.read()
+            const first = !!this.session
+            const promoted = this.host !== (leader === player)
+            this.host = leader === player
+            this.session = undefined
+            if (first) history.replaceState(null, '', url.href)
+            if (previous.snapshot?.matchId !== snapshot.matchId) {
+              this.finished = undefined
+              this.patch({ saved: undefined, replayError: undefined })
             }
-          },
-          left: (id) => {
-            if (this.session) {
-              this.session.disconnect(id)
-              peers.delete(id)
-              announce()
-              this.sync()
-            } else {
-              const state = this.state.read()
-              reclaim = [owned(state, 0), owned(state, 1)].filter((seat) => seat >= 0)
-              player = -1
+            if (saved && previous.saved !== 'Published') this.patch({ saved: 'Published' })
+            if (previous.creating || promoted || previous.player !== player || first) {
               this.patch({
-                player: -1,
-                snapshot: undefined,
-                open: true,
-                creating: true,
-                network: 'Reconnecting to host…',
+                player,
+                creating: false,
+                error: false,
+                inviteUrl: url.href,
+                network: this.host ? 'Room captain' : 'Connected',
               })
             }
+            this.accept(snapshot)
           },
-          status: (network, error) => (error ? fail(network) : this.patch({ network })),
+          result: (tape) => {
+            if (this.state.read().snapshot?.matchId !== tape.id) {
+              void saveMatch(tape)
+              return
+            }
+            this.finished = tape
+            void this.publish()
+          },
         },
-        this.host,
-        relay,
         secret,
+        seats,
       )
-    } catch {
-      fail('WebRTC is unavailable in this browser.')
+    } catch (error) {
+      fail(
+        error instanceof Error && error.name === 'Error'
+          ? error.message
+          : 'Could not reach the game server. Try again.',
+      )
     }
   }
 }

@@ -1,4 +1,4 @@
-import { Badge, Button, Card, Input, Separator } from '../../../../shared/ui/components'
+import { Badge, Button, Card, Input, Separator, Select } from '../../../../shared/ui/components'
 import { useState, memo, useSyncExternalStore, useEffect, useCallback } from 'react'
 import {
   Eye,
@@ -23,13 +23,18 @@ import { controllers } from './controllerSettings'
 import { Settings } from './Settings'
 import { displayName, type Room, type RoomState } from './room'
 
+import { Connection } from './Connection'
+import { regions } from '../../../../shared/multiplayer/regions'
+
 const Preferences = memo(Settings)
 function Invite({ room, state }: { room: Room; state: RoomState }) {
   const [copied, setCopied] = useState(false)
   const { inviteUrl, creating } = state
+  const [region, setRegion] = useState('auto')
+  const inProgress = !!(!inviteUrl && (state.snapshot?.running || state.snapshot?.frame.time))
   async function invite() {
     if (!inviteUrl) {
-      room.createInvite()
+      void room.createInvite(region)
       return
     }
     try {
@@ -46,11 +51,27 @@ function Invite({ room, state }: { room: Room; state: RoomState }) {
         <Link size={16} /> Invite friends
       </summary>
       <p>
-        Share only with friends. Direct connections can reveal your network address. If needed,
-        Carbon relays game data through its server.
+        {inProgress
+          ? 'Reset local practice to start a multiplayer room.'
+          : inviteUrl
+            ? 'Share with teammates. The match continues if you leave.'
+            : 'Choose the closest server for your team. Rooms last 15–45 minutes.'}
       </p>
       <div>
-        <Button id="invite" disabled={creating} onClick={invite}>
+        {!inviteUrl && !inProgress && (
+          <Select
+            id="region"
+            label="Game server"
+            disabled={creating}
+            value={region}
+            onValueChange={setRegion}
+            choices={[
+              ['auto', 'Automatic'],
+              ...Object.entries(regions).map(([id, [label]]) => [id, label] as const),
+            ]}
+          />
+        )}
+        <Button id="invite" disabled={creating || inProgress} onClick={invite}>
           {!inviteUrl
             ? creating
               ? 'Creating…'
@@ -116,7 +137,7 @@ function Alliance({ room, state, a }: Props & { a: number }) {
                   key={role}
                   data-seat={seat}
                   aria-pressed={mine}
-                  disabled={player < 0 || !s || (!mine && owner !== null)}
+                  disabled={state.creating || player < 0 || !s || (!mine && owner !== null)}
                   onClick={() => room.send({ seat })}
                   aria-label={[name, team, role, status, mine ? 'You' : ''].join(' ')}
                   title={mine ? 'Release ' + role : owner === null ? 'Join as ' + role : status}
@@ -186,10 +207,16 @@ export function Lobby({ room, state, ready }: Props & { ready: boolean }) {
           <span id="network" role="status" data-error={!!state.error}>
             {state.network}
           </span>
-          {state.error && !room.host && (
-            <Button id="retry" onClick={() => location.reload()}>
-              Retry connection
-            </Button>
+          {room.arena && !state.creating && !state.error && (
+            <Connection client={room.arena} running={!!s?.running} />
+          )}
+          {state.error && (!room.host || room.arena) && (
+            <>
+              <Button id="retry" onClick={() => location.reload()}>
+                Retry
+              </Button>
+              <a href="?mode=team">New lobby</a>
+            </>
           )}
           <Button
             id="closeSeats"
@@ -275,13 +302,13 @@ export function Lobby({ room, state, ready }: Props & { ready: boolean }) {
           </span>
           {room.host ? (
             <>
-              <Button id="crewReset" onClick={room.reset}>
+              <Button id="crewReset" disabled={state.creating} onClick={room.reset}>
                 Reset
               </Button>
               <Button
                 className="primaryPlay"
                 id="crewStart"
-                disabled={!ready}
+                disabled={!ready || state.creating}
                 onClick={room.toggle}
               >
                 {s?.running ? 'Pause' : s?.frame.time ? 'Resume' : 'Start match'}

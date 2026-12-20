@@ -1,5 +1,4 @@
-// Only the room name appears in the invite. Reconnecting a host to the
-// relay requires the original random secret, which stays in the host tab.
+// Share the room name. The creation secret and per-tab seat token stay private.
 export const validRoom = (room: unknown): room is string =>
   typeof room === 'string' && /^carbon23-[0-9a-f]{32}$/.test(room)
 

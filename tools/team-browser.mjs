@@ -1,5 +1,5 @@
-// Run after bun run build. --online contacts the public PeerJS broker to
-// negotiate a real data channel between two isolated browser contexts.
+// Run after bun run build. --loopback starts an isolated copy of the game server.
+import { loopbackServer } from './arena-loopback.mjs'
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -10,37 +10,21 @@ const browser = await chromium.launch({
 })
 const site = 'http://localhost:5187/'
 const errors = []
-// --loopback keeps signaling in this process. Chrome still negotiates a real
-// WebRTC data channel between different contexts, without external ICE servers.
 const loopback = process.argv.includes('--loopback')
-const sockets = new Map()
-async function localSignaling(page) {
-  await page.addInitScript(() => {
-    window.RTCPeerConnection = class extends RTCPeerConnection {
-      constructor(options) {
-        super({ ...options, iceServers: [] })
-      }
-    }
-  })
-  await page.routeWebSocket('**/peerjs?**', (socket) => {
-    const id = new URL(socket.url()).searchParams.get('id')
-    sockets.set(id, socket)
-    socket.onClose(() => sockets.delete(id))
-    socket.onMessage((msg) => {
-      const packet = JSON.parse(msg)
-      sockets.get(packet.dst)?.send(JSON.stringify({ ...packet, src: id }))
-    })
-    socket.send(JSON.stringify({ type: 'OPEN' }))
-  })
-}
+const online = process.argv.includes('--online')
+const remote = 'https://carbon.ihot1414.com/'
+let arena
 async function tab(url, offline = false, usb = false) {
   const page = await browser.newPage({ offline, viewport: { width: 1280, height: 780 } })
   page.on('pageerror', (e) => errors.push(e.message))
   page.setDefaultTimeout(25000)
   // All simulator assets come from dist, even when exercising the helper's
   // production-origin check. No browser settings persist outside this test.
-  await page.route((usb ? 'https://carbon.ihot1414.com/' : site) + '**', (route) => {
+  await page.route((url.startsWith(remote) ? remote : site) + '**', (route) => {
     const path = new URL(route.request().url()).pathname
+    if (path === '/api/rooms')
+      return arena ? route.fulfill({ json: arena.directory }) : route.continue()
+    if (path.startsWith('/api/')) return route.abort()
     return route.fulfill({ path: resolve('dist' + (path === '/' ? '/index.html' : path)) })
   })
   if (usb) {
@@ -98,7 +82,7 @@ async function tab(url, offline = false, usb = false) {
     }))
     Object.defineProperty(navigator, 'getGamepads', { value: () => window.testPads })
   })
-  if (loopback && !offline) await localSignaling(page)
+  if (arena) await arena.route(page)
   await page.goto(url)
   return page
 }
@@ -184,10 +168,12 @@ async function stationary(page) {
       .getAnimations()
       .every((a) => a.playState !== 'running' || a.effect.getComputedTiming().endTime === Infinity),
   )
-  const first = await view.screenshot()
+  // Locator screenshots include overlays. RTT keeps changing when play is paused.
+  const capture = () => view.screenshot({ style: '.connection { visibility:hidden !important }' })
+  const first = await capture()
   // Cross two 500 ms roster broadcasts while the clock is stopped.
   await page.waitForTimeout(1150)
-  assert.ok(first.equals(await view.screenshot()), 'Field or labels moved while paused')
+  assert.ok(first.equals(await capture()), 'Field or labels moved while paused')
 }
 async function drag(page) {
   await page.mouse.move(510, 363)
@@ -444,8 +430,9 @@ try {
   await local.click('#showSeats')
   assert.ok(await local.locator('#crewPanel').isVisible())
   await local.close()
-  if (loopback || process.argv.includes('--online')) {
-    const host = await tab(site + '?quality=low')
+  if (loopback || online) {
+    if (loopback) arena = await loopbackServer()
+    const host = await tab(remote + '?quality=low')
     await host.click('#teamLink')
     await ready(host)
     await host.click(seat(2))
@@ -453,7 +440,7 @@ try {
     await host.click('#invite')
     await host.waitForSelector('#invitation:visible')
     const url = await host.inputValue('#invitation')
-    assert.ok(url.startsWith(site + '?mode=team#room=carbon23-'))
+    assert.ok(url.startsWith(remote + '?mode=team#room=carbon23-'))
     const guest = await tab(url)
     await ready(guest)
     await guest.waitForSelector(seat(3) + ':enabled')
@@ -521,8 +508,9 @@ try {
   assert.deepEqual(errors, [])
   console.log(
     'Drive team Chrome checks passed' +
-      (loopback || process.argv.includes('--online') ? ' including the WebRTC invite' : ''),
+      (loopback || online ? ' including the regional invite' : ''),
   )
 } finally {
   await browser.close()
+  arena?.kill()
 }

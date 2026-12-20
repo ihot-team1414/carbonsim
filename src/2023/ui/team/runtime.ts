@@ -99,20 +99,15 @@ export async function runTeam(room: Room, host: HTMLElement) {
         owners[2 * followed + 1] != null,
         soundPad,
       )
-      // Guest extrapolation affects the renderer only, for at most one network interval.
-      const lag =
-        room.host || !running ? 0 : Math.min(0.05, (performance.now() - room.lastFrame) / 1000)
-      const visual = lag
-        ? {
-            ...frame,
-            robots: frame.robots.map((b) => ({
-              ...b,
-              x: b.x + b.vx * lag,
-              z: b.z + b.vz * lag,
-              yaw: b.yaw + b.omega * lag,
-            })),
-          }
-        : frame
+      const visual =
+        room.arena && running && !review
+          ? room.arena.prediction.render(
+              frame,
+              performance.now(),
+              room.lastFrame,
+              room.arena.stats.rtt ?? 50,
+            )
+          : frame
       view(visual, teams, camera, followed, running, call)
     }
     requestAnimationFrame(draw)

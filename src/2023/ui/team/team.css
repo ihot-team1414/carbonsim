@@ -264,3 +264,91 @@
     font-size: 10px;
   }
 }
+.teamMode button.connection {
+  background: var(--plate);
+  box-shadow: var(--ring);
+  color: #7be6d6;
+  font-size: 12px;
+  padding: 6px 10px;
+  font-variant-numeric: tabular-nums;
+  gap: 7px;
+  height: auto;
+  pointer-events: auto;
+}
+.teamMode button.connection[data-quality='weak'] {
+  color: #ffd175;
+}
+.teamMode button.connection[data-quality='offline'] {
+  color: #ffaca7;
+}
+.matchHud > .connection {
+  position: absolute;
+  left: var(--inset);
+  top: calc(var(--inset) + 57px);
+  z-index: 3;
+}
+.connectionInfo {
+  z-index: 100;
+  width: 242px;
+  padding: 16px;
+  color: #f1f6fc;
+  background: #101b28;
+  border: 1px solid #334458;
+  box-shadow: 0 10px 28px #0006;
+  border-radius: 12px;
+  font-size: 13px;
+}
+.connectionInfo p {
+  font-size: 11px;
+  color: #9fafc3;
+  margin: 5px 0 14px;
+}
+.connectionInfo a {
+  color: #7be6d6;
+}
+.connectionInfo dl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 9px;
+  margin: 0;
+}
+.connectionInfo dt {
+  color: #bdcede;
+}
+.connectionInfo dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+#inviteArea > div {
+  flex-wrap: wrap;
+}
+#inviteArea #region {
+  flex: 1;
+  min-width: 130px;
+}
+@media (min-width: 941px) and (max-width: 1270px) {
+  .teamMode .connection ~ #crewReadout {
+    top: calc(var(--inset) + 96px);
+  }
+}
+@media (max-width: 940px) {
+  .matchHud > .connection {
+    top: var(--inset);
+  }
+}
+@media (max-width: 680px) {
+  .matchHud > .connection {
+    top: calc(var(--inset) + 116px);
+  }
+  .teamMode .connection ~ #crewReadout {
+    top: calc(var(--inset) + 152px);
+  }
+  .teamMode button.connection span {
+    display: none;
+  }
+  .lobbyLinks {
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+}

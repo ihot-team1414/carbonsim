@@ -51,6 +51,7 @@ if __name__ == "__main__":
             "TEACHING.md",
             ".gitignore",
             ".vercelignore",
+            "vercel.json",
         )
     ]
     for folder in ["2024", "public", "src", "tests", "tools", "api", "server", "shared", "docs"]:

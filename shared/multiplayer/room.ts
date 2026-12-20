@@ -1,5 +1,5 @@
 // Even seats are drivers and odd seats operators. A browser may supply
-// one controller of each type. Only the host can mutate this roster.
+// one controller of each type. Only the simulation can mutate this roster.
 export class Seats<T> {
   readonly owners: (number | null)[]
   private inputs = new Map<number, { at: number; value: T }>()
@@ -37,6 +37,9 @@ export class Seats<T> {
   }
   input(player: number, value: T, now: number) {
     if (this.owners.includes(player)) this.inputs.set(player, { at: now, value })
+  }
+  clearInputs() {
+    this.inputs.clear()
   }
   // A stalled link immediately goes neutral. Only an empty seat runs AI.
   read(seat: number, now: number): T | undefined {

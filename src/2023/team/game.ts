@@ -194,6 +194,10 @@ function makeBot(i: number): Robot {
 export class TeamGame {
   readonly plays: ScoredPiece[] = []
   robots = names.map((_, i) => makeBot(i))
+  // The control frame changes when the driver zeroes heading.
+  driverHeading(i: number) {
+    return this.control[i].heading
+  }
   private cubes = new LooseCubes(field)
   private outtakes = new Outtakes(field)
   private feeds = new CubeFeeds(this.robots)
