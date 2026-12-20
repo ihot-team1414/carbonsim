@@ -13,7 +13,7 @@ import {
   type Plan,
   type Config,
   type Pose,
-} from '../src/motion'
+} from '../src/2023/motion'
 
 describe('Arm geometry', () => {
   test('both mathematical IK branches recover the grip point, but only negative elbows can execute', () => {

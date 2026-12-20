@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test'
 import { Scene, Mesh } from 'three'
-import { observedDrive, restoreContact, type ContactData } from '../src/contacts'
-import { defaults, plan } from '../src/motion'
-import { forecast, horizon, framePeriod, Perception, type Track } from '../src/perception'
-import { Predictions } from '../src/predictions'
-import { packContact, unpackContact } from '../src/trafficWorker'
-import { switchField } from '../src/switching'
+import { observedDrive, restoreContact, type ContactData } from '../src/2023/contacts'
+import { defaults, plan } from '../src/2023/motion'
+import { forecast, horizon, framePeriod, Perception, type Track } from '../src/2023/perception'
+import { Predictions } from '../src/2023/renderer/predictions'
+import { packContact, unpackContact } from '../src/2023/trafficWorker'
+import { switchField } from '../src/2023/switching'
 
 const p = plan(
   { ...defaults, seed: 1414, row: 0, section: 1, col: 2 },

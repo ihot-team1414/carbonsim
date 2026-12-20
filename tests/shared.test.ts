@@ -12,31 +12,39 @@ import {
 } from '../shared/physics'
 import { STEP_SECONDS, DelayedCenters, fixedSteps } from '../shared/sim'
 import { rankByRate, firstFeasible, shortestPath, expandBox, timedPath } from '../shared/planning'
-import * as carbon from '../src/physics'
+import * as carbon from '../src/2023/physics'
 
-// Scan all static and literal dynamic imports, reported by Bun.
-test('library modules never import a game and Encore never imports Carbon', () => {
+// Check TS and TSX edges, including dynamic imports and inlined workers.
+test('core, season logic, renderers and React surfaces stay independent', () => {
   const scan = new Bun.Transpiler({ loader: 'ts' })
+  const jsx = new Bun.Transpiler({ loader: 'tsx' })
   const shared = resolve(import.meta.dir, '../shared') + sep
-  const encore = resolve(import.meta.dir, '../src/2024') + sep
-  const users = new Set<string>()
-  for (const root of [shared, encore]) {
-    for (const f of readdirSync(root, { recursive: true })
+  const seasons = ['2023', '2024'].map((year) => resolve(import.meta.dir, '../src', year) + sep)
+  function layer(file: string, root: string) {
+    const part = file.slice(root.length).split(sep)[0]
+    return part === 'ui' ? 2 : part === 'view' || part === 'renderer' ? 1 : 0
+  }
+  for (const root of [shared, ...seasons]) {
+    for (const name of readdirSync(root, { recursive: true })
       .map(String)
-      .filter((f) => f.endsWith('.ts'))) {
-      const file = resolve(root, f)
-      for (const { path } of scan.scanImports(readFileSync(file, 'utf8'))) {
-        if (!path.startsWith('.')) continue
-        const target = resolve(dirname(file), path)
-        expect(target.startsWith(shared) || (root === encore && target.startsWith(encore))).toBe(
-          true,
+      .filter((f) => /\.tsx?$/.test(f))) {
+      const file = resolve(root, name)
+      const scanner = name.endsWith('tsx') ? jsx : scan
+      for (const { path } of scanner.scanImports(readFileSync(file, 'utf8'))) {
+        if (!path.startsWith('.')) {
+          if (path === 'react' || path === 'react-dom' || path.startsWith('react-dom/'))
+            expect(layer(file, root), file).toBe(2)
+          continue
+        }
+        const target = resolve(dirname(file), path.split('?')[0])
+        const destination = target.startsWith(shared) ? shared : root
+        expect(target.startsWith(destination), name + ' imports ' + path).toBe(true)
+        expect(layer(target, destination), name + ' imports ' + path).toBeLessThanOrEqual(
+          layer(file, root),
         )
-        if (root === encore && target.startsWith(shared))
-          users.add(target.slice(shared.length).split('/')[0])
       }
     }
   }
-  expect([...users].sort()).toEqual(['physics', 'planning', 'sim', 'ui', 'view'])
 })
 
 test('shared drive uses identical hardware for Carbon and a bare field', () => {

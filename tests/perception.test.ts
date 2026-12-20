@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
-import { clearance, trafficRisk } from '../src/avoidance'
-import { forecast, horizon, latency, Perception } from '../src/perception'
+import { clearance, trafficRisk } from '../src/2023/avoidance'
+import { forecast, horizon, latency, Perception } from '../src/2023/perception'
 
 const own = { x: -6, z: 2, yaw: 0 }
 const peer = (t: number) => ({ x: -4, z: 2 + 2 * t, yaw: 0 })

@@ -25,9 +25,9 @@ import {
   ROLLER_HALF_SPACING,
   ROLLER_RADIUS,
   inside,
-} from '../src/motion'
-import { objectCenter } from '../src/trails'
-import { squeeze } from '../src/intake'
+} from '../src/2023/motion'
+import { objectCenter } from '../src/2023/renderer/trails'
+import { squeeze } from '../src/2023/intake'
 test('the shell fits each roller gap and relaxes away from the rollers', () => {
   const [x, z] = squeeze(CONE_REACH - HAND, 0.063, 1)
   expect(x * 0.063).toBeCloseTo(ROLLER_HALF_SPACING - ROLLER_RADIUS, 6)

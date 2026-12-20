@@ -1,6 +1,6 @@
 import { expect,test } from 'bun:test'
 import * as T from 'three'
-import {mirrorProjection} from '../src/reflections'
+import {mirrorProjection} from '../src/2023/renderer/reflections'
 
 test('a deck reflection stays registered as the chassis pitches, rolls and yaws',()=>{
  const half=.368,top=.001

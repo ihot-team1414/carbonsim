@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test'
 import { Euler, Quaternion, Vector3 } from 'three'
-import { cubeTumble, support } from '../src/cubeTumble'
-import { FIELD_MAX_Z } from '../src/fieldLayout'
-import { grip } from '../src/kinematics'
+import { cubeTumble, support } from '../src/2023/cubeTumble'
+import { FIELD_MAX_Z } from '../src/2023/fieldLayout'
+import { grip } from '../src/2023/kinematics'
 
 const half = grip('cube')
 const flat = {

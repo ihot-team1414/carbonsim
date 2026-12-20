@@ -1,6 +1,6 @@
-import { FIELD_MAX_Z, FIELD_MIN_Z, GRID, HIGH_X } from '../src/fieldLayout'
-import { BUMPER, inside, type Piece, type Pose } from '../src/kinematics'
-import { fieldBarriers } from '../src/navigation'
+import { FIELD_MAX_Z, FIELD_MIN_Z, GRID, HIGH_X } from '../src/2023/fieldLayout'
+import { BUMPER, inside, type Piece, type Pose } from '../src/2023/kinematics'
+import { fieldBarriers } from '../src/2023/navigation'
 
 // The planner reserves the entire turning envelope. A measured, tucked
 // chassis can pass the tip of a finite guard inside that envelope.

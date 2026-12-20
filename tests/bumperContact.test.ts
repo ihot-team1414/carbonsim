@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
-import { clearance, otherHalf } from '../src/avoidance'
-import { collide, type Body } from '../src/bumperContact'
-import { BUMPER } from '../src/kinematics'
+import { clearance, otherHalf } from '../src/2023/avoidance'
+import { collide, type Body } from '../src/2023/bumperContact'
+import { BUMPER } from '../src/2023/kinematics'
 
 function robot(values: Partial<Body> = {}): Body {
   return { x: 0, z: 0, yaw: 0, vx: 0, vz: 0, omega: 0, mass: 52, half: otherHalf, ...values }

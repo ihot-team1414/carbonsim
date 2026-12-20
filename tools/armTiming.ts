@@ -3,8 +3,8 @@
 // The controlled comparison keeps the drive endpoints and feed fixed.
 // The recorded games keep the same traffic clock, allowing different
 // encounters, choices and retries once the two schedules diverge.
-import { departure, endBase, launchTime, nodeInfo } from '../src/match'
-import { BUMPER, GRID, defaults, laneZ, minReach, plan, type Plan } from '../src/motion'
+import { departure, endBase, launchTime, nodeInfo } from '../src/2023/match'
+import { BUMPER, GRID, defaults, laneZ, minReach, plan, type Plan } from '../src/2023/motion'
 import { game, gameOptions, seeds } from './game'
 
 const average = (v: number[]) => v.reduce((a, b) => a + b, 0) / v.length

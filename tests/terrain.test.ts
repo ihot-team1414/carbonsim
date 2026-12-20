@@ -1,6 +1,6 @@
 import { test, expect } from 'bun:test'
 import * as T from 'three'
-import { wheelbase } from '../src/physics'
+import { wheelbase } from '../src/2023/physics'
 import {
   cable,
   deckHeight,
@@ -10,8 +10,8 @@ import {
   stations,
   terrainHeight,
   terrainPose,
-} from '../src/terrain'
-import { createTerrain } from '../src/terrainModel'
+} from '../src/2023/terrain'
+import { createTerrain } from '../src/2023/renderer/terrainModel'
 
 const { x, z } = stations[0]
 

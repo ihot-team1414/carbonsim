@@ -1,15 +1,15 @@
 import { expect, test } from 'bun:test'
-import { contactReplay, type ContactData } from '../src/contacts'
-import { throwFor } from '../src/cubeThrow'
-import { Lookahead } from '../src/lookahead'
-import { Match, departure, endBase, idOf, launchTime, nodeInfo } from '../src/match'
-import { BUMPER, GRID, defaults, laneZ, plan, startingBase, type Plan } from '../src/motion'
-import { reloadInterval } from '../src/playerRelease'
-import { checkRoute, rejoin, restoreRun, retryThrow, type Recording, type Run } from '../src/rejoin'
-import { Traffic } from '../src/traffic'
-import { packContact, solve, unpackContact, type Job, type Reply } from '../src/trafficWorker'
-import { alternateAim, nextDelivery } from '../src/variation'
-import { zebraMatches } from '../src/zebra'
+import { contactReplay, type ContactData } from '../src/2023/contacts'
+import { throwFor } from '../src/2023/cubeThrow'
+import { Lookahead } from '../src/2023/lookahead'
+import { Match, departure, endBase, idOf, launchTime, nodeInfo } from '../src/2023/match'
+import { BUMPER, GRID, defaults, laneZ, plan, startingBase, type Plan } from '../src/2023/motion'
+import { reloadInterval } from '../src/2023/playerRelease'
+import { checkRoute, rejoin, restoreRun, retryThrow, type Recording, type Run } from '../src/2023/rejoin'
+import { Traffic } from '../src/2023/traffic'
+import { packContact, solve, unpackContact, type Job, type Reply } from '../src/2023/trafficWorker'
+import { alternateAim, nextDelivery } from '../src/2023/variation'
+import { zebraMatches } from '../src/2023/zebra'
 
 function start(config = defaults) {
   const match = new Match()
@@ -34,7 +34,7 @@ function response(worker: Worker) {
 
 test('worker returns an exact Auto continuation and advances the replay only at handoff', async () => {
   const { match, traffic, cycle } = start()
-  const worker = new Worker(new URL('../src/trafficWorker.ts', import.meta.url))
+  const worker = new Worker(new URL('../src/2023/trafficWorker.ts', import.meta.url))
   try {
     const ahead = new Lookahead(() => worker)
     const reply = response(worker)
@@ -86,7 +86,7 @@ test('a warm worker preserves the armed launch, impacts and seeded toss through 
   )
   traffic.now = 95 - launchTime(cycle)
   traffic.startPrepared()
-  const worker = new Worker(new URL('../src/trafficWorker.ts', import.meta.url))
+  const worker = new Worker(new URL('../src/2023/trafficWorker.ts', import.meta.url))
   let starts = 0
   const ahead = new Lookahead(() => {
     starts++
@@ -398,7 +398,7 @@ test('a real worker preserves both pending carries and the frozen agreement at l
   const handoff = launchTime(cycle)
   const initial = cycle.historyAt!(handoff)!
   expect(initial.allies!.robots.filter((r) => r.pickup)).toHaveLength(2)
-  const worker = new Worker(new URL('../src/trafficWorker.ts', import.meta.url))
+  const worker = new Worker(new URL('../src/2023/trafficWorker.ts', import.meta.url))
   try {
     const ahead = new Lookahead(() => worker)
     const reply = response(worker)
@@ -531,7 +531,7 @@ for (const auto of [undefined, 'pickup', 'both'] as const) {
   test(`a worker retries only at the lost pass boundary, preserving ${auto ?? 'fixed'} commands`, async () => {
     const allies = auto === 'both'
     const { traffic, board, cycle } = lostPass(allies)
-    const worker = new Worker(new URL('../src/trafficWorker.ts', import.meta.url))
+    const worker = new Worker(new URL('../src/2023/trafficWorker.ts', import.meta.url))
     const ahead = new Lookahead(() => worker)
     const targets = auto === 'both' ? board : auto
     let lost = cycle

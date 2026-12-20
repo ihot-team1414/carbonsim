@@ -1,10 +1,10 @@
 import { expect, test } from 'bun:test'
 import { clearance } from './approachGeometry'
-import { Compliance } from '../src/compliance'
-import { rollerContact } from '../src/intake'
-import { community, loading } from '../src/approach'
-import { FIELD_CENTER_X, FIELD_MAX_Z } from '../src/fieldLayout'
-import { Match } from '../src/match'
+import { Compliance } from '../src/2023/compliance'
+import { rollerContact } from '../src/2023/intake'
+import { community, loading } from '../src/2023/approach'
+import { FIELD_CENTER_X, FIELD_MAX_Z } from '../src/2023/fieldLayout'
+import { Match } from '../src/2023/match'
 import {
   BUMPER,
   DRIVE_ACCEL,
@@ -23,9 +23,9 @@ import {
   plan,
   startingBase,
   type Plan,
-} from '../src/motion'
-import { terrainPose } from '../src/terrain'
-import { Traffic } from '../src/traffic'
+} from '../src/2023/motion'
+import { terrainPose } from '../src/2023/terrain'
+import { Traffic } from '../src/2023/traffic'
 
 function checkReach(p: Plan, name: 'Deploy' | 'Approach') {
   const phase = p.phases.find((ph) => ph.name === name)!

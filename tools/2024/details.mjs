@@ -35,6 +35,7 @@ try {
   const file = pathToFileURL(resolve('output/Arm Lab 2024.html'))
   file.search = '?seed=72579&side=red&defense=single&speed=4'
   await page.goto(file.href)
+  await page.locator('#seek').waitFor({ state: 'attached' })
   const open = () => page.getByRole('button', { name: 'Simulation details', exact: true }).click()
   const elapsed = () => page.locator('#seek').inputValue()
   await page.waitForFunction(() => document.querySelector('#seek').valueAsNumber > 6)
@@ -65,7 +66,7 @@ try {
   await page.locator('#guideDownload').click()
   assert.deepEqual(
     readFileSync(await (await download).path()),
-    readFileSync('src/2024/interceptions2024.csv'),
+    readFileSync('src/2024/ui/interceptions2024.csv'),
   )
   assert.equal(await elapsed(), paused)
   await page.keyboard.press('Escape')

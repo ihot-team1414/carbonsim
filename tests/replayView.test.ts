@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
-import { BUMPER, defaults, GRID, laneZ, minReach, plan, type Plan } from '../src/motion'
-import { cameraSpeed, columnGroups, droppedFeed, ReplayFields, ThrowCamera } from '../src/replayView'
-import { Traffic } from '../src/traffic'
+import { BUMPER, defaults, GRID, laneZ, minReach, plan, type Plan } from '../src/2023/motion'
+import { cameraSpeed, columnGroups, droppedFeed, ReplayFields, ThrowCamera } from '../src/2023/renderer/replayView'
+import { Traffic } from '../src/2023/traffic'
 
 test('replay labels follow the recorded prefix through switches, scrubbing and edits', () => {
   const fields = new ReplayFields()

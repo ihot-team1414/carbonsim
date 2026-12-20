@@ -1,13 +1,13 @@
 import { expect, test } from 'bun:test'
-import { FloorCubes } from '../src/cubeFloor'
-import { Match, departure, endBase, idOf, launchTime } from '../src/match'
-import { defaults, grip, plan, startingBase, type Plan } from '../src/motion'
-import { openingTime } from '../src/opening'
-import { latency, visible } from '../src/perception'
-import { checkRoute, restoreRun, retryThrow, type Recording } from '../src/rejoin'
-import { Traffic } from '../src/traffic'
-import { nextDelivery } from '../src/variation'
-import { zebraMatches } from '../src/zebra'
+import { FloorCubes } from '../src/2023/cubeFloor'
+import { Match, departure, endBase, idOf, launchTime } from '../src/2023/match'
+import { defaults, grip, plan, startingBase, type Plan } from '../src/2023/motion'
+import { openingTime } from '../src/2023/opening'
+import { latency, visible } from '../src/2023/perception'
+import { checkRoute, restoreRun, retryThrow, type Recording } from '../src/2023/rejoin'
+import { Traffic } from '../src/2023/traffic'
+import { nextDelivery } from '../src/2023/variation'
+import { zebraMatches } from '../src/2023/zebra'
 
 test('a deflected cube across the divider stays in play until it is genuinely lost', () => {
   const tape = zebraMatches.find((m) => m.match.endsWith('_sf13m1'))!

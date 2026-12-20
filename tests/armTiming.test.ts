@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
-import { launchTime } from '../src/match'
-import { CUBE_FEED, folded, grip, inside } from '../src/motion'
-import { terrainPose } from '../src/terrain'
+import { launchTime } from '../src/2023/match'
+import { CUBE_FEED, folded, grip, inside } from '../src/2023/motion'
+import { terrainPose } from '../src/2023/terrain'
 import { cleanDrive, cleanPairs, cleanSummary } from '../tools/armTiming'
 
 for (const cube of [false, true]) {

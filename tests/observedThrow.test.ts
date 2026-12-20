@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test'
 import { Euler, Quaternion } from 'three'
-import type { Forecast } from '../src/avoidance'
-import { contactReplay, observedDrive } from '../src/contacts'
-import { deflectedThrow, restoreDeflection } from '../src/cubeThrow'
-import { Match } from '../src/match'
+import type { Forecast } from '../src/2023/avoidance'
+import { contactReplay, observedDrive } from '../src/2023/contacts'
+import { deflectedThrow, restoreDeflection } from '../src/2023/cubeThrow'
+import { Match } from '../src/2023/match'
 import {
   blocked,
   BUMPER,
@@ -16,13 +16,13 @@ import {
   LOW_X,
   plan,
   type Plan,
-} from '../src/motion'
-import { checkRoute, restoreRun, type Recording } from '../src/rejoin'
-import { fieldClear } from '../src/navigation'
-import { cameraRange, framePeriod, latency, visible } from '../src/perception'
-import { nextDelivery } from '../src/variation'
-import { reactToThrow, restoreThrow, trackCube, type ThrowHistory } from '../src/throwTraffic'
-import { packContact, unpackContact } from '../src/trafficWorker'
+} from '../src/2023/motion'
+import { checkRoute, restoreRun, type Recording } from '../src/2023/rejoin'
+import { fieldClear } from '../src/2023/navigation'
+import { cameraRange, framePeriod, latency, visible } from '../src/2023/perception'
+import { nextDelivery } from '../src/2023/variation'
+import { reactToThrow, restoreThrow, trackCube, type ThrowHistory } from '../src/2023/throwTraffic'
+import { packContact, unpackContact } from '../src/2023/trafficWorker'
 import { sf8, witness, witnesses } from './throwFixtures'
 
 function print(p: Plan, t: number) {

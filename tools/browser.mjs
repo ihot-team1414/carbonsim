@@ -1,3 +1,4 @@
+import { sceneReady } from './scene-ready.mjs'
 import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
@@ -28,7 +29,10 @@ const snap = async (name) => {
 }
 try {
   await page.goto(pathToFileURL(resolve('output/Arm Lab.html')).href + '?seed=0')
-  await page.locator('#loading').waitFor({ state: 'hidden', timeout: 15000 })
+  await sceneReady(page)
+  const shuffle = new URL(await page.locator('#shuffleRun').getAttribute('href'))
+  assert.equal(shuffle.searchParams.has('seed'), false)
+  assert.equal(shuffle.searchParams.get('mode'), 'auto')
   await snap('first')
   assert.equal(await page.locator('#loop').getAttribute('aria-pressed'), 'true')
   assert.equal(await page.locator('#play').getAttribute('aria-label'), 'Pause cycle')
@@ -143,7 +147,7 @@ try {
     await page.goto(
       pathToFileURL(resolve('output/Arm Lab.html')).href + '?mode=live&traffic=0&seed=0',
     )
-    await page.locator('#loading').waitFor({ state: 'hidden', timeout: 15000 })
+    await sceneReady(page)
     await click('#view')
     await snap('viewMenu')
     assert.ok(await page.locator('.team-mark').evaluate((el) => el.complete && el.naturalWidth > 0))
@@ -457,7 +461,7 @@ try {
     // Deliberate miss, gravity, stationary recovery and a single score.
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto(pathToFileURL(resolve('output/Arm Lab.html')).href + '?seed=0&feed=32&traffic=0')
-    await page.locator('#loading').waitFor({ state: 'hidden' })
+    await sceneReady(page)
     await press('Backslash')
     await scrub(975)
     await status('Missed feed')
@@ -474,7 +478,7 @@ try {
     await page.goto(
       pathToFileURL(resolve('output/Arm Lab.html')).href + '?mode=live&traffic=0&seed=0',
     )
-    await page.locator('#loading').waitFor({ state: 'hidden' })
+    await sceneReady(page)
     await press('Backslash')
     await press('c')
     await press('7')
@@ -506,7 +510,7 @@ try {
     // Inspect the incoming ballistics, final pickup and bumper drill independently.
     const lesson = pathToFileURL(resolve('output/Arm Lab.html')).href
     await page.goto(lesson + '?start=toss&traffic=0&seed=0')
-    await page.locator('#loading').waitFor({ state: 'hidden' })
+    await sceneReady(page)
     await scrub(248)
     await status('Cube in flight')
     await snap('cubeFlight')
@@ -519,7 +523,7 @@ try {
     await score(1)
     assert.equal(await read('#scoreCount'), '5 pts · 0 links')
     await page.goto(lesson + '?assist=0&seed=0&t=2.25&speed=0.25')
-    await page.locator('#loading').waitFor({ state: 'hidden' })
+    await sceneReady(page)
     await press('Backslash')
     assert.equal(await read('#rate span'), '0.25×')
     assert.ok(parseFloat(await read('#clock b')) >= 2.2)
@@ -598,7 +602,7 @@ try {
     // A blocked high pole changes the chosen column only when the
     // driver commits. The grid, HUD and score all follow the scrub clock.
     await page.goto(lesson + '?seed=11&view=top&t=3.1&speed=0.25')
-    await page.locator('#loading').waitFor({ state: 'hidden' })
+    await sceneReady(page)
     await press('Backslash')
     const deliverySeconds = Number((await read('#clock span')).match(/[\d.]+/)[0])
     await scrub(Math.round(3100 / deliverySeconds))
@@ -632,7 +636,7 @@ try {
     // SF8 team 125 strikes the cube at 0.454 s, out of camera range.
     // The empty view arrives at 1.480 s, between slider ticks 734 and 735.
     await page.goto(lesson + '?start=toss&seed=23&match=2023cmptx_sf8m1')
-    await page.locator('#loading').waitFor({ state: 'hidden' })
+    await sceneReady(page)
     await press('Backslash')
     const missingPass = async () => {
       await scrub(734)
@@ -675,7 +679,7 @@ try {
     // 2.832222 s. Bracket that report even if a later hit changes the
     // total length. The clock shows the duration to a tenth of a second.
     await page.goto(lesson + '?start=toss&seed=1414&match=2023cmptx_sf8m1')
-    await page.locator('#loading').waitFor({ state: 'hidden' })
+    await sceneReady(page)
     await press('Backslash')
     await rendered()
     const passSeconds = Number((await read('#clock span')).match(/[\d.]+/)[0])
@@ -703,7 +707,7 @@ try {
     await snap('deflected')
     assert.deepEqual(await visiblePass(), deflected)
     await page.goto(lesson + '?start=toss&traffic=0&seed=1414')
-    await page.locator('#loading').waitFor({ state: 'hidden' })
+    await sceneReady(page)
     await press('Backslash')
     await click('#intakeLab summary')
     assert.equal(await read('#repeatRun'), 'Replay seed 1414')
@@ -721,7 +725,7 @@ try {
     await snap('variedToss')
     const original = await read('#status')
     await click('#repeatRun')
-    await page.locator('#loading').waitFor({ state: 'hidden' })
+    await sceneReady(page)
     await scrub(308)
     await page.waitForFunction(
       (text) => document.querySelector('#status').textContent === text,
@@ -734,7 +738,7 @@ try {
     // one frame before the abort. Either way the cube remains available.
     for (const cursor of [1000, 999]) {
       await page.goto(lesson + '?quality=low&start=toss&seed=7821&match=2023cmptx_sf10m1')
-      await page.locator('#loading').waitFor({ state: 'hidden' })
+      await sceneReady(page)
       await press('Backslash')
       await scrub(cursor)
       await click('#liveMode')
@@ -748,7 +752,7 @@ try {
     // edit must not revive the old pickup or award it a phantom score.
     const emptyFold = async () => {
       await page.goto(lesson + '?quality=low&start=toss&seed=7821&match=2023cmptx_sf5m1')
-      await page.locator('#loading').waitFor({ state: 'hidden' })
+      await sceneReady(page)
       await press('Backslash')
       await scrub(1000)
       await page.evaluate(() => {
@@ -810,7 +814,7 @@ try {
     assert.equal(await page.locator('dialog[open]').count(), 0)
     const sf12 = lesson + '?quality=low&seed=1414&match=2023cmptx_sf12m1&replace=2075'
     await page.goto(sf12)
-    await page.locator('#loading').waitFor({ state: 'hidden' })
+    await sceneReady(page)
     assert.equal(await page.locator('#play').getAttribute('aria-label'), 'Play cycle')
     assert.ok(await page.locator('#scoreboard').isVisible())
     assert.equal(await page.locator('#graph svg').count(), 0)
@@ -872,14 +876,20 @@ try {
       if (i === 0) {
         // A hidden panel must not resample an entire trajectory at the
         // handoff. Opening it must show the new command and seek cursor.
-        const prior = await page.locator('#graph svg').elementHandle()
+        // React can retain the same SVG across plans. Compare the samples
+        // the driver sees so a stale curve still fails this check.
+        const curves = () => page.locator('#graph polyline').evaluateAll(
+          (lines) => lines.map((line) => line.getAttribute('points')),
+        )
+        const prior = await curves()
+        assert.equal(prior.length, 3)
         await press('Backslash')
         start = await step()
         assert.ok(await page.locator('#scoreboard').isVisible())
-        assert.ok(await prior.evaluate((el) => el.isConnected))
+        assert.deepEqual(await curves(), prior)
         await press('Backslash')
         await rendered()
-        assert.equal(await prior.evaluate((el) => el.isConnected), false)
+        assert.notDeepEqual(await curves(), prior)
         assert.equal(await page.locator('#graph polyline').count(), 3)
         assert.equal(await page.locator('#playhead').getAttribute('transform'), 'translate(31,0)')
       } else start = await step()
@@ -927,7 +937,7 @@ try {
       assert.deepEqual(await page.locator('#columnOwners b').allTextContents(), ['4607', '973', '1414'])
     }
     await page.goto(sf12 + '&mode=live')
-    await page.locator('#loading').waitFor({ state: 'hidden' })
+    await sceneReady(page)
     await press('Backslash')
     await press('y')
     await rendered()
@@ -958,7 +968,7 @@ try {
       // Start without assignments. Leave just one high pole open on the
       // right, then enable the SF12 agreement at two different handoffs.
       await page.goto(lesson + '?quality=low&seed=0&mode=live&match=2023cmptx_sf12m1&replace=2075&traffic=0')
-      await page.locator('#loading').waitFor({ state: 'hidden' })
+      await sceneReady(page)
       await press('Backslash')
       for (const node of [6, 7, 15, 16, 17, 24, 25, 26]) {
         const piece = node < 18 && node % 3 === 1 ? 'cube' : 'cone'
@@ -1022,12 +1032,14 @@ try {
     await route.fulfill({ path: resolve('dist', file) })
   })
   await page.goto('https://classroom.test/lesson/')
-  await page.locator('#loading').waitFor({ state: 'hidden', timeout: 15000 })
+  await page.locator('.modeList button').filter({ hasText: 'Watch auto' }).click()
+  await page.locator('.primaryPlay').click()
+  await sceneReady(page)
   assert.equal(await page.locator('canvas.world').count(), 1)
   if (process.argv.includes('--full')) {
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await page.reload()
-    await page.locator('#loading').waitFor({ state: 'hidden', timeout: 15000 })
+    await sceneReady(page)
     assert.equal(await page.locator('#auto').evaluate((b) => b.classList.contains('on')), true)
     assert.equal(await page.locator('#play').getAttribute('aria-label'), 'Play cycle')
     await page.keyboard.press('Space')

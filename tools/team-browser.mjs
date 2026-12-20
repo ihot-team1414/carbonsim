@@ -10,6 +10,29 @@ const browser = await chromium.launch({
 })
 const site = 'http://localhost:5187/'
 const errors = []
+// --loopback keeps signaling in this process. Chrome still negotiates a real
+// WebRTC data channel between different contexts, without external ICE servers.
+const loopback = process.argv.includes('--loopback')
+const sockets = new Map()
+async function localSignaling(page) {
+  await page.addInitScript(() => {
+    window.RTCPeerConnection = class extends RTCPeerConnection {
+      constructor(options) {
+        super({ ...options, iceServers: [] })
+      }
+    }
+  })
+  await page.routeWebSocket('**/peerjs?**', (socket) => {
+    const id = new URL(socket.url()).searchParams.get('id')
+    sockets.set(id, socket)
+    socket.onClose(() => sockets.delete(id))
+    socket.onMessage((msg) => {
+      const packet = JSON.parse(msg)
+      sockets.get(packet.dst)?.send(JSON.stringify({ ...packet, src: id }))
+    })
+    socket.send(JSON.stringify({ type: 'OPEN' }))
+  })
+}
 async function tab(url, offline = false, usb = false) {
   const page = await browser.newPage({ offline, viewport: { width: 1280, height: 780 } })
   page.on('pageerror', (e) => errors.push(e.message))
@@ -75,11 +98,13 @@ async function tab(url, offline = false, usb = false) {
     }))
     Object.defineProperty(navigator, 'getGamepads', { value: () => window.testPads })
   })
+  if (loopback && !offline) await localSignaling(page)
   await page.goto(url)
   return page
 }
 const ready = async (page) => {
   await page.locator('#crewPanel').waitFor()
+  await page.locator('#preferences').evaluate((panel) => (panel.open = true))
   await page.locator('#loading').waitFor({ state: 'hidden' })
   assert.equal(await page.locator('canvas.world').count(), 1)
 }
@@ -150,6 +175,12 @@ const status = (p, text) =>
   p.waitForFunction((s) => document.querySelector('#crewReadout').textContent.includes(s), text)
 async function stationary(page) {
   const view = page.locator('#crewWorld')
+  await page.evaluate(() => document.fonts.ready)
+  await page.waitForFunction(() =>
+    document
+      .getAnimations()
+      .every((a) => a.playState !== 'running' || a.effect.getComputedTiming().endTime === Infinity),
+  )
   const first = await view.screenshot()
   // Cross two 500 ms roster broadcasts while the clock is stopped.
   await page.waitForTimeout(1150)
@@ -186,7 +217,7 @@ try {
     await steer(p, [0, 0, 1, 0])
     await p.click('#crewStart')
     await p.waitForFunction(() => window.impacts.length > 0)
-    await p.click('#crewStart')
+    await p.click('#matchToggle')
     await p.waitForTimeout(250)
     assert.equal(replies[2], 'pulse')
     assert.ok((await impacts(p)).every((h) => h.index === 1))
@@ -197,6 +228,8 @@ try {
   file.search = '?mode=team&quality=low'
   const local = await tab(file.href, true)
   await ready(local)
+  await local.fill('[aria-label="Username"]', 'Driver 14')
+  await local.locator('[aria-label="Username"]').blur()
   await centered(local)
   await lineup(local, [2075, 973, 4607, 5419, 3655, 6672])
   assert.equal(await local.locator('#invite').isVisible(), false)
@@ -206,15 +239,17 @@ try {
   })
   await local.waitForSelector('#padHelp:visible')
   assert.match(await local.innerText('#padHelp'), /USB or Bluetooth.*Press any button/)
+  await local.click('#closeSeats')
   await drag(local)
   await stationary(local)
+  await local.click('#showSeats')
   for (let i = 0; i < 6; i++) {
     await local.click(seat(i * 2))
     const col = String(1 + 4 * (i % 3))
     await coachCall(local, 'Column ' + col + ' · High · ' + (col === '5' ? 'Cube' : 'Cone'))
     assert.equal(await local.inputValue('#crewCamera'), 'station')
     assert.equal(await local.inputValue('#crewFollow'), (i < 3 ? 'Blue ' : 'Red ') + ((i % 3) + 1))
-    assert.equal(await local.textContent('#coachPin'), col)
+    await local.waitForFunction((c) => document.querySelector('#coachPin').textContent === c, col)
     assert.ok(await local.locator('#coachPin').isVisible())
     assert.equal(await local.locator('#coachGrid .selected').count(), 1)
     assert.equal(await local.locator('#coachGrid span[class]').count(), 27)
@@ -224,15 +259,19 @@ try {
     assert.match(await local.textContent('#pickupRange'), /^\d+\.\d m$/)
   }
   await local.click(seat(2))
+  await local.click('#closeSeats')
   await local.selectOption('#crewCamera', 'top')
+  await local.click('#showSeats')
   await local.click(seat(3))
   await coachCall(local, 'Column 5 · High · Cube')
   await lineup(local, [2075, 1414, 4607, 5419, 3655, 6672])
   assert.equal(await local.inputValue('#crewCamera'), 'station')
+  await local.click('#closeSeats')
   const beforeDrag = await local.locator('#crewWorld').screenshot()
   await drag(local)
   assert.ok(beforeDrag.equals(await local.locator('#crewWorld').screenshot()))
   await stationary(local)
+  await local.click('#showSeats')
   await local.evaluate(() => (window.testPads = window.paired))
   await local.waitForFunction(() => document.querySelector('#operatorPad').value === '1')
   assert.equal(await local.inputValue('#driverPad'), '0')
@@ -248,7 +287,7 @@ try {
   await local.click('#crewStart')
   await local.waitForFunction(() => window.impacts.length >= 2)
   await local.waitForFunction(() => window.sounds.some((s) => s.channel === 'coach'))
-  await local.click('#crewStart')
+  await local.click('#matchToggle')
   await steer(local, [0, 0, 0, 0])
   await local.waitForFunction(() => document.querySelector('#phase').textContent === 'PAUSED')
   await audioCheck(local)
@@ -278,11 +317,13 @@ try {
   await stationary(local)
   assert.ok((await offset(local)) > 60, 'Fixed station must let the robot move off center')
   assert.deepEqual(await impacts(local), hits)
+  await local.click('#showSeats')
   await local.locator('#crowdVolume').fill('0')
   await local.uncheck('#rumble')
-  await local.click('#crewReset')
+  await local.click('#crewReset:visible, .matchHud:not([inert]) #matchReset')
   await local.reload()
   await ready(local)
+  assert.equal(await local.inputValue('[aria-label="Username"]'), 'Driver 14')
   assert.equal(await local.inputValue('#stickLayout'), 'left')
   assert.equal(await local.inputValue('#response'), 'linear')
   assert.equal(await local.isChecked('#rumble'), false)
@@ -307,7 +348,7 @@ try {
   await status(local, 'Dropped')
   await status(local, 'Empty')
   await press(local, 7, false, 0)
-  await local.click('#crewReset')
+  await local.click('#crewReset:visible, .matchHud:not([inert]) #matchReset')
   await local.click(seat(3))
   await local.check('#rumble')
   // A drop by itself is silent. Align again once the cube lands to
@@ -328,7 +369,7 @@ try {
   await status(local, 'Scored')
   await scoreFeedback(local, 0)
   await press(local, 5, false, 0)
-  await local.click('#crewReset')
+  await local.click('#crewReset:visible, .matchHud:not([inert]) #matchReset')
   await press(local, 5, true, 0)
   await local.click('#crewStart')
   await local.waitForFunction(() =>
@@ -338,14 +379,16 @@ try {
   await status(local, 'Scored')
   await scoreFeedback(local, 0)
   await press(local, 5, false, 0)
-  await local.click('#crewReset')
+  await local.click('#crewReset:visible, .matchHud:not([inert]) #matchReset')
   await local.click(seat(3))
   await local.evaluate(() => (window.testPads[0] = null))
   await local.waitForFunction(() => document.querySelector('#driverPad').value === '')
   assert.equal(await local.inputValue('#operatorPad'), '1')
-  await local.click('#crewReset')
+  await local.click('#crewReset:visible, .matchHud:not([inert]) #matchReset')
   await status(local, 'Stowed')
+  await local.click('#closeSeats')
   await local.selectOption('#crewCamera', 'station')
+  await local.click('#showSeats')
   await local.setViewportSize({ width: 360, height: 720 })
   await local.click(seat(6))
   await lineup(local, [2075, 1414, 4607, 9414, 3655, 6672])
@@ -358,7 +401,7 @@ try {
   await local.click('#showSeats')
   assert.ok(await local.locator('#crewPanel').isVisible())
   await local.close()
-  if (process.argv.includes('--online')) {
+  if (loopback || process.argv.includes('--online')) {
     const host = await tab(site + '?quality=low')
     await host.click('#teamLink')
     await ready(host)
@@ -372,7 +415,9 @@ try {
     await guest.waitForSelector(seat(3) + ':enabled')
     assert.equal(await guest.locator(seat(2)).isDisabled(), true)
     assert.equal(await guest.locator('#crewStart').isVisible(), false)
+    await guest.fill('[aria-label=Username]', 'Alex')
     await guest.click(seat(3))
+    await host.waitForSelector(seat(3) + ':has-text("Alex")')
     await host.waitForSelector(seat(3) + ':disabled')
     await coachCall(guest, 'Column 5 · High · Cube')
     assert.equal(await guest.inputValue('#crewCamera'), 'station')
@@ -386,7 +431,7 @@ try {
     await press(guest, 4, false)
     await status(guest, 'Scored')
     await Promise.all([scoreFeedback(host, 0), scoreFeedback(guest, 1)])
-    await host.click('#crewStart')
+    await host.click('#matchToggle')
     await guest.waitForFunction(() => document.querySelector('#phase').textContent === 'PAUSED')
     await Promise.all([audioCheck(host), audioCheck(guest)])
     for (const id of ['blueScore', 'redScore', 'crewClock'])
@@ -402,7 +447,7 @@ try {
     assert.equal(await host.textContent('#coachCall'), await guest.textContent('#coachCall'))
     await host.selectOption('#crewCamera', 'field')
     await stationary(guest)
-    await host.click('#crewReset')
+    await host.click('#matchReset')
     for (const page of [host, guest]) {
       await page.waitForFunction(
         () => document.querySelector('#placedTotal').textContent === '0 placed',
@@ -412,10 +457,12 @@ try {
     await steer(host, [0, 0, 1, 0])
     await host.click('#crewStart')
     await guest.waitForFunction(() => window.impacts.length > 0)
-    await host.click('#crewStart')
+    await host.click('#matchToggle')
     assert.ok((await impacts(host)).length > 0)
     assert.ok((await impacts(host)).every((h) => h.index === 0))
     assert.ok((await impacts(guest)).every((h) => h.index === 1))
+    await guest.click('#showSeats')
+    await host.click('#showSeats')
     await guest.click('#spectate')
     await host.waitForSelector(seat(3) + ':enabled')
     assert.equal(await host.inputValue('#crewCamera'), 'field')
@@ -429,7 +476,7 @@ try {
   assert.deepEqual(errors, [])
   console.log(
     'Drive team Chrome checks passed' +
-      (process.argv.includes('--online') ? ' including the WebRTC invite' : ''),
+      (loopback || process.argv.includes('--online') ? ' including the WebRTC invite' : ''),
   )
 } finally {
   await browser.close()

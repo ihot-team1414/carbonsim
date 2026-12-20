@@ -1,0 +1,40 @@
+@import '../../../shared/ui/style.css';
+#teamLink {
+  height: 36px;
+  padding: 0 13px;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  font-weight: 560;
+  font-size: 12.5px;
+  text-decoration: none;
+  border-radius: var(--round);
+}
+#teamLink:hover {
+  background: var(--hover);
+}
+#teamLink .icon {
+  display: none;
+}
+@media (max-width: 1050px), (min-width: 1571px) and (max-width: 1680px) {
+  #teamLink {
+    width: 36px;
+    padding: 0;
+  }
+  #teamLink .icon {
+    display: block;
+  }
+  #teamLink span {
+    display: none;
+  }
+}
+@media (max-width: 430px) {
+  header:has(#teamLink) nav button,
+  #teamLink {
+    width: clamp(26px, calc((100vw - 212px) / 5), 38px);
+  }
+  header:has(#teamLink) .team-mark {
+    width: 48px;
+    margin: 0 2px;
+  }
+}

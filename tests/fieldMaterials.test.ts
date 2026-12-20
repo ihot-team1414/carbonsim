@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test'
 import * as T from 'three'
-import { createField } from '../src/field'
-import { fieldMaterial, floorIrradiance } from '../src/fieldMaterials'
-import { createTerrain } from '../src/terrainModel'
+import { createField } from '../src/2023/renderer/field'
+import { fieldMaterial, floorIrradiance } from '../src/2023/renderer/fieldMaterials'
+import { createTerrain } from '../src/2023/renderer/terrainModel'
 
 test('field and station finishes share small mipmapped textures without a DOM', () => {
   const scene = new T.Scene()

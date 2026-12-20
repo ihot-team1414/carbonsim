@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { GameClock, gameStats, periodStats } from '../src/game'
+import { GameClock, gameStats, periodStats } from '../src/2023/game'
 import { encounters, gameCase, gameOptions } from '../tools/game'
 
 test('the game benchmark enables teammates by default and retains cases in solo mode', () => {

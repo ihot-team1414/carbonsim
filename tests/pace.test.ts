@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test'
-import { clearance, trafficRisk } from '../src/avoidance'
-import { checkRoute, retryThrow } from '../src/rejoin'
-import { observedDrive, type Continuation } from '../src/contacts'
-import { departure, endBase, idOf, launchTime, Match, nodeInfo, redirect } from '../src/match'
+import { clearance, trafficRisk } from '../src/2023/avoidance'
+import { checkRoute, retryThrow } from '../src/2023/rejoin'
+import { observedDrive, type Continuation } from '../src/2023/contacts'
+import { departure, endBase, idOf, launchTime, Match, nodeInfo, redirect } from '../src/2023/match'
 import {
   BUMPER,
   defaults,
@@ -12,10 +12,10 @@ import {
   minReach,
   plan,
   startingBase,
-} from '../src/motion'
-import { Traffic, pathGap } from '../src/traffic'
-import { alternateAim, nextDelivery, preferredPickup } from '../src/variation'
-import { zebraMatches } from '../src/zebra'
+} from '../src/2023/motion'
+import { Traffic, pathGap } from '../src/2023/traffic'
+import { alternateAim, nextDelivery, preferredPickup } from '../src/2023/variation'
+import { zebraMatches } from '../src/2023/zebra'
 import { routeClear } from './routeClearance'
 
 test('changing the recording retains the drive up to the cursor', () => {

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
-import { TeamGame, names } from '../src/team/game'
-import { route } from '../src/team/routes'
-import { stations } from '../src/fieldLayout'
+import { TeamGame, names } from '../src/2023/team/game'
+import { route } from '../src/2023/team/routes'
+import { stations } from '../src/2023/fieldLayout'
 import { bumperClearance } from '../shared/physics'
 
 test('unattended drivers split up on the way out and back through their own community', () => {

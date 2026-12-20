@@ -8,13 +8,13 @@ import {
   stop,
   type Body,
 } from '../shared/physics'
-import { FIELD_CENTER_X, FIELD_MIN_Z, FIELD_MAX_Z, stations } from '../src/fieldLayout'
-import { GRID } from '../src/motion'
-import { cue } from '../src/team/coachView'
-import { idle, readControls } from '../src/team/controls'
-import { bumperRebound, dock, names, side, TeamGame, type Crew } from '../src/team/game'
-import { impactRumble, vibrate } from '../src/team/haptics'
-import { bumperMaterial, grade, teamDrive, teamLimits } from '../src/team/drivetrain'
+import { FIELD_CENTER_X, FIELD_MIN_Z, FIELD_MAX_Z, stations } from '../src/2023/fieldLayout'
+import { GRID } from '../src/2023/motion'
+import { cue } from '../src/2023/ui/team/coachView'
+import { idle, readControls } from '../src/2023/team/controls'
+import { bumperRebound, dock, names, side, TeamGame, type Crew } from '../src/2023/team/game'
+import { impactRumble, vibrate } from '../src/2023/ui/team/haptics'
+import { bumperMaterial, grade, teamDrive, teamLimits } from '../src/2023/team/drivetrain'
 
 function practice() {
   const game = new TeamGame()

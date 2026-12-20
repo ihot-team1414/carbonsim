@@ -1,6 +1,6 @@
 # Team 1414 simulation library
 
-Both games import TypeScript directly from this folder. The package is private and has no dependency on either season. Run the physics and planning modules in Bun without loading WebGL. The browser modules use Three.js, Inter and Phosphor icons through Vite. This is a source package. It has no publish or compile step of its own.
+Both games import TypeScript directly from this folder. The package is private and has no dependency on either season. Run the physics and planning modules in Bun without loading WebGL. The browser modules use React, Three.js, Lucide icons and bundled Inter and Barlow Condensed fonts through Vite. This is a source package. It has no publish or compile step of its own.
 
 ## Choose a starting point
 
@@ -10,10 +10,11 @@ Both games import TypeScript directly from this folder. The package is private a
 | [physics](physics/index.ts) | Four-module swerve kinematics, motor and acceleration limits, swept walls, square bumper impulses and friction | Mass, bumper size, geometry and control requests. Override hardware with `swerveDrive` if needed |
 | [planning](planning/index.ts) | Rate ranking, feasible alternatives, weighted A*, box inflation, visibility routing and time parameterization | Objectives, legal poses, margins, mechanism state space and the policy for changing plans |
 | [view](view/index.ts) | Mesh decoder, materials, renderer, lights, cloth, cameras, planned paths, reflections, fading bumper forecasts and traffic bodies | Assembly groups, pivots, field fixtures, lighting inputs and camera targets |
+| [multiplayer](multiplayer/room.ts) | Seat ownership, neutral inputs on stale connections, name handling and optional [PeerJS transport](multiplayer/peer.ts) | Match duration, control packets, lineups and authoritative scoring |
 | [ui](ui/index.ts) | Score display, camera menu, controls panel, playback and season links | Score interpretation, mechanism readouts, keyboard bindings and touch commands |
 | [cad](cad/assembly.py) | Python STEP traversal, component extraction, mesh batching, occlusion and gzip format | The assembly selection, part IDs, simplification and calibration for each robot |
 
-Take the [2024 game](../src/2024/game.ts) as the smallest complete example. Carbon keeps its own stage and replay system in [contacts.ts](../src/contacts.ts). It uses the same motor, integration, wall and contact functions as Encore, with extra checks for the arm load and the charge stations.
+Take the [2024 game](../src/2024/game.ts) as the smallest complete example. Carbon keeps its own stage and replay system in [contacts.ts](../src/2023/contacts.ts). It uses the same motor, integration, wall and contact functions as Encore, with extra checks for the arm load and the charge stations.
 
 ## Drive a new body
 
@@ -40,7 +41,7 @@ console.log(robot.x, robot.vx)
 3. Use the resulting pose for pickup, discharge and scoring. A selected objective is an intention. Award points when the object satisfies the season's scoring test. A replay should read recorded state without advancing the controller.
 4. Register the new page in [Vite](../vite.config.ts), its embedded assets in [portable.mjs](../tools/portable.mjs) and the source folder in [package.py](../tools/package.py). Check the package boundary and both existing games with `bun test --timeout 100000 tests`. Run `bun run build` to produce static and offline artifacts.
 
-The package exports are listed in [package.json](package.json). For a separate project, use a local directory dependency on this folder with a TypeScript-capable bundler. The view and UI code depends on the corresponding optional peers. Some of the shared shaders and styles already know about specific piece shapes or scoreboard widgets. Extend those at the rendering boundary when a new game needs a different shape.
+The package exports are listed in [package.json](package.json). For a separate project, use a local directory dependency on this folder with a TypeScript-capable bundler. Install the optional peers for the modules you use. Online invites need PeerJS. Local seat allocation and name handling can run by themselves. Some of the shared shaders and styles already know about specific piece shapes or scoreboard widgets. Extend those at the rendering boundary when a new game needs a different shape.
 
 ## Follow a live route
 
@@ -50,8 +51,8 @@ The package exports are listed in [package.json](package.json). For a separate p
 
 ## Render another season
 
-- Call [createStage](view/renderer.ts) with the field center, surface lighting shader and orbit limits. It owns the renderer, venue lights, camera, controls, station lock and final render pass. The game supplies the arena meshes, materials from [model](view/model.ts) and [fieldMaterials](view/fieldMaterials.ts), optional reflections and local lights. See [Carbon](../src/scene.ts) and [Encore](../src/2024/scene.ts).
-- Describe driver bays with [driverStations](view/stations.ts), and add human-player eye points, targets and near planes in the game. [2023](../src/stations.ts) and [2024](../src/2024/stations.ts) have opposite alliance directions. Register the list with [cameraMenu](ui/chrome.ts), apply the optional `station` query after scene setup and skip tracking and orbit updates while locked.
+- Call [createStage](view/renderer.ts) with the field center, surface lighting shader and orbit limits. It owns the renderer, venue lights, camera, controls, station lock and final render pass. The game supplies the arena meshes, materials from [model](view/model.ts) and [fieldMaterials](view/fieldMaterials.ts), optional reflections and local lights. See [Carbon](../src/2023/renderer/scene.ts) and [Encore](../src/2024/renderer/scene.ts).
+- Describe driver bays with [driverStations](view/stations.ts), and add human-player eye points, targets and near planes in the game. [2023](../src/2023/renderer/stations.ts) and [2024](../src/2024/renderer/stations.ts) have opposite alliance directions. Register the list with [cameraMenu](ui/chrome.ts), apply the optional `station` query after scene setup and skip tracking and orbit updates while locked.
 - Give [FieldInk](view/predictions.ts) the bumper half-extents, bounds and optional terrain height. Supply the delivered estimate, the roster in track order and any decision markers. Each moving robot gets a single fading band whose width follows the bumper orientation.
-- Use [DriveRibbon](view/trails.ts) for the rounded speed strip. [Carbon](../src/trails.ts) splices the issued preview onto measured motion. [Encore](../src/2024/thoughts.ts) calls `plan` with the current pose and speed, remaining waypoints, acceleration and requested speed. Include `plannedSpeed` in m/s on timed waypoints. The strip estimates a speed profile for untimed commands.
-- Connect keyboard and touch buttons through [driveController](ui/controller.ts). Translate the held inputs into season-specific commands and clear them on blur or takeover. [scoreBug](ui/index.ts) updates shared clock and cycle fields plus game-specific `data-stat` values. The season determines when a score is earned and which events count as cycles.
+- Use [DriveRibbon](view/trails.ts) for the rounded speed strip. [Carbon](../src/2023/renderer/trails.ts) splices the issued preview onto measured motion. [Encore](../src/2024/renderer/thoughts.ts) calls `plan` with the current pose and speed, remaining waypoints, acceleration and requested speed. Include `plannedSpeed` in m/s on timed waypoints. The strip estimates a speed profile for untimed commands.
+- Connect keyboard and touch buttons through [driveController](ui/controller.ts). Translate the held inputs into season-specific commands and clear them on blur or takeover. Publish a display snapshot with [score](ui/Scoreboard.tsx) to update the React scoreboard. [Tools](ui/Tools.tsx) provides the shared station menu and speed picker. The season determines when a score is earned and which events count as cycles.
