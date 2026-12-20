@@ -8,7 +8,7 @@
     "test": "bun test",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "test:ui": "node tools/arcade-browser.mjs && node tools/team-browser.mjs --loopback && node tools/browser.mjs --full --grid && node tools/2024/details.mjs && node tools/2024/browser.mjs"
+    "test:ui": "node tools/arcade-browser.mjs && node tools/team-browser.mjs --loopback && node tools/relay-browser.mjs && node tools/browser.mjs --full --grid && node tools/2024/details.mjs && node tools/2024/browser.mjs"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.1",
@@ -23,6 +23,7 @@
     "react-dom": "^19.3.1",
     "tailwind-merge": "^3.7.3",
     "three": "^0.187.0",
+    "ws": "^8.23.4",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -31,6 +32,7 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@types/three": "^0.187.0",
+    "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^6.3.1",
     "playwright": "^1.66.0",
     "prettier": "^3.10.2",

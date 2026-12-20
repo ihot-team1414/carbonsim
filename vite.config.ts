@@ -6,6 +6,7 @@ export default defineConfig({
   base: './',
   resolve: { alias: { '@': new URL('./shared', import.meta.url).pathname } },
   define: {
+    'import.meta.env.GAME_RELAY': JSON.stringify(process.env.VERCEL === '1'),
     'import.meta.env.PUBLIC_ARCHIVE': JSON.stringify(process.env.VERCEL_ENV === 'production'),
   },
   build: { rollupOptions: { input: ['index.html', '2024/index.html'] } },

@@ -1,4 +1,5 @@
-import { Table, roomName, validRoom } from '../../../../shared/multiplayer/peer'
+import { Table } from '../../../../shared/multiplayer/peer'
+import { inviteFor, roomName, validRoom } from '../../../../shared/multiplayer/invite'
 import {
   Recorder,
   playerLabel,
@@ -15,6 +16,9 @@ import { lineup, Session, type Snapshot } from '../../team/session'
 import type { Input } from '../../team/controls'
 
 const invite = new URLSearchParams(location.hash.slice(1)).get('room')
+const relay =
+  location.protocol === 'https:' &&
+  (location.hostname === 'carbon.ihot1414.com' || import.meta.env.GAME_RELAY === true)
 const portable = location.protocol === 'file:'
 export type Review = {
   tape: Tape
@@ -265,8 +269,12 @@ export class Room {
     this.lastFrame = performance.now()
     this.state.publish(next)
   }
-  createInvite = () => this.connect(roomName())
-  private connect(room: string) {
+  createInvite = async () => {
+    if (!this.host || this.state.read().creating) return
+    const secret = roomName()
+    this.connect(relay ? await inviteFor(secret) : roomName(), relay ? secret : undefined)
+  }
+  private connect(room: string, secret?: string) {
     const fail = (network: string) => this.patch({ network, error: true, creating: false })
     if (!validRoom(room)) return fail('Invalid invite. Ask the host for a new link.')
     this.table?.close()
@@ -275,7 +283,8 @@ export class Room {
       error: false,
       network: this.host ? 'Creating invite…' : 'Joining host…',
     })
-    let ready = false
+    let player = -1
+    let reclaim: number[] = []
     const peers = new Set<number>()
     const announce = () =>
       this.patch({
@@ -289,12 +298,14 @@ export class Room {
         creating: false,
       })
     try {
-      const table = (this.table = new Table(
+      this.table = new Table(
         room,
         {
           connected: (id) => {
-            ready = true
-            if (!this.host) return
+            if (!this.host) {
+              player = -1
+              return
+            }
             if (id === 0) {
               const url = new URL(location.href)
               url.search = '?mode=team'
@@ -312,14 +323,9 @@ export class Room {
             if (this.session) {
               if (this.session.receive(id, data, performance.now()) !== undefined) this.sync()
             } else if ('you' in data && typeof data.you === 'number' && data.you > 0) {
-              this.patch({
-                player: data.you,
-                network: 'Connected · Player ' + data.you,
-                creating: false,
-                error: false,
-              })
+              player = data.you
               this.send({ name: this.name })
-            } else if ('frame' in data && 'owners' in data) {
+            } else if (player > 0 && 'frame' in data && 'owners' in data) {
               const incoming = data as Snapshot
               if (
                 !Array.isArray(incoming.owners) ||
@@ -329,6 +335,22 @@ export class Room {
               )
                 return
               incoming.teams = lineup(incoming.owners, incoming.teams)
+              if (this.state.read().player !== player) {
+                this.table?.confirm()
+                this.patch({
+                  player,
+                  network:
+                    (this.table?.viaRelay ? 'Connected via relay' : 'Connected') +
+                    ' · Player ' +
+                    player,
+                  creating: false,
+                  error: false,
+                })
+                // A fresh connection has a fresh identity. Ask the host for
+                // only the seats that are still free after the interruption.
+                for (const seat of reclaim) if (incoming.owners[seat] === null) this.send({ seat })
+                reclaim = []
+              }
               this.accept(incoming)
             }
           },
@@ -339,20 +361,24 @@ export class Room {
               announce()
               this.sync()
             } else {
-              this.patch({ player: -1, snapshot: undefined, open: true })
-              fail('Disconnected. Reconnect to reclaim a seat.')
+              const state = this.state.read()
+              reclaim = [owned(state, 0), owned(state, 1)].filter((seat) => seat >= 0)
+              player = -1
+              this.patch({
+                player: -1,
+                snapshot: undefined,
+                open: true,
+                creating: true,
+                network: 'Reconnecting to host…',
+              })
             }
           },
-          status: fail,
+          status: (network, error) => (error ? fail(network) : this.patch({ network })),
         },
         this.host,
-      ))
-      setTimeout(() => {
-        if (!ready && this.table === table) {
-          table.close()
-          fail('Connection timed out. Check your network and try again.')
-        }
-      }, 18000)
+        relay,
+        secret,
+      )
     } catch {
       fail('WebRTC is unavailable in this browser.')
     }

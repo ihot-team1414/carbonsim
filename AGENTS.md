@@ -30,6 +30,7 @@ Shared modules stay season independent. A game can import its own code and the l
 | --- | --- |
 | Both start pages, identity, results and rematch | `node tools/arcade-browser.mjs` |
 | Seats, audio, controller mapping, two browser contexts and WebRTC | `node tools/team-browser.mjs --loopback` |
+| Hosted invite fallback, reconnection and closed rooms without public signaling | `node tools/relay-browser.mjs` |
 | Carbon solo, lab views, grid, offline and subdirectory hosting | `node tools/browser.mjs --full --grid` |
 | Encore match loop, scouting, controls and replay | `node tools/2024/browser.mjs` |
 | Encore guide and exported data | `node tools/2024/details.mjs` |

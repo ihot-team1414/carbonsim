@@ -104,7 +104,9 @@ The helper listens on 127.0.0.1 port 31414 and checks the browser origin and sub
 
 The multiplayer simulation uses Carbon's joint geometry, scoring release solver, links and shared bumper physics. Arm transitions use timed presets. Pickup checks the intake opening, tip speed and contact time. Dropped pieces use simplified footprints and one-way bumper contact. Misses can be picked up again if they reach the carpet in front of the grid. The AI and station balance controller are practice approximations. The deck angle is a quasi-static estimate from all wheel loads. At the buzzer, a robot with all four wheel centers over its own station earns 6 points, or 10 when the shared tilt is within 2.5°. Autonomous, parking and referee penalties are outside this mode.
 
-Invites use PeerJS Cloud for signaling and WebRTC data channels for inputs and snapshots. Network addresses can be visible to peers. Share only with trusted players. Some networks block WebRTC. The portable file supports local play without signaling. Run `bun test tests/team*.test.ts` and, after building, `node tools/team-browser.mjs`. Add `--online` to exercise the invite service across two Chrome contexts.
+Invites try a direct WebRTC data channel through PeerJS Cloud. If the guest still has no usable seat list after 2.2 seconds, the hosted game also tries a secure WebSocket through Carbon’s relay. **Connected via relay** means you can play normally. A brief interruption triggers a reconnect and a request for any of your previous seats that remain open. If the host closed or refreshed the tab, ask for a fresh invite. Network addresses can be visible to peers. Share only with trusted players. Portable files support local play.
+
+Run `bun test tests/team*.test.ts` and, after building, `node tools/team-browser.mjs --loopback` and `node tools/relay-browser.mjs`. The latter blocks WebRTC and exercises a local copy of the relay. Use `--online` in place of `--loopback` for the public PeerJS broker or add it to the relay check to exercise the production WebSocket. Both checks use local game assets and stop before publishing a match.
 
 ## Start in class
 

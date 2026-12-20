@@ -45,7 +45,10 @@ function Invite({ room, state }: { room: Room; state: RoomState }) {
       <summary>
         <Link size={16} /> Invite friends
       </summary>
-      <p>Share only with friends. WebRTC can reveal your network address to other players.</p>
+      <p>
+        Share only with friends. Direct connections can reveal your network address. If needed,
+        Carbon relays game data through its server.
+      </p>
       <div>
         <Button id="invite" disabled={creating} onClick={invite}>
           {!inviteUrl
