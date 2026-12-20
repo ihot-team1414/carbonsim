@@ -30,8 +30,8 @@
   --hover: color-mix(in srgb, var(--raised), var(--mist-700) 58%);
   --line: #ffffff14;
   --secondary: var(--mist-400);
-  --accent: #0779e1;
-  --accent-text: color-mix(in srgb, var(--accent), white 50%);
+  --accent: #097d79;
+  --accent-text: var(--teal, #48ded2);
   --tint: color-mix(in srgb, var(--accent) 24%, var(--surface));
   --edge: 18px;
   --side: clamp(348px, 25vw, 390px);

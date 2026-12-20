@@ -1,5 +1,5 @@
 import { Badge, Button, Card, Input, Separator } from '../../../../shared/ui/components'
-import { useState, memo } from 'react'
+import { useState, memo, useSyncExternalStore, useEffect, useCallback } from 'react'
 import {
   Eye,
   Link,
@@ -13,12 +13,13 @@ import {
   Check,
   Bot,
   Globe2,
-  Settings2,
+  ChevronRight,
 } from 'lucide-react'
 import { menuUrl, Username } from '../../../../shared/ui/Launch'
 import { online } from './matchStore'
 import art from '../carbon.webp?inline'
 import { names } from '../../team/game'
+import { controllers } from './controllerSettings'
 import { Settings } from './Settings'
 import { displayName, type Room, type RoomState } from './room'
 
@@ -40,11 +41,20 @@ function Invite({ room, state }: { room: Room; state: RoomState }) {
     }
   }
   return (
-    <div id="inviteArea">
+    <details id="inviteArea">
+      <summary>
+        <Link size={16} /> Invite friends
+      </summary>
+      <p>Share only with friends. WebRTC can reveal your network address to other players.</p>
       <div>
         <Button id="invite" disabled={creating} onClick={invite}>
-          <Link size={16} />
-          {!inviteUrl ? 'Create invite link' : copied ? 'Copied' : 'Copy link'}
+          {!inviteUrl
+            ? creating
+              ? 'Creating…'
+              : 'Create invite link'
+            : copied
+              ? 'Copied'
+              : 'Copy link'}
         </Button>
         {inviteUrl && (
           <Input
@@ -56,8 +66,7 @@ function Invite({ room, state }: { room: Room; state: RoomState }) {
           />
         )}
       </div>
-      <p>Invite friends only. WebRTC can reveal your network address to other players.</p>
-    </div>
+    </details>
   )
 }
 
@@ -133,13 +142,40 @@ function Alliance({ room, state, a }: Props & { a: number }) {
 
 export function Lobby({ room, state, ready }: Props & { ready: boolean }) {
   const { snapshot: s, player, open } = state
+  const [settings, setSettings] = useState(false)
+  const { choices: pads, assigned } = useSyncExternalStore(controllers.subscribe, controllers.read)
+  const back = useCallback(() => {
+    setSettings(false)
+    requestAnimationFrame(() => document.getElementById('controllerSetup')?.focus())
+  }, [])
+  useEffect(() => {
+    if (!open) setSettings(false)
+    else if (settings) document.getElementById('backToSeats')?.focus()
+  }, [settings, open])
   const seats =
     s?.owners.flatMap((id, j) =>
       id === player ? [names[j >> 1] + ' · ' + (j % 2 ? 'Operator' : 'Driver')] : [],
     ) ?? []
   return (
     <div hidden={!open} className="locker">
-      <section id="crewPanel" aria-label="Multiplayer">
+      <section
+        id="preferences"
+        aria-label="Controls and audio"
+        hidden={!settings}
+        onKeyDown={(e) => {
+          if (
+            e.key === 'Escape' &&
+            !e.defaultPrevented &&
+            !(e.target as HTMLElement).closest('[role=listbox]')
+          ) {
+            e.stopPropagation()
+            back()
+          }
+        }}
+      >
+        <Preferences back={back} open={settings} />
+      </section>
+      <section id="crewPanel" aria-label="Multiplayer" hidden={settings}>
         <div className="crewTitle lobbyLinks">
           <a id="leaveCrew" href={menuUrl()}>
             <ChevronLeft size={16} /> Main menu
@@ -177,6 +213,24 @@ export function Lobby({ room, state, ready }: Props & { ready: boolean }) {
             <Username onName={room.rename} />
           </div>
         </div>
+        <div className="setupRow">
+          <Button
+            id="controllerSetup"
+            aria-controls="preferences"
+            onClick={() => setSettings(true)}
+          >
+            <Gamepad2 />
+            <span>
+              {pads.length ? 'Controller settings' : 'Connect a controller'}
+              <small>
+                {pads.length ? pads.length + ' connected' : 'Press any button on your gamepad'} ·
+                Audio &amp; bindings
+              </small>
+            </span>
+            <ChevronRight />
+          </Button>
+          {room.canInvite && <Invite room={room} state={state} />}
+        </div>
         <Separator />
         <div className="crewTitle pick">
           <div>
@@ -202,17 +256,19 @@ export function Lobby({ room, state, ready }: Props & { ready: boolean }) {
           <Alliance a={0} room={room} state={state} />
           <Alliance a={1} room={room} state={state} />
         </div>
-        {room.canInvite && <Invite room={room} state={state} />}
-        <details id="preferences">
-          <summary>
-            <Settings2 size={16} /> Controllers, audio &amp; key bindings
-          </summary>
-          <Preferences />
-        </details>
         <div className="lobbyFooter">
           <span>
             {seats.join('  /  ') || 'Spectating'}
-            <small>Keyboard or paired controller</small>
+            <small>
+              {pads.length
+                ? assigned
+                    .map(
+                      (n, i) =>
+                        (i ? 'Operate' : 'Drive') + ' · ' + (n < 0 ? 'Keys' : 'Pad ' + (n + 1)),
+                    )
+                    .join('  /  ')
+                : 'Keyboard ready'}
+            </small>
           </span>
           {room.host ? (
             <>

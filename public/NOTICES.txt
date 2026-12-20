@@ -310,7 +310,7 @@ FRC Team 1676, 2026 Houston FRC World Championship, Einstein Finals 1
 https://www.youtube.com/watch?v=_AXB8Vk2IjQ
 Orbit Archive, FRC Einstein 2026 Match 13, Driver Station POV
 https://www.youtube.com/watch?v=6-5wnuUB7cw
-Coach speech generated with ElevenLabs Eleven v3, saved Coach voice.
+Coach speech generated with OpenAI Realtime, Cedar voice. Clips play locally.
 
 react
 MIT License

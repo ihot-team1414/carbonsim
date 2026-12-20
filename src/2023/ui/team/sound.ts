@@ -1,3 +1,4 @@
+import { setRange } from '../../../../shared/ui/RangeControl'
 import { endgame } from '../../team/balance'
 import { duration, type Frame } from '../../team/game'
 import { robotAudio } from './robotAudio'
@@ -34,6 +35,8 @@ export function matchAudio() {
     next = 0
   let machines: ReturnType<typeof robotAudio> | undefined
   let director = new Commentary()
+  let spoken = ''
+  let followUp = ''
   const status = document.getElementById('audioState')!
   const unlock = () => {
     if (!window.AudioContext) {
@@ -71,6 +74,7 @@ export function matchAudio() {
       machines?.stop()
       machines = undefined
     }
+    if (channel === 'coach') followUp = ''
     active[channel]?.stop()
     delete active[channel]
   }
@@ -87,7 +91,10 @@ export function matchAudio() {
       delete active[channel]
       // A full breath after the *actual* end, measured on the audio clock.
       // Network and simulation timestamps can jump while the audio plays.
-      if (channel === 'coach') next = node.context.currentTime + 0.16
+      if (channel === 'coach') {
+        next = node.context.currentTime + 0.16
+        if (spoken.startsWith('node')) followUp = spoken
+      }
     }
     if (clip) node.start(0, clip[0], clip[1])
     else if (node.loop) node.start(0, last % buffer.duration)
@@ -102,7 +109,7 @@ export function matchAudio() {
     } catch {
       /* Local file storage can be unavailable. */
     }
-    slider.value = String(volume[channel] * 100)
+    setRange(slider, volume[channel] * 100)
     slider.oninput = () => {
       volume[channel] = Number(slider.value) / 100
       if (gains[channel]) gains[channel]!.gain.value = volume[channel]
@@ -165,10 +172,17 @@ export function matchAudio() {
     }
     if (!volume.coach || !buffers.coach || duration - time < 0.65) return
     const busy = !!active.coach || ctx.currentTime < next
-    const id = director.choose(frame, i, call, operator, device, busy)
-    // Exclusively one complete performance. No queued fragments, timer
-    // estimates or preemption when a target changes mid-sentence.
-    if (!busy && id && clips[id] && clips[id][1] <= duration - time + 0.05)
+    const first = director.choose(frame, i, call, operator, device, busy)
+    if (active.coach && !director.current(spoken, frame, i, call)) {
+      stop('coach')
+      next = ctx.currentTime + 0.16
+    }
+    if (busy) return
+    const id = first ?? (followUp ? director.followUp(followUp, frame, i, call) : undefined)
+    followUp = ''
+    if (id && clips[id] && clips[id][1] <= duration - time + 0.05) {
+      spoken = id
       play('coach', 'coach', clips[id])
+    }
   }
 }

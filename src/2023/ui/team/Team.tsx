@@ -1,7 +1,6 @@
 import {
   Button,
-  NativeSelect,
-  NativeSelectOption,
+  Select,
   Table,
   TableHeader,
   TableBody,
@@ -14,6 +13,7 @@ import { Users, Pause, Play, RotateCcw, Trophy, ChevronLeft } from 'lucide-react
 import { menuUrl } from '../../../../shared/ui/Launch'
 import { clockText } from '../../../../shared/ui'
 import { duration, names } from '../../team/game'
+import { matchResults } from '../../team/results'
 import { endgame } from '../../team/balance'
 import { Coach } from './DriveCoach'
 import { Archive, ReplayBar, ResultActions } from './Archive'
@@ -25,6 +25,7 @@ import './team.css'
 
 function Results({ room, s, state }: { room: Room; s: Snapshot; state: RoomState }) {
   const [blue, red] = s.frame.scores
+  const result = matchResults(s.frame)
   return (
     <div className="locker">
       <section className="results">
@@ -32,52 +33,82 @@ function Results({ room, s, state }: { room: Room; s: Snapshot; state: RoomState
           <Trophy size={20} /> Final score
         </div>
         <h1>{blue === red ? 'Tie game' : blue > red ? 'Blue wins' : 'Red wins'}</h1>
-        <div className="resultTeams">
-          {['Blue', 'Red'].map((side, a) => (
-            <div className={'alliance ' + side.toLowerCase()} key={side}>
-              <h3>
-                {side} alliance <strong>{s.frame.scores[a]}</strong>
-              </h3>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Crew</TableHead>
-                    <TableHead>High</TableHead>
-                    <TableHead>Mid</TableHead>
-                    <TableHead>Hybrid</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {s.frame.robots.slice(a * 3, a * 3 + 3).map((robot, j) => {
-                    const i = a * 3 + j
-                    const players = [
-                      ...new Set(
-                        s.owners
-                          .slice(i * 2, i * 2 + 2)
-                          .filter((n) => n !== null)
-                          .map((id) => displayName(s, id)),
-                      ),
-                    ]
-                    return (
-                      <TableRow key={i}>
-                        <TableHead>
-                          {s.teams[i]}
-                          <small>{players.join(' + ') || 'AI'}</small>
-                        </TableHead>
-                        {[0, 1, 2].map((row) => (
-                          <TableCell key={row}>
-                            {robot.placed.filter((id) => Math.floor(id / 9) === row).length}
-                          </TableCell>
-                        ))}
-                      </TableRow>
-                    )
-                  })}
-                </TableBody>
-              </Table>
-            </div>
-          ))}
+        <div className="pieceSummary" aria-label="Match placements">
+          <b>{result.total} pieces placed</b>
+          <span className="cones">{result.cones} cones</span>
+          <span className="cubes">{result.cubes} cubes</span>
         </div>
-        <p>Robot placements for the final crews. Scores include links and charge stations.</p>
+        <div className="resultTeams">
+          {result.alliances.map(
+            ({ total, cones, cubes, links, points, station, rows, robots }, a) => {
+              const side = a ? 'Red' : 'Blue'
+              return (
+                <div className={'alliance ' + side.toLowerCase()} key={side}>
+                  <h3>
+                    {side} alliance <strong>{s.frame.scores[a]}</strong>
+                  </h3>
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Crew</TableHead>
+                        <TableHead>Placed</TableHead>
+                        <TableHead className="cones">Cones</TableHead>
+                        <TableHead className="cubes">Cubes</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {robots.map((robot, j) => {
+                        const i = a * 3 + j
+                        const players = [
+                          ...new Set(
+                            s.owners
+                              .slice(i * 2, i * 2 + 2)
+                              .filter((n) => n !== null)
+                              .map((id) => displayName(s, id)),
+                          ),
+                        ]
+                        return (
+                          <TableRow key={i}>
+                            <TableHead>
+                              {s.teams[i]}
+                              <small>{players.join(' + ') || 'AI'}</small>
+                            </TableHead>
+                            <TableCell>
+                              <b>{robot.total}</b>
+                            </TableCell>
+                            <TableCell>{robot.cones}</TableCell>
+                            <TableCell>{robot.cubes}</TableCell>
+                          </TableRow>
+                        )
+                      })}
+                    </TableBody>
+                    <tfoot>
+                      <TableRow>
+                        <TableHead>Alliance</TableHead>
+                        <TableCell>{total}</TableCell>
+                        <TableCell>{cones}</TableCell>
+                        <TableCell>{cubes}</TableCell>
+                      </TableRow>
+                    </tfoot>
+                  </Table>
+                  <details className="pointsDetail">
+                    <summary>
+                      {links} links · {station} charge points
+                    </summary>
+                    <p>
+                      {rows[0]} high · {rows[1]} mid · {rows[2]} hybrid
+                    </p>
+                    <p>
+                      {points} placement + {links * 5} link + {station} charge = {s.frame.scores[a]}{' '}
+                      pts
+                    </p>
+                  </details>
+                </div>
+              )
+            },
+          )}
+        </div>
+        <p>Crew rows show the final lineup. Alliance totals include earlier crews.</p>
         <ResultActions room={room} state={state} />
         <div className="lobbyFooter">
           <a href={menuUrl()}>Main menu</a>
@@ -116,6 +147,7 @@ function MatchHud({ room, state, ready }: { room: Room; state: RoomState; ready:
     <div
       className="matchHud"
       data-review={!!review}
+      data-covered={!review && (open || phase === 'FINAL' || !!state.archive)}
       inert={!review && (open || phase === 'FINAL' || state.archive)}
     >
       {!review && (
@@ -168,36 +200,26 @@ function MatchHud({ room, state, ready }: { room: Room; state: RoomState; ready:
         </div>
       </div>
       <div className="crewView">
-        <NativeSelect
-          aria-label="Watch robot"
+        <Select
+          label="Watch robot"
           id="crewFollow"
           value={names[i]}
-          onChange={(e) => {
-            room.patch({ followed: e.target.selectedIndex })
-            e.target.blur()
-          }}
-        >
-          {names.map((name, j) => (
-            <NativeSelectOption key={name} value={name}>
-              {name} · {s?.teams[j]}
-            </NativeSelectOption>
-          ))}
-        </NativeSelect>
-        <NativeSelect
-          aria-label="Camera"
+          onValueChange={(value) => room.patch({ followed: names.indexOf(value) })}
+          choices={names.map((name, j) => [name, name + ' · ' + (s?.teams[j] ?? '…')])}
+        />
+        <Select
+          label="Camera"
           id="crewCamera"
           value={camera}
-          onChange={(e) => {
-            room.patch({ camera: e.target.value })
-            e.target.blur()
-          }}
-        >
-          <NativeSelectOption value="field">Field</NativeSelectOption>
-          <NativeSelectOption value="follow">Follow</NativeSelectOption>
-          <NativeSelectOption value="station">Station · track</NativeSelectOption>
-          <NativeSelectOption value="fixed">Station · fixed</NativeSelectOption>
-          <NativeSelectOption value="top">Overhead</NativeSelectOption>
-        </NativeSelect>
+          onValueChange={(camera) => room.patch({ camera })}
+          choices={[
+            ['field', 'Field'],
+            ['follow', 'Follow'],
+            ['station', 'Station · track'],
+            ['fixed', 'Station · fixed'],
+            ['top', 'Overhead'],
+          ]}
+        />
       </div>
       {s && b && (
         <>

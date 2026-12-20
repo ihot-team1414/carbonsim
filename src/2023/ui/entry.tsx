@@ -1,4 +1,4 @@
-import { Label, Input, NativeSelect, NativeSelectOption } from '../../../shared/ui/components'
+import { Label, Input, Select } from '../../../shared/ui/components'
 import './style.css'
 import { createRoot } from 'react-dom/client'
 import { lazy, Suspense } from 'react'
@@ -12,6 +12,7 @@ const Simulator = lazy(() =>
   import('./Simulator').then((module) => ({ default: module.Simulator })),
 )
 const load = () => import('./runtime')
+const demo = (host: HTMLElement) => import('./demo').then((m) => m.demo(host))
 function App() {
   if (
     new URLSearchParams(location.search).get('mode') === 'team' ||
@@ -33,31 +34,47 @@ function App() {
   return (
     <Launch
       art={art}
+      demo={demo}
       year={2023}
       settings={
         <>
           <Label>
             Traffic
-            <NativeSelect name="traffic">
-              <NativeSelectOption value="1">Championship</NativeSelectOption>
-              <NativeSelectOption value="0">Empty field</NativeSelectOption>
-            </NativeSelect>
+            <Select
+              name="traffic"
+              label="Traffic"
+              defaultValue="1"
+              choices={[
+                ['1', 'Championship'],
+                ['0', 'Empty field'],
+              ]}
+            />
           </Label>
           <Label>
             Route
-            <NativeSelect name="route">
-              <NativeSelectOption value="auto">Auto</NativeSelectOption>
-              <NativeSelectOption value="clear">Clear side</NativeSelectOption>
-              <NativeSelectOption value="bump">Bump side</NativeSelectOption>
-              <NativeSelectOption value="station">Over station</NativeSelectOption>
-            </NativeSelect>
+            <Select
+              name="route"
+              label="Route"
+              defaultValue="auto"
+              choices={[
+                ['auto', 'Auto'],
+                ['clear', 'Clear side'],
+                ['bump', 'Bump side'],
+                ['station', 'Over station'],
+              ]}
+            />
           </Label>
           <Label>
             Arm timing
-            <NativeSelect name="arm">
-              <NativeSelectOption value="moving">Overlap</NativeSelectOption>
-              <NativeSelectOption value="stopped">Stopped</NativeSelectOption>
-            </NativeSelect>
+            <Select
+              name="arm"
+              label="Arm timing"
+              defaultValue="moving"
+              choices={[
+                ['moving', 'Overlap'],
+                ['stopped', 'Stopped'],
+              ]}
+            />
           </Label>
           <Label>
             Seed

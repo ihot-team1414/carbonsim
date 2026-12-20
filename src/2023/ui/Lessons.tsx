@@ -1,7 +1,7 @@
+import { RangeControl } from '../../../shared/ui/RangeControl'
 import {
   Button,
   Label,
-  Input,
   Table,
   TableHeader,
   TableRow,
@@ -36,10 +36,14 @@ const contents = store<{ lesson?: Lesson; revision: number }>({ revision: 0 })
 // previous plan's controls atomically, retaining keyboard focus across edits.
 export function showLesson(lesson: Lesson) {
   const focus = document.activeElement
-  const slider =
-    focus instanceof HTMLInputElement && focus.closest('#kin,#plan,#power') ? focus.id : null
+  const slider = focus?.closest<HTMLElement>(
+    '#kin [data-control],#plan [data-control],#power [data-control]',
+  )?.dataset.control
   flushSync(() => contents.publish({ lesson, revision: contents.read().revision + 1 }))
-  if (slider) document.getElementById(slider)?.focus({ preventScroll: true })
+  if (slider)
+    document
+      .querySelector<HTMLElement>('[data-control="' + slider + '"] [role=slider]')
+      ?.focus({ preventScroll: true })
 }
 export function Lessons() {
   const { lesson, revision } = useSyncExternalStore(contents.subscribe, contents.read)
@@ -86,16 +90,7 @@ export function Slider({
           {unit}
         </output>
       </span>
-      <Input
-        type="range"
-        aria-label={label}
-        min={min}
-        max={max}
-        step={step}
-        defaultValue={value}
-        id={id}
-        style={{ '--progress': (100 * (value - min)) / (max - min) + '%' } as CSSProperties}
-      />
+      <RangeControl id={id} label={label} min={min} max={max} step={step} initial={value} />
     </Label>
   )
 }

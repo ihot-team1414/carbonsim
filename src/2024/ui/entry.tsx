@@ -1,4 +1,4 @@
-import { Label, Input, NativeSelect, NativeSelectOption } from '../../../shared/ui/components'
+import { Label, Input, Select } from '../../../shared/ui/components'
 import { lazy, Suspense } from 'react'
 import './style.css'
 import './details.css'
@@ -12,6 +12,7 @@ const Simulator = lazy(() =>
   import('./Simulator').then((module) => ({ default: module.Simulator })),
 )
 const load = () => import('./runtime')
+const demo = (host: HTMLElement) => import('./demo').then((m) => m.demo(host))
 function App() {
   if (location.search)
     return (
@@ -24,33 +25,45 @@ function App() {
   return (
     <Launch
       art={art}
+      demo={demo}
       year={2024}
       settings={
         <>
           <Label>
             Alliance
-            <NativeSelect name="side">
-              <NativeSelectOption value="blue">Blue</NativeSelectOption>
-              <NativeSelectOption value="red">Red</NativeSelectOption>
-            </NativeSelect>
+            <Select
+              name="side"
+              label="Alliance"
+              defaultValue="blue"
+              choices={[
+                ['blue', 'Blue'],
+                ['red', 'Red'],
+              ]}
+            />
           </Label>
           <Label>
             Strategy
-            <NativeSelect name="homeDefense">
-              <NativeSelectOption value="adaptive">Adaptive</NativeSelectOption>
-              {strategies.map((k) => (
-                <NativeSelectOption key={k} value={k}>
-                  {strategyNames[k]}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
+            <Select
+              name="homeDefense"
+              label="Strategy"
+              defaultValue="adaptive"
+              choices={[
+                ['adaptive', 'Adaptive'],
+                ...strategies.map((k) => [k, strategyNames[k]] as const),
+              ]}
+            />
           </Label>
           <Label>
             Rivals
-            <NativeSelect name="difficulty">
-              <NativeSelectOption value="standard">Standard</NativeSelectOption>
-              <NativeSelectOption value="overpowered">Overpowered</NativeSelectOption>
-            </NativeSelect>
+            <Select
+              name="difficulty"
+              label="Rivals"
+              defaultValue="standard"
+              choices={[
+                ['standard', 'Standard'],
+                ['overpowered', 'Overpowered'],
+              ]}
+            />
           </Label>
           <Label>
             Seed

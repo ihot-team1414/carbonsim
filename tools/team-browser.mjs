@@ -104,7 +104,6 @@ async function tab(url, offline = false, usb = false) {
 }
 const ready = async (page) => {
   await page.locator('#crewPanel').waitFor()
-  await page.locator('#preferences').evaluate((panel) => (panel.open = true))
   await page.locator('#loading').waitFor({ state: 'hidden' })
   assert.equal(await page.locator('canvas.world').count(), 1)
 }
@@ -148,10 +147,14 @@ async function lineup(page, numbers) {
     numbers,
   )
   assert.deepEqual(await page.locator('#seats strong small').allTextContents(), numbers.map(String))
+  await page.click('#closeSeats')
+  await page.click('#crewFollow')
   assert.deepEqual(
-    (await page.locator('#crewFollow option').allTextContents()).map((s) => s.split(' · ')[1]),
+    (await page.getByRole('option').allTextContents()).map((s) => s.split(' · ')[1]),
     numbers.map(String),
   )
+  await page.keyboard.press('Escape')
+  await page.click('#showSeats')
 }
 async function scoreFeedback(page, pad) {
   await page.waitForFunction(() => window.impacts.some((h) => h.strongMagnitude === 0.8))
@@ -206,6 +209,7 @@ try {
     p.on('websocket', (ws) =>
       ws.on('framereceived', ({ payload }) => replies.push(String(payload))),
     )
+    await p.click('#controllerSetup')
     await p.selectOption('#rumbleOutput', '0')
     await p.waitForFunction(() =>
       document.querySelector('#rumbleState').textContent.includes('connected'),
@@ -215,6 +219,7 @@ try {
     await p.waitForTimeout(450)
     assert.deepEqual(replies, ['ready', 'pulse'])
     await steer(p, [0, 0, 1, 0])
+    await p.click('#backToSeats')
     await p.click('#crewStart')
     await p.waitForFunction(() => window.impacts.length > 0)
     await p.click('#matchToggle')
@@ -237,8 +242,10 @@ try {
     window.paired = window.testPads
     window.testPads = []
   })
+  await local.click('#controllerSetup')
   await local.waitForSelector('#padHelp:visible')
   assert.match(await local.innerText('#padHelp'), /USB or Bluetooth.*Press any button/)
+  await local.click('#backToSeats')
   await local.click('#closeSeats')
   await drag(local)
   await stationary(local)
@@ -247,8 +254,11 @@ try {
     await local.click(seat(i * 2))
     const col = String(1 + 4 * (i % 3))
     await coachCall(local, 'Column ' + col + ' · High · ' + (col === '5' ? 'Cube' : 'Cone'))
-    assert.equal(await local.inputValue('#crewCamera'), 'station')
-    assert.equal(await local.inputValue('#crewFollow'), (i < 3 ? 'Blue ' : 'Red ') + ((i % 3) + 1))
+    assert.equal(await local.innerText('#crewCamera'), 'Station · track')
+    assert.equal(
+      (await local.innerText('#crewFollow')).split(' · ')[0],
+      (i < 3 ? 'Blue ' : 'Red ') + ((i % 3) + 1),
+    )
     await local.waitForFunction((c) => document.querySelector('#coachPin').textContent === c, col)
     assert.ok(await local.locator('#coachPin').isVisible())
     assert.equal(await local.locator('#coachGrid .selected').count(), 1)
@@ -260,12 +270,13 @@ try {
   }
   await local.click(seat(2))
   await local.click('#closeSeats')
-  await local.selectOption('#crewCamera', 'top')
+  await local.click('#crewCamera')
+  await local.getByRole('option', { name: 'Overhead', exact: true }).click()
   await local.click('#showSeats')
   await local.click(seat(3))
   await coachCall(local, 'Column 5 · High · Cube')
   await lineup(local, [2075, 1414, 4607, 5419, 3655, 6672])
-  assert.equal(await local.inputValue('#crewCamera'), 'station')
+  assert.equal(await local.innerText('#crewCamera'), 'Station · track')
   await local.click('#closeSeats')
   const beforeDrag = await local.locator('#crewWorld').screenshot()
   await drag(local)
@@ -273,17 +284,35 @@ try {
   await stationary(local)
   await local.click('#showSeats')
   await local.evaluate(() => (window.testPads = window.paired))
-  await local.waitForFunction(() => document.querySelector('#operatorPad').value === '1')
-  assert.equal(await local.inputValue('#driverPad'), '0')
-  assert.equal(await local.inputValue('#response'), 'cubic')
-  await local.selectOption('#stickLayout', 'left')
-  await local.selectOption('#response', 'linear')
+  await local.waitForFunction(() =>
+    document.querySelector('#operatorPad').textContent.includes('Pad 2'),
+  )
+  assert.equal(await local.innerText('#driverPad'), 'Pad 1 · Xbox')
+  assert.equal(await local.innerText('#response'), 'Cubic')
+  await local.click('#controllerSetup')
+  await local.click('#response')
+  await local.getByRole('listbox').waitFor()
+  await local.keyboard.press('Escape')
+  await local.getByRole('listbox').waitFor({ state: 'hidden' })
+  await local.click('#operatorPad')
+  await local.getByRole('option', { name: /Pad 1/ }).click()
+  assert.equal(await local.innerText('#driverPad'), 'Keyboard')
+  await local.click('#operatorPad')
+  await local.getByRole('option', { name: /Pad 2/ }).click()
+  await local.click('#driverPad')
+  await local.getByRole('option', { name: /Pad 1/ }).click()
+  if (process.env.ARCADE_SCREENSHOTS) await local.screenshot({ path: 'output/pads.png' })
+  await local.click('#stickLayout')
+  await local.getByRole('option', { name: 'Left stick', exact: true }).click()
+  await local.click('#response')
+  await local.getByRole('option', { name: 'Linear', exact: true }).click()
   assert.equal(await local.textContent('#translateStick'), 'Left stick')
   assert.equal(await local.textContent('#rotateStick'), 'Right stick')
   assert.equal(await local.isChecked('#invertRotation'), false)
   await local.check('#invertRotation')
   assert.equal(await local.textContent('#rotateStick'), 'Right stick (inverted)')
   await steer(local, [1, 0, 0, 0])
+  await local.click('#backToSeats')
   await local.click('#crewStart')
   await local.waitForFunction(() => window.impacts.length >= 2)
   await local.waitForFunction(() => window.sounds.some((s) => s.channel === 'coach'))
@@ -306,7 +335,8 @@ try {
     ),
   )
   assert.ok((await offset(local)) < 1, 'Tracking must hold a strafing robot in the center')
-  await local.selectOption('#crewCamera', 'fixed')
+  await local.click('#crewCamera')
+  await local.getByRole('option', { name: 'Station · fixed', exact: true }).click()
   await local.waitForFunction(
     () =>
       Math.abs(
@@ -318,23 +348,31 @@ try {
   assert.ok((await offset(local)) > 60, 'Fixed station must let the robot move off center')
   assert.deepEqual(await impacts(local), hits)
   await local.click('#showSeats')
-  await local.locator('#crowdVolume').fill('0')
+  await local.click('#controllerSetup')
+  await local.getByRole('tab', { name: 'Audio' }).click()
+  await local.getByRole('slider', { name: 'Crowd' }).press('Home')
+  await local.getByRole('tab', { name: 'Controllers' }).click()
   await local.uncheck('#rumble')
+  await local.click('#backToSeats')
   await local.click('#crewReset:visible, .matchHud:not([inert]) #matchReset')
   await local.reload()
   await ready(local)
   assert.equal(await local.inputValue('[aria-label="Username"]'), 'Driver 14')
-  assert.equal(await local.inputValue('#stickLayout'), 'left')
-  assert.equal(await local.inputValue('#response'), 'linear')
+  assert.equal(await local.innerText('#stickLayout'), 'Left stick')
+  assert.equal(await local.innerText('#response'), 'Linear')
   assert.equal(await local.isChecked('#rumble'), false)
   assert.equal(await local.inputValue('#crowdVolume'), '0')
   assert.equal(await local.isChecked('#invertRotation'), true)
   await local.click(seat(2))
   await local.click(seat(3))
-  await local.selectOption('#stickLayout', 'right')
+  await local.click('#controllerSetup')
+  await local.click('#stickLayout')
+  await local.getByRole('option', { name: 'Right stick', exact: true }).click()
   assert.equal(await local.textContent('#rotateStick'), 'Left stick (inverted)')
   await local.uncheck('#invertRotation')
-  await local.selectOption('#response', 'cubic')
+  await local.click('#response')
+  await local.getByRole('option', { name: 'Cubic', exact: true }).click()
+  await local.click('#backToSeats')
   await local.click('#crewStart')
   await press(local, 2, true)
   await status(local, 'Mid node')
@@ -350,7 +388,9 @@ try {
   await press(local, 7, false, 0)
   await local.click('#crewReset:visible, .matchHud:not([inert]) #matchReset')
   await local.click(seat(3))
+  await local.click('#controllerSetup')
   await local.check('#rumble')
+  await local.click('#backToSeats')
   // A drop by itself is silent. Align again once the cube lands to
   // recover it using the AI operator, then wait for a settled score.
   await press(local, 7, true, 0)
@@ -382,12 +422,15 @@ try {
   await local.click('#crewReset:visible, .matchHud:not([inert]) #matchReset')
   await local.click(seat(3))
   await local.evaluate(() => (window.testPads[0] = null))
-  await local.waitForFunction(() => document.querySelector('#driverPad').value === '')
-  assert.equal(await local.inputValue('#operatorPad'), '1')
+  await local.waitForFunction(() =>
+    document.querySelector('#driverPad').textContent.includes('Keyboard'),
+  )
+  assert.equal(await local.innerText('#operatorPad'), 'Pad 2 · PS5')
   await local.click('#crewReset:visible, .matchHud:not([inert]) #matchReset')
   await status(local, 'Stowed')
   await local.click('#closeSeats')
-  await local.selectOption('#crewCamera', 'station')
+  await local.click('#crewCamera')
+  await local.getByRole('option', { name: 'Station · track', exact: true }).click()
   await local.click('#showSeats')
   await local.setViewportSize({ width: 360, height: 720 })
   await local.click(seat(6))
@@ -406,6 +449,7 @@ try {
     await host.click('#teamLink')
     await ready(host)
     await host.click(seat(2))
+    await host.click('#inviteArea summary')
     await host.click('#invite')
     await host.waitForSelector('#invitation:visible')
     const url = await host.inputValue('#invitation')
@@ -420,7 +464,7 @@ try {
     await host.waitForSelector(seat(3) + ':has-text("Alex")')
     await host.waitForSelector(seat(3) + ':disabled')
     await coachCall(guest, 'Column 5 · High · Cube')
-    assert.equal(await guest.inputValue('#crewCamera'), 'station')
+    assert.equal(await guest.innerText('#crewCamera'), 'Station · track')
     assert.match(await guest.innerText('#coachCue'), /Y \/ △/)
     await host.click('#crewStart')
     await press(guest, 3, true)
@@ -445,7 +489,8 @@ try {
       assert.equal(await page.locator('#coachGrid .cube.filled.ours').count(), 1)
     }
     assert.equal(await host.textContent('#coachCall'), await guest.textContent('#coachCall'))
-    await host.selectOption('#crewCamera', 'field')
+    await host.click('#crewCamera')
+    await host.getByRole('option', { name: 'Field', exact: true }).click()
     await stationary(guest)
     await host.click('#matchReset')
     for (const page of [host, guest]) {
@@ -465,7 +510,7 @@ try {
     await host.click('#showSeats')
     await guest.click('#spectate')
     await host.waitForSelector(seat(3) + ':enabled')
-    assert.equal(await host.inputValue('#crewCamera'), 'field')
+    assert.equal(await host.innerText('#crewCamera'), 'Field')
     await guest.click(seat(8))
     await host.waitForSelector(seat(8) + ':disabled')
     for (const p of [host, guest]) await lineup(p, [2075, 1414, 4607, 5419, 9414, 6672])

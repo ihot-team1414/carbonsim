@@ -6,90 +6,74 @@
   font-display: swap;
 }
 :root {
-  --lime: #c0fa4c;
+  --teal: #48ded2;
   --sport: Barlow, Impact, sans-serif;
   --plate: #11161ef5;
   --round: 8px;
   --ring: 0 0 0 1px #d8edff26, 0 6px 25px #0003;
 }
+.fieldBackdrop {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: #162632;
+}
+.fieldBackdrop .crewTag {
+  display: none;
+}
 .launch,
 .locker {
   position: fixed;
   inset: 0;
-  overflow: auto;
-  color: white;
-  isolation: isolate;
-  --margin: clamp(24px, 6vw, 120px);
-  padding: max(22px, env(safe-area-inset-top)) var(--margin) max(26px, env(safe-area-inset-bottom));
-  background: radial-gradient(ellipse at 77% 36%, #445468, #141e2b 44%, #080c12 80%);
   display: flex;
-  flex-direction: column;
+  padding: max(16px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom));
+  background: #05101855;
+  color: white;
+  overflow: auto;
+  overscroll-behavior: contain;
 }
-.launch::before,
-.launchArt::after {
-  content: '';
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: -1;
+.launchPanel,
+.locker > section {
+  margin: auto;
+  min-width: 0;
+  flex: none;
+  padding: clamp(16px, 2.4vw, 28px);
+  background: linear-gradient(138deg, #15212df7, #0c131ef7 75%);
+  backdrop-filter: blur(17px);
+  border-radius: 22px;
+  border: 1px solid #e6faff2b;
+  box-shadow:
+    0 20px 80px #0007,
+    0 3px 15px #0005,
+    inset 0 1px #ffffff08;
 }
-.launch::before {
-  background:
-    repeating-linear-gradient(112deg, transparent 0 100px, #ffffff04 101px 102px),
-    linear-gradient(90deg, #070b10 0%, #070b10b8 33%, transparent 64%);
+.launchPanel {
+  width: min(100%, 500px);
 }
-.launchArt {
-  position: fixed;
-  z-index: -1;
-  inset: 0;
-  pointer-events: none;
-  overflow: hidden;
+.launchTitle {
+  position: relative;
+  isolation: isolate;
+  padding: 10px 0 6px;
 }
-.launchArt::after {
-  inset: 65% -30% -50% 0;
-  transform: perspective(360px) rotateX(62deg);
-  transform-origin: 50% 0;
-  background:
-    linear-gradient(90deg, #90add31e 1px, transparent 1px),
-    linear-gradient(#90add31e 1px, transparent 1px);
-  background-size: 80px 50px;
-  mask-image: radial-gradient(ellipse at center, black, transparent 67%);
-}
-.launchArt img {
+.launchTitle img {
   position: absolute;
-  width: min(65vw, 106vh);
-  right: 1%;
+  right: 0;
   top: 50%;
   transform: translateY(-50%);
-  filter: drop-shadow(0 22px 25px #0008);
+  height: 130%;
+  max-width: 44%;
+  object-fit: contain;
+  z-index: -1;
+  filter: drop-shadow(0 6px 6px #0005);
 }
-.launchArt span {
-  position: absolute;
-  right: 6%;
-  top: 49%;
-  transform: translateY(-57%) skewX(-10deg);
-  font: 800 min(59vw, 92vh)/1 var(--sport);
-  color: transparent;
-  -webkit-text-stroke: 1px #dff2ff30;
-  letter-spacing: -0.04em;
-}
-.season2024 .launchArt img {
-  width: min(56vw, 89vh);
-  right: 5%;
-  mask-image:
-    linear-gradient(90deg, transparent, #000 10%, #000 92%, transparent),
-    linear-gradient(transparent, #000 6%, #000 92%, transparent);
-  mask-composite: intersect;
-  filter: contrast(1.08);
-}
-.season2024 {
-  background: radial-gradient(ellipse at 75% 23%, #313b50, #0b101a 50%, #06090e 72%);
+.season2024 .launchTitle img {
+  mask-image: radial-gradient(ellipse, black 48%, transparent 73%);
 }
 .launchTop,
 .teamLogo,
 .seasonPicker,
 .playerName,
-.launchCaption,
 .seasonKicker {
   display: flex;
   align-items: center;
@@ -97,26 +81,24 @@
 .launchTop {
   justify-content: space-between;
   gap: 15px;
-  margin-bottom: 28px;
+  margin-bottom: 20px;
 }
 .teamLogo,
-.seasonKicker,
-.launchCaption {
+.seasonKicker {
   font-weight: 780;
   letter-spacing: 0.16em;
   text-transform: uppercase;
   font-size: 12px;
   gap: 9px;
 }
-.teamLogo b,
-.launchCaption b {
+.teamLogo b {
   font: 800 italic 30px/1 var(--sport);
   letter-spacing: 0;
 }
 .teamLogo i {
   width: 23px;
   height: 21px;
-  background: repeating-linear-gradient(90deg, var(--lime) 0 5px, transparent 5px 9px);
+  background: repeating-linear-gradient(90deg, var(--teal) 0 5px, transparent 5px 9px);
   transform: skew(-19deg);
 }
 .seasonPicker {
@@ -127,7 +109,7 @@
   gap: 4px;
 }
 .seasonPicker a {
-  padding: 10px 19px;
+  padding: 10px 12px;
   font-weight: 650;
   font-size: 13px;
   text-decoration: none;
@@ -149,13 +131,15 @@
   color: #b8c8d8;
 }
 .playerName:focus-within {
-  border-color: var(--lime);
+  border-color: var(--teal);
 }
 .playerName input {
-  width: 135px;
+  width: 100%;
+  min-width: 0;
   background: none;
   border: none;
   outline: none !important;
+  box-shadow: none;
   color: white;
   padding: 0;
   font-size: 14px;
@@ -164,16 +148,15 @@
   color: #aab6c3;
 }
 .launchBody {
-  margin: auto 0;
-  width: clamp(324px, 30vw, 470px);
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   gap: 14px;
-  padding-bottom: 2vh;
 }
 .seasonKicker {
-  color: var(--lime);
-  font-size: 13px;
-  letter-spacing: 0.18em;
+  color: var(--teal);
+  font-size: 11px;
+  letter-spacing: 0.13em;
 }
 .seasonKicker em {
   height: 1px;
@@ -182,12 +165,12 @@
 }
 .launch h1,
 .locker h1 {
-  font: 800 clamp(84px, min(10vw, 15vh), 178px)/0.84 var(--sport);
+  font: 800 clamp(52px, 14vw, 82px)/0.84 var(--sport);
   text-transform: uppercase;
   letter-spacing: -0.025em;
   transform: skew(-9deg);
   width: max-content;
-  margin: 0 0 18px;
+  margin: 8px 0 0 4px;
 }
 .modeList {
   display: grid;
@@ -220,18 +203,18 @@
     sans-serif;
 }
 .modeList button[aria-pressed='true'] {
-  border-color: #bffa4cb0;
-  background: #222d2c;
+  border-color: #43dfd3bf;
+  background: #14323a;
   color: white;
-  box-shadow: inset 3px 0 var(--lime);
+  box-shadow: inset 3px 0 var(--teal);
 }
 .modeList button[aria-pressed='true'] svg {
-  color: var(--lime);
+  color: var(--teal);
 }
 .primaryPlay {
-  background: var(--lime);
+  background: var(--teal);
   border: 0;
-  color: #111805;
+  color: #042527;
   justify-content: space-between;
   min-height: 58px;
   font: 800 24px/1 var(--sport);
@@ -239,21 +222,7 @@
   letter-spacing: 0.04em;
 }
 .primaryPlay:hover:enabled {
-  background: #d2ff79;
-}
-.launchCaption {
-  position: fixed;
-  right: 6%;
-  bottom: 6%;
-  font-size: 10px;
-  color: #ccd7e1;
-  line-height: 1.5;
-}
-.launchCaption b {
-  font-size: 39px;
-  color: white;
-  border-right: 1px solid #ffffff40;
-  padding-right: 14px;
+  background: #79f1e4;
 }
 .preflight summary {
   cursor: pointer;
@@ -285,103 +254,55 @@
   border-radius: 6px;
   padding-inline: 8px;
 }
-@media (max-width: 830px) {
-  .launch {
-    --margin: 20px;
-  }
+@media (max-width: 490px) {
   .teamLogo {
     font-size: 0;
     gap: 4px;
   }
-  .launchTop {
-    gap: 8px;
-  }
   .seasonPicker a {
-    padding: 9px 11px;
-  }
-  .seasonPicker span {
-    display: none;
-  }
-  .playerName input {
-    width: 105px;
-  }
-  .launchCaption {
-    display: none;
-  }
-}
-@media (max-width: 670px) {
-  .launch {
-    background: radial-gradient(ellipse at 75% 23%, #374456, #090d14 53%);
-    padding-top: max(14px, env(safe-area-inset-top));
+    font-size: 12px;
+    padding: 9px 10px;
   }
   .launchTop {
-    margin-bottom: 0;
-  }
-  .launchArt {
-    position: absolute;
-    top: 53px;
-    height: clamp(250px, 41dvh, 405px);
-  }
-  .launchArt img,
-  .season2024 .launchArt img {
-    height: 100%;
-    width: auto;
-    right: -7%;
-  }
-  .launchArt span {
-    font-size: 36vh;
-  }
-  .launchArt:after {
-    display: none;
-  }
-  .launchBody {
-    width: 100%;
-    margin-top: auto;
-    padding-top: clamp(80px, 21dvh, 230px);
-    padding-bottom: 0;
-    gap: 10px;
-  }
-  .launch h1 {
-    font-size: clamp(63px, 16vw, 96px);
-    text-shadow: 0 3px 20px #0009;
-    margin-bottom: 8px;
+    gap: 4px;
   }
   .seasonKicker {
-    font-size: 10px;
-    text-shadow: 0 2px 4px black;
-    gap: 6px;
+    font-size: 9px;
+    gap: 5px;
   }
   .seasonKicker em {
-    width: 14px;
+    width: 12px;
+  }
+  .launchTitle img {
+    max-width: 38%;
   }
   .modeList button {
-    min-height: 54px;
-    padding: 8px 14px;
+    padding: 8px 11px;
+    gap: 10px;
   }
   .modeList button span {
     font-size: 15px;
   }
-  .primaryPlay {
-    min-height: 52px;
-  }
-  .launchTop .playerName {
-    padding: 0 8px;
-    gap: 4px;
-    min-height: 40px;
-  }
-  .launchTop .playerName input {
-    width: 82px;
-    font-size: 13px;
-  }
-  .teamLogo b {
-    font-size: 23px;
-  }
-  .teamLogo i {
-    width: 15px;
-    height: 17px;
+  .modeList small {
+    font-size: 11px;
+    white-space: normal;
   }
 }
-
+@media (max-height: 720px) {
+  .launchTop {
+    margin-bottom: 10px;
+  }
+  .launchBody {
+    gap: 9px;
+  }
+  .launch h1 {
+    font-size: 54px;
+  }
+  .modeList button {
+    min-height: 48px;
+    padding-block: 7px;
+  }
+}
 /* Keep the controls near the field edges. Use the same clock and score type in each game. */
 body.quiet header,
 body:not(.teamMode) header {
@@ -404,7 +325,7 @@ body:not(.teamMode) #scoreboard b {
   letter-spacing: 0.012em;
 }
 body:not(.teamMode) #scoreboard > .clockStat {
-  color: var(--lime);
+  color: var(--teal);
 }
 body:not(.teamMode) #scoreboard #gameTime {
   color: white;
@@ -417,12 +338,12 @@ body:not(.teamMode) #scoreboard :is(#gameTime, #gamePieces, #awayPoints) {
   padding: 9px;
   font-weight: 640;
   text-decoration: none;
-  color: var(--lime);
+  color: var(--teal);
   font-size: 12px;
 }
 body:not(.teamMode) .scrub #play {
   color: #0b151a;
-  background: var(--lime);
+  background: var(--teal);
 }
 @media (max-width: 560px) {
   body:not(.teamMode) #scoreboard {
@@ -436,21 +357,183 @@ body:not(.teamMode) .scrub #play {
     font-size: 18px;
   }
 }
-@media (max-width: 670px) and (min-height: 670px) {
-  .launchBody {
-    margin-top: 0;
-    padding-top: clamp(183px, 29dvh, 315px);
-  }
-  .launchArt {
-    height: clamp(195px, 32dvh, 345px);
-  }
-  .launchArt img,
-  .season2024 .launchArt img {
-    right: 0;
-  }
-}
-
 header a.team-mark {
   color: white;
   text-decoration: none;
+}
+
+/* Match and setup controls, including the Radix portal above the field. */
+[data-slot='select-trigger'] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  min-height: 36px;
+  padding: 8px 11px;
+  font-weight: 550;
+  background: #202c3b;
+  border: 1px solid #ffffff1c;
+  border-radius: 8px;
+  color: white;
+  font-size: 13px;
+}
+[data-slot='select-trigger'] > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+[data-slot='select-trigger'] svg {
+  flex: none;
+  color: #aec5d7;
+}
+[data-slot='select-trigger'][data-state='open'] {
+  box-shadow: 0 0 0 1px var(--teal);
+}
+[data-slot='select-content'] {
+  z-index: 100;
+  overflow: auto;
+  min-width: var(--radix-select-trigger-width);
+  max-width: calc(100vw - 20px);
+  max-height: min(330px, var(--radix-select-content-available-height));
+  background: #131d29;
+  padding: 5px;
+  border-radius: 11px;
+  box-shadow: var(--ring);
+}
+[data-slot='select-item'] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 15px;
+  padding: 9px 12px;
+  min-height: 36px;
+  border-radius: 6px;
+  font-size: 13px;
+  outline: none;
+  cursor: pointer;
+  color: #e3ebf5;
+}
+[data-slot='select-item'][data-highlighted] {
+  background: #27394c;
+}
+[data-slot='select-item'][data-state='checked'] {
+  color: var(--teal);
+}
+.preflight label {
+  min-width: 0;
+}
+.preflight > div {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+[data-slot='slider'][data-control] {
+  display: flex;
+  align-items: center;
+  position: relative;
+  touch-action: none;
+  min-width: 0;
+  width: 100%;
+  height: 26px;
+  cursor: pointer;
+}
+[data-control] [data-slot='slider-track'] {
+  position: relative;
+  height: 6px;
+  flex: 1;
+  border-radius: 9px;
+  background: #425269;
+}
+[data-control] [data-slot='slider-range'] {
+  position: absolute;
+  height: 100%;
+  background: var(--c, var(--teal));
+  border-radius: inherit;
+}
+[data-control] [data-slot='slider-thumb'] {
+  display: block;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 4px #0007;
+  transition: box-shadow 0.14s;
+}
+[data-control] [data-slot='slider-thumb']:is(:hover, :focus-visible) {
+  outline: none;
+  box-shadow: 0 0 0 5px #48ded237;
+}
+#review [data-control='seek'] {
+  flex: 1;
+}
+.reviewing [data-control='seek'] {
+  --c: #ec9e4c;
+}
+.scrub [data-control='time'] {
+  align-self: center;
+}
+body:not(.teamMode) :is(#viewMenu, #speeds) {
+  position: fixed;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  padding: 16px;
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  background: var(--surface);
+  box-shadow:
+    var(--ring),
+    0 16px 64px #0008,
+    0 0 0 100vmax #02091155;
+}
+body:not(.teamMode) #viewMenu {
+  width: min(345px, 100vw - 32px);
+}
+body:not(.teamMode) #speeds {
+  min-width: min(238px, 100vw - 32px);
+}
+body:has(.menu:not([hidden])) :is(header, .transport):has(.menu:not([hidden])) {
+  z-index: 9;
+}
+@supports (appearance: base-select) {
+  body [data-slot='native-select'],
+  body [data-slot='native-select']::picker(select) {
+    appearance: base-select !important;
+  }
+  [data-slot='native-select']::picker(select) {
+    background: #141f2c;
+    color: #deeafa;
+    border: 1px solid #ffffff29;
+    border-radius: 10px;
+    padding: 5px;
+    box-shadow: var(--ring);
+    margin-block: 5px;
+    max-height: min(320px, 55dvh);
+    max-width: calc(100vw - 20px);
+  }
+  [data-slot='native-select'] option {
+    padding: 9px 12px;
+    min-height: 34px;
+    border-radius: 6px;
+    background: none;
+    color: #dae5f1;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  [data-slot='native-select'] option:is(:hover, :focus) {
+    background: #2c3c4c;
+  }
+  [data-slot='native-select'] option:checked {
+    color: var(--teal);
+  }
+  [data-slot='native-select']::picker-icon {
+    color: #afc4d5;
+    margin-left: auto;
+  }
+  .selectWrap > .icon,
+  .replaySelects label > .icon {
+    display: none;
+  }
+  body .selectWrap select,
+  body .replaySelects select {
+    padding: 0 11px;
+    align-items: center;
+  }
 }

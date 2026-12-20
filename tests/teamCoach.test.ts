@@ -206,7 +206,7 @@ test('the coach finishes speech, discards taken targets and calls the latest col
   game.time += 1.4
   const redirected = game.frame().coach[0].calls[0]!.pickup!
   expect(redirected.source).not.toBe('floor')
-  expect(say()).toBe(describePickup(redirected, 0).voice.replace('next', 'change'))
+  expect(say()).toBe(describePickup(redirected, 0).voice)
   b.held = redirected.piece
   game.time += 0.04
   b.collectedAt = game.time
@@ -273,7 +273,7 @@ test('coach pushes for the link through a wrong intake, then adapts when the ope
   expect(objection.voice).toBe('wrongCone')
   expect(objection.call.objection).toBe(true)
   expect(cue(b, 0, objection.call, false)).toContain('RT / R2 / V')
-  expect(update(2.6).voice).toBe('againCone')
+  expect(update(2.6).voice).toBeUndefined()
   fill(8)
   expect(update(0.12, true).call.objection).toBeUndefined()
   expect(update(2.8).voice).toBe('acceptCube')
@@ -357,7 +357,7 @@ test('a parked robot changes the route and then the scoring column for either al
     expect(moved.c.id).not.toBe(4)
     expect(moved.c.piece).toBe('cube')
     const newCall = say(10.5)
-    expect(newCall.id).toBe('redirect' + column(i, newCall.c.id))
+    expect(newCall.id).toBe('node' + column(i, newCall.c.id))
     expect(say(16).id).toBeUndefined()
   }
 })
@@ -410,4 +410,75 @@ test('a moving cut across the route gets a wait, then clears without a stale det
   at(4, true)
   expect(at(6.5)).toBe('open')
   expect(at(7)).toBeUndefined()
+})
+
+test('a follow-up uses the current score and drops superseded calls on both alliances', () => {
+  for (const i of [0, 3]) {
+    const frame = new TeamGame().frame()
+    const team = +(i >= 3)
+    frame.time = 30
+    const b = frame.robots[i]
+    b.collectedAt = 28
+    b.x = reflect(dock - 5, i)
+    const call = { ...frame.coach[team].calls[0]!, points: 10, link: true }
+    const c = new Commentary()
+    const first = c.choose(frame, i, call, false, 'keys')!
+    expect(first).toMatch(/^node/)
+    expect(c.reason(frame, i, call)).toBe('link')
+    frame.scores[1 - team] = 10
+    expect(c.reason(frame, i, call)).toBe('tie')
+    frame.scores[1 - team] = 7
+    expect(c.followUp(first, frame, i, call)).toBe('linkClose')
+    expect(c.followUp(first, frame, i, call)).toBeUndefined()
+    frame.scores[1 - team] = 20
+    expect(c.current('linkClose', frame, i, call)).toBeFalse()
+    const changed = { ...call, id: call.id + 9 }
+    frame.time += 0.2
+    c.choose(frame, i, changed, false, 'keys', true)
+    expect(c.current(first, frame, i, changed)).toBeTrue()
+    const board = frame.coach[team].board
+    const original = board[call.id]
+    board[call.id] = call.piece
+    expect(c.current(first, frame, i, changed)).toBeFalse()
+    board[call.id] = original
+    frame.time += 0.25
+    c.choose(frame, i, changed, false, 'keys', true)
+    expect(c.current(first, frame, i, changed)).toBeFalse()
+    expect(c.followUp(first, frame, i, changed)).toBeUndefined()
+    b.held = null
+    expect(c.current(first, frame, i, call)).toBeFalse()
+  }
+})
+
+test('driving past several grid nodes never produces a stream of hybrid corrections', () => {
+  const f = new TeamGame().frame()
+  const b = f.robots[1]
+  Object.assign(b, { x: dock - 4, collectedAt: 8 })
+  f.time = 10
+  const director = new Commentary()
+  const call = f.coach[0].calls[1]!
+  expect(director.choose(f, 1, call, false, 'keys')).toBe('node5')
+  Object.assign(b, { x: dock - 0.3, vz: 2.1, task: 'hybrid' })
+  for (let j = 0; j < 100; j++) {
+    f.time += 0.07
+    const id = 18 + Math.floor(j / 25)
+    const words = director.choose(f, 1, { ...call, id }, false, 'keys')
+    expect(words?.startsWith('node') ?? false).toBeFalse()
+  }
+})
+
+test('a brief late pickup gap does not send the driver home before the balance cutoff', () => {
+  const frame = new TeamGame().frame()
+  frame.robots[0].held = null
+  const director = new Commentary()
+  const say = (left: number) => {
+    frame.time = duration - left
+    return director.choose(frame, 0, null, false, 'keys')
+  }
+  expect(say(22.5)).toBeUndefined()
+  expect(say(21.9)).toBeUndefined()
+  frame.time += 0.1
+  director.choose(frame, 0, frame.coach[0].calls[0], false, 'keys', true)
+  expect(say(16)).toBeUndefined()
+  expect(say(15)).toBe('return')
 })

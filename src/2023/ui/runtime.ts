@@ -1,3 +1,4 @@
+import { setRange } from '../../../shared/ui/RangeControl'
 import {
   showOwners,
   pickups,
@@ -170,10 +171,6 @@ let lab: Pose = [...q0],
   mode = 'forward'
 const num = (v: number) => v.toFixed(2)
 const degrees = (v: number) => v.toFixed(1) + '°'
-const setRange = (el: HTMLInputElement, v: number) => {
-  el.value = String(v)
-  el.style.setProperty('--progress', (100 * (+el.value - +el.min)) / (+el.max - +el.min) + '%')
-}
 installChrome(speed, playbackRates, (rate) => (speed = rate))
 const metrics = all('.metric')
 const setActive = (selector: string, f: (el: HTMLElement) => boolean) =>
@@ -2324,7 +2321,7 @@ document.onkeydown = (e) => {
   if (dialog.open || e.ctrlKey || e.metaKey || e.altKey) return
   const target = e.target as HTMLElement
   if (target.matches('select')) return
-  const slider = target.matches('input[type=range]')
+  const slider = target.matches('input[type=range],[role=slider]')
   const focused = target.matches(
     'button:focus-visible,summary:focus-visible,input:focus-visible,a:focus-visible',
   )

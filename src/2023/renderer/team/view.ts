@@ -100,8 +100,8 @@ export async function teamView(host: HTMLElement) {
   let lastPin: string
   const prev = new T.Vector3()
   const tag = new T.Vector3()
-  const pickupPin = host.querySelector<HTMLElement>('#pickupPin')!
-  const pin = host.querySelector<HTMLElement>('#coachPin')!
+  const pickupPin = host.querySelector<HTMLElement>('#pickupPin')
+  const pin = host.querySelector<HTMLElement>('#coachPin')
   const resize = () => {
     const w = host.clientWidth,
       h = host.clientHeight
@@ -167,6 +167,9 @@ export async function teamView(host: HTMLElement) {
           72,
           104,
         )
+      } else if (view === 'demo') {
+        controls.target.set(cx, 0, cz)
+        camera.position.set(cx + 4.2, 7.7, cz + 10.1)
       } else if (view === 'follow') {
         controls.target.copy(target)
         camera.position.copy(target).add(new T.Vector3(5.4 * side(index), 3.9, 0.35))
@@ -263,6 +266,7 @@ export async function teamView(host: HTMLElement) {
     for (const p of ['cone', 'cube'] as const)
       for (let i = count[p]; i < pool[p].length; i++) pool[p][i].visible = false
     render()
+    if (!pin || !pickupPin) return
     const w = host.clientWidth,
       h = host.clientHeight
     let pinX = Infinity,

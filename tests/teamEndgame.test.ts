@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { matchResults } from '../src/2023/team/results'
 import { TeamGame, duration, names } from '../src/2023/team/game'
 import { endgame, returnTime, docked } from '../src/2023/team/balance'
 import { stations, levelLimit, terrainPose } from '../src/2023/terrain'
@@ -121,7 +122,30 @@ test('spoken calls use the followed driver’s column, hand off from intake to p
   expect(options(f, 0, call, false, 'ps')).toContain('dockPS')
   expect(options(f, 0, call, false, 'keys')).toContain('dockKeys')
   b.docking = 'Balanced'
-  expect(options(f, 0, null, false, 'keys')).toEqual(['stable', 'keep'])
+  expect(options(f, 0, null, false, 'keys')).toEqual(['stable'])
   f.time = duration
   expect(options(f, 0, null, false, 'keys')).toEqual([])
+})
+
+test('results count actual hybrid pieces, prior crews, links and station points', () => {
+  const f = new TeamGame().frame()
+  f.time = duration
+  f.coach[0].board.splice(18, 3, 'cube', 'cone', 'cone')
+  f.coach[1].board[19] = 'cone'
+  f.robots[0].placed = [18, 19]
+  f.robots[3].placed = [19]
+  f.scores = [21, 2]
+  const result = matchResults(f)
+  expect(result).toMatchObject({ total: 4, cones: 3, cubes: 1 })
+  expect(result.alliances[0]).toMatchObject({
+    total: 3,
+    cones: 2,
+    cubes: 1,
+    links: 1,
+    points: 6,
+    station: 10,
+    rows: [0, 0, 3],
+  })
+  expect(result.alliances[0].robots[0]).toEqual({ total: 2, cones: 1, cubes: 1 })
+  expect(result.alliances[1].robots[0]).toEqual({ total: 1, cones: 1, cubes: 0 })
 })

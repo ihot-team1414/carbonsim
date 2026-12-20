@@ -1,3 +1,4 @@
+import { RangeControl } from '../../../shared/ui/RangeControl'
 import {
   Button,
   Label,
@@ -375,15 +376,7 @@ function Transport() {
             Replay
           </span>
           <span id="elapsed">0:00</span>
-          <Input
-            type="range"
-            id="seek"
-            min="0"
-            max="0"
-            defaultValue="0"
-            step="any"
-            aria-label="Elapsed match time"
-          />
+          <RangeControl id="seek" label="Elapsed match time" min={0} max={0} step={0.001} />
           <Button id="ahead5" title="Forward five seconds (→)" aria-label="Forward five seconds">
             +5s
           </Button>

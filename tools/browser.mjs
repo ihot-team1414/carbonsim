@@ -45,9 +45,10 @@ try {
         el.dispatchEvent(new Event('input', { bubbles: true }))
       }, value)
     const press = (key) => page.keyboard.press(key)
-    const rendered = () => page.evaluate(
-      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
-    )
+    const rendered = () =>
+      page.evaluate(
+        () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+      )
     assert.equal(await page.locator('[data-node]').count(), 27)
     assert.equal(await page.locator('aside').isVisible(), false)
     assert.equal(await page.locator('.transport').isVisible(), false)
@@ -160,7 +161,7 @@ try {
     }
     assert.equal(
       await page.locator('#pickup').evaluate((el) => getComputedStyle(el).backgroundColor),
-      'rgb(7, 121, 225)',
+      'rgb(9, 125, 121)',
     )
     await click('#guide')
     await page.locator('dialog[open]').waitFor({ timeout: 2000 })
@@ -343,7 +344,9 @@ try {
       )
       assert.equal(await read('#scoreCount'), '128 pts · 8 links')
       await scrub(1000)
-      await page.waitForFunction(() => document.querySelectorAll('[data-node].scored').length === 27)
+      await page.waitForFunction(
+        () => document.querySelectorAll('[data-node].scored').length === 27,
+      )
       assert.deepEqual(await page.locator('#scoreboard b').allTextContents(), atCompletion)
       // Stop on the first frame of the next grid. Cycling the practice
       // grid must preserve placement times, prior match and running clock.
@@ -371,7 +374,7 @@ try {
     await click('[data-phase]:text-is("Place")')
     await snap('offset')
     assert.match(await read('#status'), /2.0″ gap/)
-    await page.locator('#back').focus()
+    await page.locator('[data-control=back] [role=slider]').focus()
     await press('ArrowRight')
     await press('ArrowRight')
     assert.equal(await page.locator('#back').inputValue(), '3')
@@ -460,7 +463,9 @@ try {
     await snap('mobileGrid')
     // Deliberate miss, gravity, stationary recovery and a single score.
     await page.setViewportSize({ width: 1440, height: 900 })
-    await page.goto(pathToFileURL(resolve('output/Arm Lab.html')).href + '?seed=0&feed=32&traffic=0')
+    await page.goto(
+      pathToFileURL(resolve('output/Arm Lab.html')).href + '?seed=0&feed=32&traffic=0',
+    )
     await sceneReady(page)
     await press('Backslash')
     await scrub(975)
@@ -856,11 +861,16 @@ try {
       })
       return board()
     }
-    assert.deepEqual(await page.locator('#columnOwners b').allTextContents(), ['4607', '973', '1414'])
+    assert.deepEqual(await page.locator('#columnOwners b').allTextContents(), [
+      '4607',
+      '973',
+      '1414',
+    ])
     let start = await board()
     await page.locator('[data-id="4"]').dispatchEvent('click')
     assert.deepEqual(await board(), start)
-    let inferred = false, rolled = false
+    let inferred = false,
+      rolled = false
     const fullGrid = process.argv.includes('--grid')
     for (let i = 0; i < 16 && !rolled && (fullGrid || !inferred); i++) {
       await scrub(1000)
@@ -878,9 +888,10 @@ try {
         // handoff. Opening it must show the new command and seek cursor.
         // React can retain the same SVG across plans. Compare the samples
         // the driver sees so a stale curve still fails this check.
-        const curves = () => page.locator('#graph polyline').evaluateAll(
-          (lines) => lines.map((line) => line.getAttribute('points')),
-        )
+        const curves = () =>
+          page
+            .locator('#graph polyline')
+            .evaluateAll((lines) => lines.map((line) => line.getAttribute('points')))
         const prior = await curves()
         assert.equal(prior.length, 3)
         await press('Backslash')
@@ -934,7 +945,11 @@ try {
       await scrub(pos)
       await rendered()
       assert.deepEqual(await roster(), pos ? replacementRoster : originalRoster)
-      assert.deepEqual(await page.locator('#columnOwners b').allTextContents(), ['4607', '973', '1414'])
+      assert.deepEqual(await page.locator('#columnOwners b').allTextContents(), [
+        '4607',
+        '973',
+        '1414',
+      ])
     }
     await page.goto(sf12 + '&mode=live')
     await sceneReady(page)
@@ -967,7 +982,9 @@ try {
     if (fullGrid) {
       // Start without assignments. Leave just one high pole open on the
       // right, then enable the SF12 agreement at two different handoffs.
-      await page.goto(lesson + '?quality=low&seed=0&mode=live&match=2023cmptx_sf12m1&replace=2075&traffic=0')
+      await page.goto(
+        lesson + '?quality=low&seed=0&mode=live&match=2023cmptx_sf12m1&replace=2075&traffic=0',
+      )
       await sceneReady(page)
       await press('Backslash')
       for (const node of [6, 7, 15, 16, 17, 24, 25, 26]) {
@@ -978,7 +995,10 @@ try {
         await scrub(999)
         await press('Space')
         await ready()
-        assert.equal(await page.locator('[data-id="' + node + '"]').getAttribute('data-scored-by'), '1414')
+        assert.equal(
+          await page.locator('[data-id="' + node + '"]').getAttribute('data-scored-by'),
+          '1414',
+        )
       }
       assert.equal(await read('#gridPoints'), '35 pts · 2 links')
       await click('[data-piece="cube"]')

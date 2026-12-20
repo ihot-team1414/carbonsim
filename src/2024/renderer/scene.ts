@@ -222,10 +222,11 @@ export async function createScene(host: HTMLElement) {
     127,
   )
   controls.addEventListener('change', () => (dirty = true))
-  const decisions = host.querySelector<HTMLElement>('#decisions')!
+  const decisions = host.querySelector<HTMLElement>('#decisions')
   const pins: HTMLDivElement[] = []
   const projection = vec()
   function showDecisions(g: Frame) {
+    if (!decisions) return
     const w = host.clientWidth,
       h = host.clientHeight
     const occupied: { x: number; y: number; half: number }[] = []

@@ -1,5 +1,7 @@
 import { driveController } from '../../../../shared/ui/controller'
 import { readControls, idle } from '../../team/controls'
+import { Session, type Snapshot } from '../../team/session'
+import { preferences } from './controllerSettings'
 import { devices } from './devices'
 import { displayState, owned, type Room } from './room'
 import { matchAudio } from './sound'
@@ -9,13 +11,14 @@ export async function runTeam(room: Room, host: HTMLElement) {
   const controls = driveController('pressed')
   const audio = matchAudio()
   const seat = (role: number) => owned(room.state.read(), role)
-  const { setup, feedback, rumble, poll } = devices(seat)
+  const { feedback, rumble, poll } = devices(seat)
   room.start()
   const view = await teamView(host)
   window.addEventListener('keydown', (e) => {
+    if ((e.target as HTMLElement)?.closest('[role=listbox],[role=option]')) return
     const { review, archive } = room.state.read()
     if (review) {
-      if (e.code === 'Escape') room.closeReplay()
+      if (e.code === 'Escape') return room.closeReplay()
       if (
         e.target instanceof HTMLSelectElement ||
         (e.target as HTMLElement)?.closest('[role=slider],button')
@@ -44,7 +47,7 @@ export async function runTeam(room: Room, host: HTMLElement) {
       e.target instanceof HTMLSelectElement
     )
       return
-    if (room.state.read().open) return
+    if (room.state.read().open || (e.target as HTMLElement)?.closest('[role=slider]')) return
     if (e.code === 'Space' || e.code === 'ArrowDown') e.preventDefault()
     controls.press(e.code)
   })
@@ -65,7 +68,9 @@ export async function runTeam(room: Room, host: HTMLElement) {
           !/Xbox/i.test(driver.id)
         ? 'ps'
         : 'xbox'
-    const input = document.hidden ? idle() : readControls(controls.keys, driver, operator, setup)
+    const input = document.hidden
+      ? idle()
+      : readControls(controls.keys, driver, operator, preferences.read())
     room.tick(now, (now - before) / 1000, input)
     const { snapshot } = room.state.read()
     const enabled = rumble.checked && !document.hidden && !!snapshot?.running
@@ -74,10 +79,16 @@ export async function runTeam(room: Room, host: HTMLElement) {
     before = now
   }, 1000 / 60)
 
+  let waiting: Snapshot | undefined
   function draw() {
     const { snapshot, followed, camera, review } = displayState(room.state.read())
-    if (!snapshot) audio(undefined, false, followed, null, false, 'keys')
-    else {
+    if (!snapshot) {
+      // A guest can see the field before the first host packet. Keep this
+      // render-only lineup out of the room's seat and scoring state.
+      waiting ??= new Session().snapshot()
+      view(waiting.frame, waiting.teams, 'field', followed, false)
+      audio(undefined, false, followed, null, false, 'keys')
+    } else {
       const { frame, running, teams, owners } = snapshot
       const call = frame.coach?.[+(followed >= 3)]?.calls[followed % 3]
       audio(

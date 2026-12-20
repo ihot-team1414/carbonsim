@@ -12,8 +12,8 @@
   --color-muted-foreground: #a2afc1;
   --color-card: #131b27;
   --color-card-foreground: #f5f8ff;
-  --color-primary: var(--lime);
-  --color-primary-foreground: #101706;
+  --color-primary: var(--teal);
+  --color-primary-foreground: #042527;
   --color-secondary: #273143;
   --color-secondary-foreground: #eff5ff;
   --color-accent: #2d3949;
@@ -21,7 +21,7 @@
   --color-destructive: #ef445d;
   --color-border: #ffffff21;
   --color-input: #354052;
-  --color-ring: var(--lime);
+  --color-ring: var(--teal);
   --font-sans: Inter, system-ui, sans-serif;
 }
 @layer base {

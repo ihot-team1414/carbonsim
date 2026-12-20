@@ -11,15 +11,14 @@
   flex-wrap: wrap;
 }
 .reviewActions [role='status'] {
-  color: var(--lime);
+  color: var(--teal);
   display: flex;
   align-items: center;
   gap: 6px;
 }
 #archive {
-  margin: 0 auto;
-  width: min(100%, 970px);
-  padding: 3vh 0;
+  margin: auto;
+  width: min(100%, 930px);
   font-size: 13px;
 }
 #archive .crewTitle {
@@ -116,10 +115,10 @@
   font-size: 11px;
 }
 .statScroll button {
-  color: var(--lime);
+  color: var(--teal);
 }
 #archive .statScroll button {
-  color: var(--lime);
+  color: var(--teal);
   padding: 6px 10px;
 }
 .matchHud[data-review='true'] #coach {
@@ -188,7 +187,7 @@
   border-radius: 5px;
 }
 .matchScrub [data-slot='slider-range'] {
-  background: var(--lime);
+  background: var(--teal);
 }
 .matchScrub [data-slot='slider-thumb'] {
   display: block;
@@ -218,7 +217,7 @@
   color: #8e9db2;
 }
 #replayBar button,
-.reviewTransport select {
+.reviewTransport [data-slot='select-trigger'] {
   background: #243042;
   color: white;
   padding: 8px 12px;
@@ -231,7 +230,7 @@
   background: #394860;
 }
 #replayBar button[aria-label$=' replay']:not(:last-child) {
-  background: var(--lime);
+  background: var(--teal);
   color: #121922;
 }
 @media (max-width: 940px) {
@@ -289,12 +288,12 @@
     gap: 4px;
   }
   #replayBar .reviewTransport button,
-  .reviewTransport select {
+  .reviewTransport [data-slot='select-trigger'] {
     padding: 7px 6px;
     font-size: 12px;
     width: auto;
   }
-  .reviewTransport button span,
+  .reviewTransport button:not([role='combobox']) span,
   .reviewTransport output span {
     display: none;
   }

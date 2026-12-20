@@ -1,3 +1,4 @@
+import { RangeControl } from '../../../shared/ui/RangeControl'
 import {
   Button,
   Label,
@@ -456,7 +457,7 @@ function Transport() {
           </div>
           <div className="timeline">
             <Ticks />
-            <Input id="time" aria-label="Cycle time" type="range" min="0" max="1000" step="any" />
+            <RangeControl id="time" label="Cycle time" min={0} max={1000} step={0.01} />
             <Captions />
           </div>
           <Button aria-label="Loop cycle" id="loop" title="Loop cycle">

@@ -108,8 +108,15 @@ try {
   assert.ok(Math.abs((await elapsed()) - liveTime + 5) < 0.01)
   await page.locator('#ahead5').click()
   assert.equal(await page.locator('#goLive').isDisabled(), true)
-  await page.locator('#seek').fill('10')
-  assert.ok(Math.abs((await elapsed()) - 10) < 0.01)
+  const timeline = await page.locator('[data-control=seek] [data-slot=slider-track]').boundingBox()
+  await page.mouse.click(
+    timeline.x + (timeline.width * 10) / liveTime,
+    timeline.y + timeline.height / 2,
+  )
+  assert.ok(Math.abs((await elapsed()) - 10) < liveTime / timeline.width + 0.01)
+  const scrubbed = await elapsed()
+  await page.keyboard.press('ArrowRight')
+  assert.ok(Math.abs((await elapsed()) - scrubbed - 0.001) < 0.0001)
   await page.waitForFunction(() => !!document.querySelector('#decisions > .chosen:not([hidden])'))
   await page.waitForTimeout(400)
   await capture('review')
@@ -251,7 +258,8 @@ try {
   assert.match(await read('teamPlan'), /P1 passes through the Stage/)
   // As in encoreScout.test, leave the Amp charged so the opening relay trial
   // expires even if the alliance could keep renewing successful windows.
-  url.search = '?homeDefense=adaptive&defense=double&role=stage&timing=manual&seed=1414&speed=4&view=field'
+  url.search =
+    '?homeDefense=adaptive&defense=double&role=stage&timing=manual&seed=1414&speed=4&view=field'
   await page.goto(url.href)
   await sceneReady(page)
   await page.locator('#strategy').click()

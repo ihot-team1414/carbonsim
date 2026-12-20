@@ -1,3 +1,4 @@
+import { setRange } from '../../../shared/ui/RangeControl'
 import { score } from '../../../shared/ui/Scoreboard'
 import { showFrame } from './DetailsGuide'
 import { showRoles, subjects } from './MatchOptions'
@@ -189,11 +190,10 @@ function update() {
   for (const control of driveControls)
     if (control.disabled !== reviewing) control.disabled = reviewing
   seek.max = String(tape.head.time)
-  seek.value = String(review ? cursor : game.time)
-  seek.style.setProperty('--progress', (100 * Number(seek.value)) / (tape.head.time || 1) + '%')
   const stamp = clockText(Math.floor((review ? cursor : game.time) + 1e-8))
   stat('elapsed', stamp)
   seek.setAttribute('aria-valuetext', stamp + ' of ' + clockText(Math.floor(tape.head.time)))
+  setRange(seek, review ? cursor : game.time)
   stat('goLive', reviewing ? 'Go live' : 'Live')
   el<HTMLButtonElement>('goLive').disabled = !reviewing
   el<HTMLButtonElement>('ahead5').disabled = !reviewing || cursor >= tape.head.time
@@ -802,7 +802,8 @@ async function start() {
     update()
   }
   const returnLive = () => jump(current.head.time, current)
-  seek.onpointerdown = () => {
+  const timeline = document.querySelector<HTMLElement>('[data-control="seek"]')!
+  timeline.onpointerdown = () => {
     playing = false
     releaseKeys()
     update()
@@ -874,7 +875,9 @@ async function start() {
       e.target instanceof HTMLSelectElement
     )
       return
-    if (e.target === seek && e.code === 'Home') return
+    // Radix handles the timeline navigation keys. Other simulator shortcuts
+    // (including J and Space) stay active after scrubbing with the mouse.
+    if (e.defaultPrevented) return
     if (e.target === el('details') && e.code === 'Space' && el('details').matches(':focus-visible'))
       return
     if (['Space', 'ArrowLeft', 'ArrowRight', 'End'].includes(e.code)) e.preventDefault()

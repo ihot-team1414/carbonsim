@@ -1,166 +1,239 @@
+import { Gamepad2, Keyboard, Volume2, ChevronLeft } from 'lucide-react'
+import { useSyncExternalStore, useState, useEffect } from 'react'
+import { RangeControl } from '../../../../shared/ui/RangeControl'
 import {
   Button,
+  Tabs,
+  TabsList,
+  TabsTrigger,
+  TabsContent,
   Label,
   Input,
+  Select,
   NativeSelect,
   NativeSelectOption,
 } from '../../../../shared/ui/components'
+import { controllers, assign, configure, preferences } from './controllerSettings'
 import { Options, optionList } from '../../../../shared/ui/Options'
-export const padOptions = optionList()
 export const rumbleOptions = optionList()
 
-export function Settings() {
+export function Settings({ back, open }: { back: () => void; open: boolean }) {
+  const [tab, setTab] = useState('pads')
+  useEffect(() => {
+    if (!open) setTab('pads')
+  }, [open])
+  const { choices: pads, assigned } = useSyncExternalStore(controllers.subscribe, controllers.read)
+  const setup = useSyncExternalStore(preferences.subscribe, preferences.read)
+  const left = setup.translation === 'left'
   return (
     <>
-      <div className="crewTitle">
-        <h2>Match audio</h2>
-        <span id="audioState">AI-generated coach voice</span>
-      </div>
-      <div className="padRow matchAudio">
-        <Label>
-          Coach
-          <Input type="range" min="0" max="100" id="coachVolume" />
-        </Label>
-        <Label>
-          Robots
-          <Input type="range" min="0" max="100" id="robotsVolume" />
-        </Label>
-        <Label>
-          Field sounds
-          <Input type="range" min="0" max="100" id="fieldVolume" />
-        </Label>
-        <Label>
-          Crowd
-          <Input type="range" min="0" max="100" id="crowdVolume" />
-        </Label>
-      </div>
-      <div className="crewTitle">
-        <h2>Controllers</h2>
-        <span id="padCount" role="status"></span>
-      </div>
-      <p id="padHelp"></p>
-      <div id="padPicks" className="padRow">
-        <Label>
-          Driver
-          <NativeSelect id="driverPad" aria-label="Driver controller">
-            <NativeSelectOption value="">Keyboard</NativeSelectOption>
-            <Options list={padOptions} />
-          </NativeSelect>
-        </Label>
-        <Label>
-          Operator
-          <NativeSelect id="operatorPad" aria-label="Operator controller">
-            <NativeSelectOption value="">Keyboard</NativeSelectOption>
-            <Options list={padOptions} />
-          </NativeSelect>
-        </Label>
-      </div>
-      <div className="padRow">
-        <Label>
-          Drive stick
-          <NativeSelect id="stickLayout">
-            <NativeSelectOption value="right">Right stick</NativeSelectOption>
-            <NativeSelectOption value="left">Left stick</NativeSelectOption>
-          </NativeSelect>
-        </Label>
-        <Label>
-          Translation curve
-          <NativeSelect id="response">
-            <NativeSelectOption value="cubic">Cubic</NativeSelectOption>
-            <NativeSelectOption value="linear">Linear</NativeSelectOption>
-          </NativeSelect>
-        </Label>
-      </div>
-      <Label className="padToggle">
-        <Input id="invertRotation" type="checkbox" /> Invert rotation stick
-      </Label>
-      <div className="rumbleOption">
-        <Label>
-          <Input id="rumble" type="checkbox" defaultChecked /> Rumble
-        </Label>
-        <NativeSelect id="rumbleOutput" hidden aria-label="Rumble output">
-          <NativeSelectOption value="-1">Browser</NativeSelectOption>
-          <Options list={rumbleOptions} />
-        </NativeSelect>
-        <Button id="testRumble" disabled>
-          Test
-        </Button>
-      </div>
-      <div id="rumbleState" role="status"></div>
-      <p>One tap on pickup, two rising pulses on a score. Harder hits rumble more.</p>
-      <details id="bindings">
-        <summary>Xbox, PS5 & keyboard controls</summary>
-        <p id="usbHelp" hidden>
-          Wired Xbox Series on Mac? Open Carbon Xbox Rumble, choose Xbox USB for your pad, allow
-          local network access and press Test.
-          <a
-            href="https://github.com/ihot-team1414/carbonsim#carbon-multiplayer--2023"
-            target="_blank"
-            rel="noreferrer"
-          >
-            Helper setup
-          </a>
-        </p>
-        <p>
-          Plug in a USB data cable, or pair in Bluetooth settings. On Xbox, hold Pair until the logo
-          flashes. On PS5, hold Create and PS together until the light flashes. Return here and
-          press a button on each controller.
-        </p>
-        <div className="bindingList">
-          <b>Driver</b>
-          <b>Gamepad</b>
-          <b>Keys</b> <span>Translate</span>
-          <span id="translateStick">Right stick</span>
-          <span>WASD</span> <span>Rotate</span>
-          <span id="rotateStick">Left stick</span>
-          <span>Q / E</span> <span>Brake & lock</span>
-          <span>LB / L1</span>
-          <span>Space</span> <span>Hold to align</span>
-          <span>RB / R1</span>
-          <span>Shift</span> <span>Zero heading</span>
-          <span>Start / Options</span>
-          <span>H</span>
-          <span>Hold to balance</span>
-          <span>X / □</span>
-          <span>Z</span> <span>Drop piece</span>
-          <span>RT / R2</span>
-          <span>V</span> <b>Operator</b>
-          <b>Gamepad</b>
-          <b>Keys</b>
-          <span>Piece mode</span>
-          <span>Back / Create</span>
-          <span>C</span> <span>High</span>
-          <span>Y / △</span>
-          <span>Y</span> <span>Mid</span>
-          <span>X / □</span>
-          <span>X</span>
-          <span>Double shelf</span>
-          <span>B / ○</span>
-          <span>B</span> <span>Cube / single</span>
-          <span>A / ✕</span>
-          <span>G</span> <span>Ground cone</span>
-          <span>D-pad down</span>
-          <span>↓</span> <span>Stow</span>
-          <span>RB / R1</span>
-          <span>R</span>
-          <span>Place & retract</span>
-          <span>LB / L1</span>
-          <span>F</span>
-        </div>
-        <p>
-          Station · track turns to follow your robot from the driver wall. Station · fixed keeps the
-          same view. Cubic translation gives finer control near center. Rotation is always linear.
-        </p>
-        <p>
-          Drive forward away from your alliance wall. Zero heading sets forward to the robot’s
-          current heading. During the final 30 seconds, hold Balance to return and climb. Before
-          then it only works at your ramp. Hold operator presets for at least 0.1 s. A / ✕ takes a
-          cube from the floor or a cone from the single substation. Use D-pad down for a floor cone.
-          Near the target, ease off both sticks and hold RB / R1 / Shift. Release to steer. Drive
-          and turn speeds drop to 70% while the arm extends beyond the bumpers. With a human
-          operator, hold Place until the piece leaves the gripper.
-        </p>
-      </details>
+      <Button id="backToSeats" onClick={back}>
+        <ChevronLeft /> Back to seats
+      </Button>
+      <h1>Controls &amp; audio</h1>
+      <Tabs value={tab} onValueChange={setTab}>
+        <TabsList aria-label="Control settings">
+          <TabsTrigger value="pads">
+            <Gamepad2 /> Controllers
+          </TabsTrigger>
+          <TabsTrigger value="bindings">
+            <Keyboard /> Bindings
+          </TabsTrigger>
+          <TabsTrigger value="audio">
+            <Volume2 /> Audio
+          </TabsTrigger>
+        </TabsList>
+        <TabsContent forceMount value="pads">
+          <div className="crewTitle">
+            <h2>{pads.length ? 'Assign controllers' : 'Connect a controller'}</h2>
+            <span id="padCount" role="status">
+              {pads.length ? pads.length + ' connected' : 'Keyboard ready'}
+            </span>
+          </div>
+          <p id="padHelp" hidden={pads.length > 1}>
+            {pads.length
+              ? 'Check your role below. To add another controller, connect it and press any button.'
+              : 'Connect an Xbox or PS5 controller by USB or Bluetooth. Press any button here to detect it.'}
+          </p>
+          {!pads.length && (
+            <details>
+              <summary>Pairing instructions</summary>
+              <p>
+                Plug in a USB data cable, or pair in Bluetooth settings. On Xbox, hold Pair until
+                the logo flashes. On PS5, hold Create and PS together until the light flashes.
+                Return here and press a button on each controller.
+              </p>
+            </details>
+          )}
+          <div hidden={!pads.length}>
+            <div id="padPicks" className="padRow">
+              {['Driver', 'Operator'].map((role, i) => (
+                <Label key={role}>
+                  {role}
+                  <Select
+                    id={i ? 'operatorPad' : 'driverPad'}
+                    label={role + ' controller'}
+                    choices={[['-1', 'Keyboard'], ...pads]}
+                    value={String(assigned[i])}
+                    onValueChange={(value) => assign(i, Number(value))}
+                  />
+                </Label>
+              ))}
+            </div>
+            <div className="padRow">
+              <Label>
+                Drive stick
+                <Select
+                  id="stickLayout"
+                  label="Drive stick"
+                  value={setup.translation}
+                  choices={[
+                    ['right', 'Right stick'],
+                    ['left', 'Left stick'],
+                  ]}
+                  onValueChange={(v) => configure({ translation: v === 'left' ? 'left' : 'right' })}
+                />
+              </Label>
+              <Label>
+                Translation curve
+                <Select
+                  id="response"
+                  label="Translation curve"
+                  value={setup.curve}
+                  choices={[
+                    ['cubic', 'Cubic'],
+                    ['linear', 'Linear'],
+                  ]}
+                  onValueChange={(v) => configure({ curve: v === 'linear' ? 'linear' : 'cubic' })}
+                />
+              </Label>
+            </div>
+            <Label className="padToggle">
+              <Input
+                id="invertRotation"
+                type="checkbox"
+                checked={!!setup.invertRotation}
+                onChange={(e) => configure({ invertRotation: e.target.checked })}
+              />{' '}
+              Invert rotation stick
+            </Label>
+            <div className="rumbleOption">
+              <Label>
+                <Input
+                  id="rumble"
+                  type="checkbox"
+                  checked={setup.rumble}
+                  onChange={(e) => configure({ rumble: e.target.checked })}
+                />{' '}
+                Rumble
+              </Label>
+              <NativeSelect id="rumbleOutput" hidden aria-label="Rumble output">
+                <NativeSelectOption value="-1">Browser</NativeSelectOption>
+                <Options list={rumbleOptions} />
+              </NativeSelect>
+              <Button id="testRumble" disabled>
+                Test
+              </Button>
+            </div>
+            <div id="rumbleState" role="status"></div>
+            <details id="usbHelp" hidden>
+              <summary>Wired Xbox rumble on Mac</summary>
+              <p>
+                Open Carbon Xbox Rumble, choose Xbox USB for your pad, allow local network access
+                and press Test.{' '}
+                <a
+                  href="https://github.com/ihot-team1414/carbonsim#carbon-multiplayer--2023"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Helper setup
+                </a>
+              </p>
+            </details>
+          </div>
+        </TabsContent>
+        <TabsContent forceMount value="bindings">
+          <div id="bindings">
+            <div className="bindingList">
+              <b>Driver</b>
+              <b>Gamepad</b>
+              <b>Keys</b> <span>Translate</span>
+              <span id="translateStick">{left ? 'Left stick' : 'Right stick'}</span>
+              <span>WASD</span> <span>Rotate</span>
+              <span id="rotateStick">
+                {left ? 'Right stick' : 'Left stick'}
+                {setup.invertRotation && ' (inverted)'}
+              </span>
+              <span>Q / E</span> <span>Brake & lock</span>
+              <span>LB / L1</span>
+              <span>Space</span> <span>Hold to align</span>
+              <span>RB / R1</span>
+              <span>Shift</span> <span>Zero heading</span>
+              <span>Start / Options</span>
+              <span>H</span>
+              <span>Hold to balance</span>
+              <span>X / □</span>
+              <span>Z</span> <span>Drop piece</span>
+              <span>RT / R2</span>
+              <span>V</span> <b>Operator</b>
+              <b>Gamepad</b>
+              <b>Keys</b>
+              <span>Piece mode</span>
+              <span>Back / Create</span>
+              <span>C</span> <span>High</span>
+              <span>Y / △</span>
+              <span>Y</span> <span>Mid</span>
+              <span>X / □</span>
+              <span>X</span>
+              <span>Double shelf</span>
+              <span>B / ○</span>
+              <span>B</span> <span>Cube / single</span>
+              <span>A / ✕</span>
+              <span>G</span> <span>Ground cone</span>
+              <span>D-pad down</span>
+              <span>↓</span> <span>Stow</span>
+              <span>RB / R1</span>
+              <span>R</span>
+              <span>Place & retract</span>
+              <span>LB / L1</span>
+              <span>F</span>
+            </div>
+            <p>
+              Station · track turns to follow your robot from the driver wall. Station · fixed keeps
+              the same view. Cubic translation gives finer control near center. Rotation is always
+              linear.
+            </p>
+            <p>
+              Drive forward away from your alliance wall. Zero heading sets forward to the robot’s
+              current heading. During the final 30 seconds, hold Balance to return and climb. Before
+              then it only works at your ramp. Hold operator presets for at least 0.1 s. A / ✕ takes
+              a cube from the floor or a cone from the single substation. Use D-pad down for a floor
+              cone. Near the target, ease off both sticks and hold RB / R1 / Shift. Release to
+              steer. Drive and turn speeds drop to 70% while the arm extends beyond the bumpers.
+              With a human operator, hold Place until the piece leaves the gripper.
+            </p>
+          </div>
+        </TabsContent>
+        <TabsContent forceMount value="audio">
+          <div className="crewTitle">
+            <h2>Match audio</h2>
+            <span id="audioState">AI-generated coach voice</span>
+          </div>
+          <div className="matchAudio">
+            {Object.entries({
+              coach: 'Coach',
+              robots: 'Robots',
+              field: 'Field sounds',
+              crowd: 'Crowd',
+            }).map(([key, label]) => (
+              <div key={key}>
+                <span>{label}</span>
+                <RangeControl id={key + 'Volume'} label={label} min={0} max={100} percent />
+              </div>
+            ))}
+          </div>
+        </TabsContent>
+      </Tabs>
     </>
   )
 }

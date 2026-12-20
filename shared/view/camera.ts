@@ -6,8 +6,8 @@ export function fitViewport(
   fit: (aspect: number) => void,
   margin = 30,
 ) {
-  const aside = document.querySelector('aside')!
-  const toolbar = document.querySelector('header')!
+  const aside = document.querySelector('aside')
+  const toolbar = document.querySelector('header')
   let reveal = 0,
     shiftFrame = 0
   // Keep the focus on the robot as the inspector slides in. Moving the
@@ -16,6 +16,12 @@ export function fitViewport(
     const w = host.clientWidth,
       h = host.clientHeight
     if (!w || !h) return
+    if (!toolbar || !aside) {
+      camera.aspect = w / h
+      camera.updateProjectionMatrix()
+      fit(camera.aspect)
+      return
+    }
     const phone = w <= 800
     const right = phone ? 0 : (aside.offsetWidth + 22) * reveal
     const top = toolbar.offsetTop + toolbar.offsetHeight + 5
@@ -52,11 +58,12 @@ export function fitViewport(
   }
   new ResizeObserver(resize).observe(host)
   let toolbarHeight = 0
-  new ResizeObserver(() => {
-    if (toolbarHeight === toolbar.offsetHeight) return
-    toolbarHeight = toolbar.offsetHeight
-    frameView()
-  }).observe(toolbar)
+  if (toolbar)
+    new ResizeObserver(() => {
+      if (toolbarHeight === toolbar.offsetHeight) return
+      toolbarHeight = toolbar.offsetHeight
+      frameView()
+    }).observe(toolbar)
   resize()
   return { panel, resize }
 }

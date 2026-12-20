@@ -16,8 +16,7 @@ import {
   Button,
   Card,
   Input,
-  NativeSelect,
-  NativeSelectOption,
+  Select,
   Slider,
   Table,
   TableBody,
@@ -340,17 +339,12 @@ export function ReplayBar({
         <output>
           {timestamp(time)} <span>/ 2:15</span>
         </output>
-        <NativeSelect
-          aria-label="Replay speed"
-          value={rate}
-          onChange={(e) => room.playback({ rate: +e.target.value })}
-        >
-          {[0.25, 0.5, 1, 2, 4].map((r) => (
-            <NativeSelectOption key={r} value={r}>
-              {r}×
-            </NativeSelectOption>
-          ))}
-        </NativeSelect>
+        <Select
+          label="Replay speed"
+          value={String(rate)}
+          onValueChange={(rate) => room.playback({ rate: +rate })}
+          choices={[0.25, 0.5, 1, 2, 4].map((r) => [String(r), r + '×'])}
+        />
         <Button aria-expanded={stats} onClick={() => setStats(!stats)}>
           Stats
         </Button>
