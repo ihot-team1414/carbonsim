@@ -13,8 +13,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 from scene import *
 
 args = sys.argv[sys.argv.index("--") + 1 :]
-test = "--test" in args
-args = [a for a in args if a != "--test"]
+test, fine = "--test" in args, "--fine" in args  # fine: ray-traced light, for single stills
+args = [a for a in args if a not in ("--test", "--fine")]
 LOG = json.loads(Path(args[0]).read_text())
 OUT = Path(args[1])
 CUTS = [(c.split(",")[0], *[float(v) for v in c.split(",")[1:]]) for c in args[2:]]
@@ -110,7 +110,7 @@ def cage_pose(angle, lean_on):
     return Matrix.Translation(centre * IN) @ Matrix.Rotation(ph, 4, "Y"), ph
 
 
-s = reset("BLENDER_EEVEE_NEXT", 20 if not test else 12, (1920, 1080) if not test else (960, 540))
+s = reset("BLENDER_EEVEE_NEXT", 64 if fine else 12 if test else 20, (1920, 1080) if not test else (960, 540))
 world(0.6)
 parts = field()
 cage_parts = {}
@@ -120,7 +120,7 @@ for o in parts:
     c, d = Vector(o["c"]), sorted(o.dimensions)
     if (abs(d[0] - 0.413) < 0.02 and abs(d[2] - 0.413) < 0.02) or (abs(d[2] - 0.302) < 0.01 and abs(d[0] - 0.114) < 0.01):
         o.hide_render = True  # the log owns every game piece
-    elif abs(c.x) < 0.12 and c.z < 1.55 and any(k in o.name + o.data.name for k in ("GE-25201", "eyebolt", "nylock", "washer", "chain", "Chain", "arabiner")):
+    elif abs(c.x) < 0.12 and c.z < 1.55 and any(k in o.name + o.data.name for k in ("GE-25201", "GE-25202", "eyenut", "eyebolt", "nylock", "washer", "chain", "Chain", "arabiner")):
         cage_parts.setdefault(min((1.0526, 2.143, 3.2337), key=lambda y: abs(abs(c.y) - y)) * (1 if c.y > 0 else -1), []).append(o)
 for x in (-5.5, 0, 5.5):
     area((x, -3.0, 7.5), (x, 0, 0), 4, 620)
