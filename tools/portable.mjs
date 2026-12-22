@@ -5,9 +5,14 @@ import { build } from 'vite'
 
 mkdirSync('output', { recursive: true })
 const notices = read('dist/NOTICES.txt', 'utf8')
-for (const [entry, assembly, name] of [
-  ['index.html', 'assembly.bin', 'Arm Lab'],
-  ['2024/index.html', '2024/robot.bin', 'Arm Lab 2024'],
+for (const [entry, assets, name] of [
+  ['index.html', { assembly: 'assembly.bin' }, 'Arm Lab'],
+  ['2024/index.html', { assembly: '2024/robot.bin' }, 'Arm Lab 2024'],
+  [
+    '2025/index.html',
+    { assembly: '2025/robot.bin', fieldAssembly: '2025/field.bin' },
+    'Arm Lab 2025',
+  ],
 ]) {
   // Web builds share chunks. A file:// document needs its own module graph
   // without any modulepreload links or sibling requests. Let Vite resolve
@@ -45,9 +50,11 @@ for (const [entry, assembly, name] of [
     .replace(
       '<head>',
       () =>
-        '<head><script>window.assembly="' +
-        read('dist/' + assembly).toString('base64') +
-        '"</script>',
+        '<head><script>' +
+        Object.entries(assets)
+          .map(([key, path]) => `window.${key}="${read('dist/' + path).toString('base64')}"`)
+          .join(';') +
+        '</script>',
     )
     .replace(
       '</body>',

@@ -37,12 +37,14 @@ export class DriveWorld {
       wallHit?: (i: number, speedChange: number) => void
       wallScrape?: (i: number, slip: number, speedChange: number) => void
       grade?: (b: Body) => { ax: number; az: number } | undefined
+      /** True when nothing fixed lies within `radius` along either axis. */
+      clear?: (x: number, z: number, radius: number) => boolean
     },
   ) {
     if (response?.material) this.patches = new ContactPatches(response.material)
     this.walls = new FieldContacts(
       field,
-      undefined,
+      response?.clear,
       undefined,
       response?.rebound,
       response?.material,

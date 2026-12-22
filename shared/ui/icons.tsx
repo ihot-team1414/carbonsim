@@ -132,6 +132,12 @@ export const Cube = glyph(
   />,
 )
 export const Note = glyph(<circle cx="10" cy="10" r="6.5" strokeWidth="3.6" />)
+export const Coral = glyph(
+  <>
+    <path d="M6 6 16 6 M6 14 16 14 M16 6a2.4 4 0 0 1 0 8" />
+    <ellipse cx="6" cy="10" rx="2.4" ry="4" />
+  </>,
+)
 export const Hybrid = glyph(<path d="M2 13h16v4H2Z" {...solid} />)
 
 /* Where a piece comes from. The square is the robot. */

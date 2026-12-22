@@ -1,6 +1,6 @@
 import { Button, Label, Input } from './components'
 import { useState, type ReactNode } from 'react'
-import { ArrowRight, ChevronDown, Cone, Note } from './icons'
+import { ArrowRight, ChevronDown, Cone, Coral, Note } from './icons'
 import { cleanName } from '../multiplayer/name'
 import { FieldBackdrop, type Demo } from './FieldBackdrop'
 import './arcade.css'
@@ -61,13 +61,20 @@ export function menuUrl() {
   return url.href
 }
 
-type Season = 2023 | 2024
-const games = { 2023: ['Carbon', 'Charged Up'], 2024: ['Encore', 'Crescendo'] }
+const seasons = [2023, 2024, 2025] as const
+type Season = (typeof seasons)[number]
+const games = {
+  2023: ['Carbon', 'Charged Up'],
+  2024: ['Encore', 'Crescendo'],
+  2025: ['Atoll', 'Reefscape'],
+}
+// Carbon sits at the root of the site and later seasons in their own folder.
 export function seasonUrl(current: Season, year: Season) {
   if (current === year) return menuUrl()
   if (location.protocol === 'file:')
-    return year === 2023 ? './Arm%20Lab.html' : './Arm%20Lab%202024.html'
-  return year === 2023 ? '../' : './2024/'
+    return year === 2023 ? './Arm%20Lab.html' : `./Arm%20Lab%20${year}.html`
+  const root = current === 2023 ? './' : '../'
+  return year === 2023 ? root : `${root}${year}/`
 }
 
 type Mode = 'team' | 'drive' | 'auto' | 'lab'
@@ -86,18 +93,24 @@ export function Launch({
   const carbon = year === 2023
   const [name, game] = games[year]
   // Each season's game piece points at the current choice.
-  const Piece = carbon ? Cone : Note
+  const Piece = { 2023: Cone, 2024: Note, 2025: Coral }[year]
   const choices: ModeChoice[] = [
     [
       'drive',
       'Solo drive',
-      carbon ? 'Practice pickups and placements' : 'Intake, aim and fire',
+      {
+        2023: 'Practice pickups and placements',
+        2024: 'Intake, aim and fire',
+        2025: 'Load, place Coral and climb',
+      }[year],
       'Start driving',
     ],
     ['auto', 'Watch auto', 'Let the robots take over', 'Watch match'],
-    carbon
-      ? ['lab', 'Arm lab', 'Kinematics, planning and dynamics', 'Open lab']
-      : ['lab', 'Strategy lab', 'Lineups, tactics and replay', 'Open lab'],
+    {
+      2023: ['lab', 'Arm lab', 'Kinematics, planning and dynamics', 'Open lab'],
+      2024: ['lab', 'Strategy lab', 'Lineups, tactics and replay', 'Open lab'],
+      2025: ['lab', 'Cycle lab', 'Cycle times and points as they happen', 'Open lab'],
+    }[year] as ModeChoice,
   ]
   if (carbon)
     choices.unshift(['team', 'Multiplayer', 'Driver and operator, three on three', 'Enter lobby'])
@@ -107,7 +120,7 @@ export function Launch({
     <div className={'launch season' + year}>
       <section className="poster">
         <div className="seasonPicker" role="group" aria-label="Season">
-          {([2023, 2024] as const).map((y) => (
+          {seasons.map((y) => (
             <a key={y} aria-current={y === year ? 'page' : undefined} href={seasonUrl(year, y)}>
               {games[y][0]} <span>{y}</span>
             </a>

@@ -13,21 +13,31 @@ def archive(name, files, base):
     with ZipFile(output) as bundle:
         assert bundle.testzip() is None
         entries = set(bundle.namelist())
-        assert {"index.html", "2024/index.html"} <= entries
+        assert {"index.html", "2024/index.html", "2025/index.html"} <= entries
         if name == "source":
             assert {
                 "shared/package.json",
                 "src/2024/game.ts",
                 "src/2024/ui/entry.tsx",
+                "src/2025/game.ts",
+                "src/2025/ui/entry.tsx",
+                "tools/2025/design.json",
                 "src/2023/ui/entry.tsx",
                 "AGENTS.md",
                 "api/matches.ts",
                 "server/validate.ts",
                 "public/2024/robot.bin",
+                "public/2025/robot.bin",
+                "public/2025/field.bin",
                 "shared/cad/step.py",
             } <= entries
         else:
-            assert {"assembly.bin", "2024/robot.bin"} <= entries
+            assert {
+                "assembly.bin",
+                "2024/robot.bin",
+                "2025/robot.bin",
+                "2025/field.bin",
+            } <= entries
         # The licensed website faces are only for Carbon's domain.
         assert not any("kmrwaldenburg-" in p.lower() for p in entries)
         assert not any(
@@ -57,7 +67,7 @@ if __name__ == "__main__":
             "vercel.json",
         )
     ]
-    for folder in ["2024", "public", "src", "tests", "tools", "api", "server", "shared", "docs"]:
+    for folder in ["2024", "2025", "public", "src", "tests", "tools", "api", "server", "shared", "docs"]:
         source.extend(
             p
             for p in Path(folder).rglob("*")

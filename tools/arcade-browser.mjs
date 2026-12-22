@@ -187,7 +187,7 @@ try {
   await page.locator('.primaryPlay').click()
   await page.locator('#kin #forward').waitFor()
   await page.goto(carbon)
-  await page.locator('.seasonPicker a').last().click()
+  await page.locator('.seasonPicker').getByRole('link', { name: /Encore/ }).click()
   await page.setViewportSize({ width: 390, height: 844 })
   await page.locator('.launch.season2024').waitFor()
   await page.waitForSelector('.fieldBackdrop canvas.world')

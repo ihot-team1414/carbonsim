@@ -4,7 +4,7 @@
 
 ## From URL to match
 
-Vite builds two entry documents. Each keeps its own metadata, favicon and React root. [Carbon](../../src/2023/ui/entry.tsx) serves `/`. [Encore](../../src/2024/ui/entry.tsx) serves `/2024/`. A plain entry shows [Launch](../../shared/ui/Launch.tsx). Selecting a mode submits a GET form to the same document. Advanced controls use the same parameters as saved simulations. An empty seed requests a random run. An explicit zero is reproducible.
+Vite builds three entry documents. Each keeps its own metadata, favicon and React root. [Carbon](../../src/2023/ui/entry.tsx) serves `/`. [Encore](../../src/2024/ui/entry.tsx) serves `/2024/`. [Atoll](../../src/2025/ui/entry.tsx) serves `/2025/`. A plain entry shows [Launch](../../shared/ui/Launch.tsx). Selecting a mode submits a GET form to the same document. Advanced controls use the same parameters as saved simulations. An empty seed requests a random run. An explicit zero is reproducible.
 
 | URL | Screen |
 | --- | --- |
@@ -16,21 +16,23 @@ Vite builds two entry documents. Each keeps its own metadata, favicon and React 
 | `/?mode=lab` | Carbon kinematics, with planning and dynamics available in the toolbar |
 | `/2024/?mode=manual&side=red` | Red Encore with live driving after Auto |
 | `/2024/?mode=lab&seed=51` | Encore strategy controls and repeatable matchup |
-| Either season with `?mode=auto` or a seeded link | Direct simulation, bypassing the launcher |
+| `/2025/?mode=manual&traffic=0` | Drive Atoll alone from the first second |
+| `/2025/?mode=lab&seed=1` | Atoll with cycle times and points open |
+| Any season with `?mode=auto` or a seeded link | Direct simulation, bypassing the launcher |
 
-Season links work on a subdirectory and between adjacent portable HTML files. A full navigation ends the active session. In particular, leaving the host page closes the room. [FieldBackdrop](../../shared/ui/FieldBackdrop.tsx) loads a local [Carbon](../../src/2023/ui/demo.ts) or [Encore](../../src/2024/ui/demo.ts) simulation behind the menu. The demo uses a single scene at up to 15 frames per second, respects reduced motion and leaves controllers, sound, networking and recording off. Mode selection works even if the scene fails to load.
+Season links work on a subdirectory and between adjacent portable HTML files. A full navigation ends the active session. In particular, leaving the host page closes the room. [FieldBackdrop](../../shared/ui/FieldBackdrop.tsx) loads a local [Carbon](../../src/2023/ui/demo.ts), [Encore](../../src/2024/ui/demo.ts) or [Atoll](../../src/2025/ui/demo.ts) simulation behind the menu. The demo uses a single scene at up to 15 frames per second, respects reduced motion and leaves controllers, sound, networking and recording off. Mode selection works even if the scene fails to load.
 
 ## Code boundaries
 
 The top level of each year contains its field, rules, game state, perception and control policy. Carbon's 3v3 simulation also has a [team module](../../src/2023/team/game.ts). For shared motion and timing primitives, use [physics](../../shared/physics/index.ts), [planning](../../shared/planning/index.ts) and [sim](../../shared/sim/index.ts). The [dependency test](../../tests/shared.test.ts) scans TS and TSX imports, including dynamic imports and workers.
 
-[Shared rendering](../../shared/view) owns cameras, the mesh decoder, lighting and common materials. [Carbon rendering](../../src/2023/renderer) and [Encore rendering](../../src/2024/renderer) own their rigs, arena models and overlays. Objects in a frame are in world coordinates. The renderer may interpolate or draw a forecast without changing a score, a hit or a sensor reading.
+[Shared rendering](../../shared/view) owns cameras, the mesh decoder, lighting and common materials. [Carbon](../../src/2023/renderer), [Encore](../../src/2024/renderer) and [Atoll](../../src/2025/renderer) rendering own their rigs, arena models and overlays. Objects in a frame are in world coordinates. The renderer may interpolate or draw a forecast without changing a score, a hit or a sensor reading.
 
 Carbon draws the original meshes immediately. A [worker](../../shared/view/detailWorker.ts) builds lighter index buffers in the background. [Detail selection](../../shared/view/detail.ts) keeps the fine geometry near the camera, switching to a smaller buffer when the estimated error falls below 0.35 pixels. If workers are unavailable, the full meshes stay in use. Only register rigid field fixtures with [staticShadows](../../shared/view/shadows.ts). Shifting or hiding one rebuilds the cached depth map. Robots, charge stations and game pieces cast shadows each frame.
 
 After building, run `node tools/render-benchmark.mjs` to measure the portable six-robot match in Chrome. Compare the same camera, resolution and device. The counts include shadow and postprocessing passes. A display capped at 60 Hz can report a 16.7 ms frame interval even when the GPU finishes earlier.
 
-[Runtime](../../shared/ui/Runtime.tsx) loads the solo controller after the React surface mounts. The [Carbon adapter](../../src/2023/ui/runtime.ts) coordinates the live driver, Auto plans, teaching modes, controls and rendering. The [Encore adapter](../../src/2024/ui/runtime.ts) coordinates the match, replay cursor, strategy selection and rendering. These are page-lifetime adapters. A scene is created once and changing a selection keeps it alive. Reload a page when editing its initialization or device bindings.
+[Runtime](../../shared/ui/Runtime.tsx) loads the solo controller after the React surface mounts. The [Carbon adapter](../../src/2023/ui/runtime.ts) coordinates the live driver, Auto plans, teaching modes, controls and rendering. The [Encore adapter](../../src/2024/ui/runtime.ts) coordinates the match, replay cursor, strategy selection and rendering. The [Atoll adapter](../../src/2025/ui/runtime.ts) coordinates the match, replay and driver assist, and lets [the clip tool](../../tools/2025/clip.mjs) step the match itself with `?capture=1`. These are page-lifetime adapters. A scene is created once and changing a selection keeps it alive. Reload a page when editing its initialization or device bindings.
 
 React components own the menus, forms, charts and readouts. The adapters publish display values using [small external stores](../../shared/ui/store.ts). React reads those values with `useSyncExternalStore`. The [scoreboard](../../shared/ui/Scoreboard.tsx) compares the visible clock second, values and side before publishing. Carbon counts settled pieces and shows cycle pace. Encore shows alliance points and Amp charge. The multiplayer scoreboard uses the host frame and a 135-second clock.
 
@@ -73,6 +75,8 @@ The simulation supplies the plan. [Commentary](../../src/2023/ui/team/commentary
 To add a score category, first calculate it from the year’s game state. Cover the scoring event with a headless test. Store it in the recorded or network frame if it must survive replay or a disconnect. Read the displayed frame in the UI, format the value once, and check a seek or rematch. If it is shared across seasons, pass display values into a shared component and keep rules in the game.
 
 To add a season, start with a headless game, field and rules. Create a renderer consuming a display frame, then add its React entry, setup choices and control adapter. Register the document in [Vite](../../vite.config.ts), add a portable entry and assembly in [portable.mjs](../../tools/portable.mjs), extend the [archive manifest](../../tools/package.py), and add the season to the launch links and import test. Verify paths with the browser checks from [AGENTS.md](../../AGENTS.md).
+
+Atoll reads its joints, poses and speeds from [design.json](../../tools/2025/design.json), the same file its CAD uses. It is the only file outside `src/2025` and `shared` that the season may import. [The Atoll notes](../2025/simulator.md) cover the model, its estimates and the asset pipeline.
 
 ## Public match archive
 

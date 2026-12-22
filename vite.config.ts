@@ -10,7 +10,7 @@ export default defineConfig({
     'import.meta.env.GAME_ROOMS': JSON.stringify(process.env.VERCEL === '1'),
     'import.meta.env.PUBLIC_ARCHIVE': JSON.stringify(process.env.VERCEL_ENV === 'production'),
   },
-  build: { rollupOptions: { input: ['index.html', '2024/index.html'] } },
+  build: { rollupOptions: { input: ['index.html', '2024/index.html', '2025/index.html'] } },
   // Generating a standalone build or a benchmark report shouldn't
   // restart the match someone is watching on the development server.
   server: { watch: { ignored: ['**/output/**', '**/cad/**', '**/.venv/**'] } },

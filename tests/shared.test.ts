@@ -19,7 +19,10 @@ test('core, season logic, renderers and React surfaces stay independent', () => 
   const scan = new Bun.Transpiler({ loader: 'ts' })
   const jsx = new Bun.Transpiler({ loader: 'tsx' })
   const shared = resolve(import.meta.dir, '../shared') + sep
-  const seasons = ['2023', '2024'].map((year) => resolve(import.meta.dir, '../src', year) + sep)
+  const seasons = ['2023', '2024', '2025'].map(
+    (year) => resolve(import.meta.dir, '../src', year) + sep,
+  )
+  const contract = resolve(import.meta.dir, '../tools/2025/design.json')
   function layer(file: string, root: string) {
     const part = file.slice(root.length).split(sep)[0]
     return part === 'ui' ? 2 : part === 'view' || part === 'renderer' ? 1 : 0
@@ -37,6 +40,11 @@ test('core, season logic, renderers and React surfaces stay independent', () => 
           continue
         }
         const target = resolve(dirname(file), path.split('?')[0])
+        // Atoll's CAD and simulation read the same contract. It is plain data.
+        if (target === contract) {
+          expect(root, name).toBe(seasons[2])
+          continue
+        }
         const destination = target.startsWith(shared) ? shared : root
         expect(target.startsWith(destination), name + ' imports ' + path).toBe(true)
         expect(layer(target, destination), name + ' imports ' + path).toBeLessThanOrEqual(

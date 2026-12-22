@@ -1,0 +1,615 @@
+@import '../../../shared/ui/style.css';
+
+:root {
+  /* Height of the playback dock. */
+  --dock: 80px;
+}
+header > a.team-mark {
+  width: auto;
+  font: 500 20px/1 var(--font);
+  letter-spacing: -0.05em;
+  color: var(--ink);
+  text-decoration: none;
+}
+/* Controls stay neutral for either alliance. These two follow the match. */
+body {
+  --home: var(--blue);
+  --opponent: var(--red);
+}
+body.red {
+  --home: var(--red);
+  --opponent: var(--blue);
+}
+/* Each total is a solid block in its alliance color. */
+#scoreboard > :where(.scoreStat, #awayStat) {
+  --side: var(--blue-fill);
+  color: white;
+  background: var(--side);
+}
+.red #scoreboard > .scoreStat,
+body:not(.red) #scoreboard > #awayStat {
+  --side: var(--red-fill);
+}
+#scoreboard > :is(.scoreStat, #awayStat) b {
+  color: white;
+}
+@media (max-width: 960px) {
+  .extraStat {
+    display: none !important;
+  }
+}
+#intent,
+#detail {
+  color: var(--secondary);
+  font: 500 12.5px var(--data);
+}
+#sim .note {
+  margin: 8px 0 18px;
+}
+#sim {
+  padding-bottom: 20px;
+}
+.selectWrap {
+  width: 56%;
+}
+#director,
+#stationWrap {
+  width: auto;
+}
+#lineup .heading {
+  min-height: 40px;
+  margin-bottom: var(--seam);
+}
+#lineup h2 {
+  margin: 0;
+}
+#lineup > .heading:has(h2) {
+  margin-top: 26px;
+}
+/* Driver panel and field labels */
+#decisionSummary {
+  padding: 12px 14px;
+  background: var(--well);
+}
+#decisionSummary,
+#mechanism,
+#matchId,
+#events,
+.plotKey {
+  font-size: 12.5px;
+  color: var(--secondary);
+}
+#decisionSummary h3 {
+  margin: 0;
+}
+#decisionAction,
+#selectedOption {
+  color: var(--ink);
+}
+#decisionAction {
+  font-size: 19px;
+  letter-spacing: -0.03em;
+}
+#optionsList {
+  white-space: pre-wrap;
+  line-height: 1.6;
+  margin-block: 6px 8px;
+}
+#optionsList span {
+  display: block;
+}
+#decisions {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+}
+#decisions > div {
+  position: absolute;
+  color: var(--mist-300);
+}
+#decisions > .chosen {
+  z-index: 1;
+}
+#decisions [data-tone='collect'] {
+  color: var(--note);
+}
+#decisions [data-tone='score'] {
+  color: var(--ink);
+}
+#decisions [data-tone='defend'] {
+  color: var(--cube);
+}
+#decisions [data-tone='recover'] {
+  color: var(--red);
+}
+#decisions [data-tone='drive'] {
+  color: var(--blue);
+}
+#decisions > div::before {
+  content: '';
+  position: absolute;
+  background: currentColor;
+  width: 1px;
+  height: 100%;
+  opacity: 0.6;
+  transform-origin: top;
+  transform: rotate(var(--bearing));
+}
+#decisions span {
+  position: absolute;
+  border-radius: var(--corner);
+  background: var(--surface);
+  padding: 5px 9px;
+  font: 500 13px/14px var(--data);
+  white-space: nowrap;
+}
+
+/* Playback in the lower left corner: play, the current action and the match. */
+.transport {
+  position: absolute;
+  bottom: max(var(--edge), env(safe-area-inset-bottom));
+  left: var(--edge);
+  width: min(460px, calc(100vw - var(--rail) - 2 * var(--edge)));
+  padding: 0 6px 0 0;
+  background: var(--hud);
+  display: grid;
+  grid-template:
+    'play status reset rate' 44px
+    'play review review review' 36px / 60px minmax(0, 1fr) auto auto;
+  align-items: center;
+}
+.transport > .scrub {
+  display: contents;
+}
+#play {
+  grid-area: play;
+  align-self: stretch;
+  width: auto;
+  height: auto;
+}
+#play .icon {
+  width: 20px;
+  height: 20px;
+}
+#reset {
+  grid-area: reset;
+}
+.scrub button#reset {
+  width: 36px;
+  height: 36px;
+}
+#status {
+  grid-area: status;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  text-align: left;
+  padding: 4px 8px 0 14px;
+  min-width: 0;
+}
+#status > * {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#action {
+  flex-shrink: 0;
+  max-width: 100%;
+  font: 500 17px/1.2 var(--font);
+  letter-spacing: -0.025em;
+  color: var(--ink);
+}
+.transport .popover {
+  grid-area: rate;
+}
+.scrub button#rate {
+  width: 56px;
+  height: 36px;
+  font-size: 13px;
+  background: none;
+}
+#review {
+  grid-area: review;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 8px;
+  font: 500 13px var(--data);
+  color: var(--secondary);
+}
+#review button {
+  padding-inline: 6px;
+  min-height: 34px;
+  color: var(--mist-200);
+}
+#elapsed {
+  color: var(--ink);
+}
+#review #goLive {
+  color: var(--ink);
+  padding-inline: 8px;
+}
+#review #goLive:disabled {
+  opacity: 1;
+}
+/* On air is a red square. Behind live it is hollow in tone, ready to press. */
+#goLive::before {
+  content: '';
+  background: #ff3b46;
+  width: 7px;
+  height: 7px;
+}
+.reviewing #goLive::before {
+  background: var(--mist-500);
+}
+.reviewing #review #goLive {
+  background: var(--raised);
+}
+#replayTag,
+#reviewNotice {
+  color: var(--caution);
+}
+.reviewing #lineup,
+body:not(.reviewing) #reviewNotice {
+  display: none;
+}
+#foulBanner {
+  position: absolute;
+  left: var(--clear, 0px);
+  bottom: calc(100% + var(--seam));
+  white-space: nowrap;
+  border-radius: var(--corner);
+  background: var(--hud);
+  padding: 7px 12px;
+  font: 500 13px/1.2 var(--data);
+  pointer-events: none;
+}
+/* Clear the stick beside them. */
+#hands:not([hidden]) ~ .transport {
+  --clear: 126px;
+}
+
+/* Touch controls */
+#stick,
+#commands {
+  position: absolute;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  bottom: calc(max(var(--edge), env(safe-area-inset-bottom)) + var(--dock) + 8px);
+}
+#stick {
+  width: 118px;
+  aspect-ratio: 1;
+  left: var(--edge);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+}
+#stick i {
+  width: 38%;
+  aspect-ratio: 1;
+  background: var(--mist-300);
+  border-radius: 50%;
+  pointer-events: none;
+}
+#commands {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  right: calc(var(--edge) + var(--rail));
+  bottom: max(var(--edge), env(safe-area-inset-bottom));
+  gap: var(--seam);
+  background: none;
+}
+#commands button {
+  height: 40px;
+  min-width: 68px;
+  font-size: 13px;
+  background: var(--hud);
+}
+#commands button.active {
+  background: var(--signal);
+  color: var(--on-signal);
+}
+#commands #shoot {
+  height: auto;
+  grid-area: 2 / 3 / 4 / 4;
+  background: var(--signal);
+  color: var(--on-signal);
+}
+#commands [data-key='KeyC'] {
+  grid-column: span 2;
+}
+#commands #target {
+  color: var(--accent-text);
+}
+
+/* The poster leaves room for the name beside a tall robot. */
+@media (min-width: 861px) {
+  .season2025 .poster img {
+    width: min(62cqw, 62cqh);
+    right: 4cqw;
+    bottom: 6cqh;
+  }
+}
+@media (max-width: 860px) {
+  .season2025 .poster img {
+    width: min(46cqw, 68cqh);
+    right: 3cqw;
+    bottom: 2cqh;
+  }
+}
+.season2025 .modeList button > .icon {
+  color: var(--mist-100);
+}
+/* Alliance Coral on each level. */
+#scoreboard > .levelStat b {
+  font-family: var(--data);
+}
+@media (max-width: 1180px) {
+  .levelStat {
+    display: none !important;
+  }
+}
+/* Video captures keep the scoreboard and hide the controls. */
+body.capture :is(header nav, .header-right, .transport, #xyz, #hands, .team-mark) {
+  display: none;
+}
+
+/* Match statistics */
+.statRows {
+  display: grid;
+  margin: 12px 0 24px;
+  font-size: 13px;
+  color: var(--secondary);
+}
+.statRows .row {
+  min-height: 30px;
+  padding: 5px 8px;
+}
+.statRows .row:nth-child(odd) {
+  background: var(--stripe);
+}
+.statRows b {
+  font-family: var(--data);
+  text-align: right;
+  color: var(--mist-100);
+}
+#ownPoints .row:first-child {
+  font-size: 15px;
+  color: var(--ink);
+  background: none;
+  padding-block: 0 14px;
+}
+#ownPoints .row:first-child b {
+  font: 500 58px/0.9 var(--font);
+  letter-spacing: -0.065em;
+  color: var(--home);
+}
+#actionLog {
+  display: grid;
+  gap: 2px;
+  margin: 10px 0 24px;
+  font: 500 12.5px var(--data);
+  color: var(--secondary);
+}
+#actionLog > div {
+  position: relative;
+  display: grid;
+  grid-template-columns: 38px 1fr 46px 34px;
+  align-items: center;
+  min-height: 26px;
+  padding: 0 8px;
+  background: var(--stripe);
+}
+#actionLog i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--home);
+  opacity: 0.16;
+}
+#actionLog :is(.net, .processor) i {
+  background: #37c7ad;
+}
+#actionLog .climb i {
+  background: var(--caution);
+}
+#actionLog .missed {
+  color: var(--red);
+}
+#actionLog b {
+  text-align: right;
+  color: var(--mist-100);
+}
+#actionLog :is(span, b) {
+  position: relative;
+}
+#mechanism {
+  font-family: var(--data);
+  line-height: 1.5;
+}
+#lineup #seed {
+  width: 56%;
+}
+#telemetry > .heading h2 {
+  font-size: 30px;
+  line-height: 1;
+  letter-spacing: -0.045em;
+}
+#matchId {
+  display: block;
+  margin-top: 8px;
+}
+#statViews {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 14px 0 18px;
+  box-shadow: 0 0 0 8px var(--well);
+}
+#breakdown {
+  margin: 12px 0 26px;
+  color: var(--secondary);
+  font-size: 13px;
+}
+#breakdown > div {
+  display: grid;
+  grid-template-columns: 1fr 88px 88px;
+  align-items: center;
+  padding: 8px;
+}
+#breakdown > div:nth-child(even) {
+  background: var(--stripe);
+}
+#breakdown b {
+  text-align: right;
+  font: 500 14px var(--data);
+  color: var(--mist-100);
+  text-transform: capitalize;
+}
+#breakdown > div:nth-child(2) {
+  color: var(--ink);
+  font-size: 15px;
+  background: none;
+  padding-block: 0 14px;
+}
+#breakdown > div:nth-child(2) b {
+  font: 500 58px/0.9 var(--font);
+  letter-spacing: -0.065em;
+}
+#breakdown > div:nth-child(-n + 2) b {
+  color: var(--home);
+}
+#breakdown > div:nth-child(-n + 2) b:last-child {
+  color: var(--opponent);
+}
+#scorePlot {
+  width: 100%;
+  margin-top: 12px;
+  fill: none;
+}
+#homeLine,
+#awayLine {
+  stroke-width: 2.5;
+  stroke: var(--home);
+  stroke-linejoin: miter;
+}
+#awayLine {
+  stroke: var(--opponent);
+}
+.plotKey {
+  font-family: var(--data);
+}
+#events {
+  display: grid;
+  gap: var(--seam);
+  margin: 10px 0 24px;
+}
+#events button {
+  justify-content: flex-start;
+  white-space: normal;
+  text-align: left;
+  font-size: 13px;
+  padding: 10px 12px;
+  width: 100%;
+  background: var(--surface);
+  text-transform: capitalize;
+}
+#events button:hover {
+  background: var(--raised);
+}
+#events span {
+  font: 500 13px var(--data);
+  color: var(--secondary);
+  min-width: 37px;
+}
+
+@media (max-width: 1090px) {
+  #commands {
+    bottom: calc(max(var(--edge), env(safe-area-inset-bottom)) + var(--dock) + 8px);
+  }
+}
+@media (max-width: 800px) {
+  aside {
+    top: auto;
+    bottom: calc(max(var(--edge), env(safe-area-inset-bottom)) + var(--dock) + 8px);
+    height: auto;
+    max-height: calc(100dvh - var(--top) - var(--dock) - 100px);
+  }
+  body:not(.quiet) #hands {
+    display: none;
+  }
+  #commands {
+    right: var(--edge);
+  }
+  #commands button {
+    min-width: 58px;
+  }
+  #stick {
+    width: clamp(92px, 27vw, 118px);
+  }
+  /* The stick and commands fill the row above playback. */
+  #hands:not([hidden]) ~ .transport {
+    --clear: 0px;
+  }
+  #hands:not([hidden]) ~ .transport #foulBanner {
+    bottom: calc(100% + 170px);
+  }
+}
+@media (max-width: 600px) {
+  .transport {
+    width: calc(100vw - 2 * var(--edge));
+  }
+  #detail {
+    display: none;
+  }
+  #status {
+    padding-left: 12px;
+  }
+}
+@media (max-width: 460px) {
+  /* Keep the current action readable beside the two playback controls.
+     The play button shares the second row with the timeline. */
+  .transport {
+    grid-template:
+      'status status reset rate' 40px
+      'play review review review' 40px / 42px minmax(0, 1fr) 36px 48px;
+  }
+  #status {
+    padding: 0 6px 0 10px;
+  }
+  #action {
+    font-size: 15px;
+    white-space: normal;
+    text-wrap: balance;
+    max-height: 2.4em;
+  }
+  .scrub button#rate {
+    width: 48px;
+    gap: 4px;
+  }
+}
+@media (max-width: 420px) {
+  #replayTag {
+    display: none;
+  }
+}
+@media (max-width: 365px) {
+  #commands button {
+    min-width: 48px;
+    font-size: 12px;
+  }
+  header > a.team-mark {
+    font-size: 16px;
+  }
+  #scoreboard > :is(.scoreStat, #awayStat) > span {
+    display: none;
+  }
+}
+@media (max-height: 520px) {
+  aside {
+    max-height: calc(100dvh - var(--top) - var(--dock) - var(--edge) - 16px);
+  }
+}

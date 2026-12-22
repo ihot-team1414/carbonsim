@@ -1,0 +1,271 @@
+{
+  "name": "Atoll",
+  "team": 1414,
+  "season": 2025,
+  "units": "inches, degrees, pounds, seconds",
+  "frame": "x forward (intake side), y left (scoring side), z up, origin on the carpet under the frame centre",
+  "chassis": {
+    "length_x": 30,
+    "width_y": 28,
+    "bumper": 3.25,
+    "bumper_z": [
+      1.25,
+      6.0
+    ],
+    "wheel_diameter": 4,
+    "wheel_centres": [
+      [
+        12.375,
+        11.375
+      ],
+      [
+        12.375,
+        -11.375
+      ],
+      [
+        -12.375,
+        11.375
+      ],
+      [
+        -12.375,
+        -11.375
+      ]
+    ],
+    "drive": {
+      "module": "SDS MK5n",
+      "motor": "Kraken X60 FOC",
+      "ratio": 6.03,
+      "pinion": 14,
+      "free_speed_fps": 16.8
+    },
+    "steer": {
+      "motor": "Kraken X44",
+      "ratio": 26.09
+    }
+  },
+  "reef": {
+    "face_from_centre": 32.75,
+    "branch_y": 6.47,
+    "tips_from_centre": {
+      "L2": [
+        30.66,
+        31.19
+      ],
+      "L3": [
+        30.66,
+        47.06
+      ],
+      "L4": [
+        30.74,
+        72.0
+      ]
+    },
+    "trough_front_z": 18,
+    "algae_centre": {
+      "low": [
+        26.53,
+        35.85
+      ],
+      "high": [
+        26.53,
+        51.72
+      ]
+    },
+    "note": "first number is horizontal distance from the reef centre, second is height"
+  },
+  "arm": {
+    "plane_x": 3.85,
+    "pivot_y": 4.0,
+    "length": 12.25,
+    "coral_axis_offset": -69,
+    "algae_centre_from_slot": 11.3,
+    "formula": "slot=(pivot_y+length*cos(a), Pz+length*sin(a)); mouth pitch phi=a+coral_axis_offset, along (cos phi, sin phi) in the y-z plane"
+  },
+  "joints": {
+    "elevator": {
+      "variable": "Pz, pivot height",
+      "home": 21.94,
+      "min": 16,
+      "max": 76,
+      "v": 122,
+      "a": 550,
+      "stage1": "stage 1 moves half of every carriage move (2:1 cascade)",
+      "motors": "1x Kraken X60, 5.45:1, 22T #25 sprockets, chain both sides, WCP GreyT cascade kit",
+      "note": "16 is the drawn datum, the rubber bottom stop is at 16.6. home is the docked pose. Below Pz 21.5 the arm must be above 0 deg, otherwise the end effector hits the dock",
+      "stop": 16.6
+    },
+    "arm": {
+      "axis": "+x through (plane_x, pivot_y, Pz), positive raises the arm from +y toward +z",
+      "home": -111,
+      "min": -115,
+      "max": 145,
+      "v": 450,
+      "a": 2800,
+      "motors": "1x Kraken X44, 25:1 planetary, 12:48 #35 = 100:1"
+    },
+    "intake": {
+      "axis": "y, at the front of the frame",
+      "home": 125,
+      "floor": -3,
+      "v": 420,
+      "a": 3000,
+      "motors": "1x Kraken X44 pivot 45:1 driving both sides, 1x Kraken X44 for all rollers and the indexer",
+      "pivot": [
+        12.0,
+        13.0
+      ],
+      "rollers_floor": [
+        [
+          22.6,
+          4.95
+        ],
+        [
+          22.2,
+          8.4
+        ],
+        [
+          17.7,
+          11.1
+        ]
+      ],
+      "coral_path": [
+        [
+          24.6,
+          2.3
+        ],
+        [
+          20.5,
+          2.25
+        ],
+        [
+          20.4,
+          5.0
+        ],
+        [
+          20.2,
+          6.6
+        ],
+        [
+          19.7,
+          7.8
+        ],
+        [
+          18.25,
+          8.6
+        ],
+        [
+          13.0,
+          9.75
+        ],
+        [
+          3.85,
+          10.5
+        ]
+      ],
+      "coral_speed": 80,
+      "note": "Angle is measured up from the drawn floor pose. Rest at -3 so roller A keeps contact with a coral that is still on the carpet, then float up to about +5 (motor current limited) while the coral climbs the bumper. The three rollers take it up the bumper face, over the top and along the powered indexer to the dock (coral_path, x and z in inches, crosswise). No station pose: the human player drops coral on the carpet and the robot takes it on the roll. Reach past the frame is 8.3 in.",
+      "float": [
+        -3,
+        5
+      ]
+    },
+    "wheels": {
+      "surface_fps_coral_out": 12,
+      "surface_fps_algae_net": 24,
+      "motors": "1x Kraken X44"
+    },
+    "climber": {
+      "axis": "y, behind the elevator",
+      "home": 0,
+      "motors": "1x Kraken X44, 300:1 (5x5x3 planetary, 12:48 #35), jackshaft to both arms, ratchet",
+      "pull_seconds": 0.9,
+      "pivot": [
+        -9.98,
+        22.91
+      ],
+      "arm": 7.91,
+      "out": 91.96,
+      "cage_lean_deg": 57.04,
+      "home_from_vertical": -12.16,
+      "pin_to_pipe": 1.15,
+      "saddle": [
+        -14.35,
+        11.25
+      ],
+      "saddle_radius": 0.5,
+      "head_hang": 149.0,
+      "hang_eye": [
+        -3.97,
+        22.94
+      ],
+      "note": "Two arms hang from the pivot. They swing out 92 deg (positive), swivel heads snap onto the two near cage pipes, then the arms return to 0. The cage tips over the saddle and leans over the robot, which hangs from the cage eye. climber_head turns with the arm until a cage is latched, then turns with the cage (head_hang deg about the pin, relative to the drawn pose)."
+    }
+  },
+  "poses": {
+    "load": {
+      "Pz": 21.94,
+      "arm": -111
+    },
+    "hover": {
+      "Pz": 27.0,
+      "arm": -111
+    },
+    "carry_coral": {
+      "Pz": 29.0,
+      "arm": -111
+    },
+    "L2": {
+      "Pz": 27.97,
+      "arm": 34
+    },
+    "L3": {
+      "Pz": 43.84,
+      "arm": 34
+    },
+    "L4": {
+      "Pz": 75.57,
+      "arm": 9
+    },
+    "algae_low": {
+      "Pz": 35.5,
+      "arm": 34
+    },
+    "algae_high": {
+      "Pz": 51.4,
+      "arm": 34
+    },
+    "carry_algae": {
+      "Pz": 20.0,
+      "arm": 80
+    },
+    "processor": {
+      "Pz": 17.0,
+      "arm": 34
+    },
+    "net": {
+      "Pz": 76.0,
+      "arm": 137
+    },
+    "L1": {
+      "Pz": 18.0,
+      "arm": 34
+    },
+    "start": {
+      "Pz": 16.6,
+      "arm": 90,
+      "note": "legal starting configuration (R102, R104): elevator on the bottom stop, preload coral in the wheels"
+    }
+  },
+  "sides": {
+    "front_+x": "floor coral intake only",
+    "left_+y": "L1, L2, L3, L4, algae, processor, net",
+    "rear_-x": "deep cage climb"
+  },
+  "mass_lb": 138.4,
+  "cg": [
+    -0.69,
+    -0.51,
+    9.91
+  ],
+  "mass_note": "all-in: robot + bumpers + battery, joints at home"
+}

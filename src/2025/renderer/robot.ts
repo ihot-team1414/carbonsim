@@ -1,0 +1,145 @@
+import * as T from 'three'
+import { group, loadAssembly, mesh, physical, shadow } from '../../../shared/view'
+import { bumperCloth, bumperWeave } from '../../../shared/view/cloth'
+import { arenaProbe } from '../../../shared/view/reflections'
+import { ChassisSway } from '../../../shared/view/sway'
+import { armPin } from '../climb'
+import { design, inch } from '../design'
+import { LENGTH, WIDTH } from '../field'
+import type { Frame } from '../replay'
+import { assetURL } from './arena'
+
+const { PI, max, min } = Math
+const corners = ['fl', 'fr', 'rl', 'rr'] as const
+
+// The packed mesh is in the robot's y-up frame (x, z, -y) with every joint at
+// home. Each body hangs under its own pivot, so a pose is a set of transforms.
+export async function createRobot(scene: T.Scene, renderer: T.WebGLRenderer) {
+  const root = group(scene)
+  root.name = '1414 · Atoll'
+  const frame = group(root)
+  const anchor = (parent: T.Object3D, x: number, y: number, z: number) => {
+    const pivot = group(parent, x, y, z)
+    return { pivot, inner: group(pivot, -x, -y, -z) }
+  }
+  const stage1 = group(frame),
+    carriage = group(frame)
+  const arm = anchor(carriage, design.planeX, design.elevator.home, -design.pivotY)
+  const intake = anchor(frame, design.intakePivot[0], design.intakePivot[1], 0)
+  const hooks = anchor(frame, design.climberPivot[0], design.climberPivot[1], 0)
+  const [pinX, pinZ] = armPin(0)
+  const head = anchor(hooks.inner, pinX, pinZ, 0)
+  const modules = design.wheels.map(([x, y]) => {
+    const steer = anchor(frame, x, 0, -y)
+    const wheel = anchor(steer.inner, x, 2 * inch, -y)
+    return { steer, wheel }
+  })
+  const bodies: Record<string, T.Object3D> = {
+    chassis: frame,
+    bumpers: group(frame),
+    stage1,
+    carriage,
+    arm: arm.inner,
+    intake: intake.inner,
+    climber: hooks.inner,
+    climber_head: head.inner,
+    ee_wheels_front: arm.inner,
+    ee_wheels_rear: arm.inner,
+    intake_rollers_upper: intake.inner,
+    intake_rollers_lower: intake.inner,
+  }
+  corners.forEach((c, i) => {
+    bodies['module_' + c] = modules[i].steer.inner
+    bodies['wheel_' + c] = modules[i].wheel.inner
+  })
+  const spinners: { pivot: T.Group; tool: number; axis: 'y' | 'z' }[] = []
+  const split = new Map<string, T.Group>()
+
+  const data = (window as Window & { assembly?: string }).assembly
+  const parts = await loadAssembly(assetURL('robot.bin'), data)
+  const cloth = bumperCloth(bumperWeave())
+  const finishes = new Map<string, T.Material>()
+  const finish = (surface: string) => {
+    const known = finishes.get(surface)
+    if (known) return known
+    const [name, colour, metal, rough, alpha] = surface.split('|')
+    let m: T.Material
+    if (name === 'bumper') m = cloth
+    else {
+      const [r, g, b] = colour.split(',').map(Number)
+      const clear = Number(alpha) < 0.99
+      const s = physical(0xffffff, min(0.85, Number(metal)), Number(rough), {
+        transparent: clear,
+        opacity: clear ? max(0.3, Number(alpha)) : 1,
+        side: clear ? T.DoubleSide : T.FrontSide,
+        depthWrite: !clear,
+      })
+      s.color.setRGB(r, g, b)
+      m = s
+    }
+    m.name = 'Atoll · ' + name
+    finishes.set(surface, m)
+    return m
+  }
+  for (const { body, surface, geometry } of parts) {
+    const [name, spot] = body.split('#')
+    let parent = bodies[name]
+    if (!parent) throw new Error('Unknown robot body ' + body)
+    if (spot) {
+      let inner = split.get(body)
+      if (!inner) {
+        const [x, y, z] = spot.split('@')[1].split(',').map(Number)
+        const a = anchor(parent, x, y, z)
+        inner = a.inner
+        split.set(body, inner)
+        const tool = name.startsWith('ee')
+        const sense = tool ? (name.endsWith('front') ? 1 : -1) : name.endsWith('lower') ? 1 : -1
+        spinners.push({ pivot: a.pivot, tool: tool ? sense : 0, axis: tool ? 'y' : 'z' })
+      }
+      parent = inner
+    }
+    const m = mesh(parent, geometry, finish(surface))
+    m.name = body.split('@')[0] + ' · ' + surface.split('|')[0]
+    if ((m.material as T.Material).transparent) {
+      m.castShadow = false
+      m.renderOrder = 1
+    }
+  }
+  const shade = shadow(scene, 1.35, 1.3, 0.42)
+  arenaProbe(LENGTH / 2, WIDTH / 2, renderer, scene, root, [shade])
+  const sway = new ChassisSway()
+  let last = 0
+  return {
+    root,
+    bumpers: bodies.bumpers,
+    update(g: Frame) {
+      const r = g.robots[0],
+        a = g.atoll
+      const { pitch, roll } = sway.update(g.time, r)
+      const grounded = 1 - min(1, a.climb * 6)
+      root.position.set(r.x, r.rise, r.z)
+      root.rotation.set(roll * grounded, -r.yaw, pitch * grounded - r.pitch, 'YZX')
+      cloth.color.set(g.side === 'blue' ? 0x10379a : 0xb01424)
+      cloth.sheenColor.set(g.side === 'blue' ? 0x708ddd : 0xff7892)
+      shade.position.set(r.x, 0.004, r.z)
+      const up = a.elevator - design.elevator.home
+      stage1.position.y = up / 2
+      carriage.position.y = up
+      arm.pivot.rotation.x = a.arm - design.arm.home
+      intake.pivot.rotation.z = a.intake - design.intake.home
+      hooks.pivot.rotation.z = -a.hooks
+      // The heads turn with the arms until they hold a Cage, then with it.
+      head.pivot.rotation.z = a.climb ? a.hooks - design.climberOut - design.cageLean * a.climb : 0
+      modules.forEach(({ steer, wheel }, i) => {
+        steer.pivot.rotation.y = -a.modules[i][0]
+        wheel.pivot.rotation.z = -a.modules[i][1]
+      })
+      const dt = max(0, min(0.1, g.time - last))
+      last = g.time
+      for (const s of spinners) {
+        const rate = s.tool ? s.tool * a.wheels * 60 : -a.rollers * 70
+        s.pivot.rotation[s.axis] = (s.pivot.rotation[s.axis] + rate * dt) % (2 * PI)
+      }
+    },
+  }
+}
