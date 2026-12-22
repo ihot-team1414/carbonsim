@@ -4,7 +4,7 @@
 
 Atoll is a paper design. Nothing here has been built. It was derived from the 2025 manual, the official field CAD, 1414's 2023 and 2024 robots and other pre-2025 robots. No 2025 robot was used.
 
-![One coral from the carpet to L4](coral-path.webp)
+![Atoll placing an L4 coral on the official field CAD](atoll.webp)
 
 ## One job per side
 
@@ -24,6 +24,8 @@ The coral stays crosswise from the carpet to the dock, so nothing has to turn it
 4. **The cage leans over the robot.** Hanging from the edge of the frame would tip the robot until it touched the carpet. Two arms pull the cage over a saddle until its eye sits near the centre of mass.
 
 ## Follow the coral
+
+![One coral from the carpet to L4](coral-path.webp)
 
 | Step | What touches it |
 | --- | --- |

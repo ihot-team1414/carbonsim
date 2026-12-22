@@ -78,7 +78,7 @@ def l4(r):
     out = (p - Vector((-REEF_X, 0, 0))).normalized()
     side = Vector((-out.y, out.x, 0))
     c = Vector((p.x, p.y, 0))
-    return c + side * -3.7 + out * 1.3 + Vector((0, 0, 1.55)), c - out * 0.42 + Vector((0, 0, 1.03))
+    return c + side * 3.5 + out * 1.9 + Vector((0, 0, 1.5)), c - out * 0.30 + Vector((0, 0, 1.04))
 
 
 def net(r):
