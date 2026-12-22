@@ -15,7 +15,7 @@ import {
 } from '../../../../shared/ui/components'
 import { controllers, assign, automaticPads, configure, preferences } from './controllerSettings'
 import { Options, optionList } from '../../../../shared/ui/Options'
-import { ArrowLeft } from '../../../../shared/ui/icons'
+import { ArrowLeft, Cone, Cube } from '../../../../shared/ui/icons'
 export const rumbleOptions = optionList()
 
 export function Settings({ back, open }: { back: () => void; open: boolean }) {
@@ -207,9 +207,17 @@ export function Settings({ back, open }: { back: () => void; open: boolean }) {
               <span>X</span>
               <span>Double shelf</span>
               <span>B / ○</span>
-              <span>B</span> <span>Cube / single</span>
+              <span>B</span>{' '}
+              <span>
+                <Cube size={15} className="bindCube" /> <span className="unseen">Cube from </span>
+                Floor / <Cone size={15} className="bindCone" />{' '}
+                <span className="unseen">Cone from </span>Single
+              </span>
               <span>A / ✕</span>
-              <span>G</span> <span>Ground cone</span>
+              <span>G</span>{' '}
+              <span>
+                <Cone size={15} className="bindCone" /> Ground cone
+              </span>
               <span>D-pad down</span>
               <span>↓</span> <span>Stow</span>
               <span>{combined ? 'D-pad up' : 'RB / R1'}</span>
@@ -247,7 +255,6 @@ export function Settings({ back, open }: { back: () => void; open: boolean }) {
               coach: 'Coach',
               robots: 'Robots',
               field: 'Field sounds',
-              crowd: 'Crowd',
             }).map(([key, label]) => (
               <div key={key}>
                 <span>{label}</span>

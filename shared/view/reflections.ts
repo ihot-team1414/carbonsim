@@ -13,25 +13,31 @@ export function arenaProbe(
   exclude: T.Object3D[],
 ) {
   const origin = new T.Vector3(FIELD_CENTER_X, 1.05, FIELD_CENTER_Z)
-  const generator = new T.PMREMGenerator(renderer)
-  const background = scene.background,
-    fog = scene.fog
-  const hidden = [base, ...exclude].filter((o) => o.visible)
-  hidden.forEach((o) => (o.visible = false))
-  scene.background = scene.environment
-  scene.fog = null
-  renderer.shadowMap.autoUpdate = false
-  renderer.shadowMap.needsUpdate = true
-  let probe: T.CubeTexture
-  try {
-    probe = generator.fromScene(scene, 0, 0.04, 32, { position: origin, size: 256 }).texture
-  } finally {
-    renderer.shadowMap.autoUpdate = true
-    scene.background = background
-    scene.fog = fog
-    hidden.forEach((o) => (o.visible = true))
-    generator.dispose()
+  function capture() {
+    const generator = new T.PMREMGenerator(renderer)
+    const background = scene.background,
+      fog = scene.fog
+    const hidden = [base, ...exclude].filter((o) => o.visible)
+    hidden.forEach((o) => (o.visible = false))
+    scene.background = scene.environment
+    scene.fog = null
+    renderer.shadowMap.autoUpdate = false
+    renderer.shadowMap.needsUpdate = true
+    try {
+      return generator.fromScene(scene, 0, 0.04, 32, { position: origin, size: 256 }).texture
+    } finally {
+      renderer.shadowMap.autoUpdate = true
+      scene.background = background
+      scene.fog = fog
+      hidden.forEach((o) => (o.visible = true))
+      generator.dispose()
+    }
   }
+  // Keep the uniform object stable when the GPU loses its prefiltered map.
+  const probe = { value: capture() }
+  renderer.domElement.addEventListener('webglcontextrestored', () => {
+    probe.value = capture()
+  })
   const ibl = T.ShaderChunk.envmap_physical_pars_fragment.replace(
     'vec4 envMapColor = textureLod( envMap, envMapRotation * reflectVec, roughnessToMip( roughness ) );',
     `
@@ -62,7 +68,7 @@ export function arenaProbe(
     // Retain the difference between machined edges and the dull cast faces.
     if (m.metalness >= 0.45) m.roughness = T.MathUtils.clamp(m.roughness * 0.87, 0.21, 0.36)
     layerShader(m, 'arena', (shader) => {
-      shader.uniforms.arenaMap = { value: probe }
+      shader.uniforms.arenaMap = probe
       shader.uniforms.probeCenter = { value: origin }
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <envmap_physical_pars_fragment>',

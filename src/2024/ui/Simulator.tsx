@@ -38,6 +38,11 @@ function WorkspaceBar() {
         <a href={menuUrl()} className="team-mark" aria-label="Main menu">
           Encore
         </a>
+        <Scoreboard alliance />
+        <div id="gridTotal" role="group" aria-label="Amplification">
+          <span id="gridLabel">1414 · Cleanup</span>
+          <strong id="gridPoints">Auto timing</strong>
+        </div>
         <nav aria-label="Workspace">
           <Button id="simulator" className="active" title="Simulator" aria-label="Simulator">
             <Field />
@@ -62,11 +67,6 @@ function WorkspaceBar() {
             Details
           </Button>
         </nav>
-        <Scoreboard alliance />
-        <div id="gridTotal">
-          <span id="gridLabel">1414 · Cleanup</span>
-          <strong id="gridPoints">Auto timing</strong>
-        </div>
         <Tools
           season={
             <a id="nextSeason" href="../">
@@ -407,7 +407,7 @@ function Transport() {
 function Guide() {
   return (
     <>
-      <dialog id="setup" className="paper">
+      <dialog id="setup">
         <div className="heading">
           <h1>Driving Encore</h1>
           <Button id="close" aria-label="Close">

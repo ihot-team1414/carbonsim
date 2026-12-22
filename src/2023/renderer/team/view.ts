@@ -298,7 +298,7 @@ export async function teamView(host: HTMLElement) {
         pinY = y
         pin.hidden = false
         pin.dataset.piece = call.piece
-        pin.textContent = String(column(index, call.id))
+        pin.firstElementChild!.textContent = String(column(index, call.id))
         pin.style.left = x + 'px'
         pin.style.top = y + 'px'
       }
@@ -314,7 +314,6 @@ export async function teamView(host: HTMLElement) {
       if (!overlap && Math.abs(tag.z) < 1 && x > 29 && x < w - 29 && y > 64 && y < h - 5) {
         pickupPin.hidden = false
         pickupPin.dataset.piece = pickup.piece
-        pickupPin.textContent = pickup.piece === 'cone' ? 'Cone' : 'Cube'
         pickupPin.style.left = x + 'px'
         pickupPin.style.top = y + 'px'
       }

@@ -1,4 +1,4 @@
-import { useSyncExternalStore, type ReactNode } from 'react'
+import { useSyncExternalStore } from 'react'
 import { clockText, secondsText } from './index'
 import { store } from './store'
 
@@ -26,13 +26,7 @@ export function score(next: Score) {
     return
   board.publish(next)
 }
-export function Scoreboard({
-  alliance = false,
-  children,
-}: {
-  alliance?: boolean
-  children?: ReactNode
-}) {
+export function Scoreboard({ alliance = false }: { alliance?: boolean }) {
   const s = useSyncExternalStore(board.subscribe, board.read),
     v = s.values
   const red = s.side === 'red'
@@ -57,9 +51,9 @@ export function Scoreboard({
         {alliance ? (
           <span id="ourSide">{red ? 'Red' : 'Blue'}</span>
         ) : (
-          <>
-            1414<small> scored</small>
-          </>
+          <span>
+            <small>1414 </small>scored
+          </span>
         )}
         <b id="gamePieces">{s.total}</b>
       </span>
@@ -69,39 +63,49 @@ export function Scoreboard({
             <span id="theirSide">{red ? 'Blue' : 'Red'}</span>
             <b id="awayPoints">{v.away}</b>
           </span>
-          <span>
-            Speaker<b id="speaker">{v.speaker}</b>
-          </span>
-          <span>
-            Amp<b id="amp">{v.amp}</b>
-          </span>
           <span id="chargeStat">
-            Charge<b id="charge">{v.charge}</b>
+            <span>charge</span>
+            <b id="charge">{v.charge}</b>
+          </span>
+          <span className="extraStat">
+            <span>speaker</span>
+            <b id="speaker">{v.speaker}</b>
+          </span>
+          <span className="extraStat">
+            <span>amp</span>
+            <b id="amp">{v.amp}</b>
           </span>
         </>
       ) : (
-        <span>
-          Pace<small> / 135s</small>
+        <span className="extraStat">
+          <span>
+            pace<small> / 135s</small>
+          </span>
           <b id="gamePace">{v.pace ?? '—'}</b>
         </span>
       )}
-      <span id="avgStat">
-        Avg<small> cycle</small>
+      <span id="avgStat" className="extraStat">
+        <span>
+          avg<small> cycle</small>
+        </span>
         <b id="avgCycle">{secondsText(s.average)}</b>
       </span>
       {!alliance && (
         <>
-          <span>
-            Last<small> cycle</small>
+          <span className="extraStat">
+            <span>
+              last<small> cycle</small>
+            </span>
             <b id="lastCycle">{secondsText(s.last)}</b>
           </span>
-          <span id="priorMatch" hidden={v.previous === undefined}>
-            Prev<small> match</small>
+          <span id="priorMatch" className="extraStat" hidden={v.previous === undefined}>
+            <span>
+              prev<small> match</small>
+            </span>
             <b id="priorPieces">{v.previous}</b>
           </span>
         </>
       )}
-      {children}
     </div>
   )
 }

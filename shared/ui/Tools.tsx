@@ -34,7 +34,7 @@ export function Rate() {
         <span>{speed}×</span>
         <ChevronDown />
       </Button>
-      <div className="menu paper" id="speeds" hidden={!open}>
+      <div className="menu" id="speeds" hidden={!open}>
         {rates.map((r) => (
           <Button key={r} aria-pressed={r === speed} onClick={() => choose(r)}>
             {r}×
@@ -79,7 +79,7 @@ export function Tools({
           <View />
           <span>View</span>
         </Button>
-        <div className="menu paper" id="viewMenu" hidden={!open}>
+        <div className="menu" id="viewMenu" hidden={!open}>
           <div className="menuHead">
             <h2>View</h2>
             <span id="fps" title="Rendered frames per second">

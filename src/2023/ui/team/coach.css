@@ -1,12 +1,16 @@
+/* One code for game pieces everywhere: yellow cone, violet cube. A gray piece is
+   not there yet: an empty grip or an open node. */
 #coach,
-#pickupPin,
-#coachPin {
+#coachStats,
+#crewReadout,
+#coachPin,
+#pickupPin {
   --cue: var(--ink);
 }
-:is(#coachNext, #pickupPin, #coach, #coachPin)[data-piece='cone'] {
+:is(#coach, #coachStats, #coachNext, #crewReadout, #coachPin, #pickupPin)[data-piece='cone'] {
   --cue: var(--cone);
 }
-:is(#coachNext, #pickupPin, #coach, #coachPin)[data-piece='cube'] {
+:is(#coach, #coachStats, #coachNext, #crewReadout, #coachPin, #pickupPin)[data-piece='cube'] {
   --cue: var(--cube);
 }
 
@@ -17,22 +21,27 @@
   pointer-events: none;
   z-index: 1;
   transform: translate(-50%, -100%);
-  margin-top: -10px;
+  margin-top: -9px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 7px;
   background: var(--cue);
   color: var(--canvas);
-  border-radius: 0;
 }
-#coachPin {
-  display: grid;
-  place-items: center;
-  width: 38px;
-  height: 38px;
-  font: 500 27px/1 var(--font);
+:is(#coachPin, #pickupPin)[hidden],
+:is(#coachPin, #pickupPin)[data-piece='cone'] svg:last-child,
+:is(#coachPin, #pickupPin)[data-piece='cube'] svg:nth-last-child(2) {
+  display: none;
+}
+#coachPin b {
+  font: 500 23px/1 var(--font);
   letter-spacing: -0.04em;
 }
-#pickupPin {
-  padding: 5px 10px;
-  font: 500 14px/1.2 var(--font);
+:is(#coachPin, #pickupPin) svg {
+  width: 16px;
+  height: 16px;
 }
 :is(#coachPin, #pickupPin)::after {
   content: '';
@@ -40,326 +49,229 @@
   top: calc(100% - 1px);
   left: 50%;
   transform: translateX(-50%);
-  width: 14px;
-  height: 9px;
+  width: 12px;
+  height: 8px;
   background: var(--cue);
   clip-path: polygon(0 0, 100% 0, 50% 100%);
 }
 
-/* One band along the bottom edge: your robot, the next move, the grid. */
+/* The lower corners: the next move on the left, the grid on the right. */
 .deck {
   position: absolute;
   z-index: 2;
-  inset: auto 0 0;
-  display: flex;
-  min-height: 112px;
-  padding-inline: max(0px, (100vw - 1360px) / 2);
-  padding-bottom: var(--bottom);
-  background: var(--surface);
+  inset: auto var(--edge-right) calc(var(--bottom) + var(--edge)) var(--edge-left);
+  display: grid;
+  grid-template: 'status stats' auto 'call stats' auto / minmax(0, 380px) auto;
+  justify-content: space-between;
+  align-items: end;
+  gap: var(--seam) 12px;
   color: var(--ink);
   pointer-events: none;
 }
 .matchHud[data-review='true'] .deck {
-  bottom: var(--transport);
-  padding-bottom: 0;
+  bottom: calc(var(--transport) + var(--edge));
+}
+#crewReadout,
+#coach,
+#coachStats {
+  position: relative;
+  background: var(--hud);
+  border-radius: var(--corner);
 }
 #crewReadout {
-  flex: 0 0 216px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 2px;
-  padding: 10px 16px 11px;
-  font-size: 13px;
-  line-height: 1.35;
-}
-.teamMode #crewReadout {
-  color: white;
-}
-#crewReadout.blue {
-  background: var(--blue-fill);
-}
-#crewReadout.red {
-  background: var(--red-fill);
-}
-#crewReadout strong {
-  display: flex;
-  flex-direction: column-reverse;
-  gap: 3px;
-  margin-bottom: 5px;
-  font-size: 38px;
-  line-height: 0.86;
-  letter-spacing: -0.055em;
-}
-#crewReadout small {
-  font-size: 13px;
-  line-height: 1.2;
-  letter-spacing: 0;
-}
-.grip,
-#coachNext {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-#coach {
-  flex: 1;
-  min-width: 0;
-  padding: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-}
-#coach .instructions {
-  position: relative;
+  grid-area: status;
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 9px;
+  min-height: 32px;
+  padding: 6px 12px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+#crewReadout svg {
+  flex: none;
+  color: var(--cue);
+}
+#crewReadout[data-held='false'] svg {
+  color: var(--mist-500);
+}
+#crewReadout .limit {
+  color: var(--caution);
+}
+#crewReadout .crew {
+  color: var(--secondary);
+}
+#coach {
+  grid-area: call;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-content: center;
   align-items: baseline;
-  gap: 4px 16px;
-  min-width: 0;
-  padding: 10px 20px;
+  gap: 4px 12px;
+  min-height: 92px;
+  padding: 10px 12px;
 }
-#coach .instructions[data-call='true'] {
-  padding-left: 124px;
+#coach[data-call='true'] {
+  padding-left: 80px;
 }
 .callColumn {
   position: absolute;
   inset: 0 auto 0 0;
-  width: 104px;
+  width: 68px;
   display: grid;
   place-items: center;
   background: var(--cue);
   color: var(--canvas);
-  font-size: 88px;
+  border-radius: var(--corner) 0 0 var(--corner);
+  font-size: 56px;
   line-height: 1;
   letter-spacing: -0.06em;
 }
 #coachCall {
-  font-size: 30px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 24px;
+  font-weight: 500;
   line-height: 1.05;
-  letter-spacing: -0.04em;
+  letter-spacing: -0.035em;
   white-space: nowrap;
 }
-.callPiece {
-  margin-left: 0.24em;
-  text-transform: lowercase;
+#coachCall svg {
+  width: 19px;
+  height: 19px;
+  color: var(--cue);
 }
 #coachValue {
-  font-size: 15px;
+  font-size: 13px;
   color: var(--mist-300);
   white-space: nowrap;
 }
 #coachCue,
 #coachNext {
-  flex: 1 0 100%;
+  grid-column: 1 / -1;
   min-width: 0;
 }
 #coachCue {
-  font-size: 16px;
+  font-size: 15px;
   line-height: 1.3;
 }
 #coachNext {
-  font-size: 14px;
-}
-:is(.grip, #coachNext) svg {
-  width: 14px;
-  height: 14px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.3;
 }
 #coachNext svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
   color: var(--cue);
 }
-:is(#pickupLabel, #pickupRange) {
+#coachNext strong {
+  position: relative;
+  font-weight: 500;
+}
+#pickupLabel,
+#pickupRange {
   color: var(--secondary);
 }
+#pickupRange {
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+/* Nine columns, matching the numbers on the field. Wider gutters after 3 and 6
+   mark the three real grids. The rows run high, mid, hybrid from the top. */
 #coachStats {
-  display: grid;
-  align-content: center;
-  padding: 8px 18px;
+  grid-area: stats;
+  justify-self: end;
+  padding: 7px 10px 9px;
 }
-#coachGrid,
-#crewPlaced {
-  grid-area: 1 / 1;
-}
-/* Wider gutters after columns 3 and 6 mark the three real grids. */
 #coachGrid {
-  --node: 23px;
+  --node: 18px;
+  --gutter: calc(var(--node) + 7px);
   display: grid;
-  grid-template-rows: 18px repeat(3, var(--node));
-  grid-template-columns: 66px repeat(3, 24px) 34px 24px 24px 34px 24px 24px;
+  grid-template-columns:
+    repeat(3, var(--node)) var(--gutter) repeat(2, var(--node)) var(--gutter)
+    repeat(2, var(--node));
+  grid-auto-rows: var(--node);
   gap: var(--seam);
-  align-items: center;
   justify-items: end;
   font: 500 13px var(--data);
   color: var(--secondary);
 }
-#coachGrid span:nth-child(10n + 1) {
-  justify-self: start;
-}
-#coachGrid span:not(:nth-child(10n + 1)) {
-  width: 24px;
-  text-align: center;
-}
-#coachGrid [data-target='true'] {
-  color: var(--cue);
-}
-#coachGrid span[class] {
+#coachGrid span {
+  width: var(--node);
+  height: var(--node);
   display: grid;
   place-items: center;
-  height: var(--node);
 }
-#coachGrid span[class]::before {
-  content: '';
-  width: 13px;
-  height: 13px;
-  background: var(--mist-600);
-}
-#coachGrid span.cone::before {
-  width: 16px;
-  height: 14px;
-  clip-path: polygon(39% 0, 61% 0, 84% 80%, 100% 80%, 100% 100%, 0 100%, 0 80%, 16% 80%);
-}
-#coachGrid span.either::before {
-  width: 5px;
-  height: 5px;
-}
-#coachGrid span.filled.cone::before {
-  background: var(--cone);
-}
-#coachGrid span.filled.cube::before {
-  background: var(--cube);
-}
-#coachGrid span.ours {
-  background: var(--mist-700);
-}
-#coachGrid span.selected {
-  background: var(--cue);
-}
-#coachGrid span.selected::before {
-  background: var(--canvas);
-}
-/* The total takes the grid's empty corner. Shaded cells already show which
-   placements are yours, so the count per row is left to screen readers. */
-#crewPlaced {
-  position: relative;
-  align-self: start;
-  justify-self: start;
-}
-#placedTotal {
-  display: block;
-  font: 500 13px/18px var(--data);
-  white-space: nowrap;
-}
-#crewPlaced span {
+/* Row names, for screen readers. Out of flow, they take no grid cell. */
+#coachGrid span:nth-child(10n + 1) {
   position: absolute;
   width: 1px;
   height: 1px;
   overflow: hidden;
   clip-path: inset(50%);
 }
-@media (max-width: 1100px) {
-  #crewReadout {
-    flex-basis: 184px;
-  }
-  .callColumn {
-    width: 80px;
-    font-size: 72px;
-  }
-  #coach .instructions[data-call='true'] {
-    padding-left: 96px;
-  }
-  #coachCall {
-    font-size: 25px;
-  }
-  #coachCue {
-    font-size: 15px;
-  }
+#coachGrid [data-target='true'] {
+  color: var(--cue);
 }
-@media (max-width: 940px) {
+#coachGrid span[class] {
+  color: var(--mist-500);
+}
+#coachGrid svg {
+  width: 12px;
+  height: 12px;
+}
+#coachGrid span.filled.cone {
+  color: var(--cone);
+}
+#coachGrid span.filled.cube {
+  color: var(--cube);
+}
+#coachGrid span.ours {
+  background: var(--mist-700);
+}
+#coachGrid span.selected {
+  background: var(--cue);
+  color: var(--canvas);
+}
+
+/* Upright phones: the grid sits beside the status, above a full-width call. */
+@media (max-width: 620px) and (orientation: portrait) {
   .deck {
-    flex-direction: column;
+    grid-template: 'status stats' auto 'call call' auto / minmax(0, 1fr) auto;
+    gap: var(--seam);
   }
   #crewReadout {
-    flex: none;
-    flex-flow: row wrap;
-    justify-content: start;
-    align-items: baseline;
-    gap: 0 12px;
-    padding: 6px 14px 7px;
-  }
-  #crewReadout strong {
-    flex-direction: row;
-    align-items: baseline;
-    gap: 8px;
-    margin: 0;
-    font-size: 20px;
-    line-height: 1.1;
-    letter-spacing: -0.03em;
-  }
-  #coach {
-    min-height: 104px;
-  }
-}
-@media (max-width: 740px) {
-  #coach {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  #coach .instructions {
-    min-height: 88px;
-    padding: 9px 14px;
-  }
-  #coach .instructions[data-call='true'] {
-    padding-left: 90px;
-  }
-  .callColumn {
-    width: 76px;
-  }
-  #coachNext {
-    flex-wrap: wrap;
-    gap: 0 7px;
-    font-size: 13px;
-  }
-  #coachStats {
-    padding: 6px 14px 9px;
+    justify-self: start;
   }
   #coachGrid {
-    --node: 19px;
-    grid-template-columns: 58px repeat(3, 1fr) 1.35fr 1fr 1fr 1.35fr 1fr 1fr;
+    --node: 17px;
+    --gutter: calc(var(--node) + 4px);
   }
 }
 @media (max-height: 580px) {
-  .deck {
-    min-height: 0;
-  }
   #coach {
-    min-height: 82px;
-  }
-  .teamMode #crewReadout {
-    display: none;
-  }
-  #coach .instructions {
     min-height: 0;
-    gap: 1px 12px;
-    padding-block: 6px;
-  }
-  .callColumn {
-    font-size: 60px;
+    padding-block: 7px;
+    row-gap: 1px;
   }
   #coachCall {
-    font-size: 21px;
+    font-size: 20px;
   }
-  #coachCue,
-  #coachNext {
+  #coachCue {
     font-size: 13px;
   }
-  #coachStats {
-    padding-block: 5px;
-  }
-  #coachGrid {
-    --node: 16px;
-  }
 }
-@media (max-width: 740px) and (max-height: 580px) {
-  #coachStats {
+/* The open replay panel needs the height. */
+@media (max-height: 650px) {
+  .matchHud[data-review='true'] #coachStats {
     display: none;
   }
 }

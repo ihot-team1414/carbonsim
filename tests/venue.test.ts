@@ -3,37 +3,23 @@ import * as T from 'three'
 import { createVenue } from '../src/2023/renderer/venue'
 import { FIELD_CENTER_X as cx, FIELD_CENTER_Z as cz } from '../src/2023/fieldLayout'
 
-test('one static riser batch shades the feet of all eight seats in each bank', () => {
+test('only lightweight walls and lighting surround the carpet', () => {
   const scene = new T.Scene()
   createVenue(scene)
-  const risers = scene.getObjectByName('Venue · seating platforms') as T.InstancedMesh
-  expect(risers.count).toBe(20)
-  expect(risers.castShadow).toBe(false)
-  expect(risers.receiveShadow).toBe(false)
-  const { position, normal, color } = risers.geometry.attributes
-  const matrix = new T.Matrix4()
-  risers.getMatrixAt(0, matrix)
-  const size = new T.Vector3().setFromMatrixScale(matrix)
-  const sample = (x: number, z: number) => {
-    let nearest = Infinity
-    let light = NaN
-    for (let i = 0; i < position.count; i++) {
-      if (normal.getY(i) < 1) continue
-      const d = Math.hypot(position.getX(i) * size.x - x, (position.getZ(i) + 0.5) * size.z - z)
-      if (d < nearest) {
-        nearest = d
-        light = color.getX(i)
-      }
-    }
-    return light
-  }
-  for (let i = 0; i < 8; i++) {
-    const x = (i - 3.5) * 0.5
-    const foot = sample(x, 0.54)
-    expect(foot).toBeGreaterThan(0)
-    expect(foot).toBeLessThan(sample(x, 0.08) / 2)
-    expect(foot).toBeLessThan(sample(x + 0.23, 0.54))
-  }
+  expect(scene.getObjectByName('Venue · crowd')).toBeUndefined()
+  expect(scene.getObjectByName('Venue · seating platforms')).toBeUndefined()
+  let triangles = 0
+  scene.traverse((object) => {
+    if (!(object instanceof T.Mesh)) return
+    const g = object.geometry
+    const count = g.index?.count ?? g.attributes.position.count
+    triangles += (count / 3) * (object instanceof T.InstancedMesh ? object.count : 1)
+    expect(object.castShadow).toBe(false)
+    expect(object.receiveShadow).toBe(false)
+  })
+  // Count all four walls, including instanced trusses, before camera culling.
+  expect(scene.getObjectsByProperty('name', 'Venue · drape and truss')).toHaveLength(4)
+  expect(triangles).toBeLessThan(100_000)
 })
 
 test('venue stays clear of the playing area when the camera leaves the hall', () => {

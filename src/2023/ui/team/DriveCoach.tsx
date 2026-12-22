@@ -4,6 +4,7 @@ import { endgame, returnTime } from '../../team/balance'
 import { column, rows } from '../../team/coach'
 import { duration } from '../../team/game'
 import { cue } from './coachView'
+import { Hybrid } from '../../../../shared/ui/icons'
 import { Piece } from './icons'
 import type { Snapshot } from '../../team/session'
 
@@ -34,16 +35,16 @@ export function Coach({ snapshot, index: i }: { snapshot: Snapshot; index: numbe
       : ''
   const value =
     call && !call.pending ? (call.link ? 'Link · ' : '') + '+' + call.points + ' pts' : tilt
-  // The large column number repeats the flag above that node on the field.
-  // Its label and separators stay in the text for screen readers.
+  // The tile repeats the flag above that node on the field. The icon stands in
+  // for the piece name, which stays in the text for screen readers.
   const title = call ? (
     <>
       <span className="unseen">Column </span>
       <span className="callColumn">{column(i, call.id)}</span>
       <span className="unseen"> · </span>
       {rows[Math.floor(call.id / 9)]}
-      <span className="unseen"> · </span>
-      <span className="callPiece">{call.piece === 'cone' ? 'Cone' : 'Cube'}</span>
+      <span className="unseen"> · {call.piece === 'cone' ? 'Cone' : 'Cube'}</span>
+      <Piece kind={call.piece} />
     </>
   ) : charge ? (
     'Charge station'
@@ -68,12 +69,14 @@ export function Coach({ snapshot, index: i }: { snapshot: Snapshot; index: numbe
         key={id}
         className={kind + (piece ? ' filled' : selected ? ' selected' : '') + (ours ? ' ours' : '')}
         title={label}
-      />
+      >
+        {kind === 'either' ? <Hybrid /> : <Piece kind={kind} />}
+      </span>
     )
   })
   return (
-    <section id="coach" data-piece={call?.piece} aria-label="Drive coach">
-      <div className="instructions" data-call={!!call}>
+    <>
+      <section id="coach" data-piece={call?.piece} data-call={!!call} aria-label="Drive coach">
         <strong id="coachCall" aria-live="polite">
           {title}
         </strong>
@@ -86,14 +89,15 @@ export function Coach({ snapshot, index: i }: { snapshot: Snapshot; index: numbe
             </span>
             <Piece kind={target.piece} />
             <strong id="pickupName">
-              {target.piece === 'cone' ? 'Cone' : 'Cube'} · {describePickup(target, i).label}
+              <span className="unseen">{target.piece === 'cone' ? 'Cone' : 'Cube'} · </span>
+              {describePickup(target, i).label}
             </strong>
             <span id="pickupRange">{Math.hypot(target.x - b.x, target.z - b.z).toFixed(1)} m</span>
           </div>
         )}
-      </div>
-      <div id="coachStats">
-        <div id="coachGrid" aria-label="Scoring grid from your station">
+      </section>
+      <div id="coachStats" data-piece={call?.piece}>
+        <div id="coachGrid" role="group" aria-label="Scoring grid from your station">
           <span />
           {Array.from({ length: 9 }, (_, col) => (
             <span key={col} data-target={call && column(i, call.id) === col + 1}>
@@ -102,12 +106,17 @@ export function Coach({ snapshot, index: i }: { snapshot: Snapshot; index: numbe
           ))}
           {rows.map((row, r) => (
             <Fragment key={row}>
-              <span data-target={call && Math.floor(call.id / 9) === r}>{row}</span>
+              <span>{row}</span>
               {Array.from({ length: 9 }, (_, j) => cells[r * 9 + column(i, j) - 1])}
             </Fragment>
           ))}
         </div>
-        <div id="crewPlaced" aria-label="Pieces placed by this crew">
+        <div
+          id="crewPlaced"
+          className="unseen"
+          role="group"
+          aria-label="Pieces placed by this crew"
+        >
           <strong id="placedTotal">{placed.length} placed</strong>
           {rows.map((row, r) => {
             const n = placed.filter((id) => Math.floor(id / 9) === r).length
@@ -119,6 +128,6 @@ export function Coach({ snapshot, index: i }: { snapshot: Snapshot; index: numbe
           })}
         </div>
       </div>
-    </section>
+    </>
   )
 }

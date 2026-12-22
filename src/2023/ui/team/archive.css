@@ -201,6 +201,17 @@
   font-size: 13px;
   color: var(--secondary);
 }
+.playPiece {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.playPiece[data-kind='cone'] svg {
+  color: var(--cone);
+}
+.playPiece[data-kind='cube'] svg {
+  color: var(--cube);
+}
 .plays {
   display: flex;
   flex-wrap: wrap;

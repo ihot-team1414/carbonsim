@@ -17,7 +17,7 @@ import { endgame } from '../../team/balance'
 import { Coach } from './DriveCoach'
 import { Archive, ReplayBar, ResultActions } from './Archive'
 import { Connection } from './Connection'
-import { ArrowLeft, Cone, Cube, Pause, People, Play, Restart } from '../../../../shared/ui/icons'
+import { Cone, Cube, Pause, People, Play, Restart } from '../../../../shared/ui/icons'
 import { Piece } from './icons'
 import { Lobby } from './Lobby'
 import { Room, displayState, displayName, owned, type RoomState } from './room'
@@ -33,7 +33,7 @@ function Results({ room, s, state }: { room: Room; s: Snapshot; state: RoomState
     ({ total, robots }) => total !== robots.reduce((sum, robot) => sum + robot.total, 0),
   )
   return (
-    <div className="locker paper">
+    <div className="locker">
       <section className="results">
         <div className="resultHead">
           <h1>{blue === red ? 'Tie game' : blue > red ? 'Blue wins' : 'Red wins'}</h1>
@@ -166,102 +166,102 @@ function MatchHud({ room, state, ready }: { room: Room; state: RoomState; ready:
       data-covered={!review && (open || phase === 'FINAL' || !!state.archive)}
       inert={!review && (open || phase === 'FINAL' || state.archive)}
     >
-      {!review && (
-        <div className="crewActions">
-          <a aria-label="Main menu" href={menuUrl()}>
-            <ArrowLeft />
-          </a>
-          <Button
-            id="showSeats"
-            title="Seats & settings (Esc)"
-            aria-label="Seats & settings"
-            aria-controls="crewPanel"
-            aria-expanded={open}
-            onClick={() => room.patch({ open: true })}
-          >
-            <People /> <span>Seats</span>
-          </Button>
-          {room.host && (
-            <>
-              <Button
-                id="matchToggle"
-                aria-label={s?.running ? 'Pause' : s?.frame.time ? 'Resume' : 'Start match'}
-                disabled={!ready || state.creating}
-                onClick={room.toggle}
-              >
-                {s?.running ? <Pause /> : <Play />}
-              </Button>
-              <Button
-                id="matchReset"
-                title="Back to lobby"
-                aria-label="Reset match"
-                onClick={room.reset}
-              >
-                <Restart />
-              </Button>
-            </>
-          )}
-          {!open && room.arena && <Connection client={room.arena} running={!!s?.running} />}
-        </div>
-      )}
-      <div id="crewScoreboard" aria-label="Match score">
+      <div id="crewScoreboard" role="group" aria-label="Match score">
         <div className="blue">
-          Blue<b id="blueScore">{s?.frame.scores[0] ?? 0}</b>
+          <span className="unseen">Blue </span>
+          <b id="blueScore">{s?.frame.scores[0] ?? 0}</b>
         </div>
         <div className="timer" data-urgent={left <= 10}>
-          <small id="phase">{review ? 'Replay' : phase}</small>
           <b id="crewClock">{clockText(left)}</b>
+          <small id="phase" className={!review && phase === 'TELEOP' ? 'unseen' : undefined}>
+            {review ? 'Replay' : phase}
+          </small>
         </div>
         <div className="red">
-          Red<b id="redScore">{s?.frame.scores[1] ?? 0}</b>
+          <span className="unseen">Red </span>
+          <b id="redScore">{s?.frame.scores[1] ?? 0}</b>
         </div>
       </div>
-      <div className="crewView">
-        <Select
-          label="Watch robot"
-          id="crewFollow"
-          value={names[i]}
-          onValueChange={(value) => room.patch({ followed: names.indexOf(value) })}
-          choices={names.map((name, j) => [name, name + ' · ' + (s?.teams[j] ?? '…')])}
-        />
-        <Select
-          label="Camera"
-          id="crewCamera"
-          value={camera}
-          onValueChange={(camera) => room.patch({ camera })}
-          choices={[
-            ['field', 'Field'],
-            ['follow', 'Follow'],
-            ['station', 'Station · track'],
-            ['fixed', 'Station · fixed'],
-            ['top', 'Overhead'],
-          ]}
-        />
+      <div className="crewTools">
+        <div className="crewView">
+          {!review && !open && room.arena && (
+            <Connection client={room.arena} running={!!s?.running} />
+          )}
+          <Select
+            label="Watch robot"
+            id="crewFollow"
+            value={names[i]}
+            onValueChange={(value) => room.patch({ followed: names.indexOf(value) })}
+            choices={names.map((name, j) => [name, name + ' · ' + (s?.teams[j] ?? '…')])}
+          />
+          <Select
+            label="Camera"
+            id="crewCamera"
+            value={camera}
+            onValueChange={(camera) => room.patch({ camera })}
+            choices={[
+              ['field', 'Field'],
+              ['follow', 'Follow'],
+              ['station', 'Station · track'],
+              ['fixed', 'Station · fixed'],
+              ['top', 'Overhead'],
+            ]}
+          />
+        </div>
+        {!review && (
+          <div className="crewActions">
+            {room.host && (
+              <>
+                <Button
+                  id="matchToggle"
+                  title={s?.running ? 'Pause' : s?.frame.time ? 'Resume' : 'Start match'}
+                  aria-label={s?.running ? 'Pause' : s?.frame.time ? 'Resume' : 'Start match'}
+                  disabled={!ready || state.creating}
+                  onClick={room.toggle}
+                >
+                  {s?.running ? <Pause /> : <Play />}
+                </Button>
+                <Button
+                  id="matchReset"
+                  title="Back to lobby"
+                  aria-label="Reset match"
+                  onClick={room.reset}
+                >
+                  <Restart />
+                </Button>
+              </>
+            )}
+            <Button
+              id="showSeats"
+              title="Seats & settings (Esc)"
+              aria-label="Seats & settings"
+              aria-controls="crewPanel"
+              aria-expanded={open}
+              onClick={() => room.patch({ open: true })}
+            >
+              <People />
+            </Button>
+          </div>
+        )}
       </div>
       {s && b && (
         <div className="deck">
-          <div id="crewReadout" className={i < 3 ? 'blue' : 'red'}>
-            <strong>
-              {s.teams[i]}{' '}
-              <small>
-                {names[i]}
-                {!review && ' · ' + (roles.join(' + ') || 'Watching')}
-              </small>
-            </strong>
+          {/* In color, the piece in the grip. In gray, the piece the intake is set for. */}
+          <div id="crewReadout" data-piece={b.held ?? b.mode} data-held={!!b.held}>
+            <Piece kind={b.held ?? b.mode} />
+            <span className="unseen">
+              {s.teams[i]} · {names[i]}
+              {!review && ' · ' + (roles.join(' + ') || 'Watching')} ·{' '}
+              {b.held ? 'Holding ' + b.held : 'Empty'} · {b.mode} mode ·{' '}
+            </span>
+            <span>{b.docking ?? b.status}</span>
+            {b.limited && <span className="limit">70% drive</span>}
             {review && (
-              <span>
+              <span className="crew">
                 {displayName(s, s.owners[i * 2])} · {displayName(s, s.owners[i * 2 + 1])} ·{' '}
                 {Math.hypot(b.vx, b.vz).toFixed(2)} m/s
               </span>
             )}
-            <span className="grip">
-              {b.held && <Piece kind={b.held} />}
-              {b.held ? 'Holding ' + b.held : 'Empty'} · {b.mode} mode
-            </span>
-            <span>
-              {b.docking ?? b.status}
-              {b.limited ? ' · 70% drive' : ''}
-            </span>
           </div>
           <Coach snapshot={s} index={i} />
         </div>
@@ -290,8 +290,16 @@ export default function Team() {
   return (
     <>
       <div id="crewWorld">
-        <div id="coachPin" aria-hidden="true" hidden />
-        <div id="pickupPin" aria-hidden="true" hidden />
+        {/* The renderer writes the column, the piece and the position. */}
+        <div id="coachPin" aria-hidden="true" hidden>
+          <b />
+          <Cone />
+          <Cube />
+        </div>
+        <div id="pickupPin" aria-hidden="true" hidden>
+          <Cone />
+          <Cube />
+        </div>
       </div>
       <MatchHud room={room} state={displayState(state)} ready={status === 'ready'} />
       <div hidden={!!(state.review || state.archive || final)}>

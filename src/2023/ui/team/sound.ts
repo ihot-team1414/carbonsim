@@ -6,12 +6,11 @@ import { Commentary, type Controls } from './commentary'
 import type { Call } from '../../team/coach'
 import offsets from './audio/coach.json'
 import coach from './audio/coach.mp3?inline'
-import stands from './audio/stands.mp3?inline'
 import bells from './audio/resume.wav?inline'
 import whistle from './audio/warning.wav?inline'
 import buzzer from './audio/end.wav?inline'
 
-const sources = { bells, whistle, buzzer, stands, coach }
+const sources = { bells, whistle, buzzer, coach }
 type Sound = keyof typeof sources
 const clips: Record<string, number[]> = offsets
 export function matchSound(before: number, time: number, running: boolean) {
@@ -23,8 +22,8 @@ export function matchSound(before: number, time: number, running: boolean) {
 }
 
 export function matchAudio() {
-  const channels = ['coach', 'field', 'crowd', 'robots'] as const
-  const volume = { coach: 0.89, field: 0.7, crowd: 0.25, robots: 0.72 }
+  const channels = ['coach', 'field', 'robots'] as const
+  const volume = { coach: 0.89, field: 0.7, robots: 0.72 }
   type Channel = keyof typeof volume
   let ctx: AudioContext | undefined
   const buffers: Partial<Record<Sound, AudioBuffer>> = {}
@@ -85,7 +84,6 @@ export function matchAudio() {
     const node = (active[channel] = ctx.createBufferSource())
     node.buffer = buffer
     node.connect(gains[channel]!)
-    node.loop = channel === 'crowd'
     node.onended = () => {
       if (active[channel] !== node) return
       delete active[channel]
@@ -97,7 +95,6 @@ export function matchAudio() {
       }
     }
     if (clip) node.start(0, clip[0], clip[1])
-    else if (node.loop) node.start(0, last % buffer.duration)
     else node.start()
   }
   for (const channel of channels) {
@@ -156,7 +153,6 @@ export function matchAudio() {
     last = time
     if (!running) {
       stop('robots')
-      stop('crowd')
       stop('coach')
       if (time < duration) stop('field')
     }
@@ -165,7 +161,6 @@ export function matchAudio() {
       next = Math.max(next, ctx.currentTime + (sound === 'bells' ? 0.48 : 0.25))
     }
     if (!running) return
-    if (!active.crowd) play('stands', 'crowd')
     if (volume.robots) {
       machines ??= robotAudio(ctx, gains.robots!)
       machines.update(frame, i)

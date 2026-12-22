@@ -17,10 +17,12 @@
   background: var(--canvas);
   --edge: 16px;
   --side: clamp(352px, 25vw, 392px);
-  --rail: var(--side);
+  --rail: calc(var(--side) + var(--edge));
   --gap: 20px;
-  /* Height of the docked top bar. */
-  --bar: 64px;
+  /* The HUD floats at the corners in rows of tiles. --top clears it. */
+  --tile: 44px;
+  --bar: var(--tile);
+  --top: calc(max(var(--edge), env(safe-area-inset-top)) + var(--bar) + 8px);
 }
 * {
   box-sizing: border-box;
@@ -162,15 +164,16 @@ a,
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-header,
 aside,
-.floating,
 .menu,
 dialog {
   border: 0;
   background: var(--surface);
 }
-.floating,
+.floating {
+  border-radius: var(--corner);
+  background: var(--hud);
+}
 .menu,
 dialog {
   border-radius: var(--corner);
@@ -191,31 +194,55 @@ nav,
   align-items: center;
 }
 
-/* Top bar. The clock and score carry the row. Everything measured about them
-   sits in two quiet lines alongside. */
+/* Match state on the left, wayfinding on the right. The gap between them stays
+   open to the field, including to the pointer. */
 header {
   position: absolute;
   z-index: 5;
-  inset: 0 0 auto;
+  inset: max(var(--edge), env(safe-area-inset-top)) var(--edge) auto;
   height: var(--bar);
   display: flex;
   align-items: stretch;
+  gap: var(--seam);
+  pointer-events: none;
+}
+header > * {
+  pointer-events: auto;
+}
+header > a:first-child,
+header > nav,
+#scoreboard,
+#gridTotal,
+.header-right > button,
+.header-right > .popover > button {
+  background: var(--hud);
+  border-radius: var(--corner);
 }
 header > a:first-child {
   display: flex;
   align-items: center;
-  padding: 0 22px;
+  padding: 0 14px;
+}
+header > a:first-child:hover {
+  background: var(--hover);
 }
 .team-mark {
   display: block;
-  width: 96px;
+  width: 72px;
   height: auto;
   object-fit: contain;
+}
+header > nav {
+  margin-left: auto;
 }
 nav,
 .header-right {
   align-items: stretch;
 }
+.header-right {
+  gap: var(--seam);
+}
+/* Icon buttons. Each label stays in the markup as the accessible name. */
 nav > :is(button, a),
 .header-right > button,
 .header-right > .popover > button {
@@ -223,20 +250,27 @@ nav > :is(button, a),
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 100%;
-  min-width: 44px;
-  padding: 0 11px;
-  border-radius: 0;
-  font-size: 15px;
-  letter-spacing: -0.015em;
-  font-weight: 500;
+  width: 42px;
+  height: var(--tile);
+  padding: 0;
+  gap: 0;
+  font-size: 0;
   color: var(--secondary);
   text-decoration: none;
+}
+nav .icon,
+.header-right > button > .icon,
+.header-right > .popover > button > .icon {
+  width: 18px;
+  height: 18px;
 }
 nav > :is(button, a):hover,
 nav > button:hover:enabled {
   background: none;
   color: var(--ink);
+}
+.header-right > .popover > button:hover:enabled {
+  background: var(--hover);
 }
 header :is(nav, .header-right) button:active:enabled {
   scale: 1;
@@ -244,145 +278,76 @@ header :is(nav, .header-right) button:active:enabled {
 header :focus-visible {
   outline-offset: -3px;
 }
-nav .icon,
-.header-right > button > .icon,
-.header-right > .popover > button > .icon {
-  display: none;
-}
 nav .active,
 nav .active:hover:enabled {
   color: var(--ink);
 }
+nav .active::after {
+  content: '';
+  position: absolute;
+  inset: auto 12px 6px;
+  height: 2px;
+  background: var(--signal);
+}
 #view,
 #panelToggle {
-  padding: 0 16px;
   color: var(--ink);
-}
-#view {
-  margin-left: 8px;
 }
 #view[aria-expanded='true'],
 #panelToggle[aria-expanded='true'] {
   color: var(--on-signal);
   background: var(--signal);
 }
+/* Each value leads and its unit follows on one baseline. */
 #scoreboard {
   display: flex;
-  align-items: stretch;
-  margin-left: auto;
-  font: 500 12.5px/1.2 var(--data);
-  color: var(--secondary);
+  overflow: hidden;
   white-space: nowrap;
+}
+#scoreboard,
+#gridTotal {
+  font: 500 12px/1 var(--data);
+  line-height: var(--tile);
+  color: var(--secondary);
 }
 #scoreboard > span {
   display: flex;
-  flex-direction: column;
-  justify-content: center;
-  min-width: 58px;
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+  align-items: baseline;
+  gap: 5px;
   padding: 0 12px;
 }
-#scoreboard > span > :is(span, small) {
-  font: inherit;
-}
-#scoreboard > span:not(:has(> span)) {
-  display: block;
-  align-content: center;
-}
 #scoreboard small {
-  font: inherit;
+  display: none;
 }
 #scoreboard b {
-  display: block;
-  margin-top: 2px;
-  font-size: 16px;
-  line-height: 1.1;
-  font-weight: 500;
+  font-size: 14px;
   color: var(--ink);
 }
 #scoreboard :is(#gameTime, #gamePieces, #awayPoints) {
   font-family: var(--font);
-  font-size: 23px;
-  line-height: 1;
+  font-size: 25px;
   letter-spacing: -0.045em;
 }
+#gameTime {
+  min-width: 2.05em;
+}
 #gridTotal {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  min-width: 118px;
-  padding: 0 14px;
-  color: var(--secondary);
-  font: 500 12.5px/1.2 var(--data);
+  padding: 0 12px;
   white-space: nowrap;
 }
+/* The group carries this as its accessible name. */
+#gridLabel {
+  display: none;
+}
 #gridPoints {
-  display: block;
-  margin-top: 4px;
-  font-size: 14px;
+  font-size: 13px;
   color: var(--ink);
 }
-#previousCycle {
-  width: 36px;
-  color: var(--ink);
-  border-radius: 0;
-}
-#previousCycle .icon {
-  width: 13px;
-  height: 13px;
-}
-@media (min-width: 1121px) {
-  #scoreboard {
-    display: grid;
-    grid-auto-flow: column;
-    grid-template-rows: 1fr 1fr;
-    column-gap: 22px;
-    padding-block: 12px;
-  }
-  #scoreboard > span:is(.clockStat, .scoreStat, #awayStat) {
-    grid-row: 1 / 3;
-    display: block;
-    align-content: center;
-    min-width: 0;
-    padding: 0;
-  }
-  #scoreboard > .clockStat {
-    min-width: 76px;
-  }
-  #scoreboard :is(.clockStat, .scoreStat, #awayStat) b {
-    margin-top: 1px;
-    font-size: 34px;
-    line-height: 0.9;
-  }
-  #scoreboard > span:not(.clockStat, .scoreStat, #awayStat) {
-    display: flex;
-    flex-direction: row;
-    align-items: baseline;
-    justify-content: start;
-    gap: 5px;
-    min-width: 82px;
-    padding: 0;
-  }
-  #scoreboard > span:not(.clockStat, .scoreStat, #awayStat) b {
-    margin: 0 0 0 auto;
-    font-size: 14px;
-  }
-  #scoreboard small {
-    display: none;
-  }
-  #gridTotal {
-    display: grid;
-    grid-template-rows: 1fr 1fr;
-    align-items: baseline;
-    margin-left: 8px;
-    padding-block: 12px;
-  }
-  #gridPoints {
-    margin: 0;
-  }
-  #previousCycle {
-    grid-row: 1 / 3;
-    margin-block: -12px;
-  }
+/* Pace and cycle times are for review. They join the row with Setup open. */
+.quiet .extraStat {
+  display: none !important;
 }
 
 /* Menus */
@@ -480,12 +445,13 @@ nav .active:hover:enabled {
 aside {
   position: absolute;
   z-index: 4;
-  right: 0;
-  top: var(--bar);
-  bottom: 0;
+  right: var(--edge);
+  top: var(--top);
+  bottom: var(--edge);
   width: var(--side);
   display: flex;
   flex-direction: column;
+  border-radius: var(--corner);
   transition:
     transform 0.34s cubic-bezier(0.2, 0.85, 0.22, 1),
     opacity 0.2s ease,
@@ -606,15 +572,16 @@ h3 kbd {
 }
 #pieces button {
   flex: 1;
-  justify-content: space-between;
+  justify-content: flex-start;
+  gap: 12px;
   padding: 0 14px;
   font-size: 19px;
   letter-spacing: -0.03em;
   height: 60px;
 }
 #pieces svg {
-  height: 28px;
-  width: 28px;
+  height: 24px;
+  width: 24px;
 }
 #pieces [data-piece='cone'] svg {
   color: var(--cone);
@@ -993,7 +960,7 @@ summary {
   line-height: 1.5;
   font-size: 12.5px;
 }
-/* The top bar already shows this total beside the clock. */
+/* The HUD already shows this total beside the clock. */
 #scoreCount {
   display: none;
   font: 500 13px var(--data);
@@ -1248,7 +1215,7 @@ input[type='range'] {
 #nip {
   position: absolute;
   left: var(--edge);
-  top: calc(var(--bar) + var(--edge));
+  top: var(--top);
   width: 244px;
   padding: 13px 14px;
   z-index: 2;
@@ -1291,9 +1258,8 @@ body:not(.lab) #xyz {
 #readout {
   position: absolute;
   z-index: 2;
-  left: calc((100% - var(--rail)) / 2);
+  left: var(--edge);
   bottom: var(--edge);
-  transform: translateX(-50%);
   display: flex;
   gap: 22px;
   padding: 13px 18px;
@@ -1515,15 +1481,8 @@ body:not(.lab) #xyz {
 .scrub {
   width: 100%;
   display: grid;
-  grid-template-columns: auto auto 1fr auto auto;
   gap: var(--seam);
   margin-top: 8px;
-}
-.scrub > .popover {
-  grid-column: 5;
-}
-.scrub > #loop {
-  grid-column: 4;
 }
 .scrub button {
   width: 42px;
@@ -1674,24 +1633,6 @@ dialog:has(.shortcut) {
   gap: 2px;
 }
 
-/* The workspace names need room beside the live numbers. */
-@media (max-width: 1379px) {
-  nav > :is(button, a),
-  #view,
-  #panelToggle {
-    width: 46px;
-    padding: 0;
-    font-size: 0;
-    gap: 0;
-  }
-  nav .icon,
-  .header-right > button > .icon,
-  .header-right > .popover > button > .icon {
-    display: block;
-    width: 18px;
-    height: 18px;
-  }
-}
 @media (max-width: 1379px), (max-height: 900px) {
   :root {
     --gap: 18px;
@@ -1703,37 +1644,6 @@ dialog:has(.shortcut) {
     --side: 340px;
   }
 }
-@media (max-width: 1120px) {
-  :root {
-    --bar: 94px;
-  }
-  header {
-    display: grid;
-    grid-template: 48px 46px / auto auto 1fr auto;
-  }
-  header > .header-right {
-    grid-column: 4;
-    grid-row: 1;
-  }
-  #scoreboard {
-    grid-area: 2 / 1 / 3 / 4;
-    margin: 0;
-    background: var(--well);
-  }
-  #scoreboard > span {
-    flex: 1;
-  }
-  #gridTotal {
-    grid-area: 2 / 4;
-    background: var(--well);
-  }
-  header:has(#gridTotal[hidden]) #scoreboard {
-    grid-column-end: 5;
-  }
-  .header-right {
-    justify-content: end;
-  }
-}
 @media (max-width: 960px) {
   :root {
     --edge: 12px;
@@ -1741,10 +1651,49 @@ dialog:has(.shortcut) {
     --gap: 16px;
   }
 }
+/* Two rows on a phone: controls, then the match. */
 @media (max-width: 800px) {
   :root {
     --rail: 0px;
-    --side: 100%;
+    --side: calc(100vw - 2 * var(--edge));
+    --bar: calc(var(--tile) + 42px);
+  }
+  header {
+    flex-wrap: wrap;
+    align-content: flex-start;
+  }
+  /* An empty full-width item starts the second row. */
+  header::after {
+    content: '';
+    order: 1;
+    flex-basis: 100%;
+  }
+  header > :is(#scoreboard, #gridTotal) {
+    order: 2;
+  }
+  header > a:first-child {
+    height: var(--tile);
+    padding: 0 8px;
+  }
+  nav > :is(button, a),
+  .header-right > button,
+  .header-right > .popover > button {
+    width: clamp(33px, 10.2vw, 42px);
+    min-width: 0;
+  }
+  .team-mark {
+    width: clamp(38px, calc(100vw - 334px), 72px);
+  }
+  #scoreboard,
+  #gridTotal {
+    --tile: 38px;
+  }
+  #scoreboard > span,
+  #gridTotal {
+    padding: 0 10px;
+  }
+  #scoreboard :is(#gameTime, #gamePieces, #awayPoints) {
+    font-size: 22px;
   }
   .quiet aside {
     transform: translateY(20px);
@@ -1792,55 +1741,12 @@ dialog:has(.shortcut) {
   }
 }
 @media (max-width: 600px) {
-  :root {
-    --bar: 122px;
-  }
-  header {
-    grid-template: 46px 46px 30px / auto auto 1fr auto;
-    height: auto;
-  }
-  header:has(#gridTotal[hidden]) {
-    grid-template-rows: 46px 46px;
-  }
-  header > a:first-child {
-    padding: 0 8px 0 14px;
-  }
-  .team-mark {
-    width: clamp(44px, calc(100vw - 332px), 76px);
-  }
-  nav > :is(button, a) {
-    width: clamp(34px, 10.4vw, 42px);
-    min-width: 0;
-  }
-  #view,
-  #panelToggle {
-    width: clamp(36px, 11vw, 44px);
-    min-width: 0;
-  }
-  #scoreboard {
-    grid-column-end: 5;
-  }
   #scoreboard > span {
-    min-width: 0;
-    padding: 0 0 0 10px;
+    gap: 4px;
+    padding: 0 7px;
   }
-  #scoreboard .clockStat {
-    min-width: 62px;
-    padding-left: 14px;
-  }
-  #scoreboard small {
+  body:not(.quiet) .clockStat > span {
     display: none;
-  }
-  #gridTotal {
-    grid-area: 3 / 1 / 4 / 5;
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-    background: var(--surface);
-  }
-  #gridPoints {
-    margin: 0;
-    font-size: 13px;
   }
   #pickup kbd {
     display: none;

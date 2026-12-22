@@ -1,9 +1,24 @@
-import {bumperCloth,bumperWeave} from '../../../shared/view/cloth'
+import { bumperCloth, bumperWeave } from '../../../shared/view/cloth'
 import * as T from 'three'
-import {fieldMaterial} from './fieldMaterials'
+import { fieldMaterial } from './fieldMaterials'
 import sponsorDeck from './sponsor-deck.png?inline'
 import { loadAssembly } from '../../../shared/view/assembly'
-import { group, physical, mesh, box, cylinder, texture, shadow, steel, black, machined, rubber, robotMaterials } from '../../../shared/view/model'
+import { addDetail } from '../../../shared/view/detail'
+import {
+  group,
+  physical,
+  mesh,
+  box,
+  cylinder,
+  batch,
+  texture,
+  shadow,
+  steel,
+  black,
+  machined,
+  rubber,
+  robotMaterials,
+} from '../../../shared/view/model'
 import { BUMPER, HAND, ROLLER_HALF_SPACING, ROLLER_RADIUS } from '../kinematics'
 const TAU = Math.PI * 2
 // The tube axes follow local X. Unwrap each triangle across the back seam
@@ -62,22 +77,30 @@ async function assembly(groups: Record<string, T.Group>) {
   const data = (window as Window & { assembly?: string }).assembly
   const parts = await loadAssembly('assembly.bin', data)
   const mats = robotMaterials()
-  const fieldMats:Record<string,T.MeshStandardMaterial>={
-    rail: fieldMaterial('rail'),pole: fieldMaterial('pole'),steel: fieldMaterial('steel'),
-    glass:fieldMaterial('glass'),ramp:fieldMaterial('ramp'),dark:fieldMaterial('plastic'),tape:fieldMaterial('tape')
+  const fieldMats: Record<string, T.MeshStandardMaterial> = {
+    rail: fieldMaterial('rail'),
+    pole: fieldMaterial('pole'),
+    steel: fieldMaterial('steel'),
+    glass: fieldMaterial('glass'),
+    ramp: fieldMaterial('ramp'),
+    dark: fieldMaterial('plastic'),
+    tape: fieldMaterial('tape'),
   }
-  fieldMats.glass.side=T.DoubleSide
+  fieldMats.glass.side = T.DoubleSide
   for (const { body, surface, geometry: geom } of parts) {
     // The complete cloth shell replaces the STEP bumper, including its cutouts.
     if (body === 'base' && surface === 'bumper') continue
     const carbon = surface === 'carbon'
     const geometry = carbon ? geom.toNonIndexed() : geom
-    const finishes=['high','low','field'].includes(body)?fieldMats:mats
+    const finishes = ['high', 'low', 'field'].includes(body) ? fieldMats : mats
     const mat = carbon ? carbonTube(geometry, body === 'upper') : finishes[surface].clone()
     mat.vertexColors = true
     const part = mesh(groups[body], geometry, mat)
     part.name = body + ' · ' + surface
     if (surface === 'glass') part.castShadow = false
+    // Thin tape and clear sheets have little to gain. Leave them as drawn.
+    else if (!carbon && surface !== 'tape')
+      addDetail(geometry, body === 'high' || body === 'low' ? 0.0003 : undefined)
   }
 }
 // Rounded tool paths in the horizontal X/Z plane, with dimensions in mm.
@@ -307,8 +330,10 @@ export function carbonCloth(team = 1414, red = false, weave: T.Texture = bumperW
         ctx.font = '900 128px "Arial Black", Arial, sans-serif'
         const m = ctx.measureText(digit)
         ctx.translate(36, 0)
-        ctx.scale(55 / (m.actualBoundingBoxLeft + m.actualBoundingBoxRight),
-          102 / (m.actualBoundingBoxAscent + m.actualBoundingBoxDescent))
+        ctx.scale(
+          55 / (m.actualBoundingBoxLeft + m.actualBoundingBoxRight),
+          102 / (m.actualBoundingBoxAscent + m.actualBoundingBoxDescent),
+        )
         ctx.fillText(digit, -m.actualBoundingBoxRight, m.actualBoundingBoxAscent)
         ctx.restore()
       }
@@ -337,51 +362,58 @@ function robotDetails(base: T.Group, upper: T.Group, lower: T.Group, hand: T.Gro
     for (const z of [-0.324, 0.324]) {
       const swivel = group(base, x, 0.038, z)
       wheels.push(swivel)
-      cylinder(swivel, rubber, 0, 0, 0, 0.038, 0.034)
-      for (const sign of [-1, 1]) {
-        cylinder(swivel, steel, 0, 0, 0.018 * sign, 0.027, 0.004)
-        cylinder(swivel, black, 0, 0, 0.021 * sign, 0.016, 0.006)
-      }
+      batch(swivel, (parts) => {
+        cylinder(parts, rubber, 0, 0, 0, 0.038, 0.034)
+        for (const sign of [-1, 1]) {
+          cylinder(parts, steel, 0, 0, 0.018 * sign, 0.027, 0.004)
+          cylinder(parts, black, 0, 0, 0.021 * sign, 0.016, 0.006)
+        }
+      })
       const patch = shadow(base, 0.26, 0.17, 0.56)
       patch.position.x = x
       patch.position.z = z
     }
-  const deckReady = new T.TextureLoader().loadAsync(sponsorDeck).then(map => drivetrain(base, map))
+  const deckReady = new T.TextureLoader()
+    .loadAsync(sponsorDeck)
+    .then((map) => drivetrain(base, map))
   bumper(base)
   for (const [root, z, r] of [
     [upper, 0.17, 0.052],
     [lower, 0.043, 0.043],
     [hand, 0.037, 0.035],
-  ] as const) {
-    cylinder(root, black, 0, 0, z, r, 0.011)
-    cylinder(root, steel, 0, 0, z + 0.006, r * 0.72, 0.007)
-    cylinder(root, black, 0, 0, z + 0.011, r * 0.49, 0.007)
-    cylinder(root, steel, 0, 0, z + 0.017, 0.008, 0.006)
-    for (let i = 0; i < 6; i++)
-      cylinder(
-        root,
-        steel,
-        r * 0.85 * Math.cos((i * TAU) / 6),
-        r * 0.85 * Math.sin((i * TAU) / 6),
-        z + 0.007,
-        0.003,
-        0.004,
-      )
-  }
+  ] as const)
+    batch(root, (parts) => {
+      cylinder(parts, black, 0, 0, z, r, 0.011)
+      cylinder(parts, steel, 0, 0, z + 0.006, r * 0.72, 0.007)
+      cylinder(parts, black, 0, 0, z + 0.011, r * 0.49, 0.007)
+      cylinder(parts, steel, 0, 0, z + 0.017, 0.008, 0.006)
+      for (let i = 0; i < 6; i++)
+        cylinder(
+          parts,
+          steel,
+          r * 0.85 * Math.cos((i * TAU) / 6),
+          r * 0.85 * Math.sin((i * TAU) / 6),
+          z + 0.007,
+          0.003,
+          0.004,
+        )
+    })
   const rollers: T.Group[] = []
   const tread = physical(0x242425, 0.015, 0.6)
   for (const side of [-1, 1]) {
     const g = group(hand, HAND, ROLLER_HALF_SPACING * side, 0.001)
     rollers.push(g)
-    cylinder(g, rubber, 0, 0, 0, 0.017, 0.504)
-    for (let i = -3; i <= 3; i++) {
-      cylinder(g, tread, 0, 0, i * 0.063, ROLLER_RADIUS, 0.058)
-      for (let j = -2; j <= 2; j++)
-        cylinder(g, rubber, 0, 0, i * 0.063 + j * 0.007, ROLLER_RADIUS + 0.00024, 0.0011)
-    }
-    box(g, rubber, 0, ROLLER_RADIUS, 0, 0.002, 0.0009, 0.41)
-    cylinder(g, machined, 0, 0, 0.255, 0.018, 0.018)
-    cylinder(g, steel, 0, 0, 0.267, 0.007, 0.006)
+    batch(g, (parts) => {
+      cylinder(parts, rubber, 0, 0, 0, 0.017, 0.504)
+      for (let i = -3; i <= 3; i++) {
+        cylinder(parts, tread, 0, 0, i * 0.063, ROLLER_RADIUS, 0.058)
+        for (let j = -2; j <= 2; j++)
+          cylinder(parts, rubber, 0, 0, i * 0.063 + j * 0.007, ROLLER_RADIUS + 0.00024, 0.0011)
+      }
+      box(parts, rubber, 0, ROLLER_RADIUS, 0, 0.002, 0.0009, 0.41)
+      cylinder(parts, machined, 0, 0, 0.255, 0.018, 0.018)
+      cylinder(parts, steel, 0, 0, 0.267, 0.007, 0.006)
+    })
   }
   for (const side of [-1, 1]) box(hand, black, 0.275, 0, side * 0.255, 0.218, 0.037, 0.006, 0.003)
   shadow(base, 1.6, 1.57, 0.29)
@@ -389,6 +421,19 @@ function robotDetails(base: T.Group, upper: T.Group, lower: T.Group, hand: T.Gro
   return { rollers, wheels, deckReady }
 }
 
-export { group, physical, mesh, box, cylinder, texture, noise, shadow, steel, black, blue } from '../../../shared/view/model'
+export {
+  group,
+  physical,
+  mesh,
+  box,
+  cylinder,
+  batch,
+  texture,
+  noise,
+  shadow,
+  steel,
+  black,
+  blue,
+} from '../../../shared/view/model'
 export type { Parent } from '../../../shared/view/model'
 export { assembly, robotDetails }

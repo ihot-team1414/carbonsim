@@ -79,6 +79,9 @@ try {
   await page.click('#crewStart')
   await page.locator('#phase').getByText('TELEOP').waitFor()
   await page.setViewportSize({ width: 320, height: 600 })
+  const score = await page.locator('#crewScoreboard').boundingBox()
+  const actions = await page.locator('.crewActions').boundingBox()
+  assert.ok(score.x + score.width <= actions.x, 'Score runs into the match buttons')
   for (const picker of ['#crewFollow', '#crewCamera']) {
     assert.ok(
       await page
@@ -199,6 +202,13 @@ try {
   await page.waitForFunction(() => document.getElementById('ourSide')?.textContent === 'Red')
   assert.equal(new URL(page.url()).searchParams.get('seed'), '4321')
   assert.equal(await page.locator('#liveMode').getAttribute('aria-pressed'), 'true')
+  assert.deepEqual(
+    await page
+      .locator('.scoreStat, #awayStat')
+      .evaluateAll((els) => els.map((el) => getComputedStyle(el).backgroundColor)),
+    ['rgb(212, 33, 47)', 'rgb(31, 91, 240)'],
+    'Each score must keep its alliance colour when the driver switches to red',
+  )
   await capture('encore-live')
   await page.setViewportSize({ width: 320, height: 600 })
   assert.ok(

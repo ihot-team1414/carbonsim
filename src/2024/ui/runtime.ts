@@ -474,6 +474,7 @@ function update() {
         : '#ff9caa',
   )
   el('zoneStrip').classList.toggle('hold', !!restriction || !!avoid || !!pin)
+  el('zoneHint').hidden = !(beyond || avoid || pin || safe) && hint === 'Pass or shoot'
   el('zoneStrip').hidden = !input('zonesOn').checked
   const calls = game.calls,
     latest = calls.at(-1)

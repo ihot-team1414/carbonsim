@@ -9,10 +9,10 @@ export function Pieces() {
   return (
     <div id="pieces">
       <Button data-piece="cone">
-        Cone <Cone />
+        <Cone /> Cone
       </Button>
       <Button data-piece="cube">
-        Cube <Cube />
+        <Cube /> Cube
       </Button>
     </div>
   )

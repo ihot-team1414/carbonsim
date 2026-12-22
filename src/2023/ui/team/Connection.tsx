@@ -23,7 +23,11 @@ export function Connection({ client, running }: { client: ArenaClient; running: 
         <Button
           className="connection"
           data-quality={reconnecting ? 'offline' : weak ? 'weak' : 'good'}
-          aria-label="Connection details"
+          title="Connection details"
+          aria-label={
+            'Connection details' +
+            (reconnecting ? ', reconnecting' : late ? ', delayed' : weak ? ', weak' : '')
+          }
         >
           <Signal bars={reconnecting ? 0 : late ? 1 : weak ? 2 : 3} />
           {reconnecting ? (
@@ -32,8 +36,8 @@ export function Connection({ client, running }: { client: ArenaClient; running: 
             'Delayed'
           ) : (
             <>
-              <span>{regions[region][0]}</span>
-              {ms(rtt)}
+              <span className="region">{regions[region][0]}</span>
+              <span className="ping">{ms(rtt)}</span>
             </>
           )}
         </Button>

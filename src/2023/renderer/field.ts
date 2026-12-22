@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { gunzipSync } from 'three/addons/libs/fflate.module.js'
 import { fixtures, geometry } from './fieldCad'
+import { addDetail } from '../../../shared/view/detail'
 import { fieldMaterial } from './fieldMaterials'
 import { vinylColor } from './gamePiece'
 import { FIELD_CENTER_X as cx, FIELD_CENTER_Z as cz } from '../fieldLayout'
@@ -56,6 +57,7 @@ function readFixtures() {
     g.setAttribute('color', new T.BufferAttribute(color, 3, true))
     g.setIndex(new T.BufferAttribute(new Uint16Array(bytes.buffer, offset, length), 1))
     offset += length * 2
+    if (surface !== 'clear') addDetail(g)
     const mat = materials[surface]
     mat.vertexColors = true
     const mesh = new T.Mesh(g, mat)
@@ -191,6 +193,7 @@ function outerRails(source: T.BufferGeometry) {
   triangles.set(index.array.subarray(27526 * 3, 119530 * 3))
   triangles.set(index.array.subarray(147056 * 3), (119530 - 27526) * 3)
   g.setIndex(new T.BufferAttribute(triangles, 1))
+  addDetail(g)
   return g
 }
 

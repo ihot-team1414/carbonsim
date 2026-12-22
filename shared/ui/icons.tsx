@@ -125,7 +125,12 @@ export const Snap = glyph(
 
 /* Game pieces. The silhouette alone tells them apart. */
 export const Cone = glyph(<path d="M8.5 2h3L16 15h2v3H2v-3h2Z" {...solid} />)
-export const Cube = glyph(<path d="M3 3h14v14H3Z" {...solid} />)
+export const Cube = glyph(
+  <path
+    d="M10 1 18 5.25 10 9.5 2 5.25ZM1.75 6.9l7.45 4v8.2l-7.45-4ZM18.25 6.9l-7.45 4v8.2l7.45-4Z"
+    {...solid}
+  />,
+)
 export const Note = glyph(<circle cx="10" cy="10" r="6.5" strokeWidth="3.6" />)
 export const Hybrid = glyph(<path d="M2 13h16v4H2Z" {...solid} />)
 

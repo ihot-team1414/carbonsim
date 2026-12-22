@@ -22,7 +22,7 @@ import { listMatches, online, replayLink } from './matchStore'
 import type { Review, Room, RoomState } from './room'
 import { Driving } from './Driving'
 import { ArrowLeft, Check, ChevronDown, Close, Pause, Play } from '../../../../shared/ui/icons'
-import { Copy } from './icons'
+import { Copy, Piece } from './icons'
 import './archive.css'
 
 function timestamp(seconds: number) {
@@ -196,7 +196,7 @@ export function Archive({ room, state }: { room: Room; state: RoomState }) {
       game.stints.some((s) => s.person.name.toLowerCase().includes(search.trim().toLowerCase())),
   )
   return (
-    <div className="locker paper">
+    <div className="locker">
       <section id="archive" aria-label="Match archive">
         <div className="crewTitle">
           <Button onClick={() => room.browse(false)}>
@@ -264,7 +264,11 @@ function ReviewStats({ room, review, followed }: { room: Room; review: Review; f
         {review.tape.plays.map((p, i) => (
           <Button key={i} onClick={() => follow(p.robot, Math.max(0, p.release - 2))}>
             {timestamp(p.time)} <b className={p.robot < 3 ? 'blue' : 'red'}>{names[p.robot]}</b>{' '}
-            {p.piece} +{p.points}
+            <span className="playPiece" data-kind={p.piece}>
+              <Piece kind={p.piece} />
+              {p.piece}
+            </span>{' '}
+            +{p.points}
           </Button>
         ))}
         {!review.tape.plays.length && <p>No placements</p>}

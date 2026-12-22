@@ -107,21 +107,49 @@ const impacts = (page) => page.evaluate(() => window.impacts)
 async function audioCheck(page) {
   await page.waitForFunction(() => window.sounds.every((sound) => sound.ended))
   const sounds = await page.evaluate(() => window.sounds)
-  for (const channel of ['field', 'crowd', 'coach', 'robots'])
+  for (const channel of ['field', 'coach', 'robots'])
     assert.ok(
       sounds.some((s) => s.channel === channel && s.audible),
       'Missing ' + channel,
     )
+  assert.ok(!sounds.some((s) => s.channel === 'crowd'))
   assert.equal(sounds.filter((s) => s.channel === 'field').length, 1)
   const speech = sounds.filter((s) => s.channel === 'coach')
   for (let i = 1; i < speech.length; i++)
     assert.ok(speech[i].start >= speech[i - 1].ended + 0.14, 'Coach interrupted another line')
 }
-async function centered(page) {
-  const score = await page.locator('#crewScoreboard').boundingBox()
-  const field = await page.locator('#crewWorld').boundingBox()
-  assert.ok(Math.abs(score.x + score.width / 2 - field.x - field.width / 2) < 1)
-  assert.ok(await page.locator('#phase').isVisible())
+// Each panel hugs its own corner and leaves the others alone.
+async function cornered(page) {
+  const { width, height } = page.viewportSize()
+  const box = (selector) => page.locator(selector).boundingBox()
+  const score = await box('#crewScoreboard')
+  const tools = await box('.crewTools')
+  const call = await box('#coach')
+  const grid = await box('#coachStats')
+  const near = (gap) => gap >= 0 && gap <= 16
+  assert.ok(near(score.x) && near(score.y), 'Score left the top left corner')
+  assert.ok(near(width - tools.x - tools.width) && near(tools.y), 'Tools left the top right corner')
+  assert.ok(near(call.x) && near(height - call.y - call.height), 'Call left the lower left corner')
+  assert.ok(near(width - grid.x - grid.width), 'Grid left the right edge')
+  const panels = []
+  for (const selector of [
+    '#crewScoreboard',
+    '.crewView',
+    '.crewActions',
+    '#crewReadout',
+    '#coach',
+    '#coachStats',
+  ])
+    panels.push([selector, await box(selector)])
+  for (const [i, [a, p]] of panels.entries())
+    for (const [b, q] of panels.slice(i + 1))
+      assert.ok(
+        p.x + p.width <= q.x + 0.5 ||
+          q.x + q.width <= p.x + 0.5 ||
+          p.y + p.height <= q.y + 0.5 ||
+          q.y + q.height <= p.y + 0.5,
+        a + ' overlaps ' + b,
+      )
 }
 async function lineup(page, numbers) {
   await page.waitForFunction(
@@ -221,7 +249,7 @@ try {
   await ready(local)
   await local.fill('[aria-label="Username"]', 'Driver 14')
   await local.locator('[aria-label="Username"]').blur()
-  await centered(local)
+  await cornered(local)
   await lineup(local, [2075, 973, 4607, 5419, 3655, 6672])
   assert.equal(await local.locator('#invite').isVisible(), false)
   await local.evaluate(() => {
@@ -247,6 +275,8 @@ try {
     )
     await local.waitForFunction((c) => document.querySelector('#coachPin').textContent === c, col)
     assert.ok(await local.locator('#coachPin').isVisible())
+    assert.equal(await local.locator('#coachPin svg:visible').count(), 1)
+    assert.equal(await local.locator('#coachGrid span[class] svg').count(), 27)
     assert.equal(await local.locator('#coachGrid .selected').count(), 1)
     assert.equal(await local.locator('#coachGrid span[class]').count(), 27)
     assert.equal(await local.textContent('#placedTotal'), '0 placed')
@@ -339,7 +369,8 @@ try {
   await local.click('#showSeats')
   await local.click('#controllerSetup')
   await local.getByRole('tab', { name: 'Audio' }).click()
-  await local.getByRole('slider', { name: 'Crowd' }).press('Home')
+  assert.equal(await local.locator('#crowdVolume').count(), 0)
+  await local.getByRole('slider', { name: 'Field sounds' }).press('Home')
   await local.getByRole('tab', { name: 'Controllers' }).click()
   await local.uncheck('#rumble')
   await local.click('#backToSeats')
@@ -350,7 +381,7 @@ try {
   assert.equal(await local.innerText('#stickLayout'), 'Left stick')
   assert.equal(await local.innerText('#response'), 'Linear')
   assert.equal(await local.isChecked('#rumble'), false)
-  assert.equal(await local.inputValue('#crowdVolume'), '0')
+  assert.equal(await local.inputValue('#fieldVolume'), '0')
   assert.equal(await local.isChecked('#invertRotation'), true)
   await local.click(seat(2))
   await local.click(seat(3))
@@ -425,7 +456,7 @@ try {
   await local.click(seat(6))
   await lineup(local, [2075, 1414, 4607, 9414, 3655, 6672])
   await local.click('#closeSeats')
-  await centered(local)
+  await cornered(local)
   assert.ok(await local.locator('#coach').isVisible())
   await coachCall(local, 'Column 1 · High · Cone')
   assert.ok(await local.locator('#coachPin').isVisible())

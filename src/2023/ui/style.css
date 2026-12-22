@@ -1,81 +1,156 @@
 @import '../../../shared/ui/style.css';
-/* Five workspaces and the lobby link share the narrowest header. */
-@media (max-width: 600px) {
-  header:has(#teamLink) nav > :is(button, a) {
-    width: clamp(30px, 9.4vw, 42px);
+
+.scrub {
+  grid-template-columns: auto auto auto 1fr auto auto;
+}
+.scrub > #play {
+  grid-column: 1;
+}
+.scrub > #previousCycle {
+  grid-column: 2;
+}
+.scrub > #reset {
+  grid-column: 3;
+}
+.scrub > #clock {
+  grid-column: 4;
+}
+.scrub > #loop {
+  grid-column: 5;
+}
+.scrub > .popover {
+  grid-column: 6;
+}
+.scrub > :not(.timeline) {
+  grid-row: 2;
+}
+/* Six controls share the narrow panel with the cycle clock. */
+@media (min-width: 801px), (max-width: 420px) {
+  .scrub > :is(#previousCycle, #reset, #loop) {
+    width: 30px;
   }
-  header:has(#teamLink) .team-mark {
-    width: clamp(48px, calc(100vw - 318px), 76px);
+  .scrub #play {
+    width: 48px;
+  }
+  .scrub #rate {
+    width: 54px;
+    gap: 4px;
+    font-size: 13px;
+  }
+  #clock {
+    font-size: 12px;
+  }
+  #clock b {
+    font-size: 18px;
   }
 }
-@media (max-width: 365px) {
-  header:has(#teamLink) > a:first-child {
-    padding: 0 6px 0 10px;
+@media (max-width: 360px) {
+  .scrub > :is(#previousCycle, #reset, #loop) {
+    width: 28px;
   }
-  header:has(#teamLink) .team-mark {
-    width: 44px;
+  .scrub #play,
+  .scrub #rate {
+    width: 42px;
+  }
+  .scrub #rate svg {
+    display: none;
+  }
+}
+/* Setup shows the grid itself, so its total makes room for the cycle times. */
+@media (max-width: 1120px) {
+  body:not(.quiet) :is(#gridTotal, #priorMatch) {
+    display: none;
   }
 }
 
-/* Keep the current pickup or node visible while driving with Setup closed. */
+@media (min-width: 801px) and (max-width: 960px) {
+  #scoreboard > span {
+    padding-inline: 7px;
+  }
+}
+@media (max-width: 380px) {
+  .extraStat:has(#lastCycle) {
+    display: none;
+  }
+}
+
+/* The next pickup or score, in the corner while Setup is closed. The piece is
+   a solid tile, so its color and silhouette read before the words. */
 #drivePrompt {
   display: none;
   position: absolute;
   z-index: 2;
-  bottom: max(16px, env(safe-area-inset-bottom));
-  left: 50%;
-  transform: translateX(-50%);
-  background: var(--surface);
+  left: var(--edge);
+  bottom: max(var(--edge), env(safe-area-inset-bottom));
+  max-width: calc(100vw - 2 * var(--edge));
+  gap: var(--seam);
   white-space: nowrap;
 }
 .quiet #drivePrompt:not([hidden]) {
   display: flex;
 }
 #drivePrompt button {
-  display: flex;
-  align-items: center;
   gap: 10px;
-  min-height: 54px;
-  padding-inline: 18px;
-  font-size: 15px;
+  height: 48px;
+  padding: 0 14px;
+  background: var(--hud);
+  font-size: 13px;
 }
-#soloTask {
-  font-size: 18px;
-  font-weight: 500;
-  letter-spacing: -0.02em;
+#drivePrompt button:hover:enabled {
+  background: var(--hover);
 }
 #drivePrompt #soloAction {
-  background: var(--cone);
-  color: var(--on-signal);
+  min-width: 0;
+  padding-left: 0;
 }
-#drivePrompt[data-cargo='cube'] #soloAction {
+.pieceTile {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  color: #080808;
+  background: var(--cone);
+  border-radius: var(--corner) 0 0 var(--corner);
+}
+[data-cargo='cube'] .pieceTile {
   background: var(--cube);
+}
+.pieceTile .icon {
+  width: 24px;
+  height: 24px;
 }
 #drivePrompt[data-cargo='cone'] .cubeIcon,
 #drivePrompt[data-cargo='cube'] .coneIcon {
   display: none;
 }
+#soloTask {
+  font-size: 16px;
+  letter-spacing: -0.02em;
+}
+#soloTarget,
+#drivePrompt #soloInput {
+  color: var(--secondary);
+}
+#drivePrompt #soloInput:hover {
+  color: var(--ink);
+}
 #soloAction kbd {
-  color: inherit;
-  margin-left: 8px;
+  margin-left: 6px;
 }
 @media (max-width: 580px) {
-  #drivePrompt #soloTarget {
+  #soloAction kbd {
     display: none;
   }
   #drivePrompt button {
-    min-height: 46px;
-    gap: 6px;
+    gap: 8px;
     padding-inline: 10px;
-    font-size: 13px;
   }
   #soloTask {
     font-size: 15px;
   }
 }
 @media (max-width: 370px) {
-  #soloInput svg,
-  #soloAction svg {
+  #soloTarget {
     display: none;
   }
 }

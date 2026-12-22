@@ -114,6 +114,10 @@ export function arenaLights(
   scene.fog = fog
   scene.environment = reflections(renderer)
   scene.environmentIntensity = 0.62
+  // Rendered textures have no CPU copy for three to re-upload after a reset.
+  renderer.domElement.addEventListener('webglcontextrestored', () => {
+    scene.environment = reflections(renderer)
+  })
 
   // One fixed shadow frustum for the entire field. Align the long edge with
   // field X to keep texel density high and prevent swimming while tracking.
@@ -140,5 +144,5 @@ export function arenaLights(
     pool.position.set(cx + offset, 5.15, cz - 0.36)
     scene.add(pool)
   }
-  return fog
+  return { fog, key }
 }

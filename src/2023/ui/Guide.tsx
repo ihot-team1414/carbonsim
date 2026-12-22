@@ -318,7 +318,7 @@ export function Guide() {
   return (
     <dialog
       id="manual"
-      className="paper"
+
       onClick={(e) => {
         if (e.target === e.currentTarget) e.currentTarget.close()
       }}

@@ -33,7 +33,7 @@
   position: absolute;
   transform: translate(-50%, -100%);
   font: 500 13px/1.2 var(--data);
-  background: color-mix(in srgb, var(--surface) 90%, transparent);
+  background: var(--hud);
   padding: 4px 7px;
   border-radius: var(--corner);
   pointer-events: none;
@@ -159,99 +159,105 @@
   color: var(--secondary);
 }
 
-/* Match HUD. It hangs from the screen edges and leaves the field in one piece. */
-.crewActions,
-.crewView,
-#crewScoreboard {
+/* Match HUD. Small panels float in the four corners: the match, the tools, the
+   next move and the grid. The middle of the field stays clear. */
+.matchHud {
+  --edge: 12px;
+  --edge-left: max(var(--edge), env(safe-area-inset-left, 0px));
+  --edge-right: max(var(--edge), env(safe-area-inset-right, 0px));
+  --control: 40px;
+}
+#crewScoreboard,
+.crewTools {
   position: absolute;
   z-index: 2;
-  top: var(--top);
+  top: calc(var(--top) + var(--edge));
   display: flex;
 }
-.crewActions {
-  left: 0;
-}
-.crewView {
-  right: 0;
-}
-.crewActions :is(button, a),
-.teamMode .crewView [data-slot='select-trigger'] {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 9px;
-  height: 48px;
-  min-width: 48px;
-  padding: 0 14px;
-  background: var(--surface);
-  color: var(--ink);
-  font-size: 14px;
-  font-weight: 500;
-  text-decoration: none;
-  border-radius: 0;
-}
-.crewActions :is(button, a):hover,
-.teamMode .crewView [data-slot='select-trigger']:hover:enabled {
-  background: var(--hover);
-}
-.matchHud :focus-visible {
-  outline-offset: -3px;
-}
-/* Both scores sit against the clock, so one glance takes in all three. */
 #crewScoreboard {
-  left: 50%;
-  transform: translateX(-50%);
-  display: grid;
-  grid-template-columns: 1fr 124px 1fr;
+  left: var(--edge-left);
+  height: 48px;
+  border-radius: var(--corner);
+  overflow: hidden;
 }
 #crewScoreboard > div {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  min-width: 142px;
-  height: 68px;
-  padding: 0 14px;
-  font-size: 15px;
-  font-weight: 500;
+  position: relative;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  min-width: 52px;
+  padding: 0 8px;
   color: white;
 }
 #crewScoreboard .blue {
   background: var(--blue-fill);
 }
 #crewScoreboard .red {
-  flex-direction: row-reverse;
   background: var(--red-fill);
 }
 #crewScoreboard b {
-  font-size: 50px;
+  font-size: 27px;
+  font-weight: 500;
   line-height: 1;
-  letter-spacing: -0.06em;
+  letter-spacing: -0.045em;
 }
 #crewScoreboard .timer {
-  flex-direction: column-reverse;
-  justify-content: center;
-  gap: 2px;
-  min-width: 0;
-  padding: 0;
-  background: var(--surface);
+  width: 80px;
+  background: var(--hud);
   color: var(--ink);
 }
 #crewScoreboard .timer b {
-  font-size: 35px;
-  letter-spacing: -0.05em;
+  font-size: 25px;
 }
-#crewScoreboard #phase {
+#phase {
   font-size: 13px;
   line-height: 1.1;
   text-transform: lowercase;
 }
-#crewScoreboard #phase::first-letter {
+#phase::first-letter {
   text-transform: uppercase;
 }
 #crewScoreboard .timer[data-urgent='true'] {
   background: var(--caution);
   color: var(--canvas);
+}
+.crewTools {
+  right: var(--edge-right);
+  gap: 8px;
+  pointer-events: none;
+}
+.crewView,
+.crewActions {
+  display: flex;
+  gap: var(--seam);
+  pointer-events: auto;
+}
+.teamMode .crewActions button,
+.teamMode .crewView :is(button.connection, [data-slot='select-trigger']) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: var(--control);
+  min-height: 0;
+  min-width: var(--control);
+  padding: 0 12px;
+  background: var(--hud);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: var(--corner);
+}
+.teamMode .crewActions button {
+  width: var(--control);
+  padding: 0;
+}
+.teamMode .crewActions button:hover:enabled,
+.teamMode .crewView :is(button.connection, [data-slot='select-trigger']):hover:enabled {
+  background: var(--hover);
+}
+.matchHud :focus-visible {
+  outline-offset: -2px;
 }
 
 /* Server connection */
@@ -264,10 +270,15 @@
   padding: 0;
   background: none;
 }
-.teamMode button.connection[data-quality='weak'] {
+/* While driving, a healthy link is only its bars. The numbers are one press away. */
+.crewView .connection .region,
+.crewView .connection[data-quality='good'] .ping {
+  display: none;
+}
+.teamMode :is(.lobbyLinks, .crewView) button.connection[data-quality='weak'] {
   color: var(--caution);
 }
-.teamMode button.connection[data-quality='offline'] {
+.teamMode :is(.lobbyLinks, .crewView) button.connection[data-quality='offline'] {
   color: var(--red);
 }
 .connectionInfo {
@@ -303,78 +314,53 @@
   text-align: right;
   font-weight: 500;
 }
-@media (max-width: 1240px) {
-  .crewActions .connection span {
+@media (max-width: 760px) {
+  .lobbyLinks .connection .region {
     display: none;
   }
-}
-@media (max-width: 760px) {
-  .lobbyLinks .connection span {
-    display: none;
-  }
-}
-@media (max-width: 1020px) {
-  #crewScoreboard {
-    width: 100%;
-  }
-  .crewActions,
-  .crewView {
-    top: calc(var(--top) + 68px);
-  }
-}
-@media (max-width: 760px) {
   .teamMode #loading {
     inset: auto 0 calc(var(--bottom) + 92px);
   }
+  /* The match buttons share the first row with the score. */
+  .matchHud {
+    --edge: 8px;
+  }
   #crewScoreboard {
-    grid-template-columns: 1fr 104px 1fr;
+    height: var(--control);
   }
-  #crewScoreboard > div {
-    min-width: 0;
-    height: 58px;
-    padding: 0 12px;
+  .matchHud[data-review='true'] .crewTools {
+    top: calc(var(--top) + var(--edge) + var(--control) + 4px);
   }
-  #crewScoreboard b {
-    font-size: 40px;
+  .crewTools {
+    flex-direction: column-reverse;
+    align-items: flex-end;
+    gap: 4px;
   }
-  #crewScoreboard .timer b {
-    font-size: 31px;
-  }
-  .crewActions,
   .crewView {
-    top: calc(var(--top) + 58px);
+    max-width: calc(100vw - var(--edge-left) - var(--edge-right));
+    flex-wrap: wrap-reverse;
+    justify-content: flex-end;
   }
-  .crewActions span {
-    display: none;
-  }
-  .crewActions :is(button, a) {
-    height: 42px;
-    min-width: 40px;
-    padding: 0;
-  }
-  .teamMode .crewActions .connection {
-    position: absolute;
-    left: 0;
-    top: 100%;
-    height: 32px;
-    min-height: 32px;
-    padding: 0 12px;
-  }
-  /* Leave the four match buttons clear on the narrowest phones. */
   .teamMode .crewView [data-slot='select-trigger'] {
-    height: 42px;
-    min-width: 0;
-    max-width: min(112px, calc((100vw - 164px) / 2));
-    padding: 0 clamp(4px, 10vw - 26px, 12px);
-    font: 500 13px var(--data);
-  }
-  .crewView [data-slot='select-trigger'] > span {
-    white-space: normal;
-    text-wrap: balance;
-    line-height: 1.15;
+    padding: 0 10px;
+    font-family: var(--data);
   }
   .crewView [data-slot='select-trigger'] svg {
     display: none;
+  }
+}
+
+/* Two three-digit scores still clear the match buttons at 320px. */
+@media (max-width: 380px) {
+  #crewScoreboard > div {
+    min-width: 44px;
+    padding: 0 4px;
+  }
+  #crewScoreboard .timer {
+    width: 66px;
+  }
+  #crewScoreboard b {
+    font-size: 24px;
   }
 }
 

@@ -44,7 +44,7 @@ export function DetailsGuide() {
   return (
     <dialog
       id="simulationGuide"
-      className="paper"
+
       aria-labelledby="guideTitle"
       onClose={() => select('Match')}
       onClick={(e) => {

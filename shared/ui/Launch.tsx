@@ -105,7 +105,7 @@ export function Launch({
   const action = choices.find(([value]) => value === mode)![3]
   return (
     <div className={'launch season' + year}>
-      <section className="poster paper">
+      <section className="poster">
         <div className="seasonPicker" role="group" aria-label="Season">
           {([2023, 2024] as const).map((y) => (
             <a key={y} aria-current={y === year ? 'page' : undefined} href={seasonUrl(year, y)}>

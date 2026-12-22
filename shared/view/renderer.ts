@@ -1,6 +1,7 @@
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { stageLighting, type HallOptions } from './stage'
 import { stationCamera } from './stations'
+import { createDetail } from './detail'
 import * as T from 'three'
 
 export function createRenderer(host: HTMLElement) {
@@ -45,15 +46,25 @@ export function createStage(
   const controls = new OrbitControls(camera, renderer.domElement)
   Object.assign(controls, orbit, { enableDamping: true })
   const station = stationCamera(camera, controls)
+  const updateDetail = createDetail(renderer)
   function render(
     reflect?: (camera: T.PerspectiveCamera, beauty: () => void) => void,
     updateRays?: () => void,
   ) {
     lights.update(camera, controls.target)
     updateRays?.()
-    const beauty = () => lights.render(scene, camera)
-    if (reflect) reflect(camera, beauty)
-    else beauty()
+    // Settle the transforms once for the detail, shadow, mirror and main passes.
+    scene.updateMatrixWorld()
+    scene.matrixWorldAutoUpdate = false
+    try {
+      updateDetail(scene, camera)
+      lights.updateShadows()
+      const beauty = () => lights.render(scene, camera)
+      if (reflect) reflect(camera, beauty)
+      else beauty()
+    } finally {
+      scene.matrixWorldAutoUpdate = true
+    }
   }
   return { renderer, scene, camera, lights, controls, station, render }
 }

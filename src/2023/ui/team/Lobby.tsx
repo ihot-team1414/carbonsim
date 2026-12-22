@@ -136,7 +136,7 @@ export function Lobby({ room, state, ready }: Props & { ready: boolean }) {
       id === player ? [names[j >> 1] + ' · ' + (j % 2 ? 'Operator' : 'Driver')] : [],
     ) ?? []
   return (
-    <div hidden={!open} className="locker paper">
+    <div hidden={!open} className="locker">
       <section
         id="preferences"
         aria-label="Controls and audio"

@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 
 type Parent = T.Object3D
 function group(parent: Parent, x = 0, y = 0, z = 0) {
@@ -66,6 +67,21 @@ function cylinder(
   if (axis === 'x') o.rotation.z = Math.PI / 2
   return o
 }
+// Build small opaque details that move together, then draw them once per
+// material. The vertices are baked into the parent's frame.
+function batch(parent: Parent, build: (parts: T.Group) => void) {
+  const parts = new T.Group()
+  build(parts)
+  const batches = new Map<T.Material, T.BufferGeometry[]>()
+  for (const part of parts.children as T.Mesh<T.BufferGeometry, T.Material>[]) {
+    part.updateMatrix()
+    // Rounded boxes have no index. Merging needs every part to match.
+    const g = part.geometry.index ? part.geometry.toNonIndexed() : part.geometry
+    if (!batches.has(part.material)) batches.set(part.material, [])
+    batches.get(part.material)!.push(g.applyMatrix4(part.matrix))
+  }
+  for (const [material, shapes] of batches) mesh(parent, mergeGeometries(shapes), material)
+}
 function texture(w: number, h: number, draw: (ctx: CanvasRenderingContext2D) => void) {
   const cv = document.createElement('canvas')
   cv.width = w
@@ -118,7 +134,7 @@ function shadow(parent: Parent, w: number, d: number, strength: number, y = 0.00
 const steel = physical(0xd5d6d7, 0.68, 0.29),
   rubber = physical(0x141416, 0.02, 0.79),
   blue = physical(0x204b88, 0.62, 0.39)
-const black = physical(0x19191a, 0.06, 0.50),
+const black = physical(0x19191a, 0.06, 0.5),
   machined = physical(0xe5e5e4, 0.72, 0.24)
 
 export function robotMaterials(): Record<string, T.MeshStandardMaterial> {
@@ -135,5 +151,20 @@ export function robotMaterials(): Record<string, T.MeshStandardMaterial> {
   }
 }
 
-export { group, physical, mesh, box, cylinder, texture, noise, shadow, steel, black, blue, machined, rubber }
+export {
+  group,
+  physical,
+  mesh,
+  box,
+  cylinder,
+  batch,
+  texture,
+  noise,
+  shadow,
+  steel,
+  black,
+  blue,
+  machined,
+  rubber,
+}
 export type { Parent }

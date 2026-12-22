@@ -10,7 +10,7 @@ import {
 import { Load, Modules, Motors } from './Instruments'
 import { useSyncExternalStore, type CSSProperties } from 'react'
 import { flushSync } from 'react-dom'
-import { Restart, Play } from '../../../shared/ui/icons'
+import { Restart, Play, Cone, Cube } from '../../../shared/ui/icons'
 import { store } from '../../../shared/ui/store'
 import {
   GRID,
@@ -291,7 +291,15 @@ function Dynamics({ cycle, config }: PlanProps) {
             className={config.piece === piece ? 'on' : ''}
             aria-pressed={config.piece === piece}
           >
-            {piece === 'cone' ? 'Cone' : 'Cube'}
+            {piece === 'cone' ? (
+              <>
+                <Cone /> Cone
+              </>
+            ) : (
+              <>
+                <Cube /> Cube
+              </>
+            )}
           </Button>
         ))}
       </div>

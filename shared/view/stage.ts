@@ -1,7 +1,8 @@
 import { arenaLights, floorTexture } from './lighting'
 import * as THREE from 'three'
-import { createVenue, floorY, frontRow } from './venue'
+import { createVenue, floorY } from './venue'
 import { createFinish } from './finish'
+import { createShadowCache } from './shadows'
 const width = 22.5552
 const depth = 9.144
 const house = 0x0f1319
@@ -135,13 +136,12 @@ function floor(
     const z = -pos.getY(i)
     const distance = Math.hypot(Math.max(0, x - width / 2), Math.max(0, Math.abs(z) - depth / 2))
     color.lerpColors(lit, dark, THREE.MathUtils.smoothstep(distance, 0, 5.5))
-    // Ground the skirted desk, bleacher risers and carpet lip. These are
+    // Ground the skirted desk and carpet lip. These are
     // outside the dynamic shadow frustum, so sample their footprints once.
     const desk = hasDesk
       ? Math.hypot(Math.max(0, x - 3.05), Math.max(0, Math.abs(z + 5.87) - 0.38))
       : Infinity
-    const seats = Math.hypot(Math.max(0, x - 12), Math.max(0, frontRow - Math.abs(z)))
-    const contact = Math.min(distance * 2.6, desk, seats)
+    const contact = Math.min(distance * 2.6, desk)
     color.multiplyScalar(0.38 + 0.62 * THREE.MathUtils.smoothstep(contact, 0, 0.46))
     color.toArray(colors, i * 3)
   }
@@ -193,7 +193,7 @@ export function stageLighting(
   floorIrradiance: string,
   hall: HallOptions = {},
 ) {
-  const fog = arenaLights(scene, renderer, cx, cz, house)
+  const { fog, key } = arenaLights(scene, renderer, cx, cz, house)
   const carpet = floor(scene, cx, cz, floorIrradiance, hall)
   const updateVenue = createVenue(scene, cx, cz, hall.blueAtLeft)
   const rays =
@@ -204,6 +204,7 @@ export function stageLighting(
     carpetShadows,
     rays,
     render: createFinish(renderer, rays),
+    updateShadows: createShadowCache(scene, renderer, key),
     update(camera: THREE.PerspectiveCamera, target: THREE.Vector3) {
       updateVenue(camera)
       fog.near = Math.max(5, camera.position.distanceTo(target) + 0.7)

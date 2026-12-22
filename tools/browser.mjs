@@ -158,7 +158,7 @@ try {
         const style = getComputedStyle(el)
         return [style.backgroundColor, style.backdropFilter, style.backgroundImage]
       })
-      const background = panel === '#viewMenu' ? 'rgb(243, 243, 240)' : 'rgb(18, 18, 18)'
+      const background = panel === 'header' ? 'rgba(0, 0, 0, 0)' : 'rgb(18, 18, 18)'
       assert.deepEqual(look, [background, 'none', 'none'])
     }
     assert.equal(

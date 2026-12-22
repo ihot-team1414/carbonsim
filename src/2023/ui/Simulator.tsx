@@ -65,6 +65,16 @@ function WorkspaceBar() {
         <a href={menuUrl()} aria-label="Main menu">
           <img className="team-mark" src={logo} width="90" height="24" alt="CARBON" />
         </a>
+        <Scoreboard />
+        <div
+          id="gridTotal"
+          role="group"
+          aria-label="Shared alliance grid"
+          title="Points and links include inferred teammate scores on this grid. Once 1414 fills its section, Auto starts a new practice grid and keeps the 135-second clock and personal totals."
+        >
+          <span id="gridLabel">Alliance grid 1</span>
+          <strong id="gridPoints"></strong>
+        </div>
         <nav aria-label="Workspace">
           <Button data-tab="sim" className="active" aria-current="page" title="Simulator">
             <Field />
@@ -92,26 +102,6 @@ function WorkspaceBar() {
             Dynamics
           </Button>
         </nav>
-        <Scoreboard>
-          <Button
-            id="previousCycle"
-            aria-label="Previous cycle"
-            title="Previous cycle (Shift + R)"
-            aria-keyshortcuts="Shift+R"
-            disabled
-          >
-            <StepBack />
-          </Button>
-        </Scoreboard>
-        <div
-          id="gridTotal"
-          role="group"
-          aria-label="Shared alliance grid"
-          title="Points and links include inferred teammate scores on this grid. Once 1414 fills its section, Auto starts a new practice grid and keeps the 135-second clock and personal totals."
-        >
-          <span id="gridLabel">Alliance grid 1</span>
-          <strong id="gridPoints"></strong>
-        </div>
         <Tools
           season={
             <a id="nextSeason" href="./2024/">
@@ -396,16 +386,18 @@ function DrivePrompt() {
   const { translation } = useSyncExternalStore(preferences.subscribe, preferences.read)
   return (
     <div id="drivePrompt" hidden>
-      <Button id="soloInput" title="Open drive controls">
-        {pad ? <Controller /> : <Keys />}
-        {pad ? (translation === 'left' ? 'Left stick' : 'Right stick') : 'WASD'}
-      </Button>
       <Button id="soloAction">
-        <Cone className="coneIcon" />
-        <Cube className="cubeIcon" />
+        <span className="pieceTile">
+          <Cone className="coneIcon" />
+          <Cube className="cubeIcon" />
+        </span>
         <strong id="soloTask" />
         <span id="soloTarget" />
         <Kbd>{pad ? 'A / RB' : 'Space'}</Kbd>
+      </Button>
+      <Button id="soloInput" title="Open drive controls">
+        {pad ? <Controller /> : <Keys />}
+        {pad ? (translation === 'left' ? 'Left stick' : 'Right stick') : 'WASD'}
       </Button>
     </div>
   )
@@ -470,6 +462,15 @@ function Transport() {
             title="Play or pause (Space)"
           >
             <PlaybackIcon />
+          </Button>
+          <Button
+            id="previousCycle"
+            aria-label="Previous cycle"
+            title="Previous cycle (Shift + R)"
+            aria-keyshortcuts="Shift+R"
+            disabled
+          >
+            <StepBack />
           </Button>
           <Button aria-label="Restart" title="Restart" id="reset">
             <Restart />
