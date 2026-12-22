@@ -3,6 +3,7 @@ import { gunzipSync, gzipSync } from 'node:zlib'
 import { Recorder, snapshotAt, summarize } from '../src/2023/team/recording'
 import { Session } from '../src/2023/team/session'
 import { idle } from '../src/2023/team/controls'
+import { compressReplay } from '../server/replay'
 import { validate } from '../server/validate'
 import matches from '../api/matches'
 
@@ -51,7 +52,7 @@ test('ownership at release survives a same-tick driver change, rename and discon
   ])
 })
 
-test('host telemetry survives frame skips and pause, validates and scrubs without replaying controls', () => {
+test('host telemetry survives frame skips and pause, validates and scrubs without replaying controls', async () => {
   const host = new Session()
   host.receive(0, { seat: 2 }, 0)
   host.receive(0, { name: 'Driver' }, 0)
@@ -72,8 +73,8 @@ test('host telemetry survives frame skips and pause, validates and scrubs withou
   }
   const tape = recorder.finish(host.snapshot().frame, host.game.plays)
   expect(tape.frames.length).toBe(2026)
-  const bytes = gzipSync(JSON.stringify({ ...tape, invite: 'private-room', buttons: [1] }))
-  const checked = validate(bytes)
+  const raw = { ...tape, invite: 'private-room', buttons: [1] }
+  const checked = validate(await compressReplay(raw))
   const saved = JSON.parse(gunzipSync(checked.bytes).toString())
   expect(saved.invite).toBeUndefined()
   expect(saved.buttons).toBeUndefined()

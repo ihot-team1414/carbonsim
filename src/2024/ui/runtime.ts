@@ -1,3 +1,4 @@
+import { SoloPad } from '../../../shared/ui/gamepad'
 import { setRange } from '../../../shared/ui/RangeControl'
 import { score } from '../../../shared/ui/Scoreboard'
 import { showFrame } from './DetailsGuide'
@@ -129,6 +130,7 @@ let game = makeGame(runSeed(query)),
   amplify = false
 game.autoAmplify = query.get('timing') !== 'manual'
 const aims: Aim[] = ['speaker', 'amp', 'pass']
+const gamepad = new SoloPad()
 const controller = driveController('active')
 const { held, axis } = controller
 const stick = el('stick')
@@ -901,6 +903,9 @@ async function start() {
   function frame(now: number) {
     const dt = Math.max(0, Math.min((now - last) / 1000, 0.12))
     last = now
+    const pad = gamepad.poll(playing && !review && game.liveDrive)
+    if (gamepad.pressed(3)) el('target').click()
+    if (gamepad.pressed(2)) amplify = true
     if (playing && review) {
       cursor = Math.min(cursor + dt * rate, review.head.time)
       if (cursor >= review.head.time) {
@@ -909,20 +914,20 @@ async function start() {
       }
       update()
     } else if (playing) {
-      const u = axis('W', 'S') + vertical,
-        w = axis('D', 'A') + horizontal
+      const u = gamepad.down(4) ? 0 : axis('W', 'S') + vertical || pad?.forward || 0,
+        w = gamepad.down(4) ? 0 : axis('D', 'A') + horizontal || pad?.right || 0
       const { x, z } = scene.forward()
       const speed = defaultLimits.maxSpeed / Math.max(1, Math.hypot(u, w))
       const command = {
         vx: (u * x - w * z) * speed,
         vz: (u * z + w * x) * speed,
-        omega: axis('E', 'Q') * defaultLimits.maxOmega,
-        aim: held('Z') || held('X'),
-        shoot: held('X'),
+        omega: gamepad.down(4) ? 0 : (axis('E', 'Q') || pad?.turn || 0) * defaultLimits.maxOmega,
+        aim: held('Z') || held('X') || gamepad.down(6) || gamepad.down(7),
+        shoot: held('X') || gamepad.down(7),
         target: goal,
-        intake: held('F'),
+        intake: held('F') || gamepad.down(0),
         amplify,
-        climb: held('C'),
+        climb: held('C') || gamepad.down(1),
       }
       for (let remaining = dt * rate; remaining > 1e-9; remaining -= interval) {
         const before = game.time

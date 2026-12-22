@@ -55,6 +55,7 @@ import { DrivePlan } from './strategy'
 import { LoosePieces } from './loosePieces'
 import { Outtakes } from './outtake'
 export { side, reflect, dock } from './alignment'
+import { ConeChute } from './chutes'
 import { CubeFeeds, type Cargo } from './feeds'
 import { stationRequest, stationContact } from './crossing'
 import { bumperMaterial, bumperRebound, grade, teamDrive, teamLimits as limits } from './drivetrain'
@@ -63,7 +64,7 @@ export { bumperRebound } from './drivetrain'
 export const duration = 135
 export const practiceTarget = 5
 export const names = ['Blue 1', 'Blue 2', 'Blue 3', 'Red 1', 'Red 2', 'Red 3']
-const [chuteX, chuteY, chuteZ] = sourcePoint(defaults)
+const [, chuteY, chuteZ] = sourcePoint(defaults)
 const { abs, hypot, cos, sin, PI } = Math
 export type Robot = Body & {
   q: Pose
@@ -200,7 +201,8 @@ export class TeamGame {
   }
   private loose = new LoosePieces(field)
   private outtakes = new Outtakes(field)
-  private feeds = new CubeFeeds(this.robots)
+  private chutes = [new ConeChute(0), new ConeChute(3)]
+  private feeds = new CubeFeeds(this.robots, this.chutes)
   grids = [new Match(), new Match()]
   floor: Cargo[] = []
   time = 0
@@ -440,6 +442,9 @@ export class TeamGame {
     const arm = fk(b.q, b.held ?? c.piece)
     const reach = Math.max(abs(arm.ex), abs(arm.wx), abs(arm.mx), abs(arm.x))
     b.limited = reach > BUMPER - (b.limited ? 0.025 : 0)
+    const station = this.chutes[i < 3 ? 0 : 1]
+    if (b.task === 'single' && !b.held && hypot(reflect(b.x, i) - chute.x, b.z - chute.z) < 1.8)
+      station.request()
     if (t < 1) return
     if (c.release) {
       if (b.held) this.release(i)
@@ -481,23 +486,30 @@ export class TeamGame {
       if (item !== c.gripped) c.grip = 0
       c.gripped = item
     }
+    const tipSpeed = hypot(b.vx - b.omega * tip.x * sin(b.yaw), b.vz + b.omega * tip.x * cos(b.yaw))
+    if (b.task === 'single') {
+      if (tipSpeed < 0.65) station.align(i, x, z, b.yaw)
+      return
+    }
     const near = floor
       ? !!item
-      : b.task === 'single'
-        ? hypot(reflect(x, i) - chuteX, z - chuteZ) < 0.16 && sin(b.yaw) > 0.96
-        : abs(reflect(x, i) - (HIGH_X - 0.133)) < 0.2 &&
-          cos(b.yaw) * side(i) < -0.94 &&
-          abs(z - shelves[c.piece === 'cone' ? 0 : 1]) < 0.24
-    const tipSpeed = hypot(b.vx - b.omega * tip.x * sin(b.yaw), b.vz + b.omega * tip.x * cos(b.yaw))
+      : abs(reflect(x, i) - (HIGH_X - 0.133)) < 0.2 &&
+        cos(b.yaw) * side(i) < -0.94 &&
+        abs(z - shelves[c.piece === 'cone' ? 0 : 1]) < 0.24
     c.grip = near && tipSpeed < (floor ? 2.1 : 0.65) ? c.grip + dt : 0
     if (c.grip >= (c.practice ? 0.23 : floor ? 0.075 : 0.11)) {
       if (item) this.floor.splice(this.floor.indexOf(item), 1)
-      b.held = c.piece
-      b.collectedAt = this.time
-      this.arm(i, 'stow', b.held)
-      c.goal = c.assist = undefined
-      b.alignment = undefined
+      this.collect(i, c.piece)
     }
+  }
+  private collect(i: number, piece: Piece) {
+    const b = this.robots[i],
+      c = this.control[i]
+    b.held = piece
+    b.collectedAt = this.time
+    this.arm(i, 'stow', piece)
+    c.goal = c.assist = undefined
+    b.alignment = undefined
   }
   private occupied(i: number, z: number) {
     return this.robots.some(
@@ -918,6 +930,14 @@ export class TeamGame {
       if (correction && seat.driver?.turn) correction.omega = cmd.omega
       return correction ?? cmd
     })
+    for (const station of this.chutes) {
+      const feed = station.step(dt, (piece, vy, vz) => this.outtakes.missChute(piece, vy, vz))
+      if (!feed) continue
+      const b = this.robots[feed.index]
+      b.rollerAngle = feed.rollerAngle
+      b.alignment = 'Receiving cone'
+      if (feed.seated) this.collect(feed.index, 'cone')
+    }
     const before = this.robots.map(({ x, z, yaw }, i) => {
       const b = this.robots[i]
       const contact = stationContact(b, this.tilts)
@@ -959,6 +979,7 @@ export class TeamGame {
       ...this.outtakes.pieces(),
       ...this.misses,
     )
+    for (const station of this.chutes) if (station.piece) pieces.push(station.piece)
     for (const [i, grid] of this.grids.entries()) {
       for (const [id, c] of grid.scores) {
         const v = target(c)

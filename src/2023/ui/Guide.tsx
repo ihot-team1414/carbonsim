@@ -1,18 +1,16 @@
 import { Button, Kbd } from '../../../shared/ui/components'
 import { useSyncExternalStore } from 'react'
-import { Gamepad2, Play, Camera, X } from 'lucide-react'
+import { Close } from '../../../shared/ui/icons'
 import { store } from '../../../shared/ui/store'
 import { L1, L2, H, DRIVE_SPEED } from '../motion'
 
-const icons = { GameController: Gamepad2, Play, Camera }
 const num = (v: number) => v.toFixed(2)
 const speedLabel = num(DRIVE_SPEED) + ' m/s'
 const guide = store({ title: 'Using Arm Lab', message: '' })
 export const setGuide = (title: string, message = '') => guide.publish({ title, message })
-const shortcuts: [string, keyof typeof icons, [string, string][]][] = [
+const shortcuts: [string, [string, string][]][] = [
   [
     'Live drive',
-    'GameController',
     [
       ['Drive relative to the field', 'W A S D'],
       ['Rotate', 'Q E'],
@@ -41,7 +39,6 @@ const shortcuts: [string, keyof typeof icons, [string, string][]][] = [
   ],
   [
     'Playback',
-    'Play',
     [
       ['Play or pause', 'Space'],
       ['Step 0.1 seconds', '← →'],
@@ -54,7 +51,6 @@ const shortcuts: [string, keyof typeof icons, [string, string][]][] = [
   ],
   [
     'Camera and layers',
-    'Camera',
     [
       ['Cycle camera tracking', '6'],
       ['Cycle cameras', 'V'],
@@ -74,27 +70,21 @@ const shortcuts: [string, keyof typeof icons, [string, string][]][] = [
 function Shortcuts() {
   return (
     <>
-      {shortcuts.map(([title, symbol, rows]) => {
-        const Icon = icons[symbol]
-        return (
-          <div className="shortcutGroup" key={title}>
-            <h3>
-              <Icon className="icon" />
-              {title}
-            </h3>
-            {rows.map(([text, keys]) => (
-              <div className="shortcut" key={text}>
-                <span>{text}</span>
-                <div className="keys">
-                  {keys.split(' ').map((k, i) => (
-                    <Kbd key={i}>{k}</Kbd>
-                  ))}
-                </div>
+      {shortcuts.map(([title, rows]) => (
+        <div className="shortcutGroup" key={title}>
+          <h3>{title}</h3>
+          {rows.map(([text, keys]) => (
+            <div className="shortcut" key={text}>
+              <span>{text}</span>
+              <div className="keys">
+                {keys.split(' ').map((k, i) => (
+                  <Kbd key={i}>{k}</Kbd>
+                ))}
               </div>
-            ))}
-          </div>
-        )
-      })}
+            </div>
+          ))}
+        </div>
+      ))}
     </>
   )
 }
@@ -102,7 +92,7 @@ function Teaching() {
   return (
     <>
       <p>
-        Auto cycle opens with a slow orbit. Click the sidebar icon or press <b>Backslash</b> for
+        Auto cycle opens with a slow orbit. Click <b>Setup</b> or press <b>Backslash</b> for
         playback, scoring and driver controls. Tap the field or press <b>Space</b> to pause or play
         and <b>M</b> to take the controls in Live drive. Adjusting the camera suspends the orbit.
         Press <b>H</b> to follow the robot again. With reduced motion enabled, the demo starts
@@ -328,6 +318,7 @@ export function Guide() {
   return (
     <dialog
       id="manual"
+      className="paper"
       onClick={(e) => {
         if (e.target === e.currentTarget) e.currentTarget.close()
       }}
@@ -339,7 +330,7 @@ export function Guide() {
           id="close"
           onClick={(e) => e.currentTarget.closest('dialog')?.close()}
         >
-          <X className="icon" />
+          <Close />
         </Button>
       </div>
       <div id="article">

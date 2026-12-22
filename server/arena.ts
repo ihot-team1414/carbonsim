@@ -2,8 +2,8 @@
 // Players send controls. Only this process advances the clock, collisions,
 // seats, points and replay. No Vercel credentials are present here.
 import { WebSocket, WebSocketServer } from 'ws'
-import { gzip } from 'node:zlib'
 import { randomUUID } from 'node:crypto'
+import { compressReplay } from './replay'
 import { inviteFor, validRoom } from '../shared/multiplayer/invite'
 import { Session } from '../src/2023/team/session'
 import { Recorder } from '../src/2023/team/recording'
@@ -47,9 +47,14 @@ class GameRoom {
       this.players.set(token, player)
     }
     const prior = player.socket
+    if (prior) {
+      // An overlapping reconnect replaces the socket before its close event
+      // can run. Clear its held controls immediately, but keep the seats.
+      this.leave(player)
+      prior.close(4009, 'Replaced')
+    }
     player.socket = socket
     player.ack = 0
-    prior?.close(4009, 'Replaced')
     this.session.receive(player.id, { name }, now())
     if (fresh && player.id === 0 && Array.isArray(seats))
       for (const seat of seats.slice(0, 2))
@@ -150,16 +155,17 @@ class GameRoom {
       this.recorder = undefined
       // The connected captain publishes via the existing IndexedDB retry
       // queue. Retain the compressed tape until publication is acknowledged.
-      gzip(JSON.stringify(tape), { level: 3 }, (err, bytes) => {
-        if (err) return
-        if (this.session.matchId === tape.id) {
-          this.result = bytes
-          this.dirty = true
-        } else {
-          const captain = [...this.players.values()].find((p) => p.id === this.leader)
-          captain?.socket?.send(bytes)
-        }
-      })
+      compressReplay(tape)
+        .then((bytes) => {
+          if (this.session.matchId === tape.id) {
+            this.result = bytes
+            this.dirty = true
+          } else {
+            const captain = [...this.players.values()].find((p) => p.id === this.leader)
+            captain?.socket?.send(bytes)
+          }
+        })
+        .catch(() => console.warn('Failed to compress replay'))
     }
     if (!connected) return true
     const ack: Record<number, number> = {}

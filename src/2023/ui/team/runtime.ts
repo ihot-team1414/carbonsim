@@ -15,7 +15,11 @@ export async function runTeam(room: Room, host: HTMLElement) {
   room.start()
   const view = await teamView(host)
   window.addEventListener('keydown', (e) => {
-    if ((e.target as HTMLElement)?.closest('[role=listbox],[role=option]')) return
+    if (
+      e.defaultPrevented ||
+      (e.target as HTMLElement)?.closest('[role=listbox],[role=option],.connectionInfo')
+    )
+      return
     const { review, archive } = room.state.read()
     if (review) {
       if (e.code === 'Escape') return room.closeReplay()
@@ -68,14 +72,15 @@ export async function runTeam(room: Room, host: HTMLElement) {
           !/Xbox/i.test(driver.id)
         ? 'ps'
         : 'xbox'
-    const input = document.hidden
-      ? idle()
-      : readControls(controls.keys, driver, operator, preferences.read())
+    const input =
+      document.hidden || room.state.read().open
+        ? idle()
+        : readControls(controls.keys, driver, operator, preferences.read())
     room.tick(now, (now - before) / 1000, input)
     const { snapshot } = room.state.read()
     const enabled = rumble.checked && !document.hidden && !!snapshot?.running
     feedback[0](snapshot?.frame, seat(0), driver, enabled)
-    feedback[1](snapshot?.frame, seat(1), operator, enabled)
+    feedback[1](snapshot?.frame, seat(1), operator, enabled && driver !== operator)
     before = now
   }, 1000 / 60)
 
@@ -108,7 +113,7 @@ export async function runTeam(room: Room, host: HTMLElement) {
               room.arena.stats.rtt ?? 50,
             )
           : frame
-      view(visual, teams, camera, followed, running, call)
+      view(visual, teams, camera, followed, running, call, frame)
     }
     requestAnimationFrame(draw)
   }

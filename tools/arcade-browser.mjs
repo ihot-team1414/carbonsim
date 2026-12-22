@@ -17,6 +17,8 @@ try {
     if (process.env.ARCADE_SCREENSHOTS) await page.screenshot({ path: 'output/' + name + '.png' })
   }
   await page.addInitScript(() => {
+    // This suite exercises keyboard input even when a physical pad is active.
+    Object.defineProperty(navigator, 'getGamepads', { value: () => [] })
     if (!location.search.includes('mode=team')) return
     // Let each real timer tick use up to the host's 250 ms catch-up cap.
     const now = performance.now.bind(performance)

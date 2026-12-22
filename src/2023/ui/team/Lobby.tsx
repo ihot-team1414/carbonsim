@@ -1,20 +1,5 @@
-import { Badge, Button, Card, Input, Select } from '../../../../shared/ui/components'
+import { Button, Card, Input, Select } from '../../../../shared/ui/components'
 import { useState, memo, useSyncExternalStore, useEffect, useCallback } from 'react'
-import {
-  Eye,
-  Link,
-  X,
-  Gamepad2,
-  SlidersHorizontal,
-  ArrowRight,
-  ChevronLeft,
-  History,
-  Plus,
-  Check,
-  Bot,
-  Globe2,
-  ChevronRight,
-} from 'lucide-react'
 import { menuUrl, Username } from '../../../../shared/ui/Launch'
 import { online } from './matchStore'
 import { names } from '../../team/game'
@@ -23,6 +8,7 @@ import { Settings } from './Settings'
 import { displayName, type Room, type RoomState } from './room'
 
 import { Connection } from './Connection'
+import { ArrowLeft, ArrowRight, Check, Close, Plus, Controller } from '../../../../shared/ui/icons'
 import { regions } from '../../../../shared/multiplayer/regions'
 
 const Preferences = memo(Settings)
@@ -46,16 +32,8 @@ function Invite({ room, state }: { room: Room; state: RoomState }) {
   }
   return (
     <details id="inviteArea">
-      <summary>
-        <Link size={16} /> Invite friends
-      </summary>
-      <p>
-        {inProgress
-          ? 'Reset local practice to start a multiplayer room.'
-          : inviteUrl
-            ? 'Share with teammates. The match continues if you leave.'
-            : 'Choose the closest server for your team. Rooms last 15–45 minutes.'}
-      </p>
+      <summary>Invite friends</summary>
+      {inProgress && <p>Reset local practice to start a multiplayer room.</p>}
       <div>
         {!inviteUrl && !inProgress && (
           <Select
@@ -98,23 +76,12 @@ type Props = { room: Room; state: RoomState }
 function Alliance({ room, state, a }: Props & { a: number }) {
   const { snapshot: s, player } = state
   const side = a ? 'Red' : 'Blue'
-  const count = s?.owners.slice(6 * a, 6 * a + 6).filter((v) => v != null).length ?? 0
   return (
     <Card className={'alliance ' + side.toLowerCase()}>
-      <h3>
-        <b>{side} alliance</b>
-        <Badge variant="outline">{count} / 6 seats</Badge>
-      </h3>
       <div className="seatLabels">
-        <span>Robot</span>
-        <span>
-          <Gamepad2 />
-          Driver
-        </span>
-        <span>
-          <SlidersHorizontal />
-          Operator
-        </span>
+        <h3>{side} alliance</h3>
+        <span>Driver</span>
+        <span>Operator</span>
       </div>
       {names.slice(a * 3, a * 3 + 3).map((name, j) => {
         const i = a * 3 + j,
@@ -140,18 +107,8 @@ function Alliance({ room, state, a }: Props & { a: number }) {
                   aria-label={[name, team, role, status, mine ? 'You' : ''].join(' ')}
                   title={mine ? 'Release ' + role : owner === null ? 'Join as ' + role : status}
                 >
-                  {owner === null ? (
-                    <>
-                      <Bot size={18} />
-                      <span>{status}</span>
-                      <Plus size={16} />
-                    </>
-                  ) : (
-                    <>
-                      <span>{status}</span>
-                      {mine && <Check size={16} />}
-                    </>
-                  )}
+                  <span>{status}</span>
+                  {owner === null ? <Plus /> : mine && <Check />}
                 </Button>
               )
             })}
@@ -165,7 +122,7 @@ function Alliance({ room, state, a }: Props & { a: number }) {
 export function Lobby({ room, state, ready }: Props & { ready: boolean }) {
   const { snapshot: s, player, open } = state
   const [settings, setSettings] = useState(false)
-  const { choices: pads, assigned } = useSyncExternalStore(controllers.subscribe, controllers.read)
+  const { choices: pads } = useSyncExternalStore(controllers.subscribe, controllers.read)
   const back = useCallback(() => {
     setSettings(false)
     requestAnimationFrame(() => document.getElementById('controllerSetup')?.focus())
@@ -179,7 +136,7 @@ export function Lobby({ room, state, ready }: Props & { ready: boolean }) {
       id === player ? [names[j >> 1] + ' · ' + (j % 2 ? 'Operator' : 'Driver')] : [],
     ) ?? []
   return (
-    <div hidden={!open} className="locker">
+    <div hidden={!open} className="locker paper">
       <section
         id="preferences"
         aria-label="Controls and audio"
@@ -198,11 +155,16 @@ export function Lobby({ room, state, ready }: Props & { ready: boolean }) {
         <Preferences back={back} open={settings} />
       </section>
       <section id="crewPanel" aria-label="Multiplayer" hidden={settings}>
-        <div className="crewTitle lobbyLinks">
+        <div className="lobbyLinks">
           <a id="leaveCrew" href={menuUrl()}>
-            <ChevronLeft size={16} /> Main menu
+            <ArrowLeft /> Main menu
           </a>
-          <span id="network" role="status" data-error={!!state.error}>
+          <span
+            id="network"
+            role="status"
+            className={state.error || state.creating || !s ? undefined : 'unseen'}
+            data-error={!!state.error}
+          >
             {state.network}
           </span>
           {room.arena && !state.creating && !state.error && (
@@ -221,59 +183,42 @@ export function Lobby({ room, state, ready }: Props & { ready: boolean }) {
             aria-label="Close seats"
             onClick={() => room.patch({ open: false })}
           >
-            <X size={19} />
+            <Close />
           </Button>
         </div>
-        <div className="crewTitle lobbyHeading">
-          <div>
-            <h1>Match lobby</h1>
-            <p>Carbon, 3v3, 2:15</p>
-          </div>
-          <div className="lobbyIdentity">
+        <div className="lobbyHead">
+          <h1>Match lobby</h1>
+          <div className="lobbySetup">
+            <Username onName={room.rename} />
             {!s?.frame.time && !s?.running && (
               <Button id="archiveLink" onClick={() => room.browse(true)}>
-                <History />
                 Match archive
               </Button>
             )}
-            <Username onName={room.rename} />
-          </div>
-        </div>
-        <p className="archiveNotice">
-          <Globe2 size={15} />
-          {online
-            ? 'Use a nickname. Completed matches, usernames, scores and driving replays are public.'
-            : 'Completed matches are saved on the host’s device.'}
-        </p>
-        <div className="setupRow">
-          <Button
-            id="controllerSetup"
-            aria-controls="preferences"
-            onClick={() => setSettings(true)}
-          >
-            <Gamepad2 />
-            <span>
+            <Button
+              id="controllerSetup"
+              title="Controllers, bindings and audio"
+              aria-controls="preferences"
+              onClick={() => setSettings(true)}
+            >
+              <Controller />
               {pads.length ? 'Controller settings' : 'Connect a controller'}
-              <small>
-                {pads.length ? pads.length + ' connected' : 'Press any button on your gamepad'} ·
-                Audio &amp; bindings
-              </small>
-            </span>
-            <ChevronRight />
-          </Button>
-          {room.canInvite && <Invite room={room} state={state} />}
-        </div>
-        <div className="crewTitle pick">
-          <div>
-            <h2>Choose your seats</h2>
-            <p id="seatNote">Take one seat per role. Select again to leave. AI fills open seats.</p>
+            </Button>
+            {room.canInvite && <Invite room={room} state={state} />}
+            <p className="archiveNotice">
+              {online
+                ? 'Use a nickname. Completed matches, usernames, scores and driving replays are public.'
+                : 'Completed matches are saved on the host’s device.'}
+            </p>
           </div>
+        </div>
+        <div className="pick">
+          <h2>Choose your seats</h2>
           <Button
             id="spectate"
             disabled={!seats.length}
             onClick={() => room.send({ spectate: true })}
           >
-            <Eye size={16} />
             {seats.length ? 'Spectate' : 'Spectating'}
           </Button>
         </div>
@@ -282,19 +227,7 @@ export function Lobby({ room, state, ready }: Props & { ready: boolean }) {
           <Alliance a={1} room={room} state={state} />
         </div>
         <div className="lobbyFooter">
-          <span>
-            {seats.join('  /  ') || 'Spectating'}
-            <small>
-              {pads.length
-                ? assigned
-                    .map(
-                      (n, i) =>
-                        (i ? 'Operate' : 'Drive') + ' · ' + (n < 0 ? 'Keys' : 'Pad ' + (n + 1)),
-                    )
-                    .join('  /  ')
-                : 'Keyboard ready'}
-            </small>
-          </span>
+          <span>{seats.join(', ') || 'Spectating'}</span>
           {room.host ? (
             <>
               <Button id="crewReset" disabled={state.creating} onClick={room.reset}>
@@ -306,7 +239,13 @@ export function Lobby({ room, state, ready }: Props & { ready: boolean }) {
                 disabled={!ready || state.creating}
                 onClick={room.toggle}
               >
-                {s?.running ? 'Pause' : s?.frame.time ? 'Resume' : 'Start match'}
+                {s?.running
+                  ? 'Pause'
+                  : s?.frame.time
+                    ? 'Resume'
+                    : seats.length
+                      ? 'Start match'
+                      : 'Start as spectator'}
                 <ArrowRight />
               </Button>
             </>

@@ -1,3 +1,6 @@
+import { useSyncExternalStore } from 'react'
+import { preferences, soloDevice } from '../../../shared/ui/gamepad'
+import { SoloController } from '../../../shared/ui/SoloController'
 import { RangeControl } from '../../../shared/ui/RangeControl'
 import {
   Button,
@@ -26,28 +29,32 @@ import { ScoringGrid, Pieces } from './ScoringGrid'
 import { Lessons, Slider } from './Lessons'
 import { MAX_FEED_ERROR } from '../capture'
 import {
-  Activity,
   ArrowDown,
   ArrowLeft,
   ArrowRight,
   ArrowUp,
-  Axis3d,
-  BookOpenText,
-  Box,
+  Arm,
+  Book,
+  Chart as Bars,
   ChevronDown,
-  ChevronsDown,
-  ChevronsUp,
-  Crosshair,
-  Gamepad2,
-  Gauge,
-  Keyboard,
-  Repeat,
-  RotateCcw,
-  RotateCw,
+  Chute,
+  Controller,
+  Cube,
+  Cone,
+  Field,
+  FrontFloor,
+  Keys,
+  Loop,
+  People,
+  RearFloor,
+  Restart,
   Route,
-  SkipBack,
-  Users,
-} from 'lucide-react'
+  Shelf,
+  Snap,
+  StepBack,
+  TurnLeft,
+  TurnRight,
+} from '../../../shared/ui/icons'
 import { Axes, Rate, Tools } from '../../../shared/ui/Tools'
 import { Scoreboard } from '../../../shared/ui/Scoreboard'
 import logo from './carbon.svg?inline'
@@ -60,7 +67,7 @@ function WorkspaceBar() {
         </a>
         <nav aria-label="Workspace">
           <Button data-tab="sim" className="active" aria-current="page" title="Simulator">
-            <Box className="icon" aria-hidden="true" />
+            <Field />
             Simulator
           </Button>
           <a
@@ -69,19 +76,19 @@ function WorkspaceBar() {
             aria-label="Multiplayer"
             title="Multiplayer · Driver and operator"
           >
-            <Users className="icon" aria-hidden="true" />
+            <People />
             <span>Multiplayer</span>
           </a>
           <Button data-tab="kin" title="Kinematics">
-            <Axis3d className="icon" aria-hidden="true" />
+            <Arm />
             Kinematics
           </Button>
           <Button data-tab="plan" title="Planning">
-            <Route className="icon" aria-hidden="true" />
+            <Route />
             Planning
           </Button>
           <Button data-tab="power" title="Dynamics">
-            <Activity className="icon" aria-hidden="true" />
+            <Bars />
             Dynamics
           </Button>
         </nav>
@@ -93,7 +100,7 @@ function WorkspaceBar() {
             aria-keyshortcuts="Shift+R"
             disabled
           >
-            <SkipBack className="icon" aria-hidden="true" />
+            <StepBack />
           </Button>
         </Scoreboard>
         <div
@@ -108,7 +115,7 @@ function WorkspaceBar() {
         <Tools
           season={
             <a id="nextSeason" href="./2024/">
-              2024 · Crescendo ↗
+              Encore 2024 <ArrowRight />
             </a>
           }
           director={
@@ -119,7 +126,7 @@ function WorkspaceBar() {
                 <NativeSelectOption value="roam">Roam field</NativeSelectOption>
                 <Options list={tracking} />
               </NativeSelect>
-              <ChevronDown className="icon" aria-hidden="true" />
+              <ChevronDown />
             </div>
           }
         >
@@ -155,11 +162,11 @@ function WorkspaceBar() {
           </div>
           <div className="menu-help">
             <Button id="guide">
-              <BookOpenText className="icon" aria-hidden="true" />
+              <Book />
               Teaching guide
             </Button>
             <Button id="keyboard">
-              <Keyboard className="icon" aria-hidden="true" />
+              <Keys />
               Keyboard shortcuts <Kbd>?</Kbd>
             </Button>
           </div>
@@ -176,19 +183,17 @@ function DriverStation() {
           <h1>Driver station</h1>
           <span id="scoreCount" hidden></span>
           <Button title="Reset setup" aria-label="Reset setup" id="defaults">
-            <RotateCcw className="icon" aria-hidden="true" />
+            <Restart />
           </Button>
         </div>
         <div className="seg" id="controlMode">
-          <Button id="liveMode">
-            <Gamepad2 className="icon" aria-hidden="true" />
-            Live drive
-          </Button>
-          <Button id="auto">
-            <Route className="icon" aria-hidden="true" />
-            Auto cycle
-          </Button>
+          <Button id="liveMode">Live drive</Button>
+          <Button id="auto">Auto cycle</Button>
         </div>
+        <SoloController>
+          LB brakes. Hold LT for precision. A or RB runs pickup or scoring. D-pad aims, Y selects
+          high, X selects mid and B selects hybrid. Back switches the piece.
+        </SoloController>
         <div className="heading pieceTitle">
           <h3>
             Game piece <Kbd>C</Kbd>
@@ -206,19 +211,19 @@ function DriverStation() {
         </div>
         <div id="sources">
           <Button data-source="rear">
-            <ArrowLeft className="icon" aria-hidden="true" />
+            <RearFloor />
             Rear floor
           </Button>
           <Button data-source="front">
-            <ArrowRight className="icon" aria-hidden="true" />
+            <FrontFloor />
             Front floor
           </Button>
           <Button data-source="low">
-            <ChevronsDown className="icon" aria-hidden="true" />
+            <Chute />
             <span id="lowSource">Low chute</span>
           </Button>
           <Button data-source="high">
-            <ChevronsUp className="icon" aria-hidden="true" />
+            <Shelf />
             Double shelf
           </Button>
         </div>
@@ -234,7 +239,7 @@ function DriverStation() {
         <ScoringGrid />
         <Partners />
         <Button id="snap">
-          <Crosshair className="icon" aria-hidden="true" />
+          <Snap />
           Auto snap <Kbd>G</Kbd>
           <span className="switch"></span>
         </Button>
@@ -251,7 +256,7 @@ function DriverStation() {
               <NativeSelectOption value="clear">Clear side</NativeSelectOption>
               <NativeSelectOption value="station">Over station</NativeSelectOption>
             </NativeSelect>
-            <ChevronDown className="icon" aria-hidden="true" />
+            <ChevronDown />
           </div>
         </div>
         <div className="heading trafficHeading">
@@ -308,14 +313,14 @@ function DriverStation() {
               <NativeSelect id="matchSelect" aria-label="Replay match">
                 <Recordings />
               </NativeSelect>
-              <ChevronDown className="icon" aria-hidden="true" />
+              <ChevronDown />
             </Label>
             <Label>
               Replace
               <NativeSelect id="teamSelect" aria-label="Robot to replace">
                 <Options list={replacements} />
               </NativeSelect>
-              <ChevronDown className="icon" aria-hidden="true" />
+              <ChevronDown />
             </Label>
           </div>
           <div className="note row">
@@ -332,7 +337,7 @@ function DriverStation() {
           <summary>
             Feed alignment <Kbd>7</Kbd>
             <span id="feedState"></span>
-            <ChevronDown className="icon" aria-hidden="true" />
+            <ChevronDown />
           </summary>
           <div id="feedControls">
             <Slider
@@ -386,33 +391,52 @@ function Telemetry() {
     </>
   )
 }
+function DrivePrompt() {
+  const pad = useSyncExternalStore(soloDevice.subscribe, soloDevice.read)
+  const { translation } = useSyncExternalStore(preferences.subscribe, preferences.read)
+  return (
+    <div id="drivePrompt" hidden>
+      <Button id="soloInput" title="Open drive controls">
+        {pad ? <Controller /> : <Keys />}
+        {pad ? (translation === 'left' ? 'Left stick' : 'Right stick') : 'WASD'}
+      </Button>
+      <Button id="soloAction">
+        <Cone className="coneIcon" />
+        <Cube className="cubeIcon" />
+        <strong id="soloTask" />
+        <span id="soloTarget" />
+        <Kbd>{pad ? 'A / RB' : 'Space'}</Kbd>
+      </Button>
+    </div>
+  )
+}
 function LiveControls() {
   return (
     <>
       <div id="pilot" hidden>
         <div className="keygrid">
           <Button data-key="KeyQ" aria-label="Rotate left (Q)" title="Rotate left (Q)">
-            <RotateCcw className="icon" aria-hidden="true" />
+            <TurnLeft />
             <span>Q</span>
           </Button>
           <Button data-key="KeyW" aria-label="Strafe left (W)" title="Strafe left (W)">
-            <ArrowUp className="icon" aria-hidden="true" />
+            <ArrowUp />
             <span>W</span>
           </Button>
           <Button data-key="KeyE" aria-label="Rotate right (E)" title="Rotate right (E)">
-            <RotateCw className="icon" aria-hidden="true" />
+            <TurnRight />
             <span>E</span>
           </Button>
           <Button data-key="KeyA" aria-label="Back up (A)" title="Back up (A)">
-            <ArrowLeft className="icon" aria-hidden="true" />
+            <ArrowLeft />
             <span>A</span>
           </Button>
           <Button data-key="KeyS" aria-label="Strafe right (S)" title="Strafe right (S)">
-            <ArrowDown className="icon" aria-hidden="true" />
+            <ArrowDown />
             <span>S</span>
           </Button>
           <Button data-key="KeyD" aria-label="Drive forward (D)" title="Drive forward (D)">
-            <ArrowRight className="icon" aria-hidden="true" />
+            <ArrowRight />
             <span>D</span>
           </Button>
         </div>
@@ -420,7 +444,6 @@ function LiveControls() {
           <div className="driveTitle">
             <strong id="driving">Live drive</strong>
             <span className="speed">
-              <Gauge className="icon" aria-hidden="true" />
               <span id="driveSpeed"></span>
             </span>
           </div>
@@ -449,7 +472,7 @@ function Transport() {
             <PlaybackIcon />
           </Button>
           <Button aria-label="Restart" title="Restart" id="reset">
-            <RotateCcw className="icon" aria-hidden="true" />
+            <Restart />
           </Button>
           <div id="clock" className="mono">
             <b />
@@ -461,7 +484,7 @@ function Transport() {
             <Captions />
           </div>
           <Button aria-label="Loop cycle" id="loop" title="Loop cycle">
-            <Repeat className="icon" aria-hidden="true" />
+            <Loop />
           </Button>
           <Rate />
         </div>
@@ -494,6 +517,7 @@ export function Simulator() {
           </div>
           <Feed />
           <Grip />
+          <DrivePrompt />
         </div>
         <aside id="controls" aria-label="Controls" inert>
           <div className="panelBody">

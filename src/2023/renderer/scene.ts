@@ -1,5 +1,5 @@
-import {colors} from './colors'
-export {colors} from './colors'
+import { colors } from './colors'
+export { colors } from './colors'
 import { fitViewport, orientAxes } from '../../../shared/view/camera'
 import { createStage } from '../../../shared/view/renderer'
 import { Compliance } from '../compliance'
@@ -45,13 +45,7 @@ import { FIELD_CENTER_X, FIELD_CENTER_Z, FIELD_MIN_Z } from '../fieldLayout'
 
 import { H, GRID, RAD, fk, clamp, type Pose, type Plan } from '../motion'
 const V = T.Vector3
-import {
-  group,
-  mesh,
-  box,
-  shadow,
-  robotDetails,
-} from './model'
+import { group, mesh, box, shadow, robotDetails } from './model'
 import { carbonRig, gridDetails, shelfStock, finishField } from './carbon'
 export type View = 'Perspective' | 'Side' | 'Top' | 'Front' | 'Intake' | 'Grid'
 export async function createScene(host: HTMLElement, runSeed = 0) {
@@ -372,8 +366,7 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
     // Change lens zoom rather than accumulating distance on each frame.
     const span = watching === -1 ? 2 * Math.hypot(tossOffset.x, tossOffset.z) : 0
     const zoom =
-      (1.025 - 0.144 * speed) /
-      (1 + span / (radius * Math.max(0.58, availableAspect * 0.65)))
+      (1.025 - 0.144 * speed) / (1 + span / (radius * Math.max(0.58, availableAspect * 0.65)))
     if (camera.zoom !== zoom) {
       camera.zoom = zoom
       camera.updateProjectionMatrix()
@@ -518,7 +511,7 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
     overlay.innerHTML =
       `<path d="M${left}L${end}L${bottom} M${project(0, H)}L${project(p.wx, p.wy)}" stroke="#67787c" stroke-dasharray="5 5" stroke-width="1.3" fill="none"/>` +
       sectors +
-      `<path d="M${project(p.wx, p.wy)} L${end}" stroke="#00a184" stroke-width="1.8" stroke-dasharray="4 3"/><circle cx="${end[0]}" cy="${end[1]}" r="5" fill="#00957c" stroke="white" stroke-width="2"/>`
+      `<path d="M${project(p.wx, p.wy)} L${end}" stroke="#d6428c" stroke-width="1.8" stroke-dasharray="4 3"/><circle cx="${end[0]}" cy="${end[1]}" r="5" fill="#b21c6b" stroke="white" stroke-width="2"/>`
   }
   const pnt = new V()
   function annotate() {
@@ -531,10 +524,10 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
         const label = child as HTMLElement
         const edge = (Number(label.dataset.start) - 4.5) * STEP
         pnt.set(GRID + 1.009, 1.495, edge).project(camera)
-        const left = (pnt.x + 1) * host.clientWidth / 2
-        const top = (1 - pnt.y) * host.clientHeight / 2
+        const left = ((pnt.x + 1) * host.clientWidth) / 2
+        const top = ((1 - pnt.y) * host.clientHeight) / 2
         pnt.set(GRID + 1.009, 1.495, edge + Number(label.dataset.span) * STEP).project(camera)
-        const width = (pnt.x + 1) * host.clientWidth / 2 - left
+        const width = ((pnt.x + 1) * host.clientWidth) / 2 - left
         label.style.transform = 'translate(' + (left + 2) + 'px,' + (top - 16) + 'px)'
         label.style.width = Math.max(0, width - 4) + 'px'
         label.hidden = width < 22
@@ -659,7 +652,11 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
     waiting.cone.visible = restock && p === 'cone'
     waiting.cube.visible = restock && p === 'cube'
     if (restock) {
-      const { cargo: [x, y, z], cargoYaw, roll } = plan.sample(0)
+      const {
+        cargo: [x, y, z],
+        cargoYaw,
+        roll,
+      } = plan.sample(0)
       waiting[p].position.set(x, y, z)
       waiting[p].rotation.set(0, -cargoYaw, roll, 'YXZ')
     }
@@ -737,11 +734,7 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
       q ? 0 : data.yaw,
       center,
       released
-        ? T.MathUtils.smoothstep(
-            t,
-            releaseTime,
-            miss ? releaseTime + 0.15 : plan.free + 0.08,
-          )
+        ? T.MathUtils.smoothstep(t, releaseTime, miss ? releaseTime + 0.15 : plan.free + 0.08)
         : 0,
     )
     predictions.show(visible ? estimate : undefined, deckTilts, !!live)
@@ -890,15 +883,17 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
         pieces.cone.visible = pieces.cube.visible = false
         const pickup = states?.[i]?.pickup
         if (!pickup?.piece) return
-        const slot = roster.findIndex(robot => robot.team === pickup.team)
+        const slot = roster.findIndex((robot) => robot.team === pickup.team)
         const robot = traffic.group.children[slot]
         if (!robot?.visible) return
         const model = pieces[pickup.piece]
         model.visible = true
         model.quaternion.copy(robot.quaternion)
         // Use the same terrain roll and deck pitch as the folded intake.
-        model.position.set(pickup.piece === 'cone' ? 0.213 : 0.248, 0.306, 0)
-          .applyQuaternion(robot.quaternion).add(robot.position)
+        model.position
+          .set(pickup.piece === 'cone' ? 0.213 : 0.248, 0.306, 0)
+          .applyQuaternion(robot.quaternion)
+          .add(robot.position)
       })
       // A stop identifies a delivery, not an arm trajectory. Show only
       // the final drop over the open post or shelf. The short rebound is
@@ -908,11 +903,13 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
         const age = Math.max(0, now - (times.get(c) ?? -Infinity))
         const post = c.piece === 'cone' && c.row !== 2
         const height = post ? 0.255 : 0.115
-        const fall = Math.sqrt(2 * height / 9.81)
+        const fall = Math.sqrt((2 * height) / 9.81)
         const rebound = (post ? 0.13 : 0.24) * fall
         const after = age - fall
-        const lift = after < 0 ? height - 4.905 * age * age
-          : Math.max(0, 4.905 * after * (2 * rebound - after))
+        const lift =
+          after < 0
+            ? height - 4.905 * age * age
+            : Math.max(0, 4.905 * after * (2 * rebound - after))
         model.position.y = c.landing.cargo[1] + lift
       }
     },

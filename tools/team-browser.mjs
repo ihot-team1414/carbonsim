@@ -264,7 +264,10 @@ try {
   await lineup(local, [2075, 1414, 4607, 5419, 3655, 6672])
   assert.equal(await local.innerText('#crewCamera'), 'Station · track')
   await local.click('#closeSeats')
-  const beforeDrag = await local.locator('#crewWorld').screenshot()
+  // Closing the roster leaves the pointer on the camera picker. Finish
+  // its hover transition before comparing the two stationary field frames.
+  await local.mouse.move(510, 363)
+  const beforeDrag = await local.locator('#crewWorld').screenshot({ animations: 'disabled' })
   await drag(local)
   assert.ok(beforeDrag.equals(await local.locator('#crewWorld').screenshot()))
   await stationary(local)

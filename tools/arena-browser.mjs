@@ -50,6 +50,8 @@ async function tab(url) {
   })
   if (server) await server.route(page)
   await page.addInitScript(() => {
+    // This suite exercises keyboard input even when a physical pad is active.
+    Object.defineProperty(navigator, 'getGamepads', { value: () => [] })
     Object.defineProperty(window, 'RTCPeerConnection', { value: undefined })
     window.connections = 0
     window.WebSocket = class extends WebSocket {

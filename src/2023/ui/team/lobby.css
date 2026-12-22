@@ -1,7 +1,36 @@
-.locker {
+/* Lobby, controls, results and archive are paper pages on one two-column grid.
+   Text starts at --page and the halves meet at the center of the screen. */
+.teamMode {
+  --page: clamp(16px, 2.2vw, 40px);
+}
+.teamMode .locker {
   z-index: 5;
+  --inset: clamp(14px, 4vh, 54px);
+  display: flex;
+  padding: var(--inset);
+  background: #08080870;
   scrollbar-width: thin;
-  scrollbar-color: #ffffff24 transparent;
+  scrollbar-color: var(--mist-600) transparent;
+}
+.teamMode .locker > section {
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 1190px);
+  min-height: min(100%, 760px);
+  margin: auto;
+  padding: max(14px, env(safe-area-inset-top)) var(--page) 0;
+  background: var(--surface);
+  border-radius: var(--corner);
+  box-shadow: var(--lift);
+  font-size: 14px;
+}
+.teamMode .locker > #preferences {
+  min-height: min(100%, 590px);
+}
+@media (max-width: 880px), (max-height: 700px) {
+  .teamMode .locker {
+    --inset: 0px;
+  }
 }
 .matchHud[data-covered='true'],
 .teamMode:has(.locker:not([hidden]):not([hidden] *))
@@ -10,190 +39,161 @@
   opacity: 0;
   pointer-events: none;
 }
-#crewPanel,
-.results {
-  width: min(100%, 1000px);
-  font-size: 14px;
-}
 .locker p {
+  margin: 0;
   font-size: 13px;
-  line-height: 1.5;
-  color: var(--secondary);
-  margin: 10px 0;
+  line-height: 1.45;
+  color: var(--ink);
 }
-.crewTitle,
-.lobbyFooter,
-.alliance h3,
-#inviteArea > div,
-.crewActions,
-.crewView,
-.crewActions a,
-.crewActions button {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+.teamMode .locker h1 {
+  margin: 0 0 0 -0.05em;
+  font-size: clamp(40px, 6vw, 88px);
+  line-height: 0.92;
 }
 .locker a {
-  color: var(--mist-200);
-  text-decoration: none;
+  color: var(--ink);
   font-weight: 500;
+  text-decoration: none;
 }
 .locker a:hover {
-  color: white;
-}
-.locker h1 {
-  font-size: 52px;
-  margin: 0 0 0 -3px;
+  text-decoration: underline;
+  text-underline-offset: 4px;
 }
 .locker button:not(.primaryPlay) {
-  min-height: 40px;
+  min-height: 44px;
   padding: 0 14px;
   color: var(--ink);
   background: var(--raised);
   font-size: 14px;
 }
 .locker button:not(.primaryPlay):enabled:hover {
+  color: var(--ink);
   background: var(--hover);
+}
+.crewTitle {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
 }
 
 /* Lobby header */
 .lobbyLinks {
-  min-height: 40px;
-  margin: -8px 0 18px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 44px;
 }
 .lobbyLinks a {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 9px;
   white-space: nowrap;
 }
-#leaveCrew {
-  margin-left: -4px;
+.lobbyLinks a:first-child {
+  margin-right: auto;
 }
 #network {
-  margin-left: auto;
   color: var(--secondary);
-  text-align: right;
   font-size: 13px;
+  text-align: right;
 }
-#network::before {
-  content: '';
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  background: var(--teal);
-  margin-right: 9px;
-  vertical-align: 1px;
-}
-#network[data-error='true']::before {
-  background: var(--red);
+#network[data-error='true'] {
+  color: var(--red);
 }
 .locker #closeSeats {
-  width: 40px;
+  width: 44px;
   padding: 0;
+  margin-right: -14px;
+  background: none;
 }
-.lobbyHeading {
-  align-items: flex-end;
-  margin-bottom: 10px;
+.lobbyHead {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 calc(2 * var(--page));
+  padding: clamp(10px, 2.6vh, 30px) 0 clamp(16px, 3.4vh, 38px);
 }
-.lobbyHeading p {
-  margin: 10px 0 0;
-  font-size: 14px;
-}
-.lobbyIdentity {
+.lobbySetup {
   display: flex;
+  flex-wrap: wrap;
+  align-content: start;
   gap: var(--seam);
 }
-.lobbyIdentity .playerName,
-.lobbyIdentity #archiveLink {
-  min-height: 44px;
-}
-.lobbyIdentity .playerName {
-  width: 216px;
-}
-.setupRow {
-  display: flex;
-  align-items: stretch;
-  gap: var(--seam);
-}
-#crewPanel #controllerSetup {
-  flex: 1;
+.lobbySetup > :is(.playerName, button, details) {
+  flex: 1 1 calc(50% - var(--seam));
   min-width: 0;
-  min-height: 60px;
+  min-height: 48px;
+}
+.lobbySetup .playerName {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 14px;
+  background: var(--raised);
+  font-size: 14px;
+  color: var(--secondary);
+}
+.lobbySetup .playerName input {
+  height: 44px;
+  font-size: 16px;
+  font-weight: 500;
+}
+.locker .lobbySetup > button {
+  min-height: 48px;
+  justify-content: space-between;
+}
+.locker .lobbySetup #controllerSetup {
   justify-content: flex-start;
   text-align: left;
-  gap: 14px;
-  padding: 10px 16px;
-  background: var(--well);
+  gap: 9px;
 }
-#crewPanel #controllerSetup:hover {
-  background: #1d2427;
-}
-#controllerSetup span {
-  white-space: normal;
-  line-height: 1.35;
+#controllerSetup .icon {
+  flex: none;
 }
 #controllerSetup small {
-  display: block;
-  font-size: 13px;
-  font-weight: 400;
-  color: var(--secondary);
-}
-#controllerSetup svg:first-child {
-  width: 22px;
-  height: 22px;
-  color: var(--teal);
-}
-#controllerSetup svg:last-child {
   margin-left: auto;
-  color: var(--secondary);
 }
-#preferences summary,
-.pointsDetail summary {
-  cursor: pointer;
-  font-weight: 500;
-  font-size: 14px;
+.lobbySetup .archiveNotice {
+  flex: 1 0 100%;
+  margin-top: 8px;
+}
+#inviteArea {
+  background: var(--raised);
+  border-radius: var(--corner);
 }
 #inviteArea summary {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 9px;
-  height: 100%;
-  min-height: 60px;
-  padding: 0 20px;
-  background: var(--raised);
+  justify-content: space-between;
+  min-height: 48px;
+  padding: 0 14px;
   cursor: pointer;
   font-weight: 500;
-  font-size: 14px;
 }
-#inviteArea summary:hover {
+#inviteArea summary::-webkit-details-marker {
+  display: none;
+}
+#inviteArea summary::after {
+  content: '+';
+  font-size: 19px;
+  line-height: 1;
+}
+#inviteArea[open] summary::after {
+  content: '−';
+}
+#inviteArea:not([open]) summary:hover {
   background: var(--hover);
 }
-#inviteArea[open] {
-  width: 50%;
-  padding: 14px 16px 16px;
-  background: var(--raised);
+.lobbySetup > #inviteArea[open] {
+  flex-basis: 100%;
 }
-#inviteArea[open] summary {
-  height: auto;
-  min-height: 24px;
-  padding: 0;
-  background: none;
-  justify-content: start;
-}
-#inviteArea[open] summary:after {
-  content: '−';
-  margin-left: auto;
+#inviteArea > p {
+  padding: 0 14px;
 }
 #inviteArea > div {
-  justify-content: flex-start;
+  display: flex;
   gap: var(--seam);
-  margin-top: 10px;
-}
-#crewPanel #inviteArea p {
-  margin: 6px 0 0;
+  padding: 12px 14px 14px;
 }
 #inviteArea :is(button, #invitation) {
   background: var(--hover);
@@ -201,195 +201,204 @@
 #inviteArea button:enabled:hover {
   background: var(--mist-700);
 }
+#inviteArea #region,
 #invitation {
-  color: var(--ink);
-  min-width: 0;
   flex: 1;
-  height: 40px;
+  min-width: 0;
+}
+#invitation {
+  height: 44px;
   padding: 0 12px;
+  color: var(--ink);
   font-size: 13px;
 }
-#inviteArea #region {
-  flex: 1;
-  min-width: 130px;
+.pick {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 44px;
+  margin-bottom: 6px;
 }
-
-/* Seats read as one matrix: a robot per row, a role per column. */
-#crewPanel .pick {
-  margin: 28px 0 12px;
-  align-items: flex-end;
+.pick h2 {
+  font-size: 17px;
+  letter-spacing: -0.02em;
 }
-#crewPanel h2 {
-  font-size: 20px;
-  letter-spacing: -0.025em;
-}
-#seatNote {
-  margin: 4px 0 0;
+.locker #spectate {
+  margin-left: auto;
+  margin-right: -14px;
+  background: none;
 }
 #spectate:disabled {
   opacity: 1;
   color: var(--secondary);
-  background: transparent;
 }
-#crewPanel .archiveNotice {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 14px;
-  font-size: 12.5px;
-}
+
+/* Alliances are two planes of color running off the page. The team numbers
+   are the largest type, because that is how a crew finds its robot. */
 #seats,
 .resultTeams {
+  flex: 1 0 auto;
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-inline: calc(-1 * var(--page));
 }
 .alliance {
   min-width: 0;
-  padding: 0;
-  gap: 0;
-  background: none;
+  padding: 18px var(--page) 22px;
+  background: var(--paint);
+  border-radius: 0;
+}
+.teamMode .locker .alliance {
+  color: white;
 }
 .alliance.blue {
   --paint: var(--blue-fill);
-  --wash: #17253a;
 }
 .alliance.red {
   --paint: var(--red-fill);
-  --wash: #331b21;
 }
-.alliance h3 {
-  margin: 0;
-  color: white;
-  background: var(--paint);
+.alliance :focus-visible {
+  outline-color: white;
 }
-#seats h3 {
-  height: 48px;
-  padding: 0 14px;
-}
-#seats h3 b {
-  font-size: 19px;
-  letter-spacing: -0.02em;
-}
-#seats h3 [data-slot='badge'] {
-  padding: 0;
-  background: none;
-  color: #ffffffd9;
-  font: 500 14px var(--data);
+#seats .alliance {
+  display: grid;
+  grid-template-rows: auto repeat(3, minmax(66px, 1fr));
+  gap: var(--seam);
 }
 .seatLabels,
 .robotSeat {
   display: grid;
-  grid-template-columns: 92px repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr) repeat(2, minmax(0, 1.05fr));
   gap: var(--seam);
 }
 .seatLabels {
-  padding: 10px 0 7px;
-  font-size: 12.5px;
-  color: var(--secondary);
+  align-items: baseline;
+  padding-bottom: 8px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.seatLabels h3 {
+  margin: 0;
+  font-size: 17px;
+  letter-spacing: -0.02em;
 }
 .seatLabels span {
   padding-left: 14px;
 }
-.seatLabels svg {
-  display: none;
-}
-.robotSeat + .robotSeat {
-  margin-top: var(--seam);
-}
 .robotSeat strong {
+  /* The number grows with its row and column. */
+  container-type: size;
   display: flex;
-  flex-direction: column;
+  flex-direction: column-reverse;
   justify-content: center;
-  gap: 1px;
-  padding-left: 14px;
-  background: var(--wash);
-  font-size: 12px;
-  line-height: 1.2;
+  gap: 5px;
+  font-size: 13px;
+  line-height: 1;
 }
 .robotSeat strong small {
-  font: 500 19px/1.1 var(--data);
-  color: var(--ink);
+  font: 500 clamp(30px, min(56cqh, 36cqw), 104px) / 0.84 var(--font);
+  letter-spacing: -0.055em;
+  margin-left: -0.04em;
 }
+/* An open seat is a recess, a taken seat is raised, and yours is inverted. */
 #seats button {
   min-width: 0;
-  height: 52px;
-  justify-content: flex-start;
-  background: var(--raised);
-  color: var(--mist-300);
+  height: 100%;
+  justify-content: space-between;
+  color: white;
+  background: color-mix(in srgb, var(--paint) 80%, black);
+  font-size: 16px;
 }
 #seats button svg {
-  color: var(--secondary);
-}
-#seats button svg:last-child {
-  margin-left: auto;
+  opacity: 0.75;
 }
 #seats button span {
   overflow: hidden;
   text-overflow: ellipsis;
 }
 #seats button:enabled:hover {
-  background: var(--hover);
-  color: white;
+  background: color-mix(in srgb, var(--paint) 62%, black);
+}
+#seats button:enabled:hover svg {
+  opacity: 1;
 }
 #seats button:disabled {
   opacity: 1;
-  color: var(--ink);
-  background: var(--well);
+}
+#seats button:disabled:not(:has(svg)) {
+  background: color-mix(in srgb, var(--paint) 87%, white);
 }
 #seats button[aria-pressed='true'],
 #seats button[aria-pressed='true']:enabled:hover {
-  background: var(--teal);
-  color: var(--on-teal);
+  background: white;
+  color: black;
 }
 #seats button[aria-pressed='true'] svg {
-  color: inherit;
-}
-#seats button[aria-pressed='true']:focus-visible {
-  outline-color: white;
-}
-.lobbyFooter {
-  position: sticky;
-  bottom: -16px;
-  z-index: 2;
-  margin: 20px -28px -28px;
-  padding: 16px 28px 28px;
-  background: var(--surface);
-  gap: var(--seam);
-}
-.lobbyFooter > span,
-.lobbyFooter > a {
-  margin-right: auto;
-}
-.lobbyFooter > span {
-  font-size: 15px;
-  font-weight: 500;
-}
-.lobbyFooter small {
-  display: block;
-  font-size: 13px;
-  font-weight: 400;
-  color: var(--secondary);
-  margin-top: 1px;
-}
-.locker .lobbyFooter button {
-  min-height: 52px;
-  padding-inline: 18px;
-}
-.lobbyFooter .primaryPlay {
-  width: min(260px, 45%);
+  opacity: 1;
 }
 
-/* Controls and audio */
-#preferences {
-  width: min(100%, 600px);
+/* The way forward fills the red half, under the same center line. */
+.lobbyFooter {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: var(--seam);
+  margin-inline: calc(-1 * var(--page));
+  padding: 14px var(--page) max(14px, env(safe-area-inset-bottom));
+  background: var(--surface);
+}
+.lobbyFooter > :first-child {
+  flex: 0 0 50%;
+  padding-right: var(--page);
+}
+.lobbyFooter > span:first-child {
+  font-size: 19px;
+  line-height: 1.25;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+.locker .lobbyFooter button {
+  min-height: 60px;
+  padding-inline: 20px;
+}
+.lobbyFooter .primaryPlay {
+  flex: 1;
+  width: auto;
+  font-size: 21px;
+  letter-spacing: -0.025em;
+}
+.lobbyFooter > button:nth-child(2) {
+  margin-left: calc(var(--page) - var(--seam));
+}
+.lobbyFooter > :is(b, span:last-child:not(:first-child)) {
+  padding-left: calc(var(--page) - var(--seam));
+  font-size: 16px;
+}
+
+/* Controls and audio: the title holds the left half, the form the right. */
+.teamMode .locker > #preferences {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: auto 1fr;
+  gap: 0 calc(2 * var(--page));
+  padding-bottom: 40px;
 }
 #preferences #backToSeats {
-  padding: 0 14px 0 9px;
+  grid-column: 1 / -1;
+  justify-self: start;
+  margin-left: -14px;
+  background: none;
 }
-#preferences h1 {
-  font-size: 44px;
-  margin: 28px 0 24px -2px;
+.teamMode #preferences h1 {
+  padding-top: clamp(10px, 2.6vh, 30px);
+}
+#preferences > [data-slot='tabs'] {
+  width: 100%;
+  max-width: 640px;
+  gap: 0;
+  padding-top: clamp(10px, 2.6vh, 30px);
 }
 #preferences [data-slot='tabs-list'] {
   width: 100%;
@@ -397,336 +406,287 @@
   gap: var(--seam);
   background: none;
 }
-#preferences button[role='tab'] {
+.teamMode button[role='tab'] {
   color: var(--mist-300);
   background: var(--raised);
 }
-#preferences button[role='tab'][data-state='active'],
-#preferences button[role='tab'][data-state='active']:hover {
-  background: var(--mist-100);
+.teamMode button[role='tab'][data-state='active'],
+.teamMode button[role='tab'][data-state='active']:hover:enabled {
+  background: var(--ink);
   color: var(--canvas);
+}
+#preferences [role='tabpanel'] {
+  padding: 0;
 }
 #preferences [role='tabpanel'][data-state='inactive'] {
   display: none;
 }
-#preferences [role='tabpanel'] {
-  min-height: 230px;
-  padding: 0;
-}
 #preferences .crewTitle {
-  margin: 18px 0 12px;
+  margin: 26px 0 10px;
 }
-#preferences .crewTitle h2 {
-  font-size: 18px;
-  margin: 0;
-}
-#preferences .padRow {
-  gap: 14px;
-  margin: 14px 0;
-}
-#preferences .padRow [data-slot='select-trigger'] {
-  width: 100%;
-  margin-top: 6px;
-  height: 42px;
-}
-#preferences .padRow label {
-  font-size: 13px;
-}
-#preferences .padToggle {
-  margin: 18px 0;
+#preferences h2 {
+  font-size: 22px;
+  letter-spacing: -0.03em;
 }
 #preferences summary {
-  color: var(--teal);
+  cursor: pointer;
+  padding: 12px 0;
+  font-weight: 500;
 }
 .matchAudio {
   display: grid;
-  gap: 14px;
+  gap: 20px;
+  padding-top: 8px;
 }
 .matchAudio > div {
   display: grid;
   grid-template-columns: 1fr auto;
-  align-items: center;
-  font-size: 15px;
+  align-items: baseline;
+  font-size: 17px;
 }
 .matchAudio output {
-  font: 500 15px var(--data);
-  color: var(--mist-200);
+  font: 500 17px var(--data);
 }
 .matchAudio [data-slot='slider'] {
-  grid-column: 1/-1;
+  grid-column: 1 / -1;
 }
 
-/* Results. Both scores share a baseline and the winner keeps the full color. */
-.results h1 {
-  font-size: 64px;
-}
+/* Results. The score is the poster and its sum sits beside it. */
 .resultHead {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
   gap: 20px;
-  margin-bottom: 24px;
+  padding: clamp(10px, 2.4vh, 28px) 0 clamp(18px, 3vh, 34px);
 }
 .pieceSummary {
   display: flex;
-  gap: 18px;
-  font-size: 14px;
-  padding-bottom: 5px;
+  gap: 20px;
+  font-size: 15px;
 }
-.pieceSummary b {
-  color: var(--ink);
+.pieceSummary span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
 }
-.results .cones {
+.pieceSummary .cones svg {
   color: var(--cone);
 }
-.results .cubes {
+.pieceSummary .cubes svg {
   color: var(--cube);
 }
-.pieceSummary span:before {
-  content: '';
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  margin-right: 7px;
-  background: currentColor;
+.resultTeams .alliance {
+  display: flex;
+  flex-direction: column;
+  padding-block: 20px 24px;
 }
-.pieceSummary .cones:before {
-  clip-path: polygon(42% 0, 58% 0, 100% 100%, 0 100%);
+.resultTeams .alliance[data-lost='true'] {
+  background: color-mix(in srgb, var(--paint) 34%, black);
 }
-.results h3 {
-  height: 92px;
-  padding: 0 18px;
-  font-size: 20px;
+.finalScore {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  margin-bottom: auto;
+}
+.finalScore h3 {
+  margin: 0;
+  font-size: 19px;
   letter-spacing: -0.02em;
 }
-.results .alliance[data-lost='true'] h3 {
-  background: var(--wash);
-  color: currentColor;
+.finalScore strong {
+  display: block;
+  margin: 0.12em 0 0.04em -0.06em;
+  font-size: clamp(84px, min(13vw, 23vh), 260px);
+  line-height: 0.76;
+  letter-spacing: -0.07em;
 }
-.results h3 strong {
-  font-size: 68px;
-  line-height: 1;
-  letter-spacing: -0.05em;
-  color: white;
+.finalScore dl {
+  flex: 0 1 190px;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 5px 14px;
+  margin: 0;
+  font-size: 15px;
+}
+.finalScore dd {
+  margin: 0;
+  text-align: right;
+  font-weight: 500;
 }
 .results table {
-  margin-top: var(--seam);
-  font-size: 16px;
+  margin-top: 24px;
+  font: 400 15px var(--font);
+}
+.results tbody tr {
+  background: none;
+}
+.results tbody tr:nth-child(odd) {
+  background: #ffffff17;
+}
+.results tr:hover {
+  background-color: #ffffff24;
 }
 .results :is(td, th) {
   padding: 8px 12px;
   text-align: right;
+  color: white;
 }
 .results th:first-child {
-  width: 40%;
-  padding-left: 18px;
+  width: 46%;
   text-align: left;
-  color: var(--ink);
 }
-.results :is(td, th):last-child {
-  padding-right: 18px;
+.results thead th {
+  padding-block: 4px 6px;
+  font-size: 13px;
 }
 .results tbody th {
-  font-size: 15px;
+  font-size: 17px;
+  letter-spacing: -0.02em;
 }
-.results thead th,
-.results thead th:first-child,
 .results tbody small {
-  font-size: 13px;
-  color: var(--secondary);
-}
-.results thead th.cones {
-  color: var(--cone);
-}
-.results thead th.cubes {
-  color: var(--cube);
-}
-.results small {
-  display: block;
+  margin-left: 8px;
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: 0;
   overflow-wrap: anywhere;
 }
-.results td {
-  color: var(--ink);
-}
-.results tbody tr {
-  background: var(--well);
-}
-.results tbody tr:nth-child(even) {
-  background: #1b2123;
-}
-.results tfoot tr {
-  background: var(--raised);
-}
 .results tfoot :is(td, th) {
-  padding-block: 11px;
+  font-size: 15px;
+  font-weight: 500;
 }
-.pointsDetail {
-  margin-top: var(--seam);
-  padding: 12px 18px;
-  background: var(--well);
-  color: var(--mist-200);
+.results .alliance p {
+  margin: 8px 12px 0;
+  color: white;
 }
-.pointsDetail p {
-  margin-bottom: 0;
+.results > p {
+  padding-top: 14px;
 }
-.resultNote {
-  text-align: left;
+.results .reviewActions {
+  padding-top: 14px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .resultTeams .alliance {
+    animation: raise 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  }
+  .resultTeams .alliance.red {
+    animation-delay: 0.08s;
+  }
+}
+@keyframes raise {
+  from {
+    clip-path: inset(100% 0 0);
+  }
 }
 
-@media (max-height: 790px) and (min-width: 761px) {
-  .locker h1 {
-    font-size: 46px;
+@media (max-height: 700px) and (min-width: 761px) {
+  #seats .alliance {
+    grid-template-rows: auto repeat(3, minmax(54px, 1fr));
+    padding-block: 12px 14px;
   }
-  .lobbyLinks {
-    margin-bottom: 10px;
-  }
-  #crewPanel .pick {
-    margin: 18px 0 10px;
-  }
-  #seats button {
-    height: 46px;
-  }
-  .lobbyFooter {
-    margin-top: 12px;
-    padding-top: 10px;
+  .locker .lobbyFooter button {
+    min-height: 48px;
   }
 }
 @media (max-width: 760px) {
-  .locker {
-    padding: 0;
-  }
-  .locker > section,
-  .locker > #crewPanel,
-  .locker > .results,
-  .locker > #preferences {
-    width: 100%;
-    max-width: 560px;
-    min-height: 100%;
-    margin-block: 0;
-    padding: max(14px, env(safe-area-inset-top)) 16px 0;
-  }
-  .locker h1 {
-    font-size: 40px;
-  }
   .lobbyLinks {
     flex-wrap: wrap;
-    gap: 6px;
-    margin: 0 0 12px;
+    gap: 4px 12px;
   }
   #network {
     flex: 1;
     min-width: 0;
-    font-size: 12px;
-    line-height: 1.3;
+    font-size: 12.5px;
+    line-height: 1.25;
   }
-  .lobbyHeading {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 14px;
+  .lobbyHead {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    padding: 6px 0 12px;
   }
-  .lobbyHeading p {
-    margin-top: 6px;
+  .lobbySetup > :is(.playerName, button, details) {
+    min-height: 46px;
   }
-  .lobbyIdentity > * {
-    flex: 1;
-    min-width: 0;
-  }
-  .setupRow {
+  .lobbySetup > button {
     flex-wrap: wrap;
-  }
-  #inviteArea,
-  #inviteArea[open] {
-    width: 100%;
-  }
-  #inviteArea:not([open]) summary {
-    min-height: 42px;
-  }
-  #crewPanel .pick {
-    margin: 22px 0 10px;
-    align-items: flex-start;
+    align-content: center;
+    gap: 0 8px;
+    padding-block: 5px;
   }
   #seats,
   .resultTeams {
+    flex: none;
     grid-template-columns: minmax(0, 1fr);
-    gap: 14px;
   }
-  #seats h3 {
-    height: 42px;
+  .alliance {
+    padding-block: 14px 16px;
+  }
+  #seats .alliance {
+    grid-template-rows: auto repeat(3, 54px);
   }
   .seatLabels,
   .robotSeat {
-    grid-template-columns: 74px repeat(2, minmax(0, 1fr));
+    grid-template-columns: minmax(76px, 0.8fr) repeat(2, minmax(0, 1fr));
   }
-  .seatLabels span,
+  .seatLabels h3 {
+    font-size: 15px;
+    white-space: nowrap;
+  }
+  .seatLabels span {
+    padding-left: 11px;
+  }
   .robotSeat strong {
-    padding-left: 12px;
-  }
-  #seats button {
-    height: 46px;
-    padding: 0 11px;
-    gap: 6px;
-  }
-  .lobbyFooter {
-    bottom: 0;
-    flex-wrap: wrap;
-    margin: 16px -16px 0;
-    padding: 10px 16px max(14px, env(safe-area-inset-bottom));
-  }
-  #crewPanel .lobbyFooter {
-    flex-wrap: nowrap;
-  }
-  .lobbyFooter > span {
-    font-size: 13px;
-    line-height: 1.3;
-  }
-  .lobbyFooter small {
     font-size: 12px;
   }
+  #seats button {
+    padding: 0 11px;
+    font-size: 15px;
+  }
+  .lobbyFooter {
+    padding-block: 10px max(12px, env(safe-area-inset-bottom));
+  }
+  .lobbyFooter > :first-child {
+    flex: 1 1 0;
+    min-width: 0;
+    padding-right: 10px;
+  }
+  .lobbyFooter > span:first-child {
+    font-size: 14px;
+  }
+  .locker .lobbyFooter button {
+    min-height: 52px;
+    padding-inline: 14px;
+  }
   .lobbyFooter .primaryPlay {
-    font-size: 16px;
+    flex: 0 1 auto;
+    gap: 14px;
+    font-size: 17px;
   }
-  .results .lobbyFooter > a {
-    width: 100%;
-    padding-bottom: 8px;
+  .lobbyFooter > button:nth-child(2) {
+    margin-left: 0;
   }
-  .results .lobbyFooter button {
-    flex: 1;
-    width: auto;
+  .teamMode .locker > #preferences {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    align-content: start;
   }
   .resultHead {
     flex-direction: column;
     align-items: flex-start;
-    gap: 10px;
-    margin: 8px 0 18px;
-  }
-  .results h1 {
-    font-size: 52px;
+    gap: 14px;
   }
   .pieceSummary {
     flex-wrap: wrap;
     gap: 4px 16px;
   }
-  .results h3 {
-    height: 72px;
-    padding: 0 14px;
+  .teamMode .results h1 {
+    font-size: 60px;
   }
-  .results h3 strong {
-    font-size: 52px;
+  .finalScore strong {
+    font-size: 108px;
   }
-  .results th:first-child {
-    padding-left: 14px;
-  }
-  .results :is(td, th):last-child {
-    padding-right: 14px;
-  }
-  #preferences button[role='tab'] {
-    padding: 0 6px;
-    font-size: 13px;
-  }
-  #preferences [role='tab'] svg {
-    display: none;
-  }
-  #preferences .crewTitle {
-    flex-wrap: wrap;
+  .results > .reviewActions {
+    padding-bottom: 8px;
   }
 }

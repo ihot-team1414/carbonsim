@@ -67,8 +67,8 @@ export function Chart() {
             <Fragment key={a}>
               <path
                 d={'M31 ' + (54 - a * 0.28) + 'H289'}
-                stroke="#394447"
-                strokeDasharray={a === 0 ? '0' : '3 3'}
+                stroke="var(--mist-700)"
+                strokeDasharray={a === 0 ? '0' : '2 4'}
               />
               {a % 150 === 0 && (
                 <text className="axis" y={57 - a * 0.28} x="24" textAnchor="end">
@@ -93,9 +93,9 @@ export function Chart() {
             </text>
           ))}
           <g id="playhead">
-            <path d="M0 5V101" stroke="#9ca8ab" strokeWidth="1.2" />
+            <path d="M0 5V101" stroke="var(--mist-300)" strokeWidth="1.2" />
             {colors.map((c) => (
-              <circle key={c} r="3.4" fill={c} stroke="white" strokeWidth="1.3" />
+              <circle key={c} r="3.4" fill={c} />
             ))}
           </g>
         </svg>
@@ -163,7 +163,7 @@ export function Feed() {
       </div>
       {percent !== undefined && (
         <div className={cube ? 'bar cubeMeter' : 'bar'}>
-          <div style={{ width: percent + '%', background: cube ? '#b591ec' : undefined }} />
+          <div style={{ width: percent + '%', background: cube ? 'var(--cube)' : undefined }} />
         </div>
       )}
       <span>{detail}</span>

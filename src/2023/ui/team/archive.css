@@ -1,109 +1,122 @@
-.reviewActions,
-.playerSearch,
-.reviewTransport,
-.archiveRow summary {
+.reviewActions {
   display: flex;
   align-items: center;
-  gap: 8px;
-}
-.reviewActions {
-  gap: var(--seam);
   flex-wrap: wrap;
+  gap: var(--seam);
 }
 .reviewActions [role='status'] {
-  color: var(--mist-300);
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
   margin-right: auto;
+  color: var(--secondary);
 }
 
-/* Archive */
-#archive {
-  width: min(100%, 960px);
-  font-size: 14px;
+/* Archive. Scores form the first column and carry the page. */
+.teamMode .locker > #archive {
+  padding-bottom: 40px;
+}
+#archive > .crewTitle {
+  align-items: center;
 }
 #archive > .crewTitle:first-child {
-  margin: -8px 0 24px;
+  min-height: 44px;
+  font-size: 13px;
+  color: var(--secondary);
 }
 #archive > .crewTitle:first-child button {
-  margin-left: -8px;
+  margin-left: -14px;
   background: none;
-  padding: 0 12px 0 8px;
 }
-#archive > .crewTitle:first-child button:hover {
-  background: var(--hover);
-}
-#archive [data-slot='badge'] {
-  padding: 0;
-  background: none;
-  font-size: 13px;
-  font-weight: 400;
-  color: var(--secondary);
+#archive > .crewTitle + .crewTitle {
+  align-items: end;
+  padding: clamp(10px, 2.6vh, 30px) 0 14px;
 }
 .playerSearch {
-  width: 280px;
-  min-height: 44px;
+  width: 300px;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
   padding: 0 14px;
-  color: var(--secondary);
   background: var(--raised);
   border-radius: var(--corner);
 }
 #archive > p {
-  margin: 14px 0 20px;
+  margin-bottom: 26px;
+}
+#archive > .crewTitle + .crewTitle {
+  margin-bottom: 12px;
 }
 .archiveRow {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: start;
-  gap: 16px;
-  margin-top: var(--seam);
-  padding: 12px 12px 12px 18px;
+  gap: 12px;
+  margin-inline: calc(-1 * var(--page));
+  padding: 8px var(--page);
+  background: none;
+  border-radius: 0;
+}
+.archiveRow:hover,
+.archiveRow:has(details[open]) {
   background: var(--well);
 }
 .archiveRow summary {
+  display: grid;
+  grid-template-columns: minmax(170px, 0.7fr) minmax(0, 1fr) auto 16px;
+  align-items: center;
+  gap: 20px;
+  min-height: 52px;
   list-style: none;
   cursor: pointer;
-  min-height: 40px;
-  gap: 20px;
+  font-size: 15px;
 }
 .archiveRow summary::-webkit-details-marker {
   display: none;
 }
 .archiveRow summary strong {
-  font-size: 26px;
-  letter-spacing: -0.035em;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  max-width: 190px;
+  font-size: 42px;
   line-height: 1;
-  min-width: 124px;
-  color: var(--mist-500);
+  letter-spacing: -0.055em;
 }
-.archiveRow summary span:not([class]) {
+.archiveRow [data-lost='true'] {
+  opacity: 0.7;
+}
+.archiveRow summary > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .archiveRow summary time {
   color: var(--secondary);
-  margin-left: auto;
-  font: 500 13.5px var(--data);
+  font-size: 14px;
   white-space: nowrap;
-}
-.archiveRow summary svg {
-  color: var(--secondary);
 }
 .archiveRow details[open] summary svg {
   transform: rotate(180deg);
 }
-.archiveRow details[open] .statScroll {
-  margin-top: 12px;
+.archiveRow > button {
+  margin-top: 4px;
+}
+.archiveRow p {
+  max-width: 70ch;
+  margin: 12px 0;
+}
+.archiveRow .statScroll {
+  margin-top: 10px;
 }
 .emptyLog {
-  padding: 40px 20px;
-  text-align: center;
-  color: var(--secondary);
+  padding: 24px 0;
+  background: none;
+  font-size: 22px;
+  letter-spacing: -0.025em;
 }
 .emptyLog + button,
 .archiveRow + button {
+  align-self: start;
   margin-top: 16px;
 }
 .statScroll {
@@ -111,121 +124,54 @@
   scrollbar-width: thin;
 }
 .statScroll table {
-  font-size: 14px;
+  font: 400 14px var(--font);
   white-space: nowrap;
 }
 .statScroll :is(td, th) {
-  padding: 6px 12px;
+  padding: 5px 12px;
   text-align: right;
-}
-.statScroll td {
-  color: var(--mist-100);
 }
 .statScroll th {
   font-size: 13px;
   color: var(--secondary);
 }
 .statScroll :is(td, th):first-child {
+  padding-left: 0;
   text-align: left;
 }
-.statScroll td:first-child {
-  padding-left: 6px;
+.statScroll tbody tr:nth-child(odd) {
+  background: none;
 }
-.statScroll button,
-#archive .statScroll button,
-#replayBar .statScroll button {
-  min-height: 32px;
-  height: 32px;
-  padding: 0 10px;
-  color: var(--teal);
+.teamMode .statScroll button {
+  min-height: 36px;
+  height: 36px;
+  padding: 0 12px;
 }
 
-/* Replay */
-.matchHud[data-review='true'] #coach {
-  bottom: calc(104px + var(--inset));
-}
-.matchHud[data-review='true'] #crewReadout {
-  bottom: auto;
-  top: var(--inset);
-  max-width: 255px;
-  overflow-wrap: anywhere;
-}
+/* Replay controls take the bottom edge and the HUD band moves above them. */
 #replayBar {
   position: absolute;
   z-index: 4;
-  bottom: max(var(--inset), env(safe-area-inset-bottom));
-  left: 50%;
-  transform: translateX(-50%);
-  width: min(960px, 100vw - 2 * var(--inset));
-  padding: 12px 14px 14px;
-  background: var(--surface);
-  border-radius: var(--corner);
+  inset: auto 0 0;
+  padding: 8px var(--page) calc(12px + var(--bottom));
+  background: var(--canvas);
   font-size: 14px;
 }
-#replayBar [data-slot='tabs'] {
-  max-height: 42vh;
+#replayBar > [data-slot='tabs'] {
+  max-height: 46vh;
   overflow: auto;
   scrollbar-width: thin;
-  gap: 12px;
-  padding: 2px 0 14px;
+  gap: 14px;
+  padding: 10px 0 16px;
 }
 #replayBar [data-slot='tabs-list'] {
-  gap: var(--seam);
   height: auto;
+  gap: var(--seam);
   background: none;
 }
-#replayBar button[role='tab'] {
-  flex: none;
-  color: var(--mist-300);
-}
-#replayBar button[role='tab'][data-state='active'] {
-  background: var(--mist-100);
-  color: var(--canvas);
-}
-#replayBar p {
-  font-size: 13px;
-  color: var(--secondary);
-  margin: 10px 0 0;
-}
-.plays {
-  display: flex;
-  gap: var(--seam);
-  flex-wrap: wrap;
-}
-#replayBar .plays button {
-  font: 500 14px var(--data);
-}
-.matchScrub {
-  position: relative;
-  margin: 0 0 10px;
-}
-/* Placements mark the timeline, blue above and red below. */
-.matchScrub i {
-  position: absolute;
-  width: 3px;
-  height: 7px;
-  background: currentColor;
-  pointer-events: none;
-}
-.matchScrub i.blue {
-  top: 1px;
-}
-.matchScrub i.red {
-  bottom: 1px;
-}
-.reviewTransport {
-  gap: var(--seam);
-}
-.reviewTransport output {
-  font: 500 17px var(--data);
-  margin: 0 auto 0 14px;
-}
-.reviewTransport output span {
-  color: var(--secondary);
-}
 #replayBar button {
-  height: 40px;
-  padding: 0 13px;
+  height: 44px;
+  padding: 0 14px;
   background: var(--raised);
   color: var(--ink);
   font-size: 14px;
@@ -233,115 +179,138 @@
 #replayBar button:hover:enabled {
   background: var(--hover);
 }
+#replayBar button[role='tab'] {
+  flex: none;
+}
 #replayBar button:is([aria-label='Play replay'], [aria-label='Pause replay']) {
-  min-width: 52px;
-  background: var(--teal);
-  color: var(--on-teal);
+  width: 64px;
 }
-#replayBar button:is([aria-label='Play replay'], [aria-label='Pause replay']):hover {
-  background: var(--teal-hover);
-}
-#replayBar button:is([aria-label='Play replay'], [aria-label='Pause replay']):focus-visible {
-  outline-color: white;
-}
-#replayBar button[aria-expanded='true']:not([role='combobox']) {
-  background: var(--mist-100);
+#replayBar
+  button:is(
+    [aria-label='Play replay'],
+    [aria-label='Pause replay'],
+    [data-state='active'],
+    [aria-expanded='true']:not([role='combobox'])
+  ) {
+  background: var(--ink);
   color: var(--canvas);
+}
+#replayBar p {
+  max-width: 80ch;
+  margin: 10px 0 0;
+  font-size: 13px;
+  color: var(--secondary);
+}
+.plays {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--seam);
+}
+.matchScrub {
+  position: relative;
+  margin-bottom: 8px;
+}
+.matchScrub [data-slot='slider'] {
+  --c: var(--ink);
+  height: 32px;
+}
+/* Placements mark the timeline, blue above and red below. */
+.matchScrub i {
+  position: absolute;
+  width: 3px;
+  height: 9px;
+  background: currentColor;
+  pointer-events: none;
+}
+.matchScrub i.blue {
+  top: 2px;
+}
+.matchScrub i.red {
+  bottom: 2px;
+}
+.reviewTransport {
+  display: flex;
+  align-items: center;
+  gap: var(--seam);
+}
+.reviewTransport output {
+  margin: 0 auto 0 16px;
+  font-size: 26px;
+  line-height: 1;
+  font-weight: 500;
+  letter-spacing: -0.045em;
+  white-space: nowrap;
+}
+.reviewTransport output span {
+  color: var(--secondary);
 }
 .driving {
   display: grid;
   grid-template-columns: 1fr 1.6fr;
   align-items: end;
-  gap: 20px;
+  gap: 24px;
 }
 .driving svg {
-  width: 100%;
   display: block;
-  background: var(--well);
+  width: 100%;
+  background: var(--surface);
 }
 .driving strong {
-  font-size: 17px;
-  letter-spacing: -0.02em;
+  font-size: 20px;
+  letter-spacing: -0.03em;
 }
 #replayBar .driving p {
-  margin: 3px 0 10px;
-}
-#replayBar .driving p:last-child {
-  margin: 8px 0 0;
-}
-@media (max-width: 940px) {
-  .matchHud[data-review='true'] #crewReadout {
-    top: calc(var(--inset) + 74px);
-    padding: 10px 13px;
-    max-width: 50%;
-  }
+  margin: 4px 0 10px;
 }
 @media (max-width: 760px) {
+  #archive > .crewTitle + .crewTitle {
+    flex-wrap: wrap;
+  }
   .playerSearch {
     width: 100%;
   }
-  #archive .crewTitle {
-    flex-wrap: wrap;
-  }
   .archiveRow {
-    display: block;
     position: relative;
-    padding: 10px 14px;
+    display: block;
   }
   .archiveRow summary {
-    display: grid;
-    grid-template-columns: auto 1fr;
-    gap: 5px 12px;
-    padding-right: 100px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 3px;
+    padding: 4px 104px 6px 0;
+    font-size: 14px;
   }
   .archiveRow summary strong {
-    min-width: 0;
-    font-size: 23px;
+    max-width: 150px;
+    margin-bottom: 4px;
+    font-size: 36px;
   }
   .archiveRow summary time {
-    margin: 0;
     font-size: 13px;
     white-space: normal;
-  }
-  .archiveRow summary span:not([class]) {
-    grid-area: 2 / 1 / 3 / 3;
   }
   .archiveRow summary svg {
     display: none;
   }
   .archiveRow > button {
     position: absolute;
-    right: 10px;
-    top: 14px;
-  }
-}
-@media (max-width: 700px) {
-  .matchHud[data-review='true'] #crewReadout {
-    max-width: calc(100% - 2 * var(--inset));
-    top: calc(var(--inset) + 107px);
-  }
-  #replayBar {
-    padding: 6px 10px 10px;
+    right: var(--page);
+    top: 10px;
   }
   #replayBar .reviewTransport button {
     min-width: 40px;
     padding: 0 8px;
     font-size: 13px;
   }
+  #replayBar button:is([aria-label='Play replay'], [aria-label='Pause replay']) {
+    width: 48px;
+  }
   .reviewTransport output {
     margin-left: 8px;
-    font-size: 15px;
+    font-size: 19px;
   }
   .reviewTransport button:not([role='combobox']) span,
   .reviewTransport output span {
     display: none;
-  }
-  #replayBar .reviewTransport button:has(.lucide-link) {
-    font-size: 0;
-    gap: 0;
-  }
-  .matchHud[data-review='true'] #coach {
-    bottom: 104px;
   }
 }
 @media (max-width: 580px) {
@@ -356,5 +325,8 @@
 @media (max-height: 650px) {
   .matchHud[data-review='true'] #coach {
     display: none;
+  }
+  .matchHud[data-review='true'] .deck {
+    min-height: 0;
   }
 }

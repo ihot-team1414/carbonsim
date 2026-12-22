@@ -1,3 +1,4 @@
+import { SoloController } from '../../../shared/ui/SoloController'
 import { RangeControl } from '../../../shared/ui/RangeControl'
 import {
   Button,
@@ -15,17 +16,18 @@ import { MetricRows, Statistics, Shortcuts } from './Dashboard'
 import { useState } from 'react'
 import { DetailsGuide } from './DetailsGuide'
 import {
-  Activity,
-  BookOpenText,
-  Box,
+  ArrowRight,
+  Book,
+  Chart,
   ChevronDown,
-  Gamepad2,
-  Keyboard,
-  RotateCcw,
-  RotateCw,
+  Close,
+  Field,
+  Keys,
+  Restart,
   Route,
-  X,
-} from 'lucide-react'
+  TurnLeft,
+  TurnRight,
+} from '../../../shared/ui/icons'
 import { Axes, Rate, Tools } from '../../../shared/ui/Tools'
 import { Scoreboard } from '../../../shared/ui/Scoreboard'
 import type { CSSProperties } from 'react'
@@ -34,19 +36,19 @@ function WorkspaceBar() {
     <>
       <header>
         <a href={menuUrl()} className="team-mark" aria-label="Main menu">
-          ENC<span>O</span>RE
+          Encore
         </a>
         <nav aria-label="Workspace">
           <Button id="simulator" className="active" title="Simulator" aria-label="Simulator">
-            <Box className="icon" aria-hidden="true" />
+            <Field />
             Simulator
           </Button>
           <Button id="strategy" title="Strategy" aria-label="Strategy">
-            <Route className="icon" aria-hidden="true" />
+            <Route />
             Strategy
           </Button>
           <Button id="stats" title="Match statistics" aria-label="Match statistics">
-            <Activity className="icon" aria-hidden="true" />
+            <Chart />
             Statistics
           </Button>
           <Button
@@ -56,7 +58,7 @@ function WorkspaceBar() {
             aria-haspopup="dialog"
             aria-controls="simulationGuide"
           >
-            <BookOpenText className="icon" aria-hidden="true" />
+            <Book />
             Details
           </Button>
         </nav>
@@ -68,7 +70,7 @@ function WorkspaceBar() {
         <Tools
           season={
             <a id="nextSeason" href="../">
-              2023 · Charged Up ↗
+              Carbon 2023 <ArrowRight />
             </a>
           }
           director={
@@ -79,7 +81,7 @@ function WorkspaceBar() {
                 <NativeSelectOption value="free">Free orbit</NativeSelectOption>
                 <Options list={subjects} />
               </NativeSelect>
-              <ChevronDown className="icon" aria-hidden="true" />
+              <ChevronDown />
             </div>
           }
         >
@@ -124,7 +126,7 @@ function WorkspaceBar() {
           </div>
           <div className="menu-help">
             <Button id="keyboard">
-              <Keyboard className="icon" aria-hidden="true" />
+              <Keys />
               Keyboard shortcuts <Kbd>?</Kbd>
             </Button>
           </div>
@@ -140,19 +142,17 @@ function DriverStation() {
         <div className="heading">
           <h1>Driver station</h1>
           <Button id="help" title="Controls and match setup" aria-label="Controls and match setup">
-            <BookOpenText className="icon" aria-hidden="true" />
+            <Book />
           </Button>
         </div>
         <div className="seg" id="controlMode">
-          <Button id="liveMode">
-            <Gamepad2 className="icon" aria-hidden="true" />
-            Live drive
-          </Button>
-          <Button id="auto">
-            <Route className="icon" aria-hidden="true" />
-            Auto cycle
-          </Button>
+          <Button id="liveMode">Live drive</Button>
+          <Button id="auto">Auto cycle</Button>
         </div>
+        <SoloController>
+          A intakes, LT aims and RT fires. Y cycles targets, X amplifies and B climbs. Hold LB to
+          brake.
+        </SoloController>
         <div id="decisionSummary">
           <div className="row">
             <h3>1414</h3>
@@ -193,7 +193,7 @@ function DriverStation() {
                 <NativeSelectOption value="blue">Blue</NativeSelectOption>
                 <NativeSelectOption value="red">Red</NativeSelectOption>
               </NativeSelect>
-              <ChevronDown className="icon" aria-hidden="true" />
+              <ChevronDown />
             </div>
           </div>
           <div className="heading trafficHeading">
@@ -210,7 +210,7 @@ function DriverStation() {
               <NativeSelect id="homeDefense" aria-label="Our strategy">
                 <StrategyOptions home />
               </NativeSelect>
-              <ChevronDown className="icon" aria-hidden="true" />
+              <ChevronDown />
             </div>
           </div>
           <div className="heading" id="roleRow">
@@ -219,7 +219,7 @@ function DriverStation() {
               <NativeSelect id="role" aria-label="1414 role">
                 <Options list={lineup} />
               </NativeSelect>
-              <ChevronDown className="icon" aria-hidden="true" />
+              <ChevronDown />
             </div>
           </div>
           <div className="heading" id="defenseRow">
@@ -228,7 +228,7 @@ function DriverStation() {
               <NativeSelect id="defense" aria-label="Opponent strategy">
                 <StrategyOptions />
               </NativeSelect>
-              <ChevronDown className="icon" aria-hidden="true" />
+              <ChevronDown />
             </div>
           </div>
           <div id="information">
@@ -240,7 +240,7 @@ function DriverStation() {
                   <NativeSelectOption value="instant">Instant</NativeSelectOption>
                   <NativeSelectOption value="classic">Classic</NativeSelectOption>
                 </NativeSelect>
-                <ChevronDown className="icon" aria-hidden="true" />
+                <ChevronDown />
               </div>
             </div>
             <div className="heading">
@@ -250,7 +250,7 @@ function DriverStation() {
                   <NativeSelectOption value="standard">Standard</NativeSelectOption>
                   <NativeSelectOption value="overpowered">Overpowered</NativeSelectOption>
                 </NativeSelect>
-                <ChevronDown className="icon" aria-hidden="true" />
+                <ChevronDown />
               </div>
             </div>
             <div className="heading">
@@ -264,7 +264,7 @@ function DriverStation() {
                   <NativeSelectOption value="area">1414 only</NativeSelectOption>
                   <NativeSelectOption value="previous">Previous model</NativeSelectOption>
                 </NativeSelect>
-                <ChevronDown className="icon" aria-hidden="true" />
+                <ChevronDown />
               </div>
             </div>
             <p className="note" id="passDetail"></p>
@@ -342,11 +342,11 @@ function LiveControls() {
         </div>
         <div id="commands" className="floating">
           <Button data-key="KeyQ" aria-label="Rotate left">
-            <RotateCcw className="icon" aria-hidden="true" />
+            <TurnLeft />
           </Button>
           <Button id="target">Speaker</Button>
           <Button data-key="KeyE" aria-label="Rotate right">
-            <RotateCw className="icon" aria-hidden="true" />
+            <TurnRight />
           </Button>
           <Button data-key="KeyF">Intake</Button>
           <Button data-key="KeyZ">Aim</Button>
@@ -389,7 +389,7 @@ function Transport() {
             <PlaybackIcon />
           </Button>
           <Button id="reset" title="Restart match (R)" aria-label="Restart match">
-            <RotateCcw className="icon" aria-hidden="true" />
+            <Restart />
           </Button>
           <div id="status">
             <b id="action">Preload</b>
@@ -407,11 +407,11 @@ function Transport() {
 function Guide() {
   return (
     <>
-      <dialog id="setup">
+      <dialog id="setup" className="paper">
         <div className="heading">
           <h1>Driving Encore</h1>
           <Button id="close" aria-label="Close">
-            <X className="icon" aria-hidden="true" />
+            <Close />
           </Button>
         </div>
         <p>
@@ -470,7 +470,7 @@ export function Simulator() {
                 <b></b>
                 <span>Sector gear</span>
               </div>
-              <div className="joint" style={{ '--c': '#37d5b5' } as CSSProperties}>
+              <div className="joint" style={{ '--c': '#ff7ac3' } as CSSProperties}>
                 <b></b>
                 <span>Electronics</span>
               </div>

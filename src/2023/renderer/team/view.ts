@@ -16,6 +16,7 @@ import { column, type Call } from '../../team/coach'
 import { nodeInfo } from '../../match'
 import { defaults, target as nodeTarget } from '../../motion'
 import { npcTeams } from '../../team/session'
+import { ArmFlex } from './armFlex'
 import { practiceModels } from './fleet'
 
 export async function teamView(host: HTMLElement) {
@@ -88,7 +89,16 @@ export async function teamView(host: HTMLElement) {
           ? carbonCloth(team, i >= 3, original.bumpMap!)
           : original
     }
-    return { carbon, npc, parts, badge, cargo, identify, sway: new ChassisSway() }
+    return {
+      carbon,
+      npc,
+      parts,
+      badge,
+      cargo,
+      identify,
+      sway: new ChassisSway(),
+      arm: new ArmFlex(),
+    }
   })
   const stock = { cone: gamePiece(scene, 'cone'), cube: gamePiece(scene, 'cube') }
   stock.cube.userData.grip(0, 0)
@@ -123,6 +133,7 @@ export async function teamView(host: HTMLElement) {
     follow: number,
     running: boolean,
     call?: Call | null,
+    measured = frame,
   ) => {
     const marker = JSON.stringify([teams, call?.id, call?.pending, call?.pickup])
     if (
@@ -201,7 +212,7 @@ export async function teamView(host: HTMLElement) {
     prev.copy(target)
     const tilts = frame.tilts ?? [0, 0]
     frame.robots.forEach((b, i) => {
-      const { carbon, npc, parts, cargo, identify, sway } = bots[i]
+      const { carbon, npc, parts, cargo, identify, sway, arm } = bots[i]
       identify(teams[i])
       const base = carbon.visible ? carbon : npc.base
       const ground = terrainPose(b.x, b.z, b.yaw, frame.tilts)
@@ -225,7 +236,9 @@ export async function teamView(host: HTMLElement) {
         }
         return
       }
-      for (let j = 0; j < 3; j++) parts[j].rotation.z = b.q[j] * RAD
+      const flex = arm.update(measured.time, measured.robots[i])
+      parts[0].parent!.rotation.set(flex.sway, -flex.twist, 0, 'YXZ')
+      for (let j = 0; j < 3; j++) parts[j].rotation.z = flex.q[j] * RAD
       swerve(b, b.yaw).forEach((wheel, j) => {
         if (wheel.speed > 0.01) parts[j + 3].rotation.y = -wheel.angle
       })
@@ -238,9 +251,9 @@ export async function teamView(host: HTMLElement) {
         const [reach, normal] = tool(b.held)
         parts[2].localToWorld(piece.position.set(reach, normal, 0))
         if (b.held === 'cube') {
-          piece.quaternion.copy(base.quaternion)
+          parts[0].parent!.getWorldQuaternion(piece.quaternion)
           piece.translateY(-grip('cube'))
-          piece.userData.grip(1, (b.q[0] + b.q[1] + b.q[2]) * RAD)
+          piece.userData.grip(1, (flex.q[0] + flex.q[1] + flex.q[2]) * RAD)
         } else {
           parts[2].getWorldQuaternion(piece.quaternion)
           piece.rotateZ(Math.PI / 2)

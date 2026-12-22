@@ -1,19 +1,16 @@
 /* The guide belongs to the current frame, independent of the driver sidebar. */
 #simulationGuide {
-  width: 780px;
-  height: min(680px, 90dvh);
+  width: 960px;
+  height: min(780px, 92dvh);
   max-width: calc(100vw - 26px);
   max-height: calc(100dvh - 30px);
   padding: 0;
   overflow: hidden;
-  --gutter: 28px;
+  --gutter: 38px;
 }
 #simulationGuide[open] {
   display: flex;
   flex-direction: column;
-}
-#simulationGuide::backdrop {
-  background: #060809b8;
 }
 .guideHead,
 .guideTopics,
@@ -23,7 +20,7 @@
   align-items: center;
 }
 .guideHead {
-  padding: 20px 20px 16px var(--gutter);
+  padding: 30px 28px 24px var(--gutter);
   gap: 12px;
 }
 #guideTime {
@@ -32,10 +29,8 @@
   margin-left: auto;
 }
 #guideClose {
-  width: 38px;
-  height: 38px;
-  background: var(--raised);
-  color: var(--mist-200);
+  width: 40px;
+  height: 40px;
   flex-shrink: 0;
 }
 .guideTopics {
@@ -45,21 +40,20 @@
 }
 .guideTopics button {
   flex: 1;
-  height: 38px;
-  font-size: 13px;
+  height: 44px;
+  font-size: 15px;
   background: var(--raised);
-  color: var(--mist-300);
 }
 .guideTopics button[aria-pressed='true'],
 .guideTopics button[aria-pressed='true']:hover {
-  background: var(--mist-100);
-  color: var(--canvas);
+  background: var(--signal);
+  color: var(--on-signal);
 }
 .guideBody {
   flex: 1;
   overflow: auto;
   scrollbar-width: thin;
-  scrollbar-color: #ffffff24 transparent;
+  scrollbar-color: var(--mist-600) transparent;
   overscroll-behavior: contain;
   outline-offset: -3px;
 }
@@ -67,17 +61,17 @@
   padding: 23px var(--gutter) 28px;
 }
 .guideBody h2 {
-  font-size: 22px;
-  line-height: 1.2;
-  letter-spacing: -0.025em;
+  font-size: 32px;
+  line-height: 1.05;
+  letter-spacing: -0.05em;
 }
 .guideBody h3 {
-  margin: 22px 0 7px;
-  font-size: 15px;
-  color: var(--mist-100);
+  margin: 32px 0 8px;
+  font-size: 19px;
 }
 .guideBody p {
-  font-size: 14px;
+  max-width: 68ch;
+  font-size: 15px;
   margin: 8px 0;
   line-height: 1.6;
 }
@@ -123,21 +117,21 @@
   width: 8px;
   height: 8px;
   vertical-align: 1px;
-  background: white;
+  background: var(--ink);
   margin-right: 7px;
 }
 .guideKey span:nth-child(2)::before {
   border-radius: 50%;
-  background: radial-gradient(transparent 2px, #ffa04c 2.5px);
+  background: radial-gradient(transparent 2px, #ff5a1f 2.5px);
 }
 .guideKey span:nth-child(3)::before {
   width: 14px;
   height: 3px;
   vertical-align: 3px;
-  background: #60dfbe;
 }
 .guideRoster h2 {
-  font-size: 14px;
+  font-size: 17px;
+  letter-spacing: -0.025em;
   margin: 0 0 8px;
 }
 .guideRoster h2::before {
@@ -159,11 +153,11 @@
 }
 .guideRead {
   margin: 23px 0 15px;
-  padding: 18px 20px;
+  padding: 22px 24px;
   background: var(--well);
 }
 #guideJob {
-  font-size: 17px;
+  font-size: 24px;
 }
 #guideChoice {
   color: var(--mist-200);
@@ -213,9 +207,10 @@
 }
 .guideMeasures strong {
   display: block;
-  font: 500 26px/1 var(--data);
+  font: 500 40px/1 var(--font);
+  letter-spacing: -0.055em;
   color: var(--ink);
-  margin-bottom: 6px;
+  margin-bottom: 8px;
 }
 .guideBody table {
   margin-block: 14px;
@@ -248,7 +243,7 @@
 }
 #guideTrials[data-highlight='area'] [data-policy='area'],
 #guideTrials[data-highlight='adapt'] [data-policy='adapt'] {
-  color: var(--accent-text);
+  font-weight: 700;
 }
 @media (max-width: 670px) {
   #simulationGuide {
@@ -260,7 +255,8 @@
     gap: 7px;
   }
   #guideTitle {
-    font-size: 16px;
+    font-size: 21px;
+    letter-spacing: -0.04em;
   }
   #guideTime {
     font-size: 11px;
@@ -301,7 +297,7 @@
     padding-left: 4px;
   }
   .guideMeasures strong {
-    font-size: 19px;
+    font-size: 26px;
   }
   .guideMeasures div {
     padding: 12px;
@@ -315,7 +311,7 @@
     font-size: 10px;
   }
   #guideTitle {
-    font-size: 14px;
+    font-size: 17px;
   }
 }
 @media (max-height: 500px) {

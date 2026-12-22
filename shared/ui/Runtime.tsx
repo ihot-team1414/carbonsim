@@ -12,7 +12,7 @@ export function Runtime({ load, children }: { load: () => Promise<unknown>; chil
   }, [load])
   if (failed)
     return (
-      <div role="alert" className="launch">
+      <div role="alert" className="startupError">
         Could not start the simulator. <a href={location.href}>Retry</a>
       </div>
     )

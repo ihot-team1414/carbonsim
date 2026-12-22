@@ -9,7 +9,6 @@ import {
   TableCell,
 } from '../../../../shared/ui/components'
 import { useEffect, useState, useSyncExternalStore, useRef } from 'react'
-import { Users, Pause, Play, RotateCcw, ChevronLeft } from 'lucide-react'
 import { menuUrl } from '../../../../shared/ui/Launch'
 import { clockText } from '../../../../shared/ui'
 import { duration, names } from '../../team/game'
@@ -18,6 +17,8 @@ import { endgame } from '../../team/balance'
 import { Coach } from './DriveCoach'
 import { Archive, ReplayBar, ResultActions } from './Archive'
 import { Connection } from './Connection'
+import { ArrowLeft, Cone, Cube, Pause, People, Play, Restart } from '../../../../shared/ui/icons'
+import { Piece } from './icons'
 import { Lobby } from './Lobby'
 import { Room, displayState, displayName, owned, type RoomState } from './room'
 import { runTeam } from './runtime'
@@ -27,92 +28,98 @@ import './team.css'
 function Results({ room, s, state }: { room: Room; s: Snapshot; state: RoomState }) {
   const [blue, red] = s.frame.scores
   const result = matchResults(s.frame)
+  // Only a robot whose crew changed seats mid-match leaves the rows short of the total.
+  const earlier = result.alliances.some(
+    ({ total, robots }) => total !== robots.reduce((sum, robot) => sum + robot.total, 0),
+  )
   return (
-    <div className="locker">
+    <div className="locker paper">
       <section className="results">
         <div className="resultHead">
           <h1>{blue === red ? 'Tie game' : blue > red ? 'Blue wins' : 'Red wins'}</h1>
           <div className="pieceSummary" aria-label="Match placements">
             <b>{result.total} pieces placed</b>
-            <span className="cones">{result.cones} cones</span>
-            <span className="cubes">{result.cubes} cubes</span>
+            <span className="cones">
+              <Cone /> {result.cones} cones
+            </span>
+            <span className="cubes">
+              <Cube /> {result.cubes} cubes
+            </span>
           </div>
         </div>
         <div className="resultTeams">
-          {result.alliances.map(
-            ({ total, cones, cubes, links, points, station, rows, robots }, a) => {
-              const side = a ? 'Red' : 'Blue'
-              return (
-                <div
-                  className={'alliance ' + side.toLowerCase()}
-                  data-lost={s.frame.scores[a] < s.frame.scores[1 - a]}
-                  key={side}
-                >
+          {result.alliances.map(({ total, cones, cubes, links, points, station, robots }, a) => {
+            const side = a ? 'Red' : 'Blue'
+            return (
+              <div
+                className={'alliance ' + side.toLowerCase()}
+                data-lost={s.frame.scores[a] < s.frame.scores[1 - a]}
+                key={side}
+              >
+                <div className="finalScore">
                   <h3>
-                    {side} alliance <strong>{s.frame.scores[a]}</strong>
+                    {side} <strong>{s.frame.scores[a]}</strong>
                   </h3>
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Crew</TableHead>
-                        <TableHead>Placed</TableHead>
-                        <TableHead className="cones">Cones</TableHead>
-                        <TableHead className="cubes">Cubes</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {robots.map((robot, j) => {
-                        const i = a * 3 + j
-                        const players = [
-                          ...new Set(
-                            s.owners
-                              .slice(i * 2, i * 2 + 2)
-                              .filter((n) => n !== null)
-                              .map((id) => displayName(s, id)),
-                          ),
-                        ]
-                        return (
-                          <TableRow key={i}>
-                            <TableHead>
-                              {s.teams[i]}
-                              <small>{players.join(' + ') || 'AI'}</small>
-                            </TableHead>
-                            <TableCell>
-                              <b>{robot.total}</b>
-                            </TableCell>
-                            <TableCell>{robot.cones}</TableCell>
-                            <TableCell>{robot.cubes}</TableCell>
-                          </TableRow>
-                        )
-                      })}
-                    </TableBody>
-                    <tfoot>
-                      <TableRow>
-                        <TableHead>Alliance</TableHead>
-                        <TableCell>{total}</TableCell>
-                        <TableCell>{cones}</TableCell>
-                        <TableCell>{cubes}</TableCell>
-                      </TableRow>
-                    </tfoot>
-                  </Table>
-                  <details className="pointsDetail">
-                    <summary>
-                      {links} links · {station} charge points
-                    </summary>
-                    <p>
-                      {rows[0]} high · {rows[1]} mid · {rows[2]} hybrid
-                    </p>
-                    <p>
-                      {points} placement + {links * 5} link + {station} charge = {s.frame.scores[a]}{' '}
-                      pts
-                    </p>
-                  </details>
+                  <dl>
+                    <dt>Placement</dt>
+                    <dd>{points}</dd>
+                    <dt>
+                      {links} {links === 1 ? 'link' : 'links'}
+                    </dt>
+                    <dd>{links * 5}</dd>
+                    <dt>Charge station</dt>
+                    <dd>{station}</dd>
+                  </dl>
                 </div>
-              )
-            },
-          )}
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Crew</TableHead>
+                      <TableHead>Placed</TableHead>
+                      <TableHead>Cones</TableHead>
+                      <TableHead>Cubes</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {robots.map((robot, j) => {
+                      const i = a * 3 + j
+                      const players = [
+                        ...new Set(
+                          s.owners
+                            .slice(i * 2, i * 2 + 2)
+                            .filter((n) => n !== null)
+                            .map((id) => displayName(s, id)),
+                        ),
+                      ]
+                      return (
+                        <TableRow key={i}>
+                          <TableHead>
+                            {s.teams[i]}
+                            <small>{players.join(' + ') || 'AI'}</small>
+                          </TableHead>
+                          <TableCell>
+                            <b>{robot.total}</b>
+                          </TableCell>
+                          <TableCell>{robot.cones}</TableCell>
+                          <TableCell>{robot.cubes}</TableCell>
+                        </TableRow>
+                      )
+                    })}
+                  </TableBody>
+                  <tfoot>
+                    <TableRow>
+                      <TableHead>Alliance</TableHead>
+                      <TableCell>{total}</TableCell>
+                      <TableCell>{cones}</TableCell>
+                      <TableCell>{cubes}</TableCell>
+                    </TableRow>
+                  </tfoot>
+                </Table>
+              </div>
+            )
+          })}
         </div>
-        <p>Crew rows show the final lineup. Alliance totals include earlier crews.</p>
+        {earlier && <p>Crew rows show the final lineup. Alliance totals include earlier crews.</p>}
         {state.error && (
           <p role="alert">
             {state.network} <a href="?mode=team">New lobby</a>
@@ -125,7 +132,7 @@ function Results({ room, s, state }: { room: Room; s: Snapshot; state: RoomState
             <>
               <Button onClick={room.reset}>Back to lobby</Button>
               <Button className="primaryPlay" onClick={room.toggle}>
-                Rematch <RotateCcw size={20} />
+                Rematch <Restart />
               </Button>
             </>
           ) : (
@@ -162,7 +169,7 @@ function MatchHud({ room, state, ready }: { room: Room; state: RoomState; ready:
       {!review && (
         <div className="crewActions">
           <a aria-label="Main menu" href={menuUrl()}>
-            <ChevronLeft size={19} />
+            <ArrowLeft />
           </a>
           <Button
             id="showSeats"
@@ -172,7 +179,7 @@ function MatchHud({ room, state, ready }: { room: Room; state: RoomState; ready:
             aria-expanded={open}
             onClick={() => room.patch({ open: true })}
           >
-            <Users size={18} /> <span>Seats</span>
+            <People /> <span>Seats</span>
           </Button>
           {room.host && (
             <>
@@ -182,7 +189,7 @@ function MatchHud({ room, state, ready }: { room: Room; state: RoomState; ready:
                 disabled={!ready || state.creating}
                 onClick={room.toggle}
               >
-                {s?.running ? <Pause size={17} /> : <Play size={17} />}
+                {s?.running ? <Pause /> : <Play />}
               </Button>
               <Button
                 id="matchReset"
@@ -190,13 +197,13 @@ function MatchHud({ room, state, ready }: { room: Room; state: RoomState; ready:
                 aria-label="Reset match"
                 onClick={room.reset}
               >
-                <RotateCcw size={17} />
+                <Restart />
               </Button>
             </>
           )}
+          {!open && room.arena && <Connection client={room.arena} running={!!s?.running} />}
         </div>
       )}
-      {!review && !open && room.arena && <Connection client={room.arena} running={!!s?.running} />}
       <div id="crewScoreboard" aria-label="Match score">
         <div className="blue">
           Blue<b id="blueScore">{s?.frame.scores[0] ?? 0}</b>
@@ -232,23 +239,23 @@ function MatchHud({ room, state, ready }: { room: Room; state: RoomState; ready:
         />
       </div>
       {s && b && (
-        <>
-          <Coach snapshot={s} index={i} />
+        <div className="deck">
           <div id="crewReadout" className={i < 3 ? 'blue' : 'red'}>
             <strong>
-              {names[i]} · {s.teams[i]}
+              {s.teams[i]}{' '}
+              <small>
+                {names[i]}
+                {!review && ' · ' + (roles.join(' + ') || 'Watching')}
+              </small>
             </strong>
-            {review ? (
-              <>
-                <b>
-                  {displayName(s, s.owners[i * 2])} · {displayName(s, s.owners[i * 2 + 1])}
-                </b>
-                <span>{Math.hypot(b.vx, b.vz).toFixed(2)} m/s</span>
-              </>
-            ) : (
-              <b>{roles.join(' + ') || 'Watching'}</b>
+            {review && (
+              <span>
+                {displayName(s, s.owners[i * 2])} · {displayName(s, s.owners[i * 2 + 1])} ·{' '}
+                {Math.hypot(b.vx, b.vz).toFixed(2)} m/s
+              </span>
             )}
-            <span>
+            <span className="grip">
+              {b.held && <Piece kind={b.held} />}
               {b.held ? 'Holding ' + b.held : 'Empty'} · {b.mode} mode
             </span>
             <span>
@@ -256,7 +263,8 @@ function MatchHud({ room, state, ready }: { room: Room; state: RoomState; ready:
               {b.limited ? ' · 70% drive' : ''}
             </span>
           </div>
-        </>
+          <Coach snapshot={s} index={i} />
+        </div>
       )}
     </div>
   )

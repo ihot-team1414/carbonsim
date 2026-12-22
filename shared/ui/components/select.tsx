@@ -1,5 +1,5 @@
 import { Select as Primitive } from 'radix-ui'
-import { Check, ChevronDown } from 'lucide-react'
+import { Check, ChevronDown } from '../icons'
 import type { ComponentProps } from 'react'
 
 type Props = ComponentProps<typeof Primitive.Root> & {
@@ -16,7 +16,7 @@ export function Select({ choices, label, id, ...props }: Props) {
       <Primitive.Trigger data-slot="select-trigger" id={id} aria-label={label}>
         <Primitive.Value />
         <Primitive.Icon asChild>
-          <ChevronDown size={15} />
+          <ChevronDown size={12} />
         </Primitive.Icon>
       </Primitive.Trigger>
       <Primitive.Portal>
@@ -31,7 +31,7 @@ export function Select({ choices, label, id, ...props }: Props) {
               <Primitive.Item data-slot="select-item" key={value} value={value}>
                 <Primitive.ItemText>{text}</Primitive.ItemText>
                 <Primitive.ItemIndicator>
-                  <Check size={15} />
+                  <Check size={14} />
                 </Primitive.ItemIndicator>
               </Primitive.Item>
             ))}

@@ -16,3 +16,66 @@
     width: 44px;
   }
 }
+
+/* Keep the current pickup or node visible while driving with Setup closed. */
+#drivePrompt {
+  display: none;
+  position: absolute;
+  z-index: 2;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--surface);
+  white-space: nowrap;
+}
+.quiet #drivePrompt:not([hidden]) {
+  display: flex;
+}
+#drivePrompt button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 54px;
+  padding-inline: 18px;
+  font-size: 15px;
+}
+#soloTask {
+  font-size: 18px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+#drivePrompt #soloAction {
+  background: var(--cone);
+  color: var(--on-signal);
+}
+#drivePrompt[data-cargo='cube'] #soloAction {
+  background: var(--cube);
+}
+#drivePrompt[data-cargo='cone'] .cubeIcon,
+#drivePrompt[data-cargo='cube'] .coneIcon {
+  display: none;
+}
+#soloAction kbd {
+  color: inherit;
+  margin-left: 8px;
+}
+@media (max-width: 580px) {
+  #drivePrompt #soloTarget {
+    display: none;
+  }
+  #drivePrompt button {
+    min-height: 46px;
+    gap: 6px;
+    padding-inline: 10px;
+    font-size: 13px;
+  }
+  #soloTask {
+    font-size: 15px;
+  }
+}
+@media (max-width: 370px) {
+  #soloInput svg,
+  #soloAction svg {
+    display: none;
+  }
+}

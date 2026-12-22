@@ -19,17 +19,17 @@ export function DriveProfile({ plan }: { plan: Plan }) {
         <svg viewBox="0 0 298 98" aria-hidden="true">
           <defs>
             <linearGradient id="underSpeed" x2="0" y2="1">
-              <stop stopColor="#48ded2" stopOpacity=".22" />
-              <stop offset="1" stopColor="#48ded2" stopOpacity=".02" />
+              <stop stopColor="#fff" stopOpacity=".2" />
+              <stop offset="1" stopColor="#fff" stopOpacity="0" />
             </linearGradient>
           </defs>
-          <path d="M8 76H290" stroke="#394447" />
-          <path d={'M8 ' + y(reference) + 'H290'} stroke="#9ca8ab" strokeDasharray="4 4" />
+          <path d="M8 76H290" stroke="var(--mist-700)" />
+          <path d={'M8 ' + y(reference) + 'H290'} stroke="var(--mist-400)" strokeDasharray="4 4" />
           <polygon points={line + ' 290,76 8,76'} fill="url(#underSpeed)" />
           <polyline
             points={line}
             fill="none"
-            stroke="#48ded2"
+            stroke="var(--signal)"
             strokeWidth="2"
             strokeLinejoin="round"
           />
@@ -45,8 +45,8 @@ export function DriveProfile({ plan }: { plan: Plan }) {
             </text>
           ))}
           <g id="speedHead">
-            <path d="M0 6V76" stroke="#9ca8ab" />
-            <circle r="3.4" fill="#48ded2" stroke="white" strokeWidth="1.3" />
+            <path d="M0 6V76" stroke="var(--mist-400)" />
+            <circle r="3.4" fill="var(--signal)" />
           </g>
         </svg>
         <Input
@@ -105,15 +105,15 @@ export function ImpactProfile({ plan: p }: { plan: Plan }) {
       </div>
       <div className="speedPlot">
         <svg viewBox="0 0 298 96" aria-hidden="true">
-          <path d="M8 42H290" stroke="#78868b" strokeDasharray="3 3" />
+          <path d="M8 42H290" stroke="var(--mist-500)" strokeDasharray="3 3" />
           <polyline
             points={line}
             fill="none"
-            stroke={p.c.piece === 'cube' ? '#c197ff' : '#ffcb58'}
+            stroke={p.c.piece === 'cube' ? 'var(--cube)' : 'var(--cone)'}
             strokeWidth="2"
             strokeLinejoin="round"
           />
-          <path d="M0 4V79" stroke="#d9e1e3" id="impactHead" />
+          <path d="M0 4V79" stroke="var(--ink)" id="impactHead" />
           <text className="axis" x="8" y="92">
             Exit
           </text>

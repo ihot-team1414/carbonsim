@@ -8,7 +8,7 @@ export type ForecastField = {
   decisionPeriod?: number
 }
 const { abs, atan2, cos, exp, hypot, max, sin, PI } = Math
-const mint = new T.Color(0x58ffcb),
+const selected = new T.Color(0xffce31),
   white = new T.Color(0xf5ffff)
 const team = { blue: new T.Color(0x62caff), red: new T.Color(0xff7875) }
 
@@ -159,7 +159,7 @@ export class FieldInk {
           offset(p, angle, radius),
           offset(p, end, inner),
           offset(p, end, radius),
-          p.chosen ? mint : white,
+          p.chosen ? selected : white,
           1,
         )
       }

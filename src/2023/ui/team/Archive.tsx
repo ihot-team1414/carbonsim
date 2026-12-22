@@ -1,18 +1,5 @@
 import { useEffect, useState } from 'react'
 import {
-  ArrowLeft,
-  ChevronDown,
-  CirclePlay,
-  Link,
-  Pause,
-  Play,
-  RotateCcw,
-  RotateCw,
-  Search,
-  X,
-} from 'lucide-react'
-import {
-  Badge,
   Button,
   Card,
   Input,
@@ -34,6 +21,8 @@ import type { Result, Stint } from '../../team/recording'
 import { listMatches, online, replayLink } from './matchStore'
 import type { Review, Room, RoomState } from './room'
 import { Driving } from './Driving'
+import { ArrowLeft, Check, ChevronDown, Close, Pause, Play } from '../../../../shared/ui/icons'
+import { Copy } from './icons'
 import './archive.css'
 
 function timestamp(seconds: number) {
@@ -56,8 +45,8 @@ function Share({ id }: { id: string }) {
         }
       }}
     >
-      <Link size={15} />
-      {label}
+      {label === 'Copied' ? <Check /> : <Copy />}
+      <span>{label}</span>
     </Button>
   )
 }
@@ -81,7 +70,7 @@ export function ResultActions({ room, state }: { room: Room; state: RoomState })
             disabled={loadingReplay || !!(room.arena && !saved)}
             onClick={() => room.watch(id)}
           >
-            <CirclePlay />
+            <Play />
             {loadingReplay ? 'Loading…' : 'Watch replay'}
           </Button>
         )}
@@ -138,11 +127,6 @@ function PlayerTable({
           </TableBody>
         </Table>
       </div>
-      <p>
-        Choose a player to follow their robot. Both seats share placements and link points at
-        release. Distance and speed describe the robot. Station points count toward the alliance
-        only.
-      </p>
     </>
   )
 }
@@ -154,8 +138,12 @@ function MatchRow({ room, game, pending }: { room: Room; game: Result; pending: 
       <details>
         <summary>
           <strong>
-            <span className="blue">{game.scores[0]}</span> –{' '}
-            <span className="red">{game.scores[1]}</span>
+            <span className="blue" data-lost={game.scores[0] < game.scores[1]}>
+              {game.scores[0]}
+            </span>{' '}
+            <span className="red" data-lost={game.scores[1] < game.scores[0]}>
+              {game.scores[1]}
+            </span>
           </strong>
           <span>{names.join(', ') || 'AI practice'}</span>
           <time>
@@ -164,13 +152,13 @@ function MatchRow({ room, game, pending }: { room: Room; game: Result; pending: 
               timeStyle: 'short',
             })}
           </time>
-          <ChevronDown size={16} />
+          <ChevronDown />
         </summary>
         <PlayerTable stints={game.stints} onWatch={(i, t) => room.watch(game.id, i, t)} />
         {pending ? <p>Upload pending · Saved on this device</p> : <Share id={game.id} />}
       </details>
       <Button aria-label="Play match" onClick={() => room.watch(game.id)}>
-        <CirclePlay />
+        <Play />
         Replay
       </Button>
     </Card>
@@ -208,21 +196,18 @@ export function Archive({ room, state }: { room: Room; state: RoomState }) {
       game.stints.some((s) => s.person.name.toLowerCase().includes(search.trim().toLowerCase())),
   )
   return (
-    <div className="locker">
+    <div className="locker paper">
       <section id="archive" aria-label="Match archive">
         <div className="crewTitle">
           <Button onClick={() => room.browse(false)}>
             <ArrowLeft />
             Back
           </Button>
-          <Badge variant="secondary">
-            {online ? 'Public · Host recordings' : 'On this device'}
-          </Badge>
+          <span>{online ? 'Public · Host recordings' : 'On this device'}</span>
         </div>
         <div className="crewTitle">
           <h1>Match archive</h1>
           <div className="playerSearch">
-            <Search size={16} />
             <Input
               aria-label="Filter by username"
               placeholder="Filter by username"
@@ -231,10 +216,6 @@ export function Archive({ room, state }: { room: Room; state: RoomState }) {
             />
           </div>
         </div>
-        <p>
-          Open a score to inspect each crew.{' '}
-          {online ? 'Names are chosen by players and scores come from the host.' : ''}
-        </p>
         {state.loadingReplay && <p role="status">Opening replay…</p>}
         {state.replayError && <p role="alert">{state.replayError}</p>}
         {visible.map((game) => (
@@ -329,7 +310,7 @@ export function ReplayBar({
       </div>
       <div className="reviewTransport">
         <Button aria-label="Back five seconds" onClick={() => seek(time - 5)}>
-          <RotateCcw />
+          −5 s
         </Button>
         <Button
           aria-label={playing ? 'Pause replay' : 'Play replay'}
@@ -338,7 +319,7 @@ export function ReplayBar({
           {playing ? <Pause /> : <Play />}
         </Button>
         <Button aria-label="Forward five seconds" onClick={() => seek(time + 5)}>
-          <RotateCw />
+          +5 s
         </Button>
         <output>
           {timestamp(time)} <span>/ 2:15</span>
@@ -354,7 +335,7 @@ export function ReplayBar({
         </Button>
         {share && <Share id={tape.id} />}
         <Button onClick={room.closeReplay} aria-label="Exit replay">
-          <X />
+          <Close />
           <span>Exit replay</span>
         </Button>
       </div>

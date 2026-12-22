@@ -1,183 +1,200 @@
-/* Full-screen panels above the live field: launch, lobby, results and archive. */
-.fieldBackdrop {
-  position: fixed;
-  inset: 0;
-  overflow: hidden;
-  background: #12181b;
-}
-.fieldBackdrop .crewTag {
-  display: none;
-}
-.launch,
+/* Full-screen panels above the live field: lobby, results and archive. */
 .locker {
   position: fixed;
   inset: 0;
   display: flex;
   padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
     max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
-  background: #0608096b;
+  background: #0808088c;
   color: var(--ink);
   overflow: auto;
   overscroll-behavior: contain;
 }
-.launchPanel,
 .locker > section {
   margin: auto;
   min-width: 0;
   flex: none;
+  padding: 28px;
   background: var(--surface);
   border-radius: var(--corner);
   box-shadow: var(--lift);
 }
-.locker > section {
-  padding: 28px;
-}
-.launch h1,
 .locker h1 {
   font-weight: 500;
   letter-spacing: -0.045em;
   line-height: 0.95;
 }
 
-/* Launch. The robot has its own bay beside the choices. */
-.launchPanel {
+/* Launch. A poster, a live match and the list of ways to play. The three
+   planes meet edge to edge, so the page needs no card, scrim or frame. */
+.launch {
+  position: fixed;
+  inset: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
   display: grid;
-  grid-template-columns: 5fr 6fr;
-  width: min(100%, 940px);
-  min-height: 540px;
+  grid-template: minmax(150px, 1fr) auto / minmax(0, 1.5fr) minmax(420px, 1fr);
+  background: var(--canvas);
+  color: var(--ink);
 }
-.launchTitle {
+.poster {
+  --pad: clamp(18px, 4cqw, 36px);
+  grid-row: 1 / 3;
   position: relative;
   isolation: isolate;
   overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  padding: 28px;
-  background: var(--well);
+  container-type: size;
+  padding: 0;
 }
-.launch h1 {
-  font-size: min(10vw, 92px);
-  letter-spacing: -0.055em;
-  margin: -6px 0 0 -6px;
-}
-.launchTitle p {
-  margin: 14px 0 0;
-  font-size: 15px;
-  color: var(--secondary);
-}
-.launchTitle img {
+.poster > * {
   position: absolute;
-  z-index: -1;
-  width: 97%;
-  left: 5%;
-  bottom: 40px;
+  margin: 0;
 }
-.season2024 .launchTitle img {
-  width: 100%;
+.poster h1 {
+  top: calc(var(--pad) + 26px);
   left: 0;
-  bottom: 0;
-  mask-image: linear-gradient(transparent, black 32%);
+  font-size: min(29.6cqw, 46cqh);
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -0.065em;
+  margin-left: calc(clamp(18px, 4cqw, 36px) - 0.055em);
+  white-space: nowrap;
 }
-.teamLogo {
-  margin-top: auto;
-  font-size: 14px;
+/* The robot stands in front of its name. */
+.poster img {
+  width: min(91cqw, 94cqh);
+  right: 0;
+  bottom: -1cqh;
+}
+.season2024 .poster img {
+  width: min(84cqw, 87cqh);
+  right: 1cqw;
+  bottom: -2cqh;
+}
+.seasonPicker {
+  top: clamp(18px, 4cqw, 36px);
+  left: clamp(18px, 4cqw, 36px);
+  right: clamp(18px, 4cqw, 36px);
+  z-index: 1;
+  display: flex;
+  gap: 28px;
+}
+.seasonPicker a {
+  padding: 12px 0;
+  margin: -12px 0;
+  font-size: 17px;
+  font-weight: 500;
+  letter-spacing: -0.015em;
+  text-decoration: none;
   color: var(--secondary);
+  transition: color 0.12s ease;
 }
-.teamLogo b {
+.seasonPicker a:is(:hover, [aria-current]) {
   color: var(--ink);
+}
+.poster p {
+  left: clamp(18px, 4cqw, 36px);
+  bottom: clamp(18px, 4cqw, 34px);
+  display: grid;
+  font-size: 15px;
+  line-height: 1.3;
+  color: var(--ink);
+}
+.poster p.teamLogo {
+  left: auto;
+  right: clamp(18px, 4cqw, 36px);
+  text-align: right;
+}
+.fieldBackdrop {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--canvas);
+}
+.fieldBackdrop .crewTag {
+  display: none;
 }
 .launchBody {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: 28px;
+  gap: 18px;
+  padding: 26px 0 0;
 }
-.launchBody .primaryPlay {
-  margin-top: auto;
-}
-.seasonPicker {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--seam);
-}
-.seasonPicker a {
-  padding: 11px 14px;
-  font-size: 14px;
-  font-weight: 500;
-  text-decoration: none;
-  color: var(--mist-300);
-  background: var(--raised);
-  border-radius: var(--corner);
-  transition: background-color 0.12s ease;
-}
-.seasonPicker a:hover {
-  color: white;
-  background: var(--hover);
-}
-.seasonPicker a[aria-current] {
-  color: var(--canvas);
-  background: var(--mist-100);
+.launchBody > :not(.primaryPlay) {
+  margin-inline: 28px;
 }
 .modeList {
   container-type: inline-size;
   display: grid;
-  gap: var(--seam);
 }
 .modeList button {
-  display: grid;
-  grid-template-columns: 124px minmax(0, 1fr) 8px;
-  justify-content: start;
-  align-items: baseline;
-  align-content: center;
-  gap: 14px;
-  min-height: 60px;
-  padding: 0 16px 0 14px;
+  --slide: 34px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: 50px;
   text-align: left;
-  background: var(--well);
-}
-.modeList button::after {
-  content: '';
-  align-self: center;
-  width: 8px;
-  height: 8px;
-  background: var(--mist-700);
-  transition: background-color 0.12s ease;
-}
-.modeList button span {
-  font-size: 17px;
-  letter-spacing: -0.015em;
-}
-.modeList small {
-  font-size: 13px;
-  font-weight: 400;
-  color: var(--secondary);
+  color: var(--mist-500);
 }
 .modeList button:hover:enabled {
-  background: #1d2427;
+  background: none;
+  color: var(--ink);
 }
-.modeList button[aria-pressed='true'] {
-  background: var(--raised);
+.modeList button:active:enabled {
+  scale: 1;
 }
-.modeList button[aria-pressed='true'] small {
-  color: var(--mist-200);
+.modeList button > span {
+  font-size: 30px;
+  line-height: 1;
+  letter-spacing: -0.04em;
 }
-.modeList button[aria-pressed='true']::after {
-  background: var(--teal);
+.modeList button > .icon {
+  position: absolute;
+  width: 22px;
+  height: 22px;
+  color: var(--cone);
+  scale: 0;
+}
+.season2024 .modeList button > .icon {
+  color: var(--note);
+}
+.modeList small {
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--mist-300);
+  opacity: 0;
+}
+.modeList [aria-pressed='true'],
+.modeList [aria-pressed='true']:hover:enabled {
+  color: var(--ink);
+}
+.modeList [aria-pressed='true'] > .icon {
+  scale: 1;
+}
+.modeList [aria-pressed='true'] > span {
+  translate: var(--slide);
+}
+.modeList [aria-pressed='true'] small {
+  opacity: 1;
 }
 .playerName {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 0 14px;
-  min-height: 48px;
+  gap: 16px;
+  padding: 0 16px;
+  min-height: 52px;
+  font-size: 15px;
+  font-weight: 500;
   color: var(--secondary);
   background: var(--raised);
   border-radius: var(--corner);
 }
 .playerName:focus-within,
 .playerSearch:focus-within {
-  outline: 2px solid var(--teal);
+  outline: 2px solid var(--signal);
   outline-offset: 2px;
 }
 :is(.playerName, .playerSearch) input {
@@ -195,40 +212,77 @@
 }
 .primaryPlay,
 .primaryPlay:hover:enabled {
-  background: var(--teal);
-  color: var(--on-teal);
+  background: var(--signal);
+  color: var(--on-signal);
 }
 .primaryPlay {
   width: 100%;
   min-height: 56px;
-  padding: 0 16px;
+  padding: 0 18px;
   justify-content: space-between;
-  font-size: 18px;
-  letter-spacing: -0.015em;
+  font-size: 19px;
+  letter-spacing: -0.02em;
 }
 .primaryPlay svg {
-  width: 21px;
-  height: 21px;
+  width: 20px;
+  height: 20px;
 }
 .primaryPlay:hover:enabled {
-  background: var(--teal-hover);
+  background: var(--signal-hover);
+}
+.launchBody .primaryPlay {
+  min-height: 84px;
+  padding: 0 28px max(0px, env(safe-area-inset-bottom));
+  border-radius: 0;
+  font-size: 30px;
+  letter-spacing: -0.04em;
+}
+.launchBody .primaryPlay svg {
+  width: 28px;
+  height: 28px;
+  transition: translate 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.launchBody .primaryPlay:hover svg {
+  translate: 6px;
+}
+.launchBody .primaryPlay:active:enabled {
+  scale: 1;
+}
+.launchBody .primaryPlay:focus-visible {
+  outline: 3px solid var(--on-signal);
+  outline-offset: -8px;
 }
 .preflight summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 52px;
+  padding: 0 16px;
   cursor: pointer;
-  color: var(--mist-200);
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 500;
-  padding: 13px 14px;
-  background: var(--well);
+  color: var(--mist-200);
+  background: var(--raised);
+}
+.preflight summary::-webkit-details-marker {
+  display: none;
 }
 .preflight summary:hover {
-  background: #1d2427;
+  background: var(--hover);
+}
+.preflight summary .icon {
+  width: 13px;
+  height: 13px;
+  transition: rotate 0.18s ease;
+}
+.preflight[open] summary .icon {
+  rotate: 180deg;
 }
 .preflight > div {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  padding: 14px 0 0;
+  gap: 14px var(--seam);
+  padding-top: 14px;
 }
 .preflight label {
   display: grid;
@@ -240,74 +294,132 @@
 .preflight input {
   min-width: 0;
   width: 100%;
-  height: 40px;
+  height: 44px;
   background: var(--raised);
   color: var(--ink);
   font-size: 14px;
-  padding-inline: 12px;
+  padding-inline: 14px;
 }
-@media (max-width: 760px) {
-  .launchPanel {
-    grid-template-columns: minmax(0, 1fr);
-    width: min(100%, 480px);
-    min-height: 0;
+.preflight [data-slot='select-trigger'] {
+  min-height: 44px;
+  padding-inline: 14px;
+}
+/* Narrow list. Keep the names and leave the descriptions to screen readers. */
+@container (max-width: 470px) {
+  .modeList small {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
-  .launchTitle {
-    height: 158px;
-    padding: 20px;
+}
+@media (max-width: 860px) {
+  .launch {
+    grid-template: minmax(250px, 1fr) clamp(64px, 13dvh, 120px) auto / minmax(0, 1fr);
   }
-  .launch h1 {
-    font-size: min(14vw, 58px);
-    margin: -3px 0 0 -3px;
+  .poster {
+    grid-row: auto;
   }
-  .launchTitle p {
-    margin-top: 8px;
+  .poster h1 {
+    top: 40px;
+    font-size: min(29.6cqw, 56cqh);
+  }
+  .poster img,
+  .season2024 .poster img {
+    width: min(68cqw, 84cqh);
+    right: -1cqw;
+    bottom: -2cqh;
+  }
+  .poster p {
     font-size: 14px;
   }
-  .launchTitle img,
-  .season2024 .launchTitle img {
-    width: auto;
-    height: min(35vw, 146px);
-    left: auto;
-    right: 4px;
-    bottom: 4px;
+  .poster p.teamLogo {
+    display: none;
   }
-  .season2024 .launchTitle img {
-    height: 100%;
-    right: 0;
-    bottom: 0;
-    mask-image: linear-gradient(90deg, transparent, black 28%);
+  .seasonPicker {
+    gap: 22px;
   }
   .launchBody {
     gap: 12px;
-    padding: 16px;
+    padding-top: 14px;
   }
-}
-/* The menu can be narrow beside the robot or below it. */
-@container (max-width: 406px) {
+  .launchBody > :not(.primaryPlay) {
+    margin-inline: 18px;
+  }
   .modeList button {
-    grid-template-columns: minmax(0, 1fr) 8px;
-    gap: 2px 14px;
-    min-height: 58px;
+    --slide: 28px;
+    height: 44px;
   }
-  .modeList small {
-    grid-row: 2;
-    white-space: normal;
+  .modeList button > span {
+    font-size: 25px;
   }
-  .modeList button::after {
-    grid-area: 1 / 2 / 3 / 3;
+  .modeList button > .icon {
+    width: 18px;
+    height: 18px;
+  }
+  .launchBody .primaryPlay {
+    min-height: 68px;
+    padding-inline: 18px;
+    font-size: 25px;
   }
 }
-@media (max-height: 640px) {
-  .launchPanel {
-    min-height: 0;
+@media (max-width: 860px) and (max-height: 700px) {
+  .launch {
+    grid-template-rows: minmax(188px, 1fr) 56px auto;
   }
+  .poster img,
+  .season2024 .poster img {
+    width: min(52cqw, 72cqh);
+  }
+}
+@media (min-width: 861px) and (max-height: 680px) {
   .launchBody {
     gap: 12px;
-    padding-block: 18px;
+    padding-top: 16px;
   }
   .modeList button {
-    min-height: 48px;
+    height: 42px;
+  }
+  .modeList button > span {
+    font-size: 25px;
+  }
+  .launchBody .primaryPlay {
+    min-height: 66px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .modeList button > :is(.icon, span, small) {
+    transition:
+      scale 0.22s cubic-bezier(0.2, 0.9, 0.2, 1),
+      translate 0.22s cubic-bezier(0.2, 0.9, 0.2, 1),
+      opacity 0.16s ease;
+  }
+  .poster h1 {
+    animation: rise 0.7s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+  .poster img {
+    animation: arrive 0.8s 0.1s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+  .fieldBackdrop canvas {
+    animation: reveal 0.5s ease both;
+  }
+}
+@keyframes rise {
+  from {
+    translate: 0 24%;
+    opacity: 0;
+  }
+}
+@keyframes arrive {
+  from {
+    translate: 9% 0;
+    opacity: 0;
+  }
+}
+@keyframes reveal {
+  from {
+    opacity: 0;
   }
 }
 
@@ -363,7 +475,7 @@
   background: var(--mist-700);
 }
 [data-slot='select-item'][data-state='checked'] {
-  color: var(--teal);
+  color: var(--ink);
 }
 
 /* A thin fader: easy to read against a chart, with the full row draggable. */
@@ -381,29 +493,28 @@
   position: relative;
   height: 4px;
   flex: 1;
-  background: var(--mist-600);
+  background: var(--mist-700);
 }
 [data-slot='slider-range'] {
   position: absolute;
   height: 100%;
-  background: var(--c, var(--teal));
+  background: var(--c, var(--signal));
 }
 [data-slot='slider-thumb'] {
   display: block;
-  width: 6px;
-  height: 18px;
-  border-radius: 1px;
-  background: white;
+  width: 4px;
+  height: 20px;
+  background: var(--ink);
 }
 [data-slot='slider-thumb']:focus-visible {
-  outline: 2px solid var(--teal);
+  outline: 2px solid var(--signal);
   outline-offset: 2px;
 }
 #review [data-control='seek'] {
   flex: 1;
 }
 .reviewing [data-control='seek'] {
-  --c: #ec9e4c;
+  --c: var(--caution);
 }
 
 /* Solo menus open over the middle of the field. */
@@ -412,22 +523,90 @@
   position: fixed;
   inset: 50% auto auto 50%;
   transform: translate(-50%, -50%);
-  padding: 16px;
-  max-height: calc(100dvh - 32px);
+  max-height: calc(100dvh - 112px);
   overflow: auto;
   font-family: var(--font);
   box-shadow:
     var(--lift),
-    0 0 0 100vmax #0608098c;
+    0 0 0 100vmax #080808a6;
 }
 #viewMenu {
-  width: min(360px, 100vw - 32px);
+  width: min(780px, 100vw - 32px);
+  padding: 26px 28px 20px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 22px 36px;
 }
 #speeds {
-  min-width: min(240px, 100vw - 32px);
+  width: min(330px, 100vw - 32px);
+  padding: 18px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--seam);
+}
+#speeds:has(:nth-child(7)) {
+  grid-template-columns: repeat(4, 1fr);
+}
+#speeds button {
+  width: 100%;
+  height: 60px;
+  font: 500 20px var(--data);
+  background: var(--raised);
+}
+#speeds button:is(:hover, [aria-pressed='true']) {
+  background: var(--signal);
+  color: var(--on-signal);
+}
+.menuHead,
+.menuFoot {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.menuHead h2 {
+  font-size: 34px;
+  line-height: 1;
+  letter-spacing: -0.045em;
+}
+.menu .menuHead button {
+  width: 40px;
+  margin: -8px -10px -8px 0;
+}
+.menuFoot {
+  justify-content: space-between;
+}
+.menuFoot a {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 40px;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--ink);
+  text-decoration: none;
+}
+.menuFoot a .icon {
+  width: 14px;
+  height: 14px;
+}
+.menuFoot a:hover {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
 }
 body:has(.menu:not([hidden])) :is(header, .transport, aside):has(.menu:not([hidden])) {
   z-index: 9;
+}
+@media (max-width: 700px) {
+  #viewMenu {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+    padding: 18px 18px 10px;
+  }
+  .menuHead h2 {
+    font-size: 27px;
+  }
 }
 @supports (appearance: base-select) {
   body [data-slot='native-select'],
@@ -461,7 +640,7 @@ body:has(.menu:not([hidden])) :is(header, .transport, aside):has(.menu:not([hidd
     background: var(--mist-700);
   }
   [data-slot='native-select'] option:checked {
-    color: var(--teal);
+    color: var(--ink);
   }
   [data-slot='native-select']::picker-icon {
     color: var(--secondary);

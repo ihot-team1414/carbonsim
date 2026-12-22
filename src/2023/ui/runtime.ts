@@ -1,3 +1,4 @@
+import { SoloPad } from '../../../shared/ui/gamepad'
 import { setRange } from '../../../shared/ui/RangeControl'
 import {
   showOwners,
@@ -324,6 +325,7 @@ function openField(first?: typeof cycle) {
 }
 const speedLabel = DRIVE_SPEED.toFixed(2) + ' m/s'
 $('.speed-scale span:last-child').textContent = speedLabel
+const gamepad = new SoloPad()
 const controller = driveController('pressed')
 const { keys } = controller
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
@@ -452,6 +454,13 @@ function updateTarget() {
   const changedPickup = !live && command.c.preferredPickup && !command.c.loose
   $('#pickupUsed').textContent = changedPickup ? 'Using ' + sourceTitle(command.c) : ''
   $('#destination').textContent = n ? nodeTitle(n) : 'No open target'
+  const prompt = $('#drivePrompt')
+  prompt.hidden = !idle || !n
+  if (idle && n) {
+    prompt.dataset.cargo = config.piece
+    $('#soloTask').textContent = (driver.held ? 'Score ' : 'Intake ') + config.piece
+    $('#soloTarget').textContent = driver.held ? nodeTitle(n) : sourceTitle(config)
+  }
   setActive('[data-id]', (b) => Number(b.dataset.id) === id)
   setActive('[data-row]', (b) => Number(b.dataset.row) === n?.row)
   $('#snap').setAttribute('aria-pressed', String(autoSnap))
@@ -1751,6 +1760,13 @@ $('#preload').onclick = () => {
   dirty = true
 }
 $('#pickup').onclick = action
+$('#soloAction').onclick = action
+$('#soloInput').onclick = () => {
+  panel(true)
+  const controller = $<HTMLDetailsElement>('#soloController')
+  controller.open = true
+  controller.querySelector('summary')?.focus()
+}
 window.addEventListener('blur', () => {
   controller.clear()
   driver.halt()
@@ -2679,6 +2695,21 @@ function update() {
 }
 let last = 0
 function frame(now: number) {
+  const pad = gamepad.poll(manual() && !dialog.open && !onStop)
+  if (pad) {
+    if (gamepad.pressed(12)) aimAt(clamp(aim.row - 1, 0, 2))
+    if (gamepad.pressed(13)) aimAt(clamp(aim.row + 1, 0, 2))
+    if (gamepad.pressed(14)) aimAt(aim.row, -1)
+    if (gamepad.pressed(15)) aimAt(aim.row, 1)
+    if (gamepad.pressed(3)) aimAt(0)
+    if (gamepad.pressed(2)) aimAt(1)
+    if (gamepad.pressed(1)) aimAt(2)
+    if (gamepad.pressed(8) && !driver.held) {
+      const other = config.piece === 'cone' ? 'cube' : 'cone'
+      document.querySelector<HTMLButtonElement>('[data-piece="' + other + '"]')?.click()
+    }
+    if (gamepad.pressed(0) || gamepad.pressed(5)) action()
+  }
   if (manual() && !dialog.open) {
     if (onStop) controller.clear()
     const dt = last ? Math.min(0.06, (now - last) / 1000) : 0
@@ -2695,7 +2726,16 @@ function frame(now: number) {
       keys,
       dt,
       assist ? prediction : undefined,
-      traffic.enabled || settling || rolling || keys.size || vx || vz || omega
+      traffic.enabled ||
+        settling ||
+        rolling ||
+        keys.size ||
+        pad?.forward ||
+        pad?.right ||
+        pad?.turn ||
+        vx ||
+        vz ||
+        omega
         ? (elapsed, h) => {
             if (traffic.enabled) {
               bumpers.advance(driver, config, traffic.replay.at, traffic.now + elapsed, h)
@@ -2711,6 +2751,7 @@ function frame(now: number) {
             scene?.driveArm(driver, config, h)
           }
         : undefined,
+      pad && !onStop ? { ...pad, lock: gamepad.down(4), fine: gamepad.down(6) } : undefined,
     )
     if (config !== previous || occupied !== match.scores.size || (rolling && !floorCubes.rolling))
       controls()

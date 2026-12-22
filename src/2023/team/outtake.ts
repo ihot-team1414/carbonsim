@@ -3,6 +3,7 @@ import { fixedSteps } from '../../../shared/sim'
 import { fk, grip, objectRoll, type Piece, type Pose } from '../kinematics'
 import { nominalExit } from '../pieceMotion'
 import { terrainPose, terrainHeight } from '../terrain'
+import type { DisplayPiece } from './placement'
 import type { Cargo } from './feeds'
 
 const { cos, sin, hypot, abs, max } = Math
@@ -52,6 +53,19 @@ export class Outtakes {
       tilts: ground.tilts,
     })
     return item
+  }
+
+  // A lost feed clears the lip towards the carpet with the same gravity,
+  // bumper contacts and settling behavior as a driver ejection.
+  missChute({ x, y, z, roll }: DisplayPiece, vy: number, vz: number) {
+    this.active.push({
+      item: { x, z, piece: 'cone' },
+      body: { x, z, yaw: Math.PI / 2, omega: 0, vx: 0, vz, half: 0.15, mass: 0.65 },
+      y,
+      vy,
+      roll,
+      tilts: [0, 0],
+    })
   }
 
   step(dt: number, robots: Body[], floor: Cargo[]) {

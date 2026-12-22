@@ -12,7 +12,7 @@ import {
 } from '../../../shared/ui/components'
 import { useRef, useState, useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
-import { X } from 'lucide-react'
+import { Close } from '../../../shared/ui/icons'
 import { defaultLimits } from '../../../shared/physics'
 import { clockText } from '../../../shared/ui'
 import { store } from '../../../shared/ui/store'
@@ -44,6 +44,7 @@ export function DetailsGuide() {
   return (
     <dialog
       id="simulationGuide"
+      className="paper"
       aria-labelledby="guideTitle"
       onClose={() => select('Match')}
       onClick={(e) => {
@@ -64,7 +65,7 @@ export function DetailsGuide() {
           aria-label="Close simulation details"
           onClick={(e) => e.currentTarget.closest('dialog')?.close()}
         >
-          <X className="icon" />
+          <Close />
         </Button>
       </div>
       <div className="guideTopics" role="group" aria-label="Simulation topics">

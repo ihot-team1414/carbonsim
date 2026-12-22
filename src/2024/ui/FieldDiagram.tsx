@@ -15,7 +15,7 @@ import {
 import type { Frame } from '../replay'
 import { tacticName } from './MatchOptions'
 
-const colors = { blue: '#55aaff', red: '#ff7888' }
+const colors = { blue: '#1f5bf0', red: '#d4212f' }
 const points = (path: readonly XZ[]) => path.map((p) => `${p.x},${p.z}`).join(' ')
 const { blue, red } = SOURCES
 const boundary = points([{ x: 0, z: 0 }, { x: LENGTH, z: 0 }, blue.a, blue.b, red.b, red.a])
@@ -32,10 +32,10 @@ export function FieldDiagram({ frame }: { frame: Frame }) {
           aria-label="Field positions at this instant"
           viewBox={`-.35 -.35 ${LENGTH + 0.7} ${WIDTH + 0.7}`}
         >
-          <polygon points={boundary} fill="#1e272e" stroke="#66757e" strokeWidth=".056" />
+          <polygon points={boundary} fill="var(--surface)" />
           <path
             d={`M${LENGTH / 2} 0V${WIDTH}`}
-            stroke="#95a2ab"
+            stroke="var(--mist-500)"
             strokeDasharray=".2 .15"
             strokeWidth=".04"
           />
@@ -57,18 +57,18 @@ export function FieldDiagram({ frame }: { frame: Frame }) {
                 <path
                   d={'M' + points([...posts, posts[0]])}
                   strokeWidth=".06"
-                  stroke="#829198"
+                  stroke="var(--mist-500)"
                   fill="none"
                 />
                 {posts.map((p, i) => (
-                  <circle key={i} cx={p.x} cy={p.z} r=".16" fill="#89949b" stroke="none" />
+                  <circle key={i} cx={p.x} cy={p.z} r=".16" fill="var(--mist-500)" stroke="none" />
                 ))}
               </g>
             )
           })}
           <polyline
             points={points(frame.path)}
-            stroke="#60dfbe"
+            stroke="var(--ink)"
             strokeWidth=".115"
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -82,7 +82,7 @@ export function FieldDiagram({ frame }: { frame: Frame }) {
                 cx={n.x}
                 cy={n.z}
                 r={NOTE_RADIUS}
-                stroke="#ffa04c"
+                stroke="#ff5a1f"
                 strokeWidth=".105"
                 fill="none"
               />
@@ -99,10 +99,10 @@ export function FieldDiagram({ frame }: { frame: Frame }) {
                       y="-.49"
                       width=".98"
                       height=".98"
-                      rx=".14"
+                      rx=".04"
                       fill={color}
-                      stroke={name === '1414' ? 'white' : '#0c1114'}
-                      strokeWidth=".08"
+                      stroke={name === '1414' ? 'var(--ink)' : 'none'}
+                      strokeWidth=".1"
                     />
                     <path d="M.54 .17L.77 0 .54 -.17Z" fill={color} />
                   </g>
@@ -112,7 +112,7 @@ export function FieldDiagram({ frame }: { frame: Frame }) {
                     y="14"
                     fontSize={name === '1414' ? 35 : 44}
                     fontWeight="800"
-                    fill="#071220"
+                    fill="white"
                   >
                     {name}
                   </text>
@@ -121,8 +121,8 @@ export function FieldDiagram({ frame }: { frame: Frame }) {
                       cx=".42"
                       cy="-.43"
                       r=".155"
-                      fill="#101619"
-                      stroke="#ffa04c"
+                      fill="white"
+                      stroke="#ff5a1f"
                       strokeWidth=".1"
                     />
                   )}

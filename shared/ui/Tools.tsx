@@ -1,15 +1,17 @@
 import { Button, NativeSelect, NativeSelectOption, NativeSelectOptGroup } from './components'
 import { useEffect, useSyncExternalStore, type ReactNode } from 'react'
 import {
-  Camera,
+  ArrowLeft,
+  CameraIcon,
   ChevronDown,
-  Gamepad2,
-  Layers,
-  LocateFixed,
-  Maximize,
+  Close,
+  Fullscreen,
   Minus,
   Plus,
-} from 'lucide-react'
+  Recenter,
+  Setup,
+  View,
+} from './icons'
 import { cameras, popover, speedControl, zoomControl, panel, closeMenus } from './chrome'
 import { menuUrl } from './Launch'
 import type { store } from './store'
@@ -30,11 +32,11 @@ export function Rate() {
         onClick={() => popover.publish(open ? null : 'speeds')}
       >
         <span>{speed}×</span>
-        <ChevronDown className="icon" />
+        <ChevronDown />
       </Button>
-      <div className="menu" id="speeds" hidden={!open}>
+      <div className="menu paper" id="speeds" hidden={!open}>
         {rates.map((r) => (
-          <Button key={r} onClick={() => choose(r)}>
+          <Button key={r} aria-pressed={r === speed} onClick={() => choose(r)}>
             {r}×
           </Button>
         ))}
@@ -74,88 +76,99 @@ export function Tools({
           aria-expanded={open}
           onClick={() => popover.publish(open ? null : 'viewMenu')}
         >
-          <Camera className="icon" />
+          <View />
+          <span>View</span>
         </Button>
-        <div className="menu" id="viewMenu" hidden={!open}>
-          <a className="menuExit" href={menuUrl()}>
-            ← Main menu
-          </a>
-          {season}
-          <div className="menu-title">
-            <Camera className="icon" /> Camera
+        <div className="menu paper" id="viewMenu" hidden={!open}>
+          <div className="menuHead">
+            <h2>View</h2>
             <span id="fps" title="Rendered frames per second">
               — FPS
             </span>
-          </div>
-          {director}
-          <div id="stationWrap" className="selectWrap">
-            <NativeSelect
-              id="station"
-              aria-label="Pin camera to a station"
-              value={station ?? ''}
-              onChange={(e) => pin(e.target.value)}
+            <Button
+              aria-label="Close view menu"
+              onClick={() => {
+                document.getElementById('view')?.focus()
+                closeMenus()
+              }}
             >
-              <NativeSelectOption value="">Pin to a field station…</NativeSelectOption>
-              {['Blue', 'Red'].map((side) => (
-                <NativeSelectOptGroup key={side} label={side + ' alliance'}>
-                  {stations
-                    .filter((s) => s.id.startsWith(side.toLowerCase() + '-'))
-                    .map((s) => (
-                      <NativeSelectOption key={s.id} value={s.id}>
-                        {side} · {s.name}
-                      </NativeSelectOption>
-                    ))}
-                </NativeSelectOptGroup>
-              ))}
-            </NativeSelect>
-            <ChevronDown className="icon" />
+              <Close />
+            </Button>
           </div>
-          <div id="views">
-            {views.map((v) => (
-              <Button
-                key={v}
-                className={v === view ? 'on' : ''}
-                aria-pressed={v === view}
-                onClick={() => select(v)}
+          <div className="menuCamera">
+            {director}
+            <div id="stationWrap" className="selectWrap">
+              <NativeSelect
+                id="station"
+                aria-label="Pin camera to a station"
+                value={station ?? ''}
+                onChange={(e) => pin(e.target.value)}
               >
-                {v}
+                <NativeSelectOption value="">Pin to a field station…</NativeSelectOption>
+                {['Blue', 'Red'].map((side) => (
+                  <NativeSelectOptGroup key={side} label={side + ' alliance'}>
+                    {stations
+                      .filter((s) => s.id.startsWith(side.toLowerCase() + '-'))
+                      .map((s) => (
+                        <NativeSelectOption key={s.id} value={s.id}>
+                          {side} · {s.name}
+                        </NativeSelectOption>
+                      ))}
+                  </NativeSelectOptGroup>
+                ))}
+              </NativeSelect>
+              <ChevronDown />
+            </div>
+            <div id="views">
+              {views.map((v) => (
+                <Button
+                  key={v}
+                  className={v === view ? 'on' : ''}
+                  aria-pressed={v === view}
+                  onClick={() => select(v)}
+                >
+                  <CameraIcon name={v} />
+                  {v}
+                </Button>
+              ))}
+            </div>
+            <div className="menu-tools">
+              <Button id="home" title="Reset view (H)" aria-label="Reset view">
+                <Recenter />
               </Button>
-            ))}
+              <Button
+                id="minus"
+                title="Zoom out (−)"
+                aria-label="Zoom out"
+                onClick={() => zoom(1 / 0.82)}
+              >
+                <Minus />
+              </Button>
+              <Button id="plus" title="Zoom in (+)" aria-label="Zoom in" onClick={() => zoom(0.82)}>
+                <Plus />
+              </Button>
+              <Button
+                id="fullscreen"
+                title="Fullscreen (F)"
+                aria-label="Fullscreen"
+                hidden={!document.fullscreenEnabled}
+                onClick={() =>
+                  document.fullscreenElement
+                    ? document.exitFullscreen()
+                    : document.documentElement.requestFullscreen()
+                }
+              >
+                <Fullscreen />
+              </Button>
+            </div>
           </div>
-          <div className="menu-tools">
-            <Button id="home" title="Reset view (H)" aria-label="Reset view">
-              <LocateFixed className="icon" />
-            </Button>
-            <Button
-              id="minus"
-              title="Zoom out (−)"
-              aria-label="Zoom out"
-              onClick={() => zoom(1 / 0.82)}
-            >
-              <Minus className="icon" />
-            </Button>
-            <Button id="plus" title="Zoom in (+)" aria-label="Zoom in" onClick={() => zoom(0.82)}>
-              <Plus className="icon" />
-            </Button>
-            <Button
-              id="fullscreen"
-              title="Fullscreen (F)"
-              aria-label="Fullscreen"
-              hidden={!document.fullscreenEnabled}
-              onClick={() =>
-                document.fullscreenElement
-                  ? document.exitFullscreen()
-                  : document.documentElement.requestFullscreen()
-              }
-            >
-              <Maximize className="icon" />
-            </Button>
+          <div className="menuLayers">{children}</div>
+          <div className="menuFoot">
+            <a href={menuUrl()}>
+              <ArrowLeft /> Main menu
+            </a>
+            {season}
           </div>
-          <div className="menu-title">
-            <Layers className="icon" />
-            Layers
-          </div>
-          {children}
         </div>
       </div>
       <Button
@@ -165,7 +178,8 @@ export function Tools({
         aria-controls="controls"
         aria-expanded={expanded}
       >
-        <Gamepad2 className="icon" />
+        <Setup />
+        <span>Setup</span>
       </Button>
     </div>
   )
@@ -173,11 +187,11 @@ export function Tools({
 export function Axes() {
   return (
     <svg viewBox="-35 -35 70 70" id="xyz" width="65" height="65">
-      {['#ef655a', '#22a184', '#0779e1'].map((c, i) => (
+      {['#e5404a', '#3f9b46', '#2f6bf2'].map((c, i) => (
         <g key={c}>
           <line stroke={c} strokeWidth="1.8" />
           <g>
-            <circle fill={c} r="8" />
+            <rect fill={c} x="-8" y="-8" width="16" height="16" />
             <text y="3.5" textAnchor="middle" fill="white">
               {'XYZ'[i]}
             </text>

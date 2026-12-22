@@ -53,10 +53,10 @@ export function Driving({ review, index: i }: { review: Review; index: number })
         aria-label="Recorded route with the last six seconds highlighted"
         viewBox={[FIELD_MIN_X, FIELD_MIN_Z, width, depth].join(' ')}
       >
-        <rect x={FIELD_MIN_X} y={FIELD_MIN_Z} width={width} height={depth} fill="#101415" />
+        <rect x={FIELD_MIN_X} y={FIELD_MIN_Z} width={width} height={depth} fill="var(--surface)" />
         <path
           d={'M' + FIELD_CENTER_X + ' ' + FIELD_MIN_Z + 'v' + depth}
-          stroke="#ffffff40"
+          stroke="var(--mist-600)"
           strokeWidth={0.06}
         />
         {stations.map((s) => (
@@ -71,8 +71,8 @@ export function Driving({ review, index: i }: { review: Review; index: number })
           />
         ))}
         <g fill="none" strokeLinejoin="round" strokeLinecap="round">
-          <polyline points={trace.path} stroke="#6f7e83" strokeWidth={0.065} />
-          <polyline points={recent} stroke="var(--teal)" strokeWidth={0.15} />
+          <polyline points={trace.path} stroke="var(--mist-500)" strokeWidth={0.065} />
+          <polyline points={recent} stroke="var(--ink)" strokeWidth={0.15} />
         </g>
         <g transform={'translate(' + b.x + ' ' + b.z + ') rotate(' + (b.yaw * 180) / Math.PI + ')'}>
           <rect
@@ -81,10 +81,10 @@ export function Driving({ review, index: i }: { review: Review; index: number })
             width={2 * b.half}
             height={2 * b.half}
             fill={i < 3 ? 'var(--blue)' : 'var(--red)'}
-            stroke="white"
+            stroke="var(--ink)"
             strokeWidth={0.07}
           />
-          <path d="M-.12 -.24L.25 0L-.12 .24Z" fill="#0b121b" />
+          <path d="M-.12 -.24L.25 0L-.12 .24Z" fill="var(--canvas)" />
         </g>
       </svg>
       <div>
@@ -101,9 +101,8 @@ export function Driving({ review, index: i }: { review: Review; index: number })
             stroke={i < 3 ? 'var(--blue)' : 'var(--red)'}
             strokeWidth={2}
           />
-          <path d={'M' + cursor + ' 0v100'} stroke="var(--teal)" strokeWidth={3} />
+          <path d={'M' + cursor + ' 0v100'} stroke="var(--ink)" strokeWidth={2} />
         </svg>
-        <p>Scrub to follow the last six seconds of travel in teal.</p>
       </div>
     </div>
   )

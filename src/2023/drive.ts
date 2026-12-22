@@ -63,16 +63,18 @@ export class Driver {
     seconds: number,
     traffic?: Forecast,
     contact?: (elapsed: number, dt: number) => void,
+    pad?: { forward: number; right: number; turn: number; lock: boolean; fine: boolean },
   ) {
     const value = (k: string) => Number(keys.has(k))
-    const fine = keys.has('ShiftLeft') || keys.has('ShiftRight')
-    const x = value('KeyD') - value('KeyA'),
-      z = value('KeyS') - value('KeyW')
+    const fine = pad?.fine || keys.has('ShiftLeft') || keys.has('ShiftRight')
+    const x = pad?.lock ? 0 : value('KeyD') - value('KeyA') || pad?.right || 0,
+      z = pad?.lock ? 0 : value('KeyS') - value('KeyW') || -(pad?.forward ?? 0),
+      turn = pad?.lock ? 0 : value('KeyE') - value('KeyQ') || pad?.turn || 0
     const v = (fine ? 0.4 : DRIVE_SPEED) / max(1, hypot(x, z))
     const goal = {
       vx: x * v,
       vz: z * v,
-      omega: (fine ? 0.45 : 3.3) * (value('KeyE') - value('KeyQ')),
+      omega: (fine ? 0.45 : 3.3) * turn,
     }
     // Live keeps the arm folded. Releasing the keys, selecting fine
     // control or disabling assist cancels any pending bumper response.

@@ -1,6 +1,6 @@
 # Team 1414 simulation library
 
-Both games import TypeScript directly from this folder. The package is private and has no dependency on either season. Run the physics and planning modules in Bun without loading WebGL. The browser modules use React, Three.js and Lucide icons. The interface uses KMR Waldenburg when available, with Inter bundled through Vite as the fallback. This is a source package. It has no publish or compile step of its own.
+Both games import TypeScript directly from this folder. The package is private and has no dependency on either season. Run the physics and planning modules in Bun without loading WebGL. The browser modules use React and Three.js. Icons are drawn on one 20-unit grid in [icons.tsx](ui/icons.tsx). The interface uses KMR Waldenburg when available, with Inter bundled through Vite as the fallback. This is a source package. It has no publish or compile step of its own.
 
 ## Choose a starting point
 
@@ -18,7 +18,7 @@ Take the [2024 game](../src/2024/game.ts) as the smallest complete example. Carb
 
 ## Interface components
 
-Both seasons use the themed [shadcn/ui primitives](ui/components/index.ts). Import controls from `shared/ui/components`. [Theme tokens](ui/theme.css) and the Tailwind Vite plugin are shared with the portable builds. Utilities are generated for the component sources only, with preflight disabled to preserve canvas and instrument sizing. Keep season layouts in the season UI stylesheets. The native select and table variants keep their original DOM structure so the adapters can bind by ID. After adding a primitive, check the [registry aliases](../components.json), component exports and both Vite builds.
+Both seasons use the themed [shadcn/ui primitives](ui/components/index.ts). Import controls from `shared/ui/components`. [Theme tokens](ui/theme.css) and the Tailwind Vite plugin are shared with the portable builds. Utilities are generated for the component sources only, with preflight disabled to preserve canvas and instrument sizing. Keep season layouts in the season UI stylesheets. The native select and table variants keep their original DOM structure so the adapters can bind by ID. Surfaces are black over the field by default. Add the `paper` class to a menu, guide or poster and every token inside it resolves to the light set. `--signal` marks the main action and the current selection. Color is reserved for alliances and game pieces. After adding a primitive, check the [registry aliases](../components.json), component exports and both Vite builds.
 
 ## Drive a new body
 

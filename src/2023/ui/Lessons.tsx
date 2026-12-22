@@ -10,7 +10,7 @@ import {
 import { Load, Modules, Motors } from './Instruments'
 import { useSyncExternalStore, type CSSProperties } from 'react'
 import { flushSync } from 'react-dom'
-import { RotateCcw, Play } from 'lucide-react'
+import { Restart, Play } from '../../../shared/ui/icons'
 import { store } from '../../../shared/ui/store'
 import {
   GRID,
@@ -70,7 +70,7 @@ export function Slider({
   value,
   unit,
   step = 1,
-  color = 'var(--teal)',
+  color = 'var(--signal)',
 }: {
   id: string
   label: string
@@ -101,7 +101,7 @@ function Kinematics({ lab, piece, forward, colors }: Extract<Lesson, { tab: 'kin
       <div className="heading">
         <h1>Kinematics</h1>
         <Button id="resetLab" title="Reset lab">
-          <RotateCcw className="icon" />
+          <Restart />
         </Button>
       </div>
       <div className="seg">
@@ -115,7 +115,7 @@ function Kinematics({ lab, piece, forward, colors }: Extract<Lesson, { tab: 'kin
       <p>
         {forward
           ? 'Set three joint angles and watch where the gripper lands. The elbow and wrist angles are relative to the link before them.'
-          : 'Drag the blue target or set a grip point and pitch. The solver subtracts the tool offset, then finds the two angles that put the wrist there.'}
+          : 'Drag the white target or set a grip point and pitch. The solver subtracts the tool offset, then finds the two angles that put the wrist there.'}
       </p>
       {forward ? (
         names.map((name, i) => (
@@ -173,7 +173,7 @@ function Planning({ cycle, config }: PlanProps) {
       <div className="heading">
         <h1>Path planning</h1>
         <Button id="resetPlan" title="Reset planner">
-          <RotateCcw className="icon" />
+          <Restart />
         </Button>
       </div>
       <p>
@@ -244,7 +244,7 @@ function Planning({ cycle, config }: PlanProps) {
           'Direct interpolation clears this deployment.'
         ) : (
           <>
-            <b style={{ color: '#ff8b6d' }}>Red</b> is direct interpolation.{' '}
+            <b style={{ color: 'var(--red)' }}>Red</b> is direct interpolation.{' '}
             {peak > config.limit ? 'Peak ' + num(peak) + ' m exceeds the limit.' : error + '.'}{' '}
             <b style={{ color: 'var(--blue)' }}>Blue</b> uses A* with {route.length - 2}{' '}
             intermediate poses.
@@ -275,7 +275,7 @@ function Dynamics({ cycle, config }: PlanProps) {
       <div className="heading">
         <h1>Dynamics</h1>
         <Button id="resetPower" title="Reset estimates">
-          <RotateCcw className="icon" />
+          <Restart />
         </Button>
       </div>
       <p>
@@ -312,7 +312,7 @@ function Dynamics({ cycle, config }: PlanProps) {
           Intake
         </Button>
         <Button className="secondary" id="watchExit">
-          <Play className="icon" /> Replay release
+          <Play /> Replay release
         </Button>
       </div>
       <p className="note">

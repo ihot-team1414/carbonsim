@@ -1,3 +1,4 @@
+import type { ConeChute } from './chutes'
 import { cubeBumpers } from '../cubeBumpers'
 import { cubeBody, support } from '../cubeTumble'
 import { playerToss, throwFor } from '../cubeThrow'
@@ -38,7 +39,10 @@ export class CubeFeeds {
   private count = [0, 0]
   private active: Toss[] = []
   private probe: ReturnType<typeof cubeBumpers>
-  constructor(robots: Body[]) {
+  constructor(
+    robots: Body[],
+    private chutes: ConeChute[],
+  ) {
     // Only extrapolate across this control tick. Substeps see moving pads.
     const bodies = robots.map((b) => ({ ...b }))
     this.probe = cubeBumpers((t) => {
@@ -57,7 +61,7 @@ export class CubeFeeds {
 
   step(time: number, dt: number, floor: Cargo[], moving: () => Cargo[] = () => []) {
     for (const source of [0, 1]) {
-      if (time < this.next[source]) continue
+      if (time < this.next[source] || this.chutes[source].piece) continue
       // Count by current position, including loose and outtaken cubes. The
       // midfield staging marks and the opposite loading lane don't count.
       const inLane = (p: Cargo) =>

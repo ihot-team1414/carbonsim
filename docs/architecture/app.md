@@ -49,6 +49,17 @@ The screenshots show one local run with Pilot 14 in the Blue 2 driver seat. Use 
 5. [The input loop](../../src/2023/ui/team/runtime.ts) samples keyboard and gamepads. The [Session](../../src/2023/team/session.ts) advances in 1/60 s increments. During play the server sends roughly 30 updates per second, including input acknowledgments and heading references. [Prediction](../../src/2023/team/prediction.ts) replays at most 180 ms of steering on the local display, backing off around other robots, impacts, assist and stale packets. Replay, scoring, rumble and coaching use the authoritative frames.
 6. At the horn the simulation freezes the final lineup and [results](../../src/2023/team/results.ts). The server sends the compressed tape to the captain and keeps it available for a replacement captain until publication or reset. Rematch starts a new game with the current seats. Solo practice and Encore retain their own clocks.
 
+### Input, motion and connection checks
+
+[Stick response](../../shared/sim/gamepad.ts) converts raw axes into field commands. [Browser preferences](../../shared/ui/gamepad.ts) apply across Solo drive and multiplayer. [Controller assignments](../../src/2023/ui/team/controllerSettings.ts) keep browser device identities separate from the server’s seats. Only send controls for occupied roles. A replacement socket clears the previous input even if the old socket has yet to close.
+
+[Single substations](../../src/2023/team/chutes.ts) advance once per tick. The cone travels in the existing display piece list after the floor entries until it reaches the wrist. Replays keep the same transfer and miss timing. [Arm compliance](../../src/2023/renderer/team/armFlex.ts) uses measured frames so camera movement and prediction corrections cannot excite the springs. The renderer resets on a seek. Animation never changes the scoring pose.
+
+[Replay compression](../../server/replay.ts) serializes small batches of frames through gzip at the horn. This keeps one room’s recording from blocking the others. After building, use these local checks without creating a Vercel room or posting a public match.
+
+- `node tools/gamepad-browser.mjs` exercises reconnects, changed indices, saved preferences and both solo games in Chrome with synthetic devices and a mock rumble helper.
+- `node --experimental-strip-types tools/arena-stress.mjs --rooms=10 --players=16 --seconds=15` checks room joins, server input acknowledgements and snapshot gaps. Use `--rtt=120` to inject round-trip delay or `--full` to run through replay delivery. These measurements exclude real internet conditions and browser rendering.
+
 ### Drive coach audio
 
 The simulation supplies the plan. [Commentary](../../src/2023/ui/team/commentary.ts) tracks the followed robot’s motion, assignments and recent speech. During playback, keep calling `choose` with `busy` set so changes are observed. [Audio](../../src/2023/ui/team/sound.ts) checks whether the active cue still applies, then evaluates an optional follow-up against the latest frame after the first clip ends. [Phrases](../../src/2023/ui/team/calls.ts), clip offsets and the audio track must stay in sync. No gameplay data goes to a voice service. Run `bun test tests/teamCoach.test.ts tests/teamEndgame.test.ts` for the coach and scoring checks.

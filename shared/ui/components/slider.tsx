@@ -47,7 +47,7 @@ function Slider({
           aria-label={props['aria-label']}
           aria-valuetext={props['aria-valuetext']}
           key={index}
-          className="block h-4 w-1.5 shrink-0 rounded-sm bg-white transition-colors hover:bg-primary disabled:pointer-events-none disabled:opacity-50"
+          className="block h-4 w-1.5 shrink-0 rounded-none bg-foreground transition-colors disabled:pointer-events-none disabled:opacity-50"
         />
       ))}
     </SliderPrimitive.Root>

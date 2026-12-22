@@ -14,9 +14,12 @@ export function rumbleControls(enabled: HTMLInputElement) {
   document.getElementById('usbHelp')!.hidden = !canUseUSB
   const storage = 'carbon.team.usb'
   let padIndex = -1
+  let deviceId = ''
+  const identity = storage + '.device'
   if (canUseUSB) {
     try {
       const saved = localStorage.getItem(storage)
+      deviceId = localStorage.getItem(identity) ?? ''
       if (saved !== null && /^\d+$/.test(saved)) padIndex = Number(saved)
     } catch {
       /* Preference is optional. */
@@ -26,11 +29,17 @@ export function rumbleControls(enabled: HTMLInputElement) {
   let pads: Gamepad[] = []
   let key = ''
   let revision = 0
+  let retry: number | undefined
+  let attempts = 0
+  let connected = false
   const say = (message: string) => {
     state.textContent = message
   }
   const usbError = 'Open Carbon Xbox Rumble on this Mac, allow local network access and press Test.'
   function disconnect() {
+    window.clearTimeout(retry)
+    attempts = 0
+    connected = false
     socket?.close()
     socket = undefined
     revision++
@@ -43,6 +52,7 @@ export function rumbleControls(enabled: HTMLInputElement) {
       return
     }
     if (socket?.readyState === WebSocket.CONNECTING) return
+    window.clearTimeout(retry)
     say('Connecting to Carbon Xbox Rumble…')
     let client: WebSocket
     try {
@@ -57,8 +67,12 @@ export function rumbleControls(enabled: HTMLInputElement) {
     }
     client.onmessage = ({ data }) => {
       if (socket !== client) return
-      if (data === 'ready' || data === 'pulse') say('Xbox USB connected · Pad ' + (padIndex + 1))
-      else if (data === 'missing') say('Plug in your Xbox Series controller by USB and press Test.')
+      if (data === 'ready' || data === 'pulse') {
+        connected = true
+        attempts = 0
+        say('Xbox USB connected · Pad ' + (padIndex + 1))
+      } else if (data === 'missing')
+        say('Plug in your Xbox Series controller by USB and press Test.')
       else if (data === 'multiple')
         say('Connect just one wired Xbox Series controller to use the helper.')
       else if (data === 'error') say('USB write failed. Reconnect the controller and press Test.')
@@ -66,11 +80,16 @@ export function rumbleControls(enabled: HTMLInputElement) {
     client.onclose = () => {
       if (socket !== client) return
       socket = undefined
-      say(usbError)
+      // Retry only a previously working, opted-in local connection. A
+      // denied permission or an absent helper must not prompt in a loop.
+      if (connected && attempts < 5 && pads.some((p) => p.index === padIndex)) {
+        say('Reconnecting to Carbon Xbox Rumble…')
+        retry = window.setTimeout(() => usb(0), 500 * 2 ** attempts++)
+      } else say(usbError)
     }
   }
   function send(pad: FeedbackPad, strength: number) {
-    if (pad.index === padIndex) {
+    if (pad.index === padIndex && (!deviceId || pad.id === deviceId)) {
       // Never open a local connection in response to a remote match event.
       if (socket?.readyState === WebSocket.OPEN) usb(strength)
       return
@@ -93,7 +112,10 @@ export function rumbleControls(enabled: HTMLInputElement) {
   output.onchange = () => {
     output.blur()
     padIndex = Number(output.value)
+    deviceId = pads.find((p) => p.index === padIndex)?.id ?? ''
     try {
+      if (deviceId) localStorage.setItem(identity, deviceId)
+      else localStorage.removeItem(identity)
       if (padIndex < 0) localStorage.removeItem(storage)
       else localStorage.setItem(storage, String(padIndex))
     } catch {
@@ -116,6 +138,19 @@ export function rumbleControls(enabled: HTMLInputElement) {
     if (next === key) return
     key = next
     if (canUseUSB) {
+      if (padIndex >= 0) {
+        const current = pads.find((p) => p.index === padIndex)
+        if (!deviceId && current) deviceId = current.id
+        const matches = pads.filter((p) => p.id === deviceId)
+        if (current?.id !== deviceId && matches.length === 1) {
+          padIndex = matches[0].index
+          try {
+            localStorage.setItem(storage, String(padIndex))
+          } catch {
+            /* Private browsing. */
+          }
+        }
+      }
       const indices = new Set(pads.map((p) => p.index))
       if (padIndex >= 0) indices.add(padIndex)
       if (!indices.size) indices.add(0)

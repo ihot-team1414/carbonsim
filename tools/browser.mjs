@@ -15,6 +15,7 @@ const page = await browser.newPage({
   reducedMotion: 'no-preference',
   viewport: { width: 1440, height: 900 },
 })
+await page.addInitScript(() => Object.defineProperty(navigator, 'getGamepads', { value: () => [] }))
 page.on('pageerror', (e) => {
   console.error(e)
   errors.push(e)
@@ -50,7 +51,7 @@ try {
         () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
       )
     assert.equal(await page.locator('[data-node]').count(), 27)
-    assert.equal(await page.locator('aside').isVisible(), false)
+    await page.locator('aside').waitFor({ state: 'hidden', timeout: 2500 })
     assert.equal(await page.locator('.transport').isVisible(), false)
     assert.equal(await page.locator('.joint:visible').count(), 0)
     assert.equal(await page.locator('#xyz').isVisible(), false)
@@ -157,11 +158,12 @@ try {
         const style = getComputedStyle(el)
         return [style.backgroundColor, style.backdropFilter, style.backgroundImage]
       })
-      assert.deepEqual(look, ['rgb(22, 27, 29)', 'none', 'none'])
+      const background = panel === '#viewMenu' ? 'rgb(243, 243, 240)' : 'rgb(18, 18, 18)'
+      assert.deepEqual(look, [background, 'none', 'none'])
     }
     assert.equal(
       await page.locator('#pickup').evaluate((el) => getComputedStyle(el).backgroundColor),
-      'rgb(72, 222, 210)',
+      'rgb(255, 255, 255)',
     )
     await click('#guide')
     await page.locator('dialog[open]').waitFor({ timeout: 2000 })

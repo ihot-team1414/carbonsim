@@ -2,16 +2,16 @@
 
 :root {
   /* Height of the playback dock on a phone. */
-  --dock: 104px;
+  --dock: 92px;
 }
 header > a.team-mark {
   width: auto;
-  font: 500 21px/1 var(--font);
-  letter-spacing: -0.045em;
+  font: 500 24px/1 var(--font);
+  letter-spacing: -0.055em;
   color: var(--ink);
   text-decoration: none;
 }
-/* Controls stay teal for either alliance. These two follow the match. */
+/* Controls stay neutral for either alliance. These two follow the match. */
 body {
   --home: var(--blue);
   --opponent: var(--red);
@@ -20,20 +20,28 @@ body.red {
   --home: var(--red);
   --opponent: var(--blue);
 }
-#scoreboard .clockStat {
-  color: var(--mist-300);
+/* Each total is a solid block in its alliance color. */
+#scoreboard > :is(.scoreStat, #awayStat) {
+  --side: var(--blue-fill);
+  color: white;
+  background: var(--side);
 }
-#scoreboard :is(#gamePieces, #awayPoints)::before {
-  content: '';
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  background: #4b93f2;
-  margin: 0 7px 2px 0;
+.red #scoreboard > .scoreStat,
+body:not(.red) #scoreboard > #awayStat {
+  --side: var(--red-fill);
 }
-.red #scoreboard #gamePieces::before,
-body:not(.red) #scoreboard #awayPoints::before {
-  background: #e5485c;
+#scoreboard > :is(.scoreStat, #awayStat) b {
+  color: white;
+}
+@media (min-width: 1121px) {
+  #scoreboard > span:is(.scoreStat, #awayStat) {
+    margin-block: -12px;
+    min-width: 88px;
+    padding-inline: 14px;
+  }
+  #scoreboard > #awayStat {
+    margin-left: -22px;
+  }
 }
 #gridTotal.boosted :is(#gridPoints, #gridLabel),
 #boost:enabled {
@@ -51,14 +59,14 @@ body:not(.red) #scoreboard #awayPoints::before {
   padding-bottom: 20px;
 }
 .selectWrap {
-  width: 54%;
+  width: 56%;
 }
 #director,
 #stationWrap {
   width: auto;
 }
 #lineup .heading {
-  min-height: 36px;
+  min-height: 40px;
   margin-bottom: var(--seam);
 }
 #lineup h2 {
@@ -80,9 +88,6 @@ body:not(.red) #scoreboard #awayPoints::before {
 #scouting b {
   color: var(--ink);
 }
-#scouting #livePlan {
-  color: var(--accent-text);
-}
 #scouting #readDetail {
   margin: 8px 0 0;
 }
@@ -100,7 +105,7 @@ body:not(.red) #scoreboard #awayPoints::before {
   padding: 5px 8px;
 }
 :is(#metrics, #rivalStats, #readings, #allWheels) .row:nth-child(odd) {
-  background: #ffffff09;
+  background: var(--stripe);
 }
 :is(#metrics, #rivalStats, #readings, #allWheels) b {
   font-family: var(--data);
@@ -129,10 +134,11 @@ body:not(.red) #scoreboard #awayPoints::before {
 }
 #decisionAction,
 #selectedOption {
-  color: #7fe8c4;
+  color: var(--ink);
 }
 #decisionAction {
-  font-size: 13px;
+  font-size: 19px;
+  letter-spacing: -0.03em;
 }
 #optionsList {
   white-space: pre-wrap;
@@ -153,7 +159,7 @@ body:not(.red) #scoreboard #awayPoints::before {
   color: var(--accent-text);
   min-width: 38px;
   padding: 5px 9px;
-  background: var(--tint);
+  background: var(--raised);
 }
 #decisions {
   position: absolute;
@@ -170,19 +176,19 @@ body:not(.red) #scoreboard #awayPoints::before {
   z-index: 1;
 }
 #decisions [data-tone='collect'] {
-  color: #ffbe75;
+  color: var(--note);
 }
 #decisions [data-tone='score'] {
-  color: #82ebbf;
+  color: var(--ink);
 }
 #decisions [data-tone='defend'] {
-  color: #ceafff;
+  color: var(--cube);
 }
 #decisions [data-tone='recover'] {
-  color: #ffa6ab;
+  color: var(--red);
 }
 #decisions [data-tone='drive'] {
-  color: #90caff;
+  color: var(--blue);
 }
 #decisions > div::before {
   content: '';
@@ -203,30 +209,50 @@ body:not(.red) #scoreboard #awayPoints::before {
   white-space: nowrap;
 }
 
-/* Playback. The bar centres in the open part of the field. */
+/* Playback. One block for play, the current action beside it and the whole
+   match below. The bar centres in the open part of the field. */
 .transport {
   position: absolute;
   bottom: var(--edge);
   left: 0;
   right: var(--rail);
   margin-inline: auto;
-  width: min(580px, calc(100vw - var(--rail) - 2 * var(--edge)));
-  padding: 6px 8px 8px;
+  width: min(660px, calc(100vw - var(--rail) - 2 * var(--edge)));
+  padding: 0 12px 0 0;
   background: var(--surface);
-}
-.transport .scrub {
-  margin: 0;
+  display: grid;
+  grid-template:
+    'play status reset boost rate' 50px
+    'play review review review review' 42px / 92px minmax(0, 1fr) auto auto auto;
   align-items: center;
 }
+.transport > .scrub {
+  display: contents;
+}
 #play {
-  width: 46px;
-  height: 42px;
+  grid-area: play;
+  align-self: stretch;
+  width: auto;
+  height: auto;
+}
+#play .icon {
+  width: 26px;
+  height: 26px;
+}
+#reset {
+  grid-area: reset;
+}
+.scrub button#reset {
+  width: 40px;
+  height: 38px;
 }
 #status {
-  display: grid;
+  grid-area: status;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
   text-align: left;
-  gap: 1px;
-  padding-inline: 10px;
+  padding: 6px 10px 0 18px;
   min-width: 0;
 }
 #status > * {
@@ -235,50 +261,62 @@ body:not(.red) #scoreboard #awayPoints::before {
   text-overflow: ellipsis;
 }
 #action {
-  font: 500 14px var(--data);
+  flex-shrink: 0;
+  max-width: 100%;
+  font: 500 22px/1.2 var(--font);
+  letter-spacing: -0.04em;
   color: var(--ink);
 }
-#boost {
+.scrub button#boost {
+  grid-area: boost;
   width: auto;
-  background: var(--raised);
+  height: 38px;
   padding: 0 12px;
-  font-size: 13px;
+  font-size: 14px;
 }
-#rate {
-  background: var(--raised);
+.transport .popover {
+  grid-area: rate;
+}
+.scrub button#rate {
+  height: 38px;
+  background: none;
 }
 #review {
+  grid-area: review;
   display: flex;
   align-items: center;
-  gap: 8px;
-  font: 500 13px var(--data);
+  gap: 10px;
+  padding-left: 10px;
+  font: 500 14px var(--data);
   color: var(--secondary);
-  padding: 0 0 4px;
 }
 #review button {
   padding-inline: 8px;
-  min-height: 32px;
+  min-height: 34px;
   color: var(--mist-200);
 }
 #elapsed {
   color: var(--ink);
 }
 #review #goLive {
-  background: var(--raised);
-  color: var(--teal);
-  padding-inline: 11px;
+  color: var(--ink);
+  padding-inline: 10px;
 }
 #review #goLive:disabled {
   opacity: 1;
 }
+/* On air is a red square. Behind live it is hollow in tone, ready to press. */
 #goLive::before {
   content: '';
-  background: currentColor;
-  width: 7px;
-  height: 7px;
+  background: #ff3b46;
+  width: 9px;
+  height: 9px;
+}
+.reviewing #goLive::before {
+  background: var(--mist-500);
 }
 .reviewing #review #goLive {
-  color: var(--ink);
+  background: var(--raised);
 }
 #replayTag,
 #reviewNotice {
@@ -352,14 +390,14 @@ body:not(.reviewing) #reviewNotice {
   background: var(--surface);
 }
 #commands button.active {
-  background: var(--mist-100);
-  color: var(--canvas);
+  background: var(--signal);
+  color: var(--on-signal);
 }
 #commands #shoot {
   height: auto;
   grid-area: 2 / 3 / 4 / 4;
-  background: var(--teal);
-  color: var(--on-teal);
+  background: var(--signal);
+  color: var(--on-signal);
 }
 #commands [data-key='KeyC'] {
   grid-column: span 2;
@@ -369,6 +407,15 @@ body:not(.reviewing) #reviewNotice {
 }
 
 /* Match statistics */
+#telemetry > .heading h2 {
+  font-size: 30px;
+  line-height: 1;
+  letter-spacing: -0.045em;
+}
+#matchId {
+  display: block;
+  margin-top: 8px;
+}
 #statViews {
   position: sticky;
   top: 0;
@@ -383,12 +430,12 @@ body:not(.reviewing) #reviewNotice {
 }
 #breakdown > div {
   display: grid;
-  grid-template-columns: 1fr 60px 60px;
+  grid-template-columns: 1fr 88px 88px;
   align-items: center;
-  padding: 7px 8px;
+  padding: 8px;
 }
 #breakdown > div:nth-child(even) {
-  background: #ffffff09;
+  background: var(--stripe);
 }
 #breakdown b {
   text-align: right;
@@ -403,9 +450,8 @@ body:not(.reviewing) #reviewNotice {
   padding-block: 0 14px;
 }
 #breakdown > div:nth-child(2) b {
-  font-size: 34px;
-  line-height: 1;
-  letter-spacing: -0.02em;
+  font: 500 58px/0.9 var(--font);
+  letter-spacing: -0.065em;
 }
 #breakdown > div:nth-child(-n + 2) b {
   color: var(--home);
@@ -420,9 +466,9 @@ body:not(.reviewing) #reviewNotice {
 }
 #homeLine,
 #awayLine {
-  stroke-width: 2;
+  stroke-width: 2.5;
   stroke: var(--home);
-  stroke-linejoin: round;
+  stroke-linejoin: miter;
 }
 #awayLine {
   stroke: var(--opponent);
@@ -450,8 +496,7 @@ body:not(.reviewing) #reviewNotice {
   background: var(--raised);
 }
 #previousMatch {
-  color: var(--accent-text);
-  background: var(--tint);
+  background: var(--raised);
   margin-bottom: 12px;
   text-transform: none;
 }
@@ -485,7 +530,8 @@ body:not(.reviewing) #reviewNotice {
     width: 100%;
     min-height: var(--dock);
     border-radius: 0;
-    padding: 6px 12px max(10px, env(safe-area-inset-bottom));
+    padding: 0 8px env(safe-area-inset-bottom) 0;
+    grid-template-columns: 72px minmax(0, 1fr) auto auto auto;
   }
   aside {
     top: auto;
@@ -511,8 +557,8 @@ body:not(.reviewing) #reviewNotice {
   }
 }
 @media (max-width: 600px) {
-  .transport {
-    padding-inline: 8px;
+  #detail {
+    display: none;
   }
   #scoreboard > #avgStat,
   #boost kbd {
@@ -522,9 +568,12 @@ body:not(.reviewing) #reviewNotice {
     min-width: 58px;
   }
   #status {
-    padding: 0 8px;
+    padding: 4px 8px 0 12px;
   }
-  #boost {
+  #action {
+    font-size: 19px;
+  }
+  .scrub button#boost {
     padding: 0 9px;
   }
   #review {
@@ -534,23 +583,17 @@ body:not(.reviewing) #reviewNotice {
     padding-inline: 5px;
   }
 }
-/* Keep the current action readable between the timeline and controls. */
+/* Keep the current action readable above the timeline and controls. */
 @media (max-width: 420px) {
   :root {
-    --dock: 120px;
+    --dock: 132px;
   }
-  .transport .scrub {
-    grid-template-columns: auto auto 1fr auto;
-  }
-  .transport .scrub > .popover {
-    grid-column: auto;
-  }
-  #status {
-    grid-area: 1 / 1 / 2 / -1;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 8px;
-    align-items: baseline;
-    padding: 0 2px 4px;
+  .transport {
+    grid-template:
+      'status status status status' 36px
+      'review review review review' 40px
+      'play reset boost rate' 56px / minmax(96px, 1fr) auto auto auto;
+    padding-right: 0;
   }
 }
 @media (max-width: 365px) {
@@ -568,7 +611,10 @@ body:not(.reviewing) #reviewNotice {
   }
 }
 @media (max-height: 520px) and (min-width: 421px) {
+  .transport {
+    grid-template-rows: 42px 38px;
+  }
   :root {
-    --dock: 82px;
+    --dock: 80px;
   }
 }

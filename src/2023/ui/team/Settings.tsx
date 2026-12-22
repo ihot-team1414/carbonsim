@@ -1,4 +1,4 @@
-import { Gamepad2, Keyboard, Volume2, ChevronLeft } from 'lucide-react'
+import { PadMonitor } from './PadMonitor'
 import { useSyncExternalStore, useState, useEffect } from 'react'
 import { RangeControl } from '../../../../shared/ui/RangeControl'
 import {
@@ -13,8 +13,9 @@ import {
   NativeSelect,
   NativeSelectOption,
 } from '../../../../shared/ui/components'
-import { controllers, assign, configure, preferences } from './controllerSettings'
+import { controllers, assign, automaticPads, configure, preferences } from './controllerSettings'
 import { Options, optionList } from '../../../../shared/ui/Options'
+import { ArrowLeft } from '../../../../shared/ui/icons'
 export const rumbleOptions = optionList()
 
 export function Settings({ back, open }: { back: () => void; open: boolean }) {
@@ -22,38 +23,42 @@ export function Settings({ back, open }: { back: () => void; open: boolean }) {
   useEffect(() => {
     if (!open) setTab('pads')
   }, [open])
-  const { choices: pads, assigned } = useSyncExternalStore(controllers.subscribe, controllers.read)
+  const {
+    choices: pads,
+    assigned,
+    combined,
+    preferred,
+  } = useSyncExternalStore(controllers.subscribe, controllers.read)
   const setup = useSyncExternalStore(preferences.subscribe, preferences.read)
   const left = setup.translation === 'left'
   return (
     <>
       <Button id="backToSeats" onClick={back}>
-        <ChevronLeft /> Back to seats
+        <ArrowLeft /> Back to seats
       </Button>
-      <h1>Controls &amp; audio</h1>
+      <div>
+        <h1>Controls &amp; audio</h1>
+        {open &&
+          tab === 'pads' &&
+          pads.map(([value]) => {
+            const index = Number(value)
+            const role = ['Driver', 'Operator'].filter((_, i) => assigned[i] === index).join(' + ')
+            return <PadMonitor key={index} index={index} role={role || 'Unassigned'} left={left} />
+          })}
+      </div>
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList aria-label="Control settings">
-          <TabsTrigger value="pads">
-            <Gamepad2 /> Controllers
-          </TabsTrigger>
-          <TabsTrigger value="bindings">
-            <Keyboard /> Bindings
-          </TabsTrigger>
-          <TabsTrigger value="audio">
-            <Volume2 /> Audio
-          </TabsTrigger>
+          <TabsTrigger value="pads">Controllers</TabsTrigger>
+          <TabsTrigger value="bindings">Bindings</TabsTrigger>
+          <TabsTrigger value="audio">Audio</TabsTrigger>
         </TabsList>
         <TabsContent forceMount value="pads">
           <div className="crewTitle">
             <h2>{pads.length ? 'Assign controllers' : 'Connect a controller'}</h2>
-            <span id="padCount" role="status">
-              {pads.length ? pads.length + ' connected' : 'Keyboard ready'}
-            </span>
           </div>
-          <p id="padHelp" hidden={pads.length > 1}>
-            {pads.length
-              ? 'Check your role below. To add another controller, connect it and press any button.'
-              : 'Connect an Xbox or PS5 controller by USB or Bluetooth. Press any button here to detect it.'}
+          <p id="padHelp" hidden={pads.length > 0}>
+            Connect an Xbox or PS5 controller by USB or Bluetooth. Press any button here to detect
+            it.
           </p>
           {!pads.length && (
             <details>
@@ -65,7 +70,22 @@ export function Settings({ back, open }: { back: () => void; open: boolean }) {
               </p>
             </details>
           )}
+          {preferred?.map(
+            (pad, i) =>
+              pad &&
+              assigned[i] < 0 && (
+                <p key={i} role="status">
+                  {i ? 'Operator' : 'Driver'} waiting for {pad.id}. Keyboard active.
+                </p>
+              ),
+          )}
+          {preferred && <Button onClick={automaticPads}>Use automatic assignment</Button>}
           <div hidden={!pads.length}>
+            {combined && (
+              <p>
+                One pad controls both seats. LT places, D-pad up stows and D-pad right balances.
+              </p>
+            )}
             <div id="padPicks" className="padRow">
               {['Driver', 'Operator'].map((role, i) => (
                 <Label key={role}>
@@ -172,7 +192,7 @@ export function Settings({ back, open }: { back: () => void; open: boolean }) {
               <span>Start / Options</span>
               <span>H</span>
               <span>Hold to balance</span>
-              <span>X / □</span>
+              <span>{combined ? 'D-pad right' : 'X / □'}</span>
               <span>Z</span> <span>Drop piece</span>
               <span>RT / R2</span>
               <span>V</span> <b>Operator</b>
@@ -192,26 +212,29 @@ export function Settings({ back, open }: { back: () => void; open: boolean }) {
               <span>G</span> <span>Ground cone</span>
               <span>D-pad down</span>
               <span>↓</span> <span>Stow</span>
-              <span>RB / R1</span>
+              <span>{combined ? 'D-pad up' : 'RB / R1'}</span>
               <span>R</span>
               <span>Place & retract</span>
-              <span>LB / L1</span>
+              <span>{combined ? 'LT / L2' : 'LB / L1'}</span>
               <span>F</span>
             </div>
-            <p>
-              Station · track turns to follow your robot from the driver wall. Station · fixed keeps
-              the same view. Cubic translation gives finer control near center. Rotation is always
-              linear.
-            </p>
-            <p>
-              Drive forward away from your alliance wall. Zero heading sets forward to the robot’s
-              current heading. During the final 30 seconds, hold Balance to return and climb. Before
-              then it only works at your ramp. Hold operator presets for at least 0.1 s. A / ✕ takes
-              a cube from the floor or a cone from the single substation. Use D-pad down for a floor
-              cone. Near the target, ease off both sticks and hold RB / R1 / Shift. Release to
-              steer. Drive and turn speeds drop to 70% while the arm extends beyond the bumpers.
-              With a human operator, hold Place until the piece leaves the gripper.
-            </p>
+            <details>
+              <summary>Driving notes</summary>
+              <p>
+                Station · track turns to follow your robot from the driver wall. Station · fixed
+                keeps the same view. Cubic translation gives finer control near center. Rotation is
+                always linear.
+              </p>
+              <p>
+                Drive forward away from your alliance wall. Zero heading sets forward to the robot’s
+                current heading. During the final 30 seconds, hold Balance to return and climb.
+                Before then it only works at your ramp. Hold operator presets for at least 0.1 s. A
+                / ✕ takes a cube from the floor or a cone from the single substation. Use D-pad down
+                for a floor cone. Near the target, ease off both sticks and hold RB / R1 / Shift.
+                Release to steer. Drive and turn speeds drop to 70% while the arm extends beyond the
+                bumpers. With a human operator, hold Place until the piece leaves the gripper.
+              </p>
+            </details>
           </div>
         </TabsContent>
         <TabsContent forceMount value="audio">

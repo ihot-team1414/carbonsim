@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import { Popover } from 'radix-ui'
-import { Signal, WifiOff } from 'lucide-react'
 import { Button } from '../../../../shared/ui/components'
 import { regions } from '../../../../shared/multiplayer/regions'
 import type { ArenaClient } from './arena'
+import { Signal } from './icons'
 
 export function Connection({ client, running }: { client: ArenaClient; running: boolean }) {
   const [, refresh] = useState(0)
@@ -25,7 +25,7 @@ export function Connection({ client, running }: { client: ArenaClient; running: 
           data-quality={reconnecting ? 'offline' : weak ? 'weak' : 'good'}
           aria-label="Connection details"
         >
-          {reconnecting ? <WifiOff size={15} /> : <Signal size={15} />}
+          <Signal bars={reconnecting ? 0 : late ? 1 : weak ? 2 : 3} />
           {reconnecting ? (
             'Reconnecting…'
           ) : late ? (
@@ -48,7 +48,6 @@ export function Connection({ client, running }: { client: ArenaClient; running: 
           <strong>
             {regions[region][0]} · {region.toUpperCase()}
           </strong>
-          <p>Dedicated server · Secure WebSocket</p>
           <dl>
             <dt>Round trip</dt>
             <dd>{ms(rtt)}</dd>

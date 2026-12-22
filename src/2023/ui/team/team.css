@@ -1,14 +1,24 @@
 @import './coach.css';
 @import './lobby.css';
 .teamMode {
-  --inset: max(14px, env(safe-area-inset-top));
-  --accent-text: var(--teal);
+  --top: env(safe-area-inset-top, 0px);
+  --bottom: env(safe-area-inset-bottom, 0px);
+  /* The replay controls below the HUD. Fixed, so the HUD can sit on top. */
+  --transport: calc(104px + var(--bottom));
 }
 .teamMode .red {
   color: var(--red);
 }
 .teamMode .blue {
   color: var(--blue);
+}
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: pre;
 }
 #crewWorld {
   position: absolute;
@@ -23,7 +33,7 @@
   position: absolute;
   transform: translate(-50%, -100%);
   font: 500 13px/1.2 var(--data);
-  background: #161b1de6;
+  background: color-mix(in srgb, var(--surface) 90%, transparent);
   padding: 4px 7px;
   border-radius: var(--corner);
   pointer-events: none;
@@ -32,7 +42,6 @@
 /* The robot you follow has a solid tag in its alliance color. */
 .crewTag.watch {
   z-index: 1;
-  color: white;
 }
 .teamMode .crewTag.watch.blue {
   background: var(--blue-fill);
@@ -45,237 +54,225 @@
 .teamMode #loading {
   position: fixed;
   z-index: 10;
-  inset: auto 0 var(--inset);
+  inset: calc(var(--top) + 14px) 0 auto;
   margin-inline: auto;
   width: max-content;
   max-width: calc(100vw - 32px);
-  height: auto;
+  height: 44px;
+  padding: 0 18px;
   pointer-events: none;
   background: var(--raised);
-  padding: 11px 18px;
+  color: var(--ink);
 }
 
 /* Controller settings */
-#audioState,
-#padCount {
+#audioState {
   font-size: 13px;
   color: var(--secondary);
 }
 .padRow {
   display: flex;
+  gap: 14px;
+  margin: 18px 0;
 }
 .padRow label {
   display: block;
-  min-width: 0;
   flex: 1;
-  color: var(--mist-300);
+  min-width: 0;
+  font-size: 13px;
+  color: var(--secondary);
+}
+.teamMode .padRow [data-slot='select-trigger'] {
+  width: 100%;
+  margin-top: 7px;
 }
 .padToggle,
 .rumbleOption,
 .rumbleOption label {
   display: flex;
   align-items: center;
-  gap: 9px;
-  font-size: 14px;
+  gap: 10px;
+  font-size: 15px;
   cursor: pointer;
+}
+.padToggle {
+  margin: 22px 0 12px;
 }
 .rumbleOption label {
   margin-right: auto;
 }
 #rumbleOutput {
   max-width: 44%;
-  height: 40px;
+  height: 44px;
   padding: 0 10px;
   font-size: 14px;
 }
 .padToggle input,
 .rumbleOption input {
   appearance: auto;
-  accent-color: var(--teal);
+  accent-color: var(--ink);
   margin: 0;
-  width: 16px;
-  height: 16px;
+  width: 17px;
+  height: 17px;
 }
 #rumbleState {
   color: var(--secondary);
   font-size: 13px;
 }
-#bindings {
-  margin: 14px 0 0;
-}
 .bindingList {
   display: grid;
   grid-template-columns: 1.15fr 1fr auto;
-  font-size: 13.5px;
-  color: var(--mist-200);
+  margin-bottom: 18px;
+  font-size: 14px;
+}
+#bindings p {
+  margin-top: 10px;
 }
 .bindingList > * {
   padding: 5px 0;
 }
 .bindingList > :nth-child(3n) {
-  min-width: 60px;
+  min-width: 68px;
 }
 .bindingList > :nth-child(3n + 2),
 .bindingList > :nth-child(3n) {
-  font-family: var(--data);
-  font-weight: 500;
+  color: var(--mist-300);
 }
 .bindingList > :nth-child(3n + 1) {
   padding-left: 10px;
 }
 .bindingList > :is(:nth-child(6n + 4), :nth-child(6n + 5), :nth-child(6n)) {
-  background: #ffffff09;
+  background: var(--stripe);
 }
 .bindingList b {
-  color: var(--ink);
-  margin-top: 14px;
+  margin-top: 20px;
+  background: none !important;
+}
+.bindingList b:nth-child(3n + 1) {
+  padding-left: 0;
+  font-size: 18px;
+  letter-spacing: -0.02em;
 }
 .bindingList b:not(:nth-child(3n + 1)) {
+  align-self: end;
+  font-size: 13px;
   color: var(--secondary);
 }
 
-/* Match HUD */
+/* Match HUD. It hangs from the screen edges and leaves the field in one piece. */
 .crewActions,
 .crewView,
-#crewScoreboard,
-#crewReadout {
+#crewScoreboard {
   position: absolute;
   z-index: 2;
-  top: var(--inset);
-  border-radius: var(--corner);
+  top: var(--top);
+  display: flex;
 }
 .crewActions {
-  left: var(--inset);
-  gap: var(--seam);
+  left: 0;
 }
 .crewView {
-  right: var(--inset);
-  gap: var(--seam);
+  right: 0;
 }
 .crewActions :is(button, a),
-.crewView [data-slot='select-trigger'] {
-  height: 44px;
-  min-width: 44px;
-  padding: 0 13px;
+.teamMode .crewView [data-slot='select-trigger'] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  height: 48px;
+  min-width: 48px;
+  padding: 0 14px;
   background: var(--surface);
   color: var(--ink);
   font-size: 14px;
   font-weight: 500;
   text-decoration: none;
-  border-radius: var(--corner);
-}
-.crewActions :is(button, a) {
-  justify-content: center;
-  gap: 8px;
+  border-radius: 0;
 }
 .crewActions :is(button, a):hover,
-.crewView [data-slot='select-trigger']:hover:enabled {
+.teamMode .crewView [data-slot='select-trigger']:hover:enabled {
   background: var(--hover);
 }
+.matchHud :focus-visible {
+  outline-offset: -3px;
+}
+/* Both scores sit against the clock, so one glance takes in all three. */
 #crewScoreboard {
   left: 50%;
   transform: translateX(-50%);
-  display: flex;
-  gap: var(--seam);
+  display: grid;
+  grid-template-columns: 1fr 124px 1fr;
 }
 #crewScoreboard > div {
-  display: grid;
-  justify-items: center;
-  font-size: 13px;
-  line-height: 1.2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-width: 142px;
+  height: 68px;
+  padding: 0 14px;
+  font-size: 15px;
   font-weight: 500;
-  padding: 8px 14px 9px;
-  min-width: 102px;
   color: white;
 }
 #crewScoreboard .blue {
   background: var(--blue-fill);
 }
 #crewScoreboard .red {
+  flex-direction: row-reverse;
   background: var(--red-fill);
 }
-#crewScoreboard .timer {
-  background: var(--surface);
-  min-width: 118px;
-}
 #crewScoreboard b {
-  font-size: 38px;
+  font-size: 50px;
   line-height: 1;
-  letter-spacing: -0.045em;
-  margin-top: 1px;
+  letter-spacing: -0.06em;
+}
+#crewScoreboard .timer {
+  flex-direction: column-reverse;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 0;
+  background: var(--surface);
+  color: var(--ink);
+}
+#crewScoreboard .timer b {
+  font-size: 35px;
+  letter-spacing: -0.05em;
 }
 #crewScoreboard #phase {
-  font: 500 13px/1.2 var(--data);
-  color: var(--secondary);
+  font-size: 13px;
+  line-height: 1.1;
   text-transform: lowercase;
 }
 #crewScoreboard #phase::first-letter {
   text-transform: uppercase;
 }
-#crewScoreboard [data-urgent='true'] b {
-  color: var(--caution);
-}
-#crewReadout {
-  top: auto;
-  bottom: var(--inset);
-  left: var(--inset);
-  display: grid;
-  gap: 3px;
-  min-width: 196px;
-  padding: 14px 16px;
-  background: var(--surface);
-}
-#crewReadout span,
-#crewReadout b {
-  color: var(--mist-200);
-  font-size: 13px;
-  line-height: 1.35;
-}
-#crewReadout b {
-  color: var(--ink);
-}
-#crewReadout strong {
-  font-size: 19px;
-  line-height: 1.2;
-  letter-spacing: -0.025em;
-  margin-bottom: 4px;
+#crewScoreboard .timer[data-urgent='true'] {
+  background: var(--caution);
+  color: var(--canvas);
 }
 
 /* Server connection */
 .teamMode button.connection {
-  min-height: 32px;
-  height: 32px;
-  padding: 0 10px;
-  gap: 7px;
-  background: var(--surface);
-  color: var(--mist-200);
-  font: 500 13px var(--data);
-  pointer-events: auto;
+  gap: 8px;
+  font-size: 13px;
+  white-space: nowrap;
 }
 .teamMode .locker button.connection {
-  min-height: 40px;
-  background: var(--raised);
+  padding: 0;
+  background: none;
 }
-.teamMode button.connection svg {
-  color: var(--teal);
-}
-.teamMode button.connection[data-quality='weak'],
-.teamMode button.connection[data-quality='weak'] svg {
+.teamMode button.connection[data-quality='weak'] {
   color: var(--caution);
 }
-.teamMode button.connection[data-quality='offline'],
-.teamMode button.connection[data-quality='offline'] svg {
+.teamMode button.connection[data-quality='offline'] {
   color: var(--red);
-}
-.matchHud > .connection {
-  position: absolute;
-  left: var(--inset);
-  top: calc(var(--inset) + 46px);
-  z-index: 3;
 }
 .connectionInfo {
   z-index: 100;
-  width: 268px;
+  width: 280px;
   padding: 18px;
   color: var(--ink);
   background: var(--raised);
@@ -283,20 +280,20 @@
   box-shadow: var(--lift);
   font-size: 14px;
 }
-.connectionInfo p {
-  font-size: 13px;
-  color: var(--secondary);
-  margin: 3px 0 16px;
+.connectionInfo strong {
+  font-size: 18px;
+  letter-spacing: -0.02em;
 }
 .connectionInfo a {
   display: inline-block;
   margin-top: 14px;
+  color: var(--ink);
 }
 .connectionInfo dl {
   display: grid;
   grid-template-columns: 1fr auto;
   gap: 8px;
-  margin: 0;
+  margin: 14px 0 0;
 }
 .connectionInfo dt {
   color: var(--mist-300);
@@ -304,62 +301,71 @@
 .connectionInfo dd {
   margin: 0;
   text-align: right;
-  font: 500 14px var(--data);
+  font-weight: 500;
 }
-@media (min-width: 941px) and (max-width: 1270px) {
-  .teamMode .connection ~ #crewReadout {
-    top: calc(var(--inset) + 90px);
+@media (max-width: 1240px) {
+  .crewActions .connection span {
+    display: none;
   }
 }
-@media (max-width: 940px) {
+@media (max-width: 760px) {
+  .lobbyLinks .connection span {
+    display: none;
+  }
+}
+@media (max-width: 1020px) {
+  #crewScoreboard {
+    width: 100%;
+  }
   .crewActions,
   .crewView {
-    top: calc(var(--inset) + 74px);
+    top: calc(var(--top) + 68px);
   }
-  .crewView [data-slot='select-trigger'] {
-    max-width: 164px;
+}
+@media (max-width: 760px) {
+  .teamMode #loading {
+    inset: auto 0 calc(var(--bottom) + 92px);
+  }
+  #crewScoreboard {
+    grid-template-columns: 1fr 104px 1fr;
+  }
+  #crewScoreboard > div {
+    min-width: 0;
+    height: 58px;
+    padding: 0 12px;
+  }
+  #crewScoreboard b {
+    font-size: 40px;
+  }
+  #crewScoreboard .timer b {
+    font-size: 31px;
+  }
+  .crewActions,
+  .crewView {
+    top: calc(var(--top) + 58px);
   }
   .crewActions span {
     display: none;
   }
-  #crewReadout {
-    bottom: auto;
-    top: calc(var(--inset) + 126px);
-  }
-  .matchHud > .connection {
-    top: var(--inset);
-  }
-}
-@media (max-width: 700px) {
-  .teamMode {
-    --inset: max(8px, env(safe-area-inset-top));
-  }
-  #crewScoreboard {
-    width: calc(100vw - 2 * var(--inset));
-  }
-  #crewScoreboard > div {
-    flex: 1;
-    padding: 7px 10px 8px;
-    min-width: 0;
-  }
-  #crewScoreboard b {
-    font-size: 32px;
-  }
-  .crewActions,
-  .crewView {
-    top: calc(var(--inset) + 65px);
-  }
   .crewActions :is(button, a) {
-    height: 40px;
+    height: 42px;
     min-width: 40px;
     padding: 0;
   }
-  .crewView [data-slot='select-trigger'] {
-    height: 40px;
-    /* Leave the four match buttons clear on the narrowest phones. */
-    max-width: min(112px, calc((100vw - 2 * var(--inset) - 176px) / 2));
-    padding: 0 clamp(2px, 10vw - 30px, 9px);
-    justify-content: center;
+  .teamMode .crewActions .connection {
+    position: absolute;
+    left: 0;
+    top: 100%;
+    height: 32px;
+    min-height: 32px;
+    padding: 0 12px;
+  }
+  /* Leave the four match buttons clear on the narrowest phones. */
+  .teamMode .crewView [data-slot='select-trigger'] {
+    height: 42px;
+    min-width: 0;
+    max-width: min(112px, calc((100vw - 164px) / 2));
+    padding: 0 clamp(4px, 10vw - 26px, 12px);
     font: 500 13px var(--data);
   }
   .crewView [data-slot='select-trigger'] > span {
@@ -370,32 +376,32 @@
   .crewView [data-slot='select-trigger'] svg {
     display: none;
   }
-  #crewReadout {
-    top: calc(var(--inset) + 107px);
-    right: var(--inset);
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 1px 10px;
-    padding: 7px 11px 8px;
-  }
-  #crewReadout strong {
-    font-size: 15px;
-    margin: 0;
-  }
-  #crewReadout span,
-  #crewReadout b {
-    font-size: 12.5px;
-  }
 }
-@media (max-width: 700px) {
-  .matchHud > .connection {
-    top: calc(var(--inset) + 107px);
-  }
-  .teamMode .connection ~ #crewReadout {
-    top: calc(var(--inset) + 141px);
-  }
-  .teamMode button.connection span {
-    display: none;
-  }
+
+.padMonitor {
+  margin-top: 28px;
+  font-variant-numeric: tabular-nums;
+}
+.padMonitor > div {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--seam);
+  margin-top: 8px;
+}
+.padMonitor figure {
+  margin: 0;
+  width: clamp(90px, 9vw, 120px);
+  font-size: 13px;
+}
+.padMonitor svg {
+  display: block;
+  width: 100%;
+  margin-bottom: 6px;
+  background: var(--raised);
+}
+.padMonitor output {
+  align-self: center;
+  margin-left: 12px;
+  max-width: 16ch;
+  overflow-wrap: anywhere;
 }

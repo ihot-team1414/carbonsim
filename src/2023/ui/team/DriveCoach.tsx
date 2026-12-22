@@ -1,11 +1,10 @@
-import { Crosshair } from 'lucide-react'
-import { Badge } from '../../../../shared/ui/components'
 import { Fragment } from 'react'
 import { describePickup } from '../../team/nextPiece'
 import { endgame, returnTime } from '../../team/balance'
 import { column, rows } from '../../team/coach'
 import { duration } from '../../team/game'
 import { cue } from './coachView'
+import { Piece } from './icons'
 import type { Snapshot } from '../../team/session'
 
 export function Coach({ snapshot, index: i }: { snapshot: Snapshot; index: number }) {
@@ -35,16 +34,22 @@ export function Coach({ snapshot, index: i }: { snapshot: Snapshot; index: numbe
       : ''
   const value =
     call && !call.pending ? (call.link ? 'Link · ' : '') + '+' + call.points + ' pts' : tilt
-  const title = call
-    ? 'Column ' +
-      column(i, call.id) +
-      ' · ' +
-      rows[Math.floor(call.id / 9)] +
-      ' · ' +
-      (call.piece === 'cone' ? 'Cone' : 'Cube')
-    : charge
-      ? 'Charge station'
-      : 'No open target'
+  // The large column number repeats the flag above that node on the field.
+  // Its label and separators stay in the text for screen readers.
+  const title = call ? (
+    <>
+      <span className="unseen">Column </span>
+      <span className="callColumn">{column(i, call.id)}</span>
+      <span className="unseen"> · </span>
+      {rows[Math.floor(call.id / 9)]}
+      <span className="unseen"> · </span>
+      <span className="callPiece">{call.piece === 'cone' ? 'Cone' : 'Cube'}</span>
+    </>
+  ) : charge ? (
+    'Charge station'
+  ) : (
+    'No open target'
+  )
   const cells = board.map((piece, id) => {
     const row = Math.floor(id / 9),
       selected = call?.id === id
@@ -68,27 +73,18 @@ export function Coach({ snapshot, index: i }: { snapshot: Snapshot; index: numbe
   })
   return (
     <section id="coach" data-piece={call?.piece} aria-label="Drive coach">
-      <div className="instructions">
-        <div className="crewTitle">
-          <span>
-            <Crosshair size={15} />
-            Drive coach
-          </span>
-          {value && (
-            <Badge variant="outline" id="coachValue">
-              {value}
-            </Badge>
-          )}
-        </div>
+      <div className="instructions" data-call={!!call}>
         <strong id="coachCall" aria-live="polite">
           {title}
         </strong>
+        {value && <span id="coachValue">{value}</span>}
         <div id="coachCue">{hint}</div>
         {target && !charge && (
           <div id="coachNext" data-piece={target.piece}>
             <span id="pickupLabel">
               {!call.objection && (b.held || call.pending) ? 'Next' : 'Get'}
             </span>
+            <Piece kind={target.piece} />
             <strong id="pickupName">
               {target.piece === 'cone' ? 'Cone' : 'Cube'} · {describePickup(target, i).label}
             </strong>
@@ -98,7 +94,7 @@ export function Coach({ snapshot, index: i }: { snapshot: Snapshot; index: numbe
       </div>
       <div id="coachStats">
         <div id="coachGrid" aria-label="Scoring grid from your station">
-          <span>Row</span>
+          <span />
           {Array.from({ length: 9 }, (_, col) => (
             <span key={col} data-target={call && column(i, call.id) === col + 1}>
               {col + 1}

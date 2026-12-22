@@ -1,1 +1,1 @@
-export const colors = ['#59afff', '#ffa464', '#37d5b5']
+export const colors = ['#59afff', '#ffa464', '#ff7ac3']

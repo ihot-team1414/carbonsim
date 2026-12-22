@@ -1,6 +1,6 @@
 import { Button, Label, Input } from './components'
 import { useState, type ReactNode } from 'react'
-import { ArrowRight, UserRound } from 'lucide-react'
+import { ArrowRight, ChevronDown, Cone, Note } from './icons'
 import { cleanName } from '../multiplayer/name'
 import { FieldBackdrop, type Demo } from './FieldBackdrop'
 import './arcade.css'
@@ -26,7 +26,7 @@ export function Username({ onName }: { onName?: (name: string) => void }) {
   const [name, setName] = useState(playerName)
   return (
     <Label className="playerName">
-      <UserRound size={17} />
+      <span>Name</span>
       <Input
         autoComplete="nickname"
         maxLength={16}
@@ -71,8 +71,7 @@ export function seasonUrl(current: Season, year: Season) {
 }
 
 type Mode = 'team' | 'drive' | 'auto' | 'lab'
-type ModeChoice = [Mode, string, string]
-const multiplayer: ModeChoice = ['team', 'Multiplayer', 'Driver & operator, 3v3']
+type ModeChoice = [Mode, string, string, string]
 export function Launch({
   year,
   demo,
@@ -86,79 +85,79 @@ export function Launch({
 }) {
   const carbon = year === 2023
   const [name, game] = games[year]
-  const [mode, setMode] = useState<Mode>(carbon ? 'team' : 'drive')
+  // Each season's game piece points at the current choice.
+  const Piece = carbon ? Cone : Note
   const choices: ModeChoice[] = [
-    ...(carbon ? [multiplayer] : []),
-    ['drive', 'Solo drive', carbon ? 'Practice pickups and placements' : 'Intake, aim and fire'],
-    ['auto', 'Watch auto', 'Let the robots take over'],
     [
-      'lab',
-      carbon ? 'Arm lab' : 'Strategy lab',
-      carbon ? 'Kinematics, planning & dynamics' : 'Lineups, tactics & replay',
+      'drive',
+      'Solo drive',
+      carbon ? 'Practice pickups and placements' : 'Intake, aim and fire',
+      'Start driving',
     ],
+    ['auto', 'Watch auto', 'Let the robots take over', 'Watch match'],
+    carbon
+      ? ['lab', 'Arm lab', 'Kinematics, planning and dynamics', 'Open lab']
+      : ['lab', 'Strategy lab', 'Lineups, tactics and replay', 'Open lab'],
   ]
+  if (carbon)
+    choices.unshift(['team', 'Multiplayer', 'Driver and operator, three on three', 'Enter lobby'])
+  const [mode, setMode] = useState<Mode>(choices[0][0])
+  const action = choices.find(([value]) => value === mode)![3]
   return (
-    <>
-      <FieldBackdrop load={demo} />
-      <div className={'launch season' + year}>
-        <div className="launchPanel">
-          <div className="launchTitle">
-            <h1>{name}</h1>
-            <p>
-              {game}, FRC {year}
-            </p>
-            <img src={art} alt="" />
-            <div className="teamLogo">
-              <b>1414</b> Robotics
-            </div>
-          </div>
-          <form className="launchBody" method="get" action={menuUrl()}>
-            <div className="seasonPicker" role="group" aria-label="Season">
-              {([2023, 2024] as const).map((y) => (
-                <a key={y} aria-current={y === year ? 'page' : undefined} href={seasonUrl(year, y)}>
-                  {y}
-                  <span> {games[y][0]}</span>
-                </a>
-              ))}
-            </div>
-            <Input
-              type="hidden"
-              name="mode"
-              value={mode === 'drive' ? (carbon ? 'live' : 'manual') : mode}
-            />
-            <div className="modeList" role="group" aria-label="Play mode">
-              {choices.map(([value, title, subtitle]) => (
-                <Button
-                  key={value}
-                  type="button"
-                  aria-pressed={mode === value}
-                  onClick={() => setMode(value)}
-                >
-                  <span>{title}</span> <small>{subtitle}</small>
-                </Button>
-              ))}
-            </div>
-            {mode === 'team' ? (
-              <Username />
-            ) : (
-              <details className="preflight">
-                <summary>Match settings</summary>
-                <div>{settings}</div>
-              </details>
-            )}
-            <Button className="primaryPlay" type="submit">
-              {mode === 'team'
-                ? 'Enter lobby'
-                : mode === 'lab'
-                  ? 'Open lab'
-                  : mode === 'auto'
-                    ? 'Watch match'
-                    : 'Start driving'}{' '}
-              <ArrowRight />
-            </Button>
-          </form>
+    <div className={'launch season' + year}>
+      <section className="poster paper">
+        <div className="seasonPicker" role="group" aria-label="Season">
+          {([2023, 2024] as const).map((y) => (
+            <a key={y} aria-current={y === year ? 'page' : undefined} href={seasonUrl(year, y)}>
+              {games[y][0]} <span>{y}</span>
+            </a>
+          ))}
         </div>
-      </div>
-    </>
+        <h1>{name}</h1>
+        <img src={art} alt="" />
+        <p>
+          <b>{game}</b>
+          <span>FRC {year}</span>
+        </p>
+        <p className="teamLogo">
+          <b>1414</b>
+          <span>Robotics</span>
+        </p>
+      </section>
+      <FieldBackdrop load={demo} />
+      <form className="launchBody" method="get" action={menuUrl()}>
+        <Input
+          type="hidden"
+          name="mode"
+          value={mode === 'drive' ? (carbon ? 'live' : 'manual') : mode}
+        />
+        <div className="modeList" role="group" aria-label="Play mode">
+          {choices.map(([value, title, subtitle]) => (
+            <Button
+              key={value}
+              type="button"
+              aria-pressed={mode === value}
+              onClick={() => setMode(value)}
+            >
+              <Piece />
+              <span>{title}</span> <small>{subtitle}</small>
+            </Button>
+          ))}
+        </div>
+        {mode === 'team' ? (
+          <Username />
+        ) : (
+          <details className="preflight">
+            <summary>
+              Match settings <ChevronDown />
+            </summary>
+            <div>{settings}</div>
+          </details>
+        )}
+        <Button className="primaryPlay" type="submit">
+          {action} <ArrowRight />
+        </Button>
+      </form>
+    </div>
   )
 }
