@@ -1,5 +1,5 @@
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import { stageLighting } from './stage'
+import { stageLighting, type HallOptions } from './stage'
 import { stationCamera } from './stations'
 import * as T from 'three'
 
@@ -34,13 +34,14 @@ export function createStage(
     maxPolarAngle: number
     enablePan: boolean
     dampingFactor?: number
+    hall?: HallOptions
   },
 ) {
   const renderer = createRenderer(host)
   const scene = new T.Scene()
-  const { near, far, ...orbit } = options
+  const { near, far, hall, ...orbit } = options
   const camera = new T.PerspectiveCamera(32, 1, near, far)
-  const lights = stageLighting(scene, renderer, cx, cz, irradiance)
+  const lights = stageLighting(scene, renderer, cx, cz, irradiance, hall)
   const controls = new OrbitControls(camera, renderer.domElement)
   Object.assign(controls, orbit, { enableDamping: true })
   const station = stationCamera(camera, controls)

@@ -73,6 +73,7 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
     maxDistance: 106,
     maxPolarAngle: Math.PI * 0.495,
     enablePan: true,
+    hall: { desk: true },
   })
   const terrain = createTerrain(scene)
   const traffic = trafficModel(scene, zebraTeams)

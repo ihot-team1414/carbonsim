@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { layerShader } from './cloth'
 
 // Capture the real rails, carpet, grids and walls in the HDR lighting rig.
 // The fixed probe is prefiltered once. Projecting rays onto the arena box
@@ -60,15 +61,14 @@ export function arenaProbe(
     seen.add(m)
     // Retain the difference between machined edges and the dull cast faces.
     if (m.metalness >= 0.45) m.roughness = T.MathUtils.clamp(m.roughness * 0.87, 0.21, 0.36)
-    m.onBeforeCompile = (shader) => {
+    layerShader(m, 'arena', (shader) => {
       shader.uniforms.arenaMap = { value: probe }
       shader.uniforms.probeCenter = { value: origin }
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <envmap_physical_pars_fragment>',
         'uniform samplerCube arenaMap; uniform vec3 probeCenter;\n' + ibl,
       )
-    }
-    m.needsUpdate = true
+    })
   })
 }
 
@@ -138,6 +138,9 @@ export function createReflections(
   deck.geometry.computeBoundingBox()
   const top = deck.geometry.boundingBox!.max.y
   const weight = { value: 1 }
+  // The mirror replaces the probe on this one sheet. Give it a separate
+  // program, since the probe's key would match the other clear-coated parts.
+  surface.customProgramCacheKey = () => 'deck-mirror'
   surface.onBeforeCompile = (shader) => {
     shader.vertexShader =
       'varying vec2 mirrorUv;\n' +

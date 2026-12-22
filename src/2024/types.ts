@@ -78,6 +78,8 @@ export type Note = XZ & {
   caught?: { x: number; z: number }
   spin: number
   progress: number
+  /** Drawn elevation while a ring falls flat after touchdown. Never a game input. */
+  tilt?: number
 }
 
 // Desired chassis heading and elevation above the rearward (-X) axis,

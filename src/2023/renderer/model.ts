@@ -269,7 +269,7 @@ export function carbonCloth(team = 1414, red = false, weave: T.Texture = bumperW
   const { straight, pitch, girth } = bumperProfile()
   // Apply the corner folds, stitched seam and ink in the same continuous wrap.
   const ink = texture(2048, 1024, (ctx) => {
-    ctx.fillStyle = red ? '#c8172b' : '#1542b0'
+    ctx.fillStyle = red ? '#b51526' : '#10379a'
     ctx.fillRect(0, 0, 2048, 1024)
     const seam = (1024 * (pitch + straight)) / pitch
     for (const side of [-1, 1]) {

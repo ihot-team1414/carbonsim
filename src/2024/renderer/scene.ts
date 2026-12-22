@@ -23,7 +23,8 @@ import { robot2024 as cad } from '../calibration'
 import type { Aim } from '../game'
 import { lift, type Frame } from '../replay'
 import { LENGTH, WIDTH, SPEAKERS, sign } from '../field'
-import { release, SHOOTER } from '../notes'
+import { release, drawnPose, SHOOTER } from '../notes'
+import { ChassisSway } from '../../../shared/view/sway'
 
 const { sin, cos, PI, max, min, abs, hypot } = Math
 const vec = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z)
@@ -98,6 +99,7 @@ async function createRobot(scene: T.Scene, renderer: T.WebGLRenderer) {
     : undefined
   if (!reflect) arenaProbe(LENGTH / 2, WIDTH / 2, renderer, scene, root, [shade])
   let last = 0
+  const sway = new ChassisSway()
   return {
     root,
     reflect,
@@ -107,8 +109,10 @@ async function createRobot(scene: T.Scene, renderer: T.WebGLRenderer) {
     update(g: Frame) {
       const b = g.robot
       root.position.set(b.x, g.climb * 0.26, b.z)
-      root.rotation.y = -b.yaw
-      cloth.color.set(g.side === 'blue' ? 0x1542b0 : 0xc3172a)
+      const { pitch, roll } = sway.update(g.time, b)
+      const grounded = 1 - min(1, g.climb * 4)
+      root.rotation.set(roll * grounded, -b.yaw, pitch * grounded, 'YZX')
+      cloth.color.set(g.side === 'blue' ? 0x10379a : 0xb01424)
       cloth.sheenColor.set(g.side === 'blue' ? 0x708ddd : 0xff7892)
       shade.position.set(b.x, 0.005, b.z)
       carriage.rotation.z = cad.pitch - g.pitch
@@ -138,6 +142,7 @@ export async function createScene(host: HTMLElement) {
       maxDistance: 250,
       maxPolarAngle: PI * 0.49,
       enablePan: false,
+      hall: { blueAtLeft: true },
     },
   )
   const arena = createArena(scene)
@@ -361,10 +366,11 @@ export async function createScene(host: HTMLElement) {
         shade.visible = obj.visible = !!n
         if (!n) return
         if (n === g.held) emitter = obj
-        obj.position.set(n.x, n.y + n.lift * 0.26, n.z)
-        obj.rotation.set(0, -n.yaw, n.pitch, 'YZX')
+        const drawn = drawnPose(n)
+        obj.position.set(drawn.x, drawn.y + n.lift * 0.26, drawn.z)
+        obj.rotation.set(0, -n.yaw, drawn.pitch, 'YZX')
         obj.rotateY(n.spin)
-        shade.position.set(n.x, 0.007, n.z)
+        shade.position.set(drawn.x, 0.007, drawn.z)
         shade.scale.setScalar(1 / (1 + n.y * 2))
       })
     }

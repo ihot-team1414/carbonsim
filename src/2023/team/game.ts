@@ -52,7 +52,7 @@ import {
   type Goal,
 } from './alignment'
 import { DrivePlan } from './strategy'
-import { LooseCubes } from './looseCubes'
+import { LoosePieces } from './loosePieces'
 import { Outtakes } from './outtake'
 export { side, reflect, dock } from './alignment'
 import { CubeFeeds, type Cargo } from './feeds'
@@ -198,7 +198,7 @@ export class TeamGame {
   driverHeading(i: number) {
     return this.control[i].heading
   }
-  private cubes = new LooseCubes(field)
+  private loose = new LoosePieces(field)
   private outtakes = new Outtakes(field)
   private feeds = new CubeFeeds(this.robots)
   grids = [new Match(), new Match()]
@@ -834,7 +834,7 @@ export class TeamGame {
     this.advanceFlights(dt)
     this.outtakes.step(dt, this.robots, this.floor)
     this.feeds.step(this.time, dt, this.floor, () => [
-      ...this.cubes.pieces(),
+      ...this.loose.pieces(),
       ...this.outtakes.pieces(),
     ])
     const left = duration - this.time
@@ -941,7 +941,7 @@ export class TeamGame {
       if (speed < 0.22 || (b.stationHit && this.time - b.stationHit.time < 0.2)) return
       b.stationHit = { time: this.time, strength: Math.min(1, (pivot ? 0.42 : 0.24) + speed / 5) }
     })
-    this.cubes.step(dt, this.floor, before, this.robots, this.tilts, (i, strength) => {
+    this.loose.step(dt, this.floor, before, this.robots, this.tilts, (i, strength) => {
       this.robots[i].cubeHit = { time: this.time, strength }
     })
   }
@@ -954,7 +954,7 @@ export class TeamGame {
       ...p,
     }))
     pieces.push(
-      ...this.cubes.pieces(),
+      ...this.loose.pieces(),
       ...this.feeds.pieces(),
       ...this.outtakes.pieces(),
       ...this.misses,

@@ -2,6 +2,7 @@ import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { fieldSurfaces } from './fieldMaterials'
+import { drape } from './cloth'
 type Finish = ReturnType<typeof fieldSurfaces>['fieldMaterial']
 
 type Team = { team: number | string; alliance: 'red' | 'blue'; design?: number }
@@ -42,8 +43,8 @@ function bumperGeometry() {
 }
 
 function bumperCloth({ team, alliance }: Team, fieldMaterial: Finish) {
-  const dye = alliance === 'blue' ? '#1542b0' : '#c8172b'
-  const cloth = fieldMaterial('tape')
+  const dye = alliance === 'blue' ? '#10379a' : '#b51526'
+  const cloth = drape(fieldMaterial('tape'))
   cloth.name = `${alliance} bumper · ${team}`
   cloth.roughness = 0.92
   if (typeof document === 'undefined') {

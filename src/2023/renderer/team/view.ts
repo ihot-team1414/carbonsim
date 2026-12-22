@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { createStage } from '../../../../shared/view/renderer'
 import { swerve } from '../../../../shared/physics'
+import { ChassisSway } from '../../../../shared/view/sway'
 import { carbonRig, finishField, gridDetails, shelfStock } from '../carbon'
 import { carbonCloth, robotDetails } from '../model'
 import { floorIrradiance } from '../fieldMaterials'
@@ -30,6 +31,7 @@ export async function teamView(host: HTMLElement) {
       maxDistance: 68,
       maxPolarAngle: Math.PI * 0.49,
       enablePan: true,
+      hall: { desk: true },
     },
   )
   // OrbitControls applies drag input synchronously. Damping otherwise
@@ -86,7 +88,7 @@ export async function teamView(host: HTMLElement) {
           ? carbonCloth(team, i >= 3, original.bumpMap!)
           : original
     }
-    return { carbon, npc, parts, badge, cargo, identify }
+    return { carbon, npc, parts, badge, cargo, identify, sway: new ChassisSway() }
   })
   const stock = { cone: gamePiece(scene, 'cone'), cube: gamePiece(scene, 'cube') }
   stock.cube.userData.grip(0, 0)
@@ -199,13 +201,14 @@ export async function teamView(host: HTMLElement) {
     prev.copy(target)
     const tilts = frame.tilts ?? [0, 0]
     frame.robots.forEach((b, i) => {
-      const { carbon, npc, parts, cargo, identify } = bots[i]
+      const { carbon, npc, parts, cargo, identify, sway } = bots[i]
       identify(teams[i])
       const base = carbon.visible ? carbon : npc.base
       const ground = terrainPose(b.x, b.z, b.yaw, frame.tilts)
       if (!frame.tilts) ground.tilts.forEach((angle, j) => (tilts[j] += angle))
       base.position.set(b.x, ground.height, b.z)
-      base.rotation.set(ground.roll, -b.yaw, ground.pitch, 'YZX')
+      const { pitch, roll } = sway.update(frame.time, b)
+      base.rotation.set(ground.roll + roll, -b.yaw, ground.pitch + pitch, 'YZX')
       cargo.cube.visible = b.held === 'cube'
       cargo.cone.visible = b.held === 'cone'
       if (npc.base.visible) {

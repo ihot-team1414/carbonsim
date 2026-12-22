@@ -50,7 +50,7 @@ function reflections(renderer: THREE.WebGLRenderer) {
 
 // Short, irregular tufts over a coarser heather. Mipmaps let the fine pile
 // disappear naturally in the overhead shot without shimmering during motion.
-export function floorTexture(surface: 'carpet' | 'concrete', width:number, depth:number) {
+export function floorTexture(surface: 'carpet' | 'concrete', width: number, depth: number) {
   const size = 512
   const pixels = new Uint8Array(size * size * 4)
   const flecks = new Float32Array(size * size)
@@ -98,7 +98,13 @@ export function floorTexture(surface: 'carpet' | 'concrete', width:number, depth
   return map
 }
 
-export function arenaLights(scene: THREE.Scene, renderer: THREE.WebGLRenderer, cx:number, cz:number, house=0x111621) {
+export function arenaLights(
+  scene: THREE.Scene,
+  renderer: THREE.WebGLRenderer,
+  cx: number,
+  cz: number,
+  house = 0x0f1319,
+) {
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFShadowMap
   renderer.toneMapping = THREE.NeutralToneMapping
@@ -107,11 +113,11 @@ export function arenaLights(scene: THREE.Scene, renderer: THREE.WebGLRenderer, c
   const fog = new THREE.Fog(house, 6, 31)
   scene.fog = fog
   scene.environment = reflections(renderer)
-  scene.environmentIntensity = 0.65
+  scene.environmentIntensity = 0.62
 
   // One fixed shadow frustum for the entire field. Align the long edge with
   // field X to keep texel density high and prevent swimming while tracking.
-  const key = new THREE.DirectionalLight(0xfff5e9, 3.3)
+  const key = new THREE.DirectionalLight(0xfff1e0, 3.2)
   key.target.position.set(cx, 0, cz)
   key.position.set(cx - 4.1, 12, cz + 4.6)
   key.castShadow = true
@@ -119,18 +125,18 @@ export function arenaLights(scene: THREE.Scene, renderer: THREE.WebGLRenderer, c
   key.shadow.bias = -0.00024
   key.shadow.normalBias = 0.003
   key.shadow.radius = 1.05
-  key.shadow.intensity = 0.8
+  key.shadow.intensity = 0.88
   const shadow = key.shadow.camera
   shadow.up.set(0, 0, -1)
   Object.assign(shadow, { left: -10.2, right: 10.2, bottom: -6.15, top: 6.75, near: 4, far: 24 })
   shadow.updateProjectionMatrix()
   scene.add(key, key.target)
 
-  const rim = new THREE.DirectionalLight(0xd4e6ff, 1.38)
+  const rim = new THREE.DirectionalLight(0xcfe2ff, 1.55)
   rim.position.set(2.2, 1.7, -5)
-  scene.add(rim, new THREE.HemisphereLight(0xf0f4ff, 0xaaa6a0, 0.68))
+  scene.add(rim, new THREE.HemisphereLight(0xeaf0ff, 0x8f8b86, 0.5))
   for (const offset of [-6, 0, 6]) {
-    const pool = new THREE.PointLight(0xe9f0ff, 21, 9.5)
+    const pool = new THREE.PointLight(0xeef2ff, 18, 9.5)
     pool.position.set(cx + offset, 5.15, cz - 0.36)
     scene.add(pool)
   }

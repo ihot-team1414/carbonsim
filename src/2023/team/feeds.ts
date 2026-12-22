@@ -11,6 +11,8 @@ export type Cargo = {
   x: number
   z: number
   source?: number
+  /** Heading of a cone's square base after a robot has pushed it. */
+  yaw?: number
   orientation?: [number, number, number, number]
 }
 type Toss = { body: ReturnType<typeof cubeBody>; source: number }

@@ -2,6 +2,8 @@ import { practiceTraffic, type Point } from '../../../shared/view/traffic'
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { box, mesh, group, physical, shadow } from '../../../shared/view'
+import { foam } from '../../../shared/view/cloth'
+import { ChassisSway } from '../../../shared/view/sway'
 import {
   AMPS,
   LENGTH,
@@ -38,7 +40,7 @@ export const { fieldMaterial, floorIrradiance } = fieldSurfaces(
 const steel = fieldMaterial('steel'),
   black = fieldMaterial('plastic', 0x141619)
 export const team = { blue: 0x175fe5, red: 0xe41e37 }
-const orange = physical(0xff5700, 0.01, 0.83, { emissive: 0x4b0a00 })
+const orange = foam(physical(0xf54e02, 0, 0.88, { emissive: 0x1d0400 }))
 const ring = new T.TorusGeometry(NOTE_RADIUS - NOTE_HEIGHT / 2, NOTE_HEIGHT / 2, 16, 80).rotateX(
   -Math.PI / 2,
 )
@@ -227,15 +229,21 @@ export function createArena(scene: T.Scene) {
   const ray = new T.Ray(),
     hit = new T.Vector3()
   const focus = new T.Vector3()
-  const occluders = structures.map(({ root, bounds }) => {
+  const occluders = structures.map(({ root, bounds }, i) => {
     const pieces = root.children.map((child) => {
       const o = child as T.Mesh<T.BufferGeometry, T.Material>
       const solid = o.material,
         ghost = new T.MeshBasicMaterial({
-          color: (solid as T.MeshStandardMaterial).color,
+          color: 0x9fadbf,
           transparent: true,
-          opacity: 0.09,
+          opacity: 0.12,
           depthWrite: false,
+          // Blend each structure once per pixel. Stacked lattice bars would
+          // otherwise add up to a fog over the robot behind them.
+          stencilWrite: true,
+          stencilRef: i + 1,
+          stencilFunc: T.NotEqualStencilFunc,
+          stencilZPass: T.ReplaceStencilOp,
         })
       return { o, solid, ghost }
     })
@@ -318,6 +326,7 @@ export function createTraffic(scene: T.Scene) {
     },
   )
   let side: Alliance | undefined
+  const sway = roster.map(() => new ChassisSway())
   return {
     roster,
     update(g: Frame) {
@@ -330,7 +339,12 @@ export function createTraffic(scene: T.Scene) {
       if (g.traffic) {
         models.update(g.peers)
         models.group.children.forEach((robot, i) => {
-          robot.position.y = lift(g, g.peers[i]) * 0.26
+          const up = lift(g, g.peers[i])
+          const { pitch, roll } = sway[i].update(g.time, g.peers[i])
+          const grounded = 1 - Math.min(1, up * 4)
+          robot.position.y = up * 0.26
+          robot.rotation.x += roll * grounded
+          robot.rotation.z += pitch * grounded
           arms[i].rotation.z = cad.pitch - g.peerPlayers[i].pitch
         })
       }

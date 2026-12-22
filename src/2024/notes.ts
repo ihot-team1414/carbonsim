@@ -354,6 +354,7 @@ export function shotMargin(
 export function release(note: Note, robot: Body, pitch: number, speed: number, error?: Error3) {
   Object.assign(note, world(robot, exit(pitch)))
   note.state = 'flight'
+  note.tilt = undefined
   note.yaw = robot.yaw + PI + (error?.yaw ?? 0)
   note.pitch = pitch + (error?.pitch ?? 0)
   speed *= 1 + (error?.speed ?? 0)
@@ -461,7 +462,36 @@ function crosses(
   }
 }
 
+// Presentation only. The solver bounces the centre of an airborne ring off
+// the guardrail and drops its pitch at touchdown. Seeded matches depend on
+// both. Draw the foam against the wall and the carpet at its own edge, which
+// also meets the floor solver's resting place without a jump.
+export function drawnPose(n: Note) {
+  const pitch = n.tilt ?? n.pitch
+  const pose = { x: n.x, y: n.y, z: n.z, pitch }
+  if (n.state !== 'floor' && n.state !== 'flight') return pose
+  // Ease in the reach as a ring drops below the rail, clear of the Amp.
+  const low = min(1, max(0, (0.6 - n.y) / 0.12))
+  const ring = { ...n, pitch }
+  const keep = (nx: number, nz: number, distance: number) => {
+    const depth = max(0, low * extent(ring, nx, 0, nz) - distance)
+    pose.x += nx * depth
+    pose.z += nz * depth
+  }
+  if (low) {
+    for (const { a, inward: q } of Object.values(SOURCES))
+      keep(q.x, q.z, (pose.x - a.x) * q.x + (pose.z - a.z) * q.z)
+    keep(1, 0, pose.x)
+    keep(-1, 0, LENGTH - pose.x)
+    keep(0, 1, pose.z)
+    keep(0, -1, WIDTH - pose.z)
+  }
+  pose.y = max(n.y, tube + radius * abs(sin(pitch)))
+  return pose
+}
+
 export function carried(n: Note, body: Body, pitch: number) {
+  n.tilt = undefined
   const t = n.state === 'held' ? 0 : n.progress
   const start: Local =
     n.state === 'intake' ? [n.caught?.x ?? cad.intakeX, tube, n.caught?.z ?? 0] : pocket(pitch)
@@ -548,6 +578,8 @@ export function loose(
       n.vy = abs(n.vy) * rebound
       n.vx *= skid
       n.vz *= skid
+      // The edge that lands first tips the ring flat over a few frames.
+      n.tilt ??= n.pitch
       n.pitch *= 0.4
       if (n.vy < 0.55) {
         n.state = 'floor'
@@ -558,6 +590,10 @@ export function loose(
     const drag = max(0, 1 - (dragStrength * dt) / max(0.001, hypot(n.vx, n.vz)))
     n.vx *= drag
     n.vz *= drag
+  }
+  if (n.tilt !== undefined) {
+    n.tilt *= Math.exp(-dt / 0.055)
+    if (abs(n.tilt) < 0.002) n.tilt = undefined
   }
   // The speaker overhang and amp pocket are open to airborne rings.
   const r = n.state === 'flight' ? 0 : NOTE_RADIUS
