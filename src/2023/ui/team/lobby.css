@@ -1,6 +1,7 @@
 .locker {
   z-index: 5;
   scrollbar-width: thin;
+  scrollbar-color: #ffffff24 transparent;
 }
 .matchHud[data-covered='true'],
 .teamMode:has(.locker:not([hidden]):not([hidden] *))
@@ -11,14 +12,13 @@
 }
 #crewPanel,
 .results {
-  width: min(100%, 1010px);
-  margin: auto;
-  font-size: 13px;
+  width: min(100%, 1000px);
+  font-size: 14px;
 }
 .locker p {
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.5;
-  color: #bec8d6;
+  color: var(--secondary);
   margin: 10px 0;
 }
 .crewTitle,
@@ -27,539 +27,159 @@
 #inviteArea > div,
 .crewActions,
 .crewView,
-#crewScoreboard,
 .crewActions a,
 .crewActions button {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-}
-.crewTitle h2 {
-  font-size: 15px;
-  margin: 0;
+  gap: 12px;
 }
 .locker a {
-  color: #dae5f1;
+  color: var(--mist-200);
   text-decoration: none;
-  font-weight: 650;
+  font-weight: 500;
 }
+.locker a:hover {
+  color: white;
+}
+.locker h1 {
+  font-size: 52px;
+  margin: 0 0 0 -3px;
+}
+.locker button:not(.primaryPlay) {
+  min-height: 40px;
+  padding: 0 14px;
+  color: var(--ink);
+  background: var(--raised);
+  font-size: 14px;
+}
+.locker button:not(.primaryPlay):enabled:hover {
+  background: var(--hover);
+}
+
+/* Lobby header */
 .lobbyLinks {
-  margin-bottom: 10px;
+  min-height: 40px;
+  margin: -8px 0 18px;
+}
+.lobbyLinks a {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+#leaveCrew {
+  margin-left: -4px;
 }
 #network {
   margin-left: auto;
-  color: #bec8d6;
+  color: var(--secondary);
   text-align: right;
-  font-size: 12px;
-}
-.lobbyHeading {
-  margin-bottom: 14px;
-}
-.locker h1 {
-  font-size: clamp(38px, 5vw, 58px);
-  margin: 10px 0 0 3px;
-}
-.locker button:not(.primaryPlay),
-.crewActions a,
-.crewActions button,
-.crewView select {
-  padding: 10px 14px;
-  color: white;
-  border-radius: 7px;
-  background: #27303d;
   font-size: 13px;
-  font-weight: 630;
-}
-.locker button:not(.primaryPlay):enabled:hover,
-.crewActions :is(a, button):hover {
-  background: #3b4759;
-}
-.locker #closeSeats {
-  padding: 7px;
-}
-#spectate:disabled {
-  opacity: 1;
-  color: #bfcbd9;
-  background: transparent;
-}
-#seats,
-.resultTeams {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 16px;
-  margin: 10px 0;
-}
-.alliance {
-  background: #101723e8;
-  border-radius: 10px;
-  overflow: hidden;
-  min-width: 0;
-  border-top: 3px solid currentColor;
-  box-shadow: var(--ring);
-}
-.alliance h3 {
-  font: 800 20px/1 var(--sport);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  padding: 13px 15px;
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, currentColor 19%, transparent),
-    transparent
-  );
-  color: inherit;
-  margin: 0;
-}
-.alliance h3 span {
-  font: 600 11px Inter;
-  letter-spacing: 0.07em;
-}
-#invitation {
-  border: 1px solid #ffffff26;
-  color: white;
-  background: #0f1420;
-  padding: 10px;
-  border-radius: 7px;
-  width: min(300px, 43vw);
-}
-.lobbyFooter {
-  position: sticky;
-  bottom: -16px;
-  background: linear-gradient(transparent, #0c131e 18%);
-  padding: 16px 0 2px;
-  z-index: 2;
-}
-.lobbyFooter > span,
-.lobbyFooter > a {
-  margin-right: auto;
-}
-.lobbyFooter .primaryPlay {
-  width: min(250px, 45%);
-  min-height: 45px;
-  font-size: 21px;
-}
-.results {
-  max-width: 890px;
-  text-align: center;
-}
-.results .seasonKicker,
-.results h1 {
-  margin: 0 auto 20px;
-  justify-content: center;
-}
-.results h3 strong {
-  font-size: 48px;
-  color: white;
-}
-.results table {
-  width: 100%;
-  color: white;
-  text-align: left;
-  font-size: 16px;
-  border-collapse: collapse;
-}
-.results td,
-.results th {
-  padding: 10px;
-  text-align: center;
-  border-top: 1px solid #ffffff18;
-}
-.results th:first-child {
-  text-align: left;
-}
-.results thead th,
-.results small {
-  font-size: 11px;
-  color: #acb8c7;
-}
-.results small {
-  display: block;
-  overflow-wrap: anywhere;
-  font-weight: 500;
-}
-.lobbyLinks a,
-.lobbyIdentity,
-.archiveNotice,
-.seatLabels span {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.lobbyIdentity {
-  gap: 12px;
-}
-.lobbyLinks a:hover {
-  color: var(--teal);
 }
 #network::before {
   content: '';
   display: inline-block;
   width: 7px;
   height: 7px;
-  border-radius: 50%;
   background: var(--teal);
-  margin-right: 8px;
+  margin-right: 9px;
+  vertical-align: 1px;
 }
 #network[data-error='true']::before {
   background: var(--red);
 }
-#crewPanel [data-slot='separator'] {
-  background: #ffffff26;
-  height: 1px;
+.locker #closeSeats {
+  width: 40px;
+  padding: 0;
 }
-#crewPanel .pick {
-  margin: 15px 0 10px;
+.lobbyHeading {
+  align-items: flex-end;
+  margin-bottom: 10px;
 }
-#crewPanel h2 {
-  font-size: 17px;
-  letter-spacing: -0.02em;
+.lobbyHeading p {
+  margin: 10px 0 0;
+  font-size: 14px;
 }
-#seatNote {
-  margin: 4px 0 0;
+.lobbyIdentity {
+  display: flex;
+  gap: var(--seam);
 }
-#archiveLink {
-  background: transparent;
-  border: 1px solid #ffffff29;
+.lobbyIdentity .playerName,
+.lobbyIdentity #archiveLink {
   min-height: 44px;
 }
-#seats {
-  gap: 20px;
-}
-#seats .alliance {
-  --paint: #1264c9;
-  padding: 0 0 12px;
-  gap: 0;
-  background: linear-gradient(145deg, color-mix(in srgb, var(--paint) 10%, #111823), #101620 73%);
-  border: 1px solid color-mix(in srgb, currentColor 28%, transparent);
-  box-shadow: 0 12px 25px #0002;
-}
-#seats .red {
-  --paint: #c02c44;
-}
-#seats h3 {
-  isolation: isolate;
-  position: relative;
-  overflow: hidden;
-  height: 61px;
-  padding: 0 18px;
-  color: white;
-  background: linear-gradient(
-    100deg,
-    var(--paint) 10%,
-    color-mix(in srgb, var(--paint) 36%, #101827)
-  );
-}
-#seats h3:before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -2;
-  background: repeating-linear-gradient(-63deg, #fff1 0 12px, transparent 12px 20px);
-  mask-image: linear-gradient(90deg, transparent 23%, black);
-}
-#seats h3 b {
-  font: 800 31px/1 var(--sport);
-  transform: skew(-8deg);
-  text-shadow: 0 1px 5px #0003;
-}
-#seats h3 img {
-  pointer-events: none;
-  position: absolute;
-  width: 200px;
-  right: 13%;
-  top: -45px;
-  z-index: -1;
-  mix-blend-mode: luminosity;
-  opacity: 0.78;
-  transform: rotate(12deg);
-}
-#seats h3 [data-slot='badge'] {
-  background: #070e1c9c;
-  border: 1px solid #ffffff40;
-  padding: 6px 9px;
-  color: white;
-}
-.seatLabels,
-.robotSeat {
-  display: grid;
-  grid-template-columns: 70px repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  align-items: center;
-  margin: 0 14px;
-}
-.seatLabels {
-  margin-block: 14px 5px;
-  font-size: 10px;
-  letter-spacing: 0.105em;
-  text-transform: uppercase;
-  font-weight: 750;
-  color: #adbed1;
-}
-.seatLabels svg {
-  width: 15px;
-  height: 15px;
-}
-.robotSeat {
-  padding: 5px 0;
-}
-.robotSeat strong {
-  font-size: 11px;
-  line-height: 1.3;
-}
-.robotSeat strong small {
-  display: block;
-  font: 800 24px/1.1 var(--sport);
-  color: white;
-  letter-spacing: 0.02em;
-}
-#seats button {
-  background: #f0f6ff0a;
-  border: 1px solid #dcedff20;
-  padding: 0 13px;
-  min-width: 0;
-  height: 45px;
-  justify-content: flex-start;
-  color: #c0ccda;
-}
-#seats button svg:last-child {
-  margin-left: auto;
-}
-#seats button span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-#seats button[aria-pressed='true'] {
-  background: #48ded21c;
-  border-color: var(--teal);
-  color: var(--teal);
-  font-weight: 720;
-}
-#seats button:enabled:hover {
-  background: #dbeaff19;
-  border-color: currentColor;
-}
-#seats button:disabled {
-  opacity: 1;
-  color: white;
-  background: #263043;
-}
-#crewPanel .archiveNotice {
-  margin: 0 0 10px;
-  color: #cbd7e7;
-}
-.archiveNotice svg {
-  flex: none;
-}
-.lobbyFooter > span {
-  font-weight: 700;
-}
-.lobbyFooter small {
-  display: block;
-  font-weight: 500;
-  color: #a3b3c9;
-  margin-top: 4px;
-}
-#crewStart svg {
-  width: 22px;
-  height: 22px;
-}
-#crewPanel #inviteArea {
-  margin: 0;
-}
-#inviteArea p {
-  font-size: 11px;
-  margin: 0;
-}
-@media (max-height: 790px) and (min-width: 761px) {
-  .lobbyLinks,
-  .lobbyHeading {
-    margin-bottom: 10px;
-  }
-  #seats h3 {
-    height: 60px;
-  }
-  .locker h1 {
-    font-size: 52px;
-  }
-  #crewPanel .pick {
-    margin: 10px 0;
-  }
-  #seats button {
-    height: 42px;
-  }
-  .lobbyFooter {
-    padding-bottom: 4px;
-  }
-}
-@media (max-width: 760px) {
-  #seats,
-  .resultTeams {
-    grid-template-columns: 1fr;
-    gap: 12px;
-  }
-  .lobbyHeading {
-    flex-wrap: wrap;
-    margin-bottom: 13px;
-  }
-  .lobbyIdentity {
-    width: 100%;
-    justify-content: space-between;
-    gap: 5px;
-  }
-  .lobbyHeading .playerName {
-    min-height: 38px;
-    padding: 0 9px;
-  }
-  .lobbyHeading .playerName input {
-    width: min(29vw, 138px);
-  }
-  .lobbyLinks a {
-    white-space: nowrap;
-  }
-  .lobbyLinks {
-    margin-bottom: 10px;
-  }
-  #network {
-    font-size: 10px;
-  }
-  .lobbyFooter {
-    gap: 6px;
-    flex-wrap: wrap;
-  }
-  .lobbyFooter .primaryPlay {
-    font-size: 17px;
-    padding: 9px;
-    gap: 4px;
-  }
-  .lobbyFooter > span {
-    font-size: 11px;
-    max-width: 39%;
-  }
-  .lobbyFooter small {
-    display: none;
-  }
-  #seats h3 {
-    height: 52px;
-    padding: 0 12px;
-  }
-  #seats h3 b {
-    font-size: 23px;
-  }
-  #seats h3 img {
-    width: 146px;
-    right: 15%;
-    top: -35px;
-  }
-  .robotSeat,
-  .seatLabels {
-    grid-template-columns: 48px repeat(2, minmax(0, 1fr));
-    margin-inline: 11px;
-    gap: 7px;
-  }
-  .seatLabels {
-    margin-block: 8px 3px;
-  }
-  #seats button {
-    height: 40px;
-    padding: 0 9px;
-    gap: 5px;
-  }
-  #archiveLink,
-  #spectate {
-    font-size: 12px;
-    min-height: 38px;
-    padding: 8px;
-  }
-  #crewPanel .pick {
-    margin: 10px 0;
-  }
-  #seatNote {
-    font-size: 11px;
-  }
-  .results .lobbyFooter {
-    justify-content: center;
-  }
-  .results .lobbyFooter a {
-    width: 100%;
-    margin-bottom: 6px;
-  }
-  .results td,
-  .results th {
-    padding: 7px;
-  }
-}
-@media (max-width: 600px) {
-  #crewPanel .lobbyFooter {
-    flex-wrap: nowrap;
-  }
-  .lobbyFooter #crewReset {
-    padding: 8px;
-  }
-  #crewPanel .lobbyFooter > span {
-    max-width: 32%;
-  }
-}
-#crewPanel {
-  max-width: 948px;
+.lobbyIdentity .playerName {
+  width: 216px;
 }
 .setupRow {
   display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 16px;
+  align-items: stretch;
+  gap: var(--seam);
 }
 #crewPanel #controllerSetup {
-  background: #19383e;
-  color: var(--teal);
-  border: 1px solid #48ded248;
   flex: 1;
   min-width: 0;
+  min-height: 60px;
   justify-content: flex-start;
   text-align: left;
-  gap: 12px;
+  gap: 14px;
+  padding: 10px 16px;
+  background: var(--well);
+}
+#crewPanel #controllerSetup:hover {
+  background: #1d2427;
 }
 #controllerSetup span {
   white-space: normal;
+  line-height: 1.35;
 }
 #controllerSetup small {
   display: block;
-  font-size: 11px;
-  font-weight: 500;
-  color: #c1d9df;
-  margin-top: 3px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--secondary);
 }
 #controllerSetup svg:first-child {
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
+  color: var(--teal);
 }
 #controllerSetup svg:last-child {
   margin-left: auto;
+  color: var(--secondary);
 }
-#crewPanel #controllerSetup:hover {
-  background: #21474e;
-}
-#inviteArea summary,
 #preferences summary,
 .pointsDetail summary {
   cursor: pointer;
-  font-weight: 600;
-  font-size: 13px;
+  font-weight: 500;
+  font-size: 14px;
 }
 #inviteArea summary {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  background: #283546;
-  border-radius: 8px;
-  padding: 13px 16px;
+  gap: 9px;
+  height: 100%;
+  min-height: 60px;
+  padding: 0 20px;
+  background: var(--raised);
+  cursor: pointer;
+  font-weight: 500;
+  font-size: 14px;
+}
+#inviteArea summary:hover {
+  background: var(--hover);
 }
 #inviteArea[open] {
-  width: 47%;
+  width: 50%;
+  padding: 14px 16px 16px;
+  background: var(--raised);
 }
 #inviteArea[open] summary {
-  padding: 6px 0;
+  height: auto;
+  min-height: 24px;
+  padding: 0;
   background: none;
   justify-content: start;
 }
@@ -569,69 +189,256 @@
 }
 #inviteArea > div {
   justify-content: flex-start;
-  margin-top: 8px;
+  gap: var(--seam);
+  margin-top: 10px;
+}
+#crewPanel #inviteArea p {
+  margin: 6px 0 0;
+}
+#inviteArea :is(button, #invitation) {
+  background: var(--hover);
+}
+#inviteArea button:enabled:hover {
+  background: var(--mist-700);
 }
 #invitation {
+  color: var(--ink);
   min-width: 0;
   flex: 1;
+  height: 40px;
+  padding: 0 12px;
+  font-size: 13px;
 }
+#inviteArea #region {
+  flex: 1;
+  min-width: 130px;
+}
+
+/* Seats read as one matrix: a robot per row, a role per column. */
+#crewPanel .pick {
+  margin: 28px 0 12px;
+  align-items: flex-end;
+}
+#crewPanel h2 {
+  font-size: 20px;
+  letter-spacing: -0.025em;
+}
+#seatNote {
+  margin: 4px 0 0;
+}
+#spectate:disabled {
+  opacity: 1;
+  color: var(--secondary);
+  background: transparent;
+}
+#crewPanel .archiveNotice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 14px;
+  font-size: 12.5px;
+}
+#seats,
+.resultTeams {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+.alliance {
+  min-width: 0;
+  padding: 0;
+  gap: 0;
+  background: none;
+}
+.alliance.blue {
+  --paint: var(--blue-fill);
+  --wash: #17253a;
+}
+.alliance.red {
+  --paint: var(--red-fill);
+  --wash: #331b21;
+}
+.alliance h3 {
+  margin: 0;
+  color: white;
+  background: var(--paint);
+}
+#seats h3 {
+  height: 48px;
+  padding: 0 14px;
+}
+#seats h3 b {
+  font-size: 19px;
+  letter-spacing: -0.02em;
+}
+#seats h3 [data-slot='badge'] {
+  padding: 0;
+  background: none;
+  color: #ffffffd9;
+  font: 500 14px var(--data);
+}
+.seatLabels,
+.robotSeat {
+  display: grid;
+  grid-template-columns: 92px repeat(2, minmax(0, 1fr));
+  gap: var(--seam);
+}
+.seatLabels {
+  padding: 10px 0 7px;
+  font-size: 12.5px;
+  color: var(--secondary);
+}
+.seatLabels span {
+  padding-left: 14px;
+}
+.seatLabels svg {
+  display: none;
+}
+.robotSeat + .robotSeat {
+  margin-top: var(--seam);
+}
+.robotSeat strong {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  padding-left: 14px;
+  background: var(--wash);
+  font-size: 12px;
+  line-height: 1.2;
+}
+.robotSeat strong small {
+  font: 500 19px/1.1 var(--data);
+  color: var(--ink);
+}
+#seats button {
+  min-width: 0;
+  height: 52px;
+  justify-content: flex-start;
+  background: var(--raised);
+  color: var(--mist-300);
+}
+#seats button svg {
+  color: var(--secondary);
+}
+#seats button svg:last-child {
+  margin-left: auto;
+}
+#seats button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#seats button:enabled:hover {
+  background: var(--hover);
+  color: white;
+}
+#seats button:disabled {
+  opacity: 1;
+  color: var(--ink);
+  background: var(--well);
+}
+#seats button[aria-pressed='true'],
+#seats button[aria-pressed='true']:enabled:hover {
+  background: var(--teal);
+  color: var(--on-teal);
+}
+#seats button[aria-pressed='true'] svg {
+  color: inherit;
+}
+#seats button[aria-pressed='true']:focus-visible {
+  outline-color: white;
+}
+.lobbyFooter {
+  position: sticky;
+  bottom: -16px;
+  z-index: 2;
+  margin: 20px -28px -28px;
+  padding: 16px 28px 28px;
+  background: var(--surface);
+  gap: var(--seam);
+}
+.lobbyFooter > span,
+.lobbyFooter > a {
+  margin-right: auto;
+}
+.lobbyFooter > span {
+  font-size: 15px;
+  font-weight: 500;
+}
+.lobbyFooter small {
+  display: block;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--secondary);
+  margin-top: 1px;
+}
+.locker .lobbyFooter button {
+  min-height: 52px;
+  padding-inline: 18px;
+}
+.lobbyFooter .primaryPlay {
+  width: min(260px, 45%);
+}
+
+/* Controls and audio */
 #preferences {
-  width: min(100%, 560px);
+  width: min(100%, 600px);
+}
+#preferences #backToSeats {
+  padding: 0 14px 0 9px;
 }
 #preferences h1 {
-  font-size: clamp(34px, 8vw, 50px);
-  margin: 24px 0 22px 4px;
+  font-size: 44px;
+  margin: 28px 0 24px -2px;
 }
 #preferences [data-slot='tabs-list'] {
   width: 100%;
   height: auto;
-  gap: 4px;
-  padding: 4px;
-  background: #080f19;
+  gap: var(--seam);
+  background: none;
 }
 #preferences button[role='tab'] {
-  background: transparent;
-  color: #c7d3e0;
+  color: var(--mist-300);
+  background: var(--raised);
 }
-#preferences button[role='tab'][data-state='active'] {
-  background: #213940;
-  color: var(--teal);
+#preferences button[role='tab'][data-state='active'],
+#preferences button[role='tab'][data-state='active']:hover {
+  background: var(--mist-100);
+  color: var(--canvas);
 }
 #preferences [role='tabpanel'][data-state='inactive'] {
   display: none;
 }
 #preferences [role='tabpanel'] {
-  min-height: 160px;
-  padding: 8px;
+  min-height: 230px;
+  padding: 0;
 }
 #preferences .crewTitle {
-  margin: 10px 0 16px;
+  margin: 18px 0 12px;
+}
+#preferences .crewTitle h2 {
+  font-size: 18px;
+  margin: 0;
 }
 #preferences .padRow {
   gap: 14px;
-  margin: 16px 0;
+  margin: 14px 0;
 }
-#preferences .padRow button[data-slot='select-trigger'] {
+#preferences .padRow [data-slot='select-trigger'] {
   width: 100%;
   margin-top: 6px;
-  background: #233140;
-  padding: 8px 12px;
-  height: 40px;
-  cursor: pointer;
+  height: 42px;
 }
 #preferences .padRow label {
   font-size: 13px;
 }
 #preferences .padToggle {
-  margin: 16px 0;
+  margin: 18px 0;
 }
 #preferences summary {
   color: var(--teal);
 }
-#preferences .bindingList {
-  font-size: 13px;
-}
-#preferences .matchAudio {
+.matchAudio {
   display: grid;
   gap: 14px;
 }
@@ -639,119 +446,287 @@
   display: grid;
   grid-template-columns: 1fr auto;
   align-items: center;
-  font-size: 14px;
+  font-size: 15px;
 }
 .matchAudio output {
-  color: var(--teal);
-  font-size: 13px;
+  font: 500 15px var(--data);
+  color: var(--mist-200);
 }
 .matchAudio [data-slot='slider'] {
   grid-column: 1/-1;
 }
-#padCount {
-  color: var(--teal);
+
+/* Results. Both scores share a baseline and the winner keeps the full color. */
+.results h1 {
+  font-size: 64px;
+}
+.resultHead {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  margin-bottom: 24px;
 }
 .pieceSummary {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 20px;
-  margin: 20px 0;
-  font-size: 15px;
-  font-weight: 650;
+  gap: 18px;
+  font-size: 14px;
+  padding-bottom: 5px;
 }
 .pieceSummary b {
-  font-size: 18px;
+  color: var(--ink);
 }
-.results .cones,
-.results th.cones {
-  color: #ffce51;
+.results .cones {
+  color: var(--cone);
 }
-.results .cubes,
-.results th.cubes {
-  color: #c8adff;
+.results .cubes {
+  color: var(--cube);
 }
 .pieceSummary span:before {
   content: '';
   display: inline-block;
-  width: 12px;
-  height: 12px;
-  margin-right: 6px;
+  width: 10px;
+  height: 10px;
+  margin-right: 7px;
   background: currentColor;
-  border-radius: 3px;
 }
 .pieceSummary .cones:before {
   clip-path: polygon(42% 0, 58% 0, 100% 100%, 0 100%);
 }
-.results tfoot {
-  font-weight: 750;
-  background: #ffffff08;
+.results h3 {
+  height: 92px;
+  padding: 0 18px;
+  font-size: 20px;
+  letter-spacing: -0.02em;
 }
-.results tbody tr th {
-  max-width: 115px;
+.results .alliance[data-lost='true'] h3 {
+  background: var(--wash);
+  color: currentColor;
+}
+.results h3 strong {
+  font-size: 68px;
+  line-height: 1;
+  letter-spacing: -0.05em;
+  color: white;
+}
+.results table {
+  margin-top: var(--seam);
+  font-size: 16px;
+}
+.results :is(td, th) {
+  padding: 8px 12px;
+  text-align: right;
+}
+.results th:first-child {
+  width: 40%;
+  padding-left: 18px;
+  text-align: left;
+  color: var(--ink);
+}
+.results :is(td, th):last-child {
+  padding-right: 18px;
+}
+.results tbody th {
+  font-size: 15px;
+}
+.results thead th,
+.results thead th:first-child,
+.results tbody small {
+  font-size: 13px;
+  color: var(--secondary);
+}
+.results thead th.cones {
+  color: var(--cone);
+}
+.results thead th.cubes {
+  color: var(--cube);
+}
+.results small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.results td {
+  color: var(--ink);
+}
+.results tbody tr {
+  background: var(--well);
+}
+.results tbody tr:nth-child(even) {
+  background: #1b2123;
+}
+.results tfoot tr {
+  background: var(--raised);
+}
+.results tfoot :is(td, th) {
+  padding-block: 11px;
 }
 .pointsDetail {
-  padding: 14px;
-  color: #c7d9ef;
+  margin-top: var(--seam);
+  padding: 12px 18px;
+  background: var(--well);
+  color: var(--mist-200);
 }
 .pointsDetail p {
   margin-bottom: 0;
 }
+.resultNote {
+  text-align: left;
+}
+
+@media (max-height: 790px) and (min-width: 761px) {
+  .locker h1 {
+    font-size: 46px;
+  }
+  .lobbyLinks {
+    margin-bottom: 10px;
+  }
+  #crewPanel .pick {
+    margin: 18px 0 10px;
+  }
+  #seats button {
+    height: 46px;
+  }
+  .lobbyFooter {
+    margin-top: 12px;
+    padding-top: 10px;
+  }
+}
 @media (max-width: 760px) {
+  .locker {
+    padding: 0;
+  }
+  .locker > section,
+  .locker > #crewPanel,
+  .locker > .results,
+  .locker > #preferences {
+    width: 100%;
+    max-width: 560px;
+    min-height: 100%;
+    margin-block: 0;
+    padding: max(14px, env(safe-area-inset-top)) 16px 0;
+  }
+  .locker h1 {
+    font-size: 40px;
+  }
+  .lobbyLinks {
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0 0 12px;
+  }
+  #network {
+    flex: 1;
+    min-width: 0;
+    font-size: 12px;
+    line-height: 1.3;
+  }
+  .lobbyHeading {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 14px;
+  }
+  .lobbyHeading p {
+    margin-top: 6px;
+  }
+  .lobbyIdentity > * {
+    flex: 1;
+    min-width: 0;
+  }
   .setupRow {
-    gap: 8px;
-    margin-bottom: 12px;
     flex-wrap: wrap;
   }
-  #crewPanel #controllerSetup {
-    padding: 9px;
-    gap: 7px;
-    font-size: 12px;
-  }
-  #controllerSetup small {
-    font-size: 10px;
-  }
-  #controllerSetup svg:last-child {
-    display: none;
-  }
-  #inviteArea summary {
-    font-size: 12px;
-    padding: 11px 9px;
-  }
+  #inviteArea,
   #inviteArea[open] {
     width: 100%;
   }
-  .pieceSummary {
-    gap: 8px 14px;
+  #inviteArea:not([open]) summary {
+    min-height: 42px;
+  }
+  #crewPanel .pick {
+    margin: 22px 0 10px;
+    align-items: flex-start;
+  }
+  #seats,
+  .resultTeams {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  #seats h3 {
+    height: 42px;
+  }
+  .seatLabels,
+  .robotSeat {
+    grid-template-columns: 74px repeat(2, minmax(0, 1fr));
+  }
+  .seatLabels span,
+  .robotSeat strong {
+    padding-left: 12px;
+  }
+  #seats button {
+    height: 46px;
+    padding: 0 11px;
+    gap: 6px;
+  }
+  .lobbyFooter {
+    bottom: 0;
     flex-wrap: wrap;
-    font-size: 14px;
+    margin: 16px -16px 0;
+    padding: 10px 16px max(14px, env(safe-area-inset-bottom));
   }
-  .pieceSummary b {
+  #crewPanel .lobbyFooter {
+    flex-wrap: nowrap;
+  }
+  .lobbyFooter > span {
+    font-size: 13px;
+    line-height: 1.3;
+  }
+  .lobbyFooter small {
+    font-size: 12px;
+  }
+  .lobbyFooter .primaryPlay {
+    font-size: 16px;
+  }
+  .results .lobbyFooter > a {
     width: 100%;
+    padding-bottom: 8px;
   }
-  .results tbody tr th {
-    max-width: 90px;
+  .results .lobbyFooter button {
+    flex: 1;
+    width: auto;
   }
-  #seats .alliance {
-    padding-bottom: 5px;
+  .resultHead {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+    margin: 8px 0 18px;
+  }
+  .results h1 {
+    font-size: 52px;
+  }
+  .pieceSummary {
+    flex-wrap: wrap;
+    gap: 4px 16px;
+  }
+  .results h3 {
+    height: 72px;
+    padding: 0 14px;
+  }
+  .results h3 strong {
+    font-size: 52px;
+  }
+  .results th:first-child {
+    padding-left: 14px;
+  }
+  .results :is(td, th):last-child {
+    padding-right: 14px;
   }
   #preferences button[role='tab'] {
-    padding: 10px 6px;
-    font-size: 12px;
+    padding: 0 6px;
+    font-size: 13px;
   }
   #preferences [role='tab'] svg {
     display: none;
   }
-  #preferences [role='tabpanel'] {
-    padding: 2px;
-  }
   #preferences .crewTitle {
     flex-wrap: wrap;
-  }
-  #crewPanel .lobbyHeading .playerName {
-    max-width: 51%;
-  }
-  #crewPanel .lobbyFooter {
-    padding-bottom: 10px;
   }
 }

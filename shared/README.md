@@ -1,6 +1,6 @@
 # Team 1414 simulation library
 
-Both games import TypeScript directly from this folder. The package is private and has no dependency on either season. Run the physics and planning modules in Bun without loading WebGL. The browser modules use React, Three.js, Lucide icons and bundled Inter and Barlow Condensed fonts through Vite. This is a source package. It has no publish or compile step of its own.
+Both games import TypeScript directly from this folder. The package is private and has no dependency on either season. Run the physics and planning modules in Bun without loading WebGL. The browser modules use React, Three.js and Lucide icons. The interface uses KMR Waldenburg when available, with Inter bundled through Vite as the fallback. This is a source package. It has no publish or compile step of its own.
 
 ## Choose a starting point
 

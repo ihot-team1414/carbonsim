@@ -61,10 +61,34 @@ try {
     await page.locator('.locker').evaluate((el) => el.scrollWidth <= el.clientWidth),
     true,
   )
+  // On a phone the Start button sticks to the screen while the seat list scrolls.
+  // Keep the recording notice visible before a player chooses a seat.
+  assert.ok(
+    await page
+      .locator('.archiveNotice')
+      .evaluate(
+        (el) =>
+          el.getBoundingClientRect().bottom <=
+          document.querySelector('#seats').getBoundingClientRect().top,
+      ),
+  )
   await capture('lobby-mobile')
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.click('#crewStart')
   await page.locator('#phase').getByText('TELEOP').waitFor()
+  await page.setViewportSize({ width: 320, height: 600 })
+  for (const picker of ['#crewFollow', '#crewCamera']) {
+    assert.ok(
+      await page
+        .locator(picker + ' > span')
+        .first()
+        .evaluate(
+          (el) => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1,
+        ),
+      picker + ' label is clipped',
+    )
+  }
+  await page.setViewportSize({ width: 1280, height: 800 })
   if (process.env.ARCADE_SCREENSHOTS) {
     await page.waitForFunction(() =>
       document.querySelector('#crewClock').textContent.startsWith('1:'),
@@ -174,6 +198,17 @@ try {
   assert.equal(new URL(page.url()).searchParams.get('seed'), '4321')
   assert.equal(await page.locator('#liveMode').getAttribute('aria-pressed'), 'true')
   await capture('encore-live')
+  await page.setViewportSize({ width: 320, height: 600 })
+  assert.ok(
+    await page
+      .locator('#status')
+      .evaluate(
+        (el) =>
+          el.getBoundingClientRect().bottom <=
+          document.querySelector('#play').getBoundingClientRect().top,
+      ),
+    'The current action needs a full row on narrow screens',
+  )
   assert.deepEqual(errors, [])
   console.log(
     'Setup, local identity, final scores, replay, archive reload, rematch, lobby, lessons and Encore launch passed.',

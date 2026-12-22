@@ -1,4 +1,4 @@
-import { Badge, Button, Card, Input, Separator, Select } from '../../../../shared/ui/components'
+import { Badge, Button, Card, Input, Select } from '../../../../shared/ui/components'
 import { useState, memo, useSyncExternalStore, useEffect, useCallback } from 'react'
 import {
   Eye,
@@ -17,7 +17,6 @@ import {
 } from 'lucide-react'
 import { menuUrl, Username } from '../../../../shared/ui/Launch'
 import { online } from './matchStore'
-import art from '../carbon.webp?inline'
 import { names } from '../../team/game'
 import { controllers } from './controllerSettings'
 import { Settings } from './Settings'
@@ -103,7 +102,6 @@ function Alliance({ room, state, a }: Props & { a: number }) {
   return (
     <Card className={'alliance ' + side.toLowerCase()}>
       <h3>
-        <img src={art} alt="" />
         <b>{side} alliance</b>
         <Badge variant="outline">{count} / 6 seats</Badge>
       </h3>
@@ -228,10 +226,8 @@ export function Lobby({ room, state, ready }: Props & { ready: boolean }) {
         </div>
         <div className="crewTitle lobbyHeading">
           <div>
-            <div className="seasonKicker">
-              Carbon <em /> 3v3 · 2:15
-            </div>
             <h1>Match lobby</h1>
+            <p>Carbon, 3v3, 2:15</p>
           </div>
           <div className="lobbyIdentity">
             {!s?.frame.time && !s?.running && (
@@ -243,6 +239,12 @@ export function Lobby({ room, state, ready }: Props & { ready: boolean }) {
             <Username onName={room.rename} />
           </div>
         </div>
+        <p className="archiveNotice">
+          <Globe2 size={15} />
+          {online
+            ? 'Use a nickname. Completed matches, usernames, scores and driving replays are public.'
+            : 'Completed matches are saved on the host’s device.'}
+        </p>
         <div className="setupRow">
           <Button
             id="controllerSetup"
@@ -261,7 +263,6 @@ export function Lobby({ room, state, ready }: Props & { ready: boolean }) {
           </Button>
           {room.canInvite && <Invite room={room} state={state} />}
         </div>
-        <Separator />
         <div className="crewTitle pick">
           <div>
             <h2>Choose your seats</h2>
@@ -276,12 +277,6 @@ export function Lobby({ room, state, ready }: Props & { ready: boolean }) {
             {seats.length ? 'Spectate' : 'Spectating'}
           </Button>
         </div>
-        <p className="archiveNotice">
-          <Globe2 size={15} />
-          {online
-            ? 'Completed matches are public, including usernames, scores and driving replays. Use a nickname.'
-            : 'Completed matches are saved on the host’s device.'}
-        </p>
         <div id="seats">
           <Alliance a={0} room={room} state={state} />
           <Alliance a={1} room={room} state={state} />

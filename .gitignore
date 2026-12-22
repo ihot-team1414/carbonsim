@@ -12,3 +12,6 @@ __pycache__/
 .env*
 .DS_Store
 /server/build/
+
+# Licensed faces live only in private storage and website builds.
+KMRWaldenburg-*

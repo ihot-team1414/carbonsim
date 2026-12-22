@@ -1,22 +1,9 @@
-@font-face {
-  font-family: Barlow;
-  src: url('@fontsource/barlow-condensed/files/barlow-condensed-latin-800-normal.woff2')
-    format('woff2');
-  font-weight: 800;
-  font-display: swap;
-}
-:root {
-  --teal: #48ded2;
-  --sport: Barlow, Impact, sans-serif;
-  --plate: #11161ef5;
-  --round: 8px;
-  --ring: 0 0 0 1px #d8edff26, 0 6px 25px #0003;
-}
+/* Full-screen panels above the live field: launch, lobby, results and archive. */
 .fieldBackdrop {
   position: fixed;
   inset: 0;
   overflow: hidden;
-  background: #162632;
+  background: #12181b;
 }
 .fieldBackdrop .crewTag {
   display: none;
@@ -26,10 +13,10 @@
   position: fixed;
   inset: 0;
   display: flex;
-  padding: max(16px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right))
-    max(16px, env(safe-area-inset-bottom));
-  background: #05101855;
-  color: white;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  background: #0608096b;
+  color: var(--ink);
   overflow: auto;
   overscroll-behavior: contain;
 }
@@ -38,345 +25,306 @@
   margin: auto;
   min-width: 0;
   flex: none;
-  padding: clamp(16px, 2.4vw, 28px);
-  background: linear-gradient(138deg, #15212df7, #0c131ef7 75%);
-  backdrop-filter: blur(17px);
-  border-radius: 22px;
-  border: 1px solid #e6faff2b;
-  box-shadow:
-    0 20px 80px #0007,
-    0 3px 15px #0005,
-    inset 0 1px #ffffff08;
+  background: var(--surface);
+  border-radius: var(--corner);
+  box-shadow: var(--lift);
 }
+.locker > section {
+  padding: 28px;
+}
+.launch h1,
+.locker h1 {
+  font-weight: 500;
+  letter-spacing: -0.045em;
+  line-height: 0.95;
+}
+
+/* Launch. The robot has its own bay beside the choices. */
 .launchPanel {
-  width: min(100%, 500px);
+  display: grid;
+  grid-template-columns: 5fr 6fr;
+  width: min(100%, 940px);
+  min-height: 540px;
 }
 .launchTitle {
   position: relative;
   isolation: isolate;
-  padding: 10px 0 6px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  padding: 28px;
+  background: var(--well);
+}
+.launch h1 {
+  font-size: min(10vw, 92px);
+  letter-spacing: -0.055em;
+  margin: -6px 0 0 -6px;
+}
+.launchTitle p {
+  margin: 14px 0 0;
+  font-size: 15px;
+  color: var(--secondary);
 }
 .launchTitle img {
   position: absolute;
-  right: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  height: 130%;
-  max-width: 44%;
-  object-fit: contain;
   z-index: -1;
-  filter: drop-shadow(0 6px 6px #0005);
+  width: 97%;
+  left: 5%;
+  bottom: 40px;
 }
 .season2024 .launchTitle img {
-  mask-image: radial-gradient(ellipse, black 48%, transparent 73%);
+  width: 100%;
+  left: 0;
+  bottom: 0;
+  mask-image: linear-gradient(transparent, black 32%);
 }
-.launchTop,
-.teamLogo,
-.seasonPicker,
-.playerName,
-.seasonKicker {
-  display: flex;
-  align-items: center;
-}
-.launchTop {
-  justify-content: space-between;
-  gap: 15px;
-  margin-bottom: 20px;
-}
-.teamLogo,
-.seasonKicker {
-  font-weight: 780;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  font-size: 12px;
-  gap: 9px;
+.teamLogo {
+  margin-top: auto;
+  font-size: 14px;
+  color: var(--secondary);
 }
 .teamLogo b {
-  font: 800 italic 30px/1 var(--sport);
-  letter-spacing: 0;
-}
-.teamLogo i {
-  width: 23px;
-  height: 21px;
-  background: repeating-linear-gradient(90deg, var(--teal) 0 5px, transparent 5px 9px);
-  transform: skew(-19deg);
-}
-.seasonPicker {
-  background: #090d14b0;
-  border: 1px solid #ffffff26;
-  border-radius: 10px;
-  padding: 4px;
-  gap: 4px;
-}
-.seasonPicker a {
-  padding: 10px 12px;
-  font-weight: 650;
-  font-size: 13px;
-  text-decoration: none;
-  color: #b3bfcb;
-  border-radius: 6px;
-}
-.seasonPicker a[aria-current],
-.seasonPicker a:hover {
-  color: white;
-  background: #323e4e;
-}
-.playerName {
-  background: #131b25;
-  gap: 10px;
-  border: 1px solid #ffffff30;
-  border-radius: 8px;
-  padding: 0 13px;
-  min-height: 44px;
-  color: #b8c8d8;
-}
-.playerName:focus-within {
-  border-color: var(--teal);
-}
-.playerName input {
-  width: 100%;
-  min-width: 0;
-  background: none;
-  border: none;
-  outline: none !important;
-  box-shadow: none;
-  color: white;
-  padding: 0;
-  font-size: 14px;
-}
-.playerName input::placeholder {
-  color: #aab6c3;
+  color: var(--ink);
 }
 .launchBody {
   min-width: 0;
-  grid-template-columns: minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 28px;
+}
+.launchBody .primaryPlay {
+  margin-top: auto;
+}
+.seasonPicker {
   display: grid;
-  gap: 14px;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--seam);
 }
-.seasonKicker {
-  color: var(--teal);
-  font-size: 11px;
-  letter-spacing: 0.13em;
+.seasonPicker a {
+  padding: 11px 14px;
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+  color: var(--mist-300);
+  background: var(--raised);
+  border-radius: var(--corner);
+  transition: background-color 0.12s ease;
 }
-.seasonKicker em {
-  height: 1px;
-  width: 34px;
-  background: currentColor;
+.seasonPicker a:hover {
+  color: white;
+  background: var(--hover);
 }
-.launch h1,
-.locker h1 {
-  font: 800 clamp(52px, 14vw, 82px)/0.84 var(--sport);
-  text-transform: uppercase;
-  letter-spacing: -0.025em;
-  transform: skew(-9deg);
-  width: max-content;
-  margin: 8px 0 0 4px;
+.seasonPicker a[aria-current] {
+  color: var(--canvas);
+  background: var(--mist-100);
 }
 .modeList {
+  container-type: inline-size;
   display: grid;
-  gap: 7px;
+  gap: var(--seam);
 }
-.modeList button,
-.primaryPlay {
-  width: 100%;
-  padding: 13px 18px;
-  min-height: 60px;
-  gap: 16px;
-  border-radius: 7px;
-  display: flex;
-  text-align: left;
-  color: #ced7e0;
+.modeList button {
+  display: grid;
+  grid-template-columns: 124px minmax(0, 1fr) 8px;
   justify-content: start;
-  background: #141c27ec;
-  border: 1px solid #ffffff1c;
+  align-items: baseline;
+  align-content: center;
+  gap: 14px;
+  min-height: 60px;
+  padding: 0 16px 0 14px;
+  text-align: left;
+  background: var(--well);
+}
+.modeList button::after {
+  content: '';
+  align-self: center;
+  width: 8px;
+  height: 8px;
+  background: var(--mist-700);
+  transition: background-color 0.12s ease;
 }
 .modeList button span {
-  flex: 1;
   font-size: 17px;
-  font-weight: 710;
+  letter-spacing: -0.015em;
 }
 .modeList small {
-  display: block;
-  color: #a3b1c0;
-  font:
-    500 12px/1.6 Inter,
-    sans-serif;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--secondary);
+}
+.modeList button:hover:enabled {
+  background: #1d2427;
 }
 .modeList button[aria-pressed='true'] {
-  border-color: #43dfd3bf;
-  background: #14323a;
-  color: white;
-  box-shadow: inset 3px 0 var(--teal);
+  background: var(--raised);
 }
-.modeList button[aria-pressed='true'] svg {
-  color: var(--teal);
+.modeList button[aria-pressed='true'] small {
+  color: var(--mist-200);
+}
+.modeList button[aria-pressed='true']::after {
+  background: var(--teal);
+}
+.playerName {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+  min-height: 48px;
+  color: var(--secondary);
+  background: var(--raised);
+  border-radius: var(--corner);
+}
+.playerName:focus-within,
+.playerSearch:focus-within {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
+}
+:is(.playerName, .playerSearch) input {
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  background: none;
+  outline: none;
+  color: var(--ink);
+  padding: 0;
+  font-size: 15px;
+}
+:is(.playerName, .playerSearch) input::placeholder {
+  color: var(--secondary);
+}
+.primaryPlay,
+.primaryPlay:hover:enabled {
+  background: var(--teal);
+  color: var(--on-teal);
 }
 .primaryPlay {
-  background: var(--teal);
-  border: 0;
-  color: #042527;
+  width: 100%;
+  min-height: 56px;
+  padding: 0 16px;
   justify-content: space-between;
-  min-height: 58px;
-  font: 800 24px/1 var(--sport);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-size: 18px;
+  letter-spacing: -0.015em;
+}
+.primaryPlay svg {
+  width: 21px;
+  height: 21px;
 }
 .primaryPlay:hover:enabled {
-  background: #79f1e4;
+  background: var(--teal-hover);
 }
 .preflight summary {
   cursor: pointer;
-  color: #ced8e2;
-  font-size: 13px;
-  font-weight: 600;
-  padding: 6px;
+  color: var(--mist-200);
+  font-size: 14px;
+  font-weight: 500;
+  padding: 13px 14px;
+  background: var(--well);
+}
+.preflight summary:hover {
+  background: #1d2427;
 }
 .preflight > div {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
-  padding: 10px 0;
+  padding: 14px 0 0;
 }
 .preflight label {
   display: grid;
-  color: #b6c8dd;
-  font-size: 12px;
+  min-width: 0;
+  color: var(--secondary);
+  font-size: 13px;
   gap: 6px;
 }
-.preflight :is(select, input) {
+.preflight input {
   min-width: 0;
   width: 100%;
-  height: 36px;
-  appearance: auto;
-  background: #1e2937;
-  color: white;
-  border: 1px solid #ffffff1f;
-  border-radius: 6px;
-  padding-inline: 8px;
+  height: 40px;
+  background: var(--raised);
+  color: var(--ink);
+  font-size: 14px;
+  padding-inline: 12px;
 }
-@media (max-width: 490px) {
-  .teamLogo {
-    font-size: 0;
-    gap: 4px;
+@media (max-width: 760px) {
+  .launchPanel {
+    grid-template-columns: minmax(0, 1fr);
+    width: min(100%, 480px);
+    min-height: 0;
   }
-  .seasonPicker a {
-    font-size: 12px;
-    padding: 9px 10px;
-  }
-  .launchTop {
-    gap: 4px;
-  }
-  .seasonKicker {
-    font-size: 9px;
-    gap: 5px;
-  }
-  .seasonKicker em {
-    width: 12px;
-  }
-  .launchTitle img {
-    max-width: 38%;
-  }
-  .modeList button {
-    padding: 8px 11px;
-    gap: 10px;
-  }
-  .modeList button span {
-    font-size: 15px;
-  }
-  .modeList small {
-    font-size: 11px;
-    white-space: normal;
-  }
-}
-@media (max-height: 720px) {
-  .launchTop {
-    margin-bottom: 10px;
-  }
-  .launchBody {
-    gap: 9px;
+  .launchTitle {
+    height: 158px;
+    padding: 20px;
   }
   .launch h1 {
-    font-size: 54px;
+    font-size: min(14vw, 58px);
+    margin: -3px 0 0 -3px;
+  }
+  .launchTitle p {
+    margin-top: 8px;
+    font-size: 14px;
+  }
+  .launchTitle img,
+  .season2024 .launchTitle img {
+    width: auto;
+    height: min(35vw, 146px);
+    left: auto;
+    right: 4px;
+    bottom: 4px;
+  }
+  .season2024 .launchTitle img {
+    height: 100%;
+    right: 0;
+    bottom: 0;
+    mask-image: linear-gradient(90deg, transparent, black 28%);
+  }
+  .launchBody {
+    gap: 12px;
+    padding: 16px;
+  }
+}
+/* The menu can be narrow beside the robot or below it. */
+@container (max-width: 406px) {
+  .modeList button {
+    grid-template-columns: minmax(0, 1fr) 8px;
+    gap: 2px 14px;
+    min-height: 58px;
+  }
+  .modeList small {
+    grid-row: 2;
+    white-space: normal;
+  }
+  .modeList button::after {
+    grid-area: 1 / 2 / 3 / 3;
+  }
+}
+@media (max-height: 640px) {
+  .launchPanel {
+    min-height: 0;
+  }
+  .launchBody {
+    gap: 12px;
+    padding-block: 18px;
   }
   .modeList button {
     min-height: 48px;
-    padding-block: 7px;
   }
-}
-/* Keep the controls near the field edges. Use the same clock and score type in each game. */
-body.quiet header,
-body:not(.teamMode) header {
-  border-radius: 11px;
-  background: var(--surface);
-  box-shadow: var(--ring);
-}
-body:not(.teamMode) :is(.floating, .menu, aside, dialog) {
-  border-radius: 13px;
-}
-body:not(.teamMode) #scoreboard {
-  font-weight: 660;
-  letter-spacing: 0.015em;
-  font-size: 10px;
-  color: #c5cdd6;
-  gap: 9px;
-}
-body:not(.teamMode) #scoreboard b {
-  font: 800 20px/0.98 var(--sport);
-  letter-spacing: 0.012em;
-}
-body:not(.teamMode) #scoreboard > .clockStat {
-  color: var(--teal);
-}
-body:not(.teamMode) #scoreboard #gameTime {
-  color: white;
-}
-body:not(.teamMode) #scoreboard :is(#gameTime, #gamePieces, #awayPoints) {
-  font-size: 24px;
-}
-.menuExit {
-  display: block;
-  padding: 9px;
-  font-weight: 640;
-  text-decoration: none;
-  color: var(--teal);
-  font-size: 12px;
-}
-body:not(.teamMode) .scrub #play {
-  color: #0b151a;
-  background: var(--teal);
-}
-@media (max-width: 560px) {
-  body:not(.teamMode) #scoreboard {
-    gap: 4px;
-    font-size: 9px;
-  }
-  body:not(.teamMode) #scoreboard b {
-    font-size: 16px;
-  }
-  body:not(.teamMode) #scoreboard :is(#gameTime, #gamePieces, #awayPoints) {
-    font-size: 18px;
-  }
-}
-header a.team-mark {
-  color: white;
-  text-decoration: none;
 }
 
-/* Match and setup controls, including the Radix portal above the field. */
+/* Listboxes, including the Radix portal above the field. */
 [data-slot='select-trigger'] {
   display: inline-flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   min-width: 0;
-  min-height: 36px;
-  padding: 8px 11px;
-  font-weight: 550;
-  background: #202c3b;
-  border: 1px solid #ffffff1c;
-  border-radius: 8px;
-  color: white;
-  font-size: 13px;
+  min-height: 40px;
+  padding: 8px 12px;
+  font-weight: 500;
+  background: var(--raised);
+  border-radius: var(--corner);
+  color: var(--ink);
+  font-size: 14px;
 }
 [data-slot='select-trigger'] > span {
   overflow: hidden;
@@ -384,10 +332,10 @@ header a.team-mark {
 }
 [data-slot='select-trigger'] svg {
   flex: none;
-  color: #aec5d7;
+  color: var(--secondary);
 }
 [data-slot='select-trigger'][data-state='open'] {
-  box-shadow: 0 0 0 1px var(--teal);
+  background: var(--hover);
 }
 [data-slot='select-content'] {
   z-index: 100;
@@ -395,71 +343,61 @@ header a.team-mark {
   min-width: var(--radix-select-trigger-width);
   max-width: calc(100vw - 20px);
   max-height: min(330px, var(--radix-select-content-available-height));
-  background: #131d29;
-  padding: 5px;
-  border-radius: 11px;
-  box-shadow: var(--ring);
+  background: var(--raised);
+  border-radius: var(--corner);
+  box-shadow: var(--lift);
 }
 [data-slot='select-item'] {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 15px;
+  gap: 16px;
   padding: 9px 12px;
-  min-height: 36px;
-  border-radius: 6px;
-  font-size: 13px;
+  min-height: 38px;
+  font-size: 14px;
   outline: none;
   cursor: pointer;
-  color: #e3ebf5;
+  color: var(--mist-100);
 }
 [data-slot='select-item'][data-highlighted] {
-  background: #27394c;
+  background: var(--mist-700);
 }
 [data-slot='select-item'][data-state='checked'] {
   color: var(--teal);
 }
-.preflight label {
-  min-width: 0;
-}
-.preflight > div {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-[data-slot='slider'][data-control] {
+
+/* A thin fader: easy to read against a chart, with the full row draggable. */
+[data-slot='slider'] {
   display: flex;
   align-items: center;
   position: relative;
   touch-action: none;
   min-width: 0;
   width: 100%;
-  height: 26px;
+  height: 28px;
   cursor: pointer;
 }
-[data-control] [data-slot='slider-track'] {
+[data-slot='slider-track'] {
   position: relative;
-  height: 6px;
+  height: 4px;
   flex: 1;
-  border-radius: 9px;
-  background: #425269;
+  background: var(--mist-600);
 }
-[data-control] [data-slot='slider-range'] {
+[data-slot='slider-range'] {
   position: absolute;
   height: 100%;
   background: var(--c, var(--teal));
-  border-radius: inherit;
 }
-[data-control] [data-slot='slider-thumb'] {
+[data-slot='slider-thumb'] {
   display: block;
-  width: 15px;
-  height: 15px;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 4px #0007;
-  transition: box-shadow 0.14s;
+  width: 6px;
+  height: 18px;
+  border-radius: 1px;
+  background: white;
 }
-[data-control] [data-slot='slider-thumb']:is(:hover, :focus-visible) {
-  outline: none;
-  box-shadow: 0 0 0 5px #48ded237;
+[data-slot='slider-thumb']:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
 }
 #review [data-control='seek'] {
   flex: 1;
@@ -467,29 +405,28 @@ header a.team-mark {
 .reviewing [data-control='seek'] {
   --c: #ec9e4c;
 }
-.scrub [data-control='time'] {
-  align-self: center;
-}
-body:not(.teamMode) :is(#viewMenu, #speeds) {
+
+/* Solo menus open over the middle of the field. */
+#viewMenu,
+#speeds {
   position: fixed;
   inset: 50% auto auto 50%;
   transform: translate(-50%, -50%);
   padding: 16px;
   max-height: calc(100dvh - 32px);
   overflow: auto;
-  background: var(--surface);
+  font-family: var(--font);
   box-shadow:
-    var(--ring),
-    0 16px 64px #0008,
-    0 0 0 100vmax #02091155;
+    var(--lift),
+    0 0 0 100vmax #0608098c;
 }
-body:not(.teamMode) #viewMenu {
-  width: min(345px, 100vw - 32px);
+#viewMenu {
+  width: min(360px, 100vw - 32px);
 }
-body:not(.teamMode) #speeds {
-  min-width: min(238px, 100vw - 32px);
+#speeds {
+  min-width: min(240px, 100vw - 32px);
 }
-body:has(.menu:not([hidden])) :is(header, .transport):has(.menu:not([hidden])) {
+body:has(.menu:not([hidden])) :is(header, .transport, aside):has(.menu:not([hidden])) {
   z-index: 9;
 }
 @supports (appearance: base-select) {
@@ -498,33 +435,37 @@ body:has(.menu:not([hidden])) :is(header, .transport):has(.menu:not([hidden])) {
     appearance: base-select !important;
   }
   [data-slot='native-select']::picker(select) {
-    background: #141f2c;
-    color: #deeafa;
-    border: 1px solid #ffffff29;
-    border-radius: 10px;
-    padding: 5px;
-    box-shadow: var(--ring);
-    margin-block: 5px;
+    background: var(--raised);
+    color: var(--ink);
+    border: 0;
+    border-radius: var(--corner);
+    padding: 0;
+    box-shadow: var(--lift);
+    margin-block: 4px;
     max-height: min(320px, 55dvh);
     max-width: calc(100vw - 20px);
   }
   [data-slot='native-select'] option {
     padding: 9px 12px;
-    min-height: 34px;
-    border-radius: 6px;
+    min-height: 36px;
     background: none;
-    color: #dae5f1;
+    color: var(--mist-100);
     font-size: 13px;
     cursor: pointer;
   }
+  [data-slot='native-select'] optgroup {
+    font-size: 12px;
+    color: var(--secondary);
+  }
   [data-slot='native-select'] option:is(:hover, :focus) {
-    background: #2c3c4c;
+    background: var(--mist-700);
   }
   [data-slot='native-select'] option:checked {
     color: var(--teal);
   }
   [data-slot='native-select']::picker-icon {
-    color: #afc4d5;
+    color: var(--secondary);
+    font-size: 10px;
     margin-left: auto;
   }
   .selectWrap > .icon,

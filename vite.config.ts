@@ -6,6 +6,7 @@ export default defineConfig({
   base: './',
   resolve: { alias: { '@': new URL('./shared', import.meta.url).pathname } },
   define: {
+    'import.meta.env.WEBSITE_FONTS': JSON.stringify(process.env.VERCEL_ENV === 'production'),
     'import.meta.env.GAME_ROOMS': JSON.stringify(process.env.VERCEL === '1'),
     'import.meta.env.PUBLIC_ARCHIVE': JSON.stringify(process.env.VERCEL_ENV === 'production'),
   },

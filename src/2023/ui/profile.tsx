@@ -19,8 +19,8 @@ export function DriveProfile({ plan }: { plan: Plan }) {
         <svg viewBox="0 0 298 98" aria-hidden="true">
           <defs>
             <linearGradient id="underSpeed" x2="0" y2="1">
-              <stop stopColor="#0779e1" stopOpacity=".3" />
-              <stop offset="1" stopColor="#0779e1" stopOpacity=".02" />
+              <stop stopColor="#48ded2" stopOpacity=".22" />
+              <stop offset="1" stopColor="#48ded2" stopOpacity=".02" />
             </linearGradient>
           </defs>
           <path d="M8 76H290" stroke="#394447" />
@@ -29,7 +29,7 @@ export function DriveProfile({ plan }: { plan: Plan }) {
           <polyline
             points={line}
             fill="none"
-            stroke="#59afff"
+            stroke="#48ded2"
             strokeWidth="2"
             strokeLinejoin="round"
           />
@@ -46,7 +46,7 @@ export function DriveProfile({ plan }: { plan: Plan }) {
           ))}
           <g id="speedHead">
             <path d="M0 6V76" stroke="#9ca8ab" />
-            <circle r="3.4" fill="#59afff" stroke="white" strokeWidth="1.3" />
+            <circle r="3.4" fill="#48ded2" stroke="white" strokeWidth="1.3" />
           </g>
         </svg>
         <Input

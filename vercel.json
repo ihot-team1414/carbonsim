@@ -1,4 +1,5 @@
 {
+  "buildCommand": "bun run build && node tools/website-fonts.mjs",
   "functions": {
     "api/rooms.ts": {
       "includeFiles": "server/build/arena.cjs",

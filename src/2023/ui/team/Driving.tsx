@@ -53,7 +53,7 @@ export function Driving({ review, index: i }: { review: Review; index: number })
         aria-label="Recorded route with the last six seconds highlighted"
         viewBox={[FIELD_MIN_X, FIELD_MIN_Z, width, depth].join(' ')}
       >
-        <rect x={FIELD_MIN_X} y={FIELD_MIN_Z} width={width} height={depth} fill="#1b2531" />
+        <rect x={FIELD_MIN_X} y={FIELD_MIN_Z} width={width} height={depth} fill="#101415" />
         <path
           d={'M' + FIELD_CENTER_X + ' ' + FIELD_MIN_Z + 'v' + depth}
           stroke="#ffffff40"
@@ -71,8 +71,8 @@ export function Driving({ review, index: i }: { review: Review; index: number })
           />
         ))}
         <g fill="none" strokeLinejoin="round" strokeLinecap="round">
-          <polyline points={trace.path} stroke="#92a5bc" strokeWidth={0.065} />
-          <polyline points={recent} stroke="var(--lime)" strokeWidth={0.15} />
+          <polyline points={trace.path} stroke="#6f7e83" strokeWidth={0.065} />
+          <polyline points={recent} stroke="var(--teal)" strokeWidth={0.15} />
         </g>
         <g transform={'translate(' + b.x + ' ' + b.z + ') rotate(' + (b.yaw * 180) / Math.PI + ')'}>
           <rect
@@ -101,9 +101,9 @@ export function Driving({ review, index: i }: { review: Review; index: number })
             stroke={i < 3 ? 'var(--blue)' : 'var(--red)'}
             strokeWidth={2}
           />
-          <path d={'M' + cursor + ' 0v100'} stroke="var(--lime)" strokeWidth={3} />
+          <path d={'M' + cursor + ' 0v100'} stroke="var(--teal)" strokeWidth={3} />
         </svg>
-        <p>Scrub to follow the last six seconds of travel in green.</p>
+        <p>Scrub to follow the last six seconds of travel in teal.</p>
       </div>
     </div>
   )

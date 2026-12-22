@@ -9,7 +9,7 @@ import {
   TableCell,
 } from '../../../../shared/ui/components'
 import { useEffect, useState, useSyncExternalStore, useRef } from 'react'
-import { Users, Pause, Play, RotateCcw, Trophy, ChevronLeft } from 'lucide-react'
+import { Users, Pause, Play, RotateCcw, ChevronLeft } from 'lucide-react'
 import { menuUrl } from '../../../../shared/ui/Launch'
 import { clockText } from '../../../../shared/ui'
 import { duration, names } from '../../team/game'
@@ -30,21 +30,24 @@ function Results({ room, s, state }: { room: Room; s: Snapshot; state: RoomState
   return (
     <div className="locker">
       <section className="results">
-        <div className="seasonKicker">
-          <Trophy size={20} /> Final score
-        </div>
-        <h1>{blue === red ? 'Tie game' : blue > red ? 'Blue wins' : 'Red wins'}</h1>
-        <div className="pieceSummary" aria-label="Match placements">
-          <b>{result.total} pieces placed</b>
-          <span className="cones">{result.cones} cones</span>
-          <span className="cubes">{result.cubes} cubes</span>
+        <div className="resultHead">
+          <h1>{blue === red ? 'Tie game' : blue > red ? 'Blue wins' : 'Red wins'}</h1>
+          <div className="pieceSummary" aria-label="Match placements">
+            <b>{result.total} pieces placed</b>
+            <span className="cones">{result.cones} cones</span>
+            <span className="cubes">{result.cubes} cubes</span>
+          </div>
         </div>
         <div className="resultTeams">
           {result.alliances.map(
             ({ total, cones, cubes, links, points, station, rows, robots }, a) => {
               const side = a ? 'Red' : 'Blue'
               return (
-                <div className={'alliance ' + side.toLowerCase()} key={side}>
+                <div
+                  className={'alliance ' + side.toLowerCase()}
+                  data-lost={s.frame.scores[a] < s.frame.scores[1 - a]}
+                  key={side}
+                >
                   <h3>
                     {side} alliance <strong>{s.frame.scores[a]}</strong>
                   </h3>

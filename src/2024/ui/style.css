@@ -1,405 +1,159 @@
 @import '../../../shared/ui/style.css';
 
-.team-mark {
-  font:
-    italic 880 18px/1 Inter,
-    sans-serif;
-  letter-spacing: -0.075em;
+:root {
+  /* Height of the playback dock on a phone. */
+  --dock: 104px;
+}
+header > a.team-mark {
   width: auto;
-  margin-top: 0;
+  font: 500 21px/1 var(--font);
+  letter-spacing: -0.045em;
+  color: var(--ink);
+  text-decoration: none;
 }
-.team-mark span {
-  display: inline-block;
-  clip-path: polygon(0 0, 46% 0, 46% 100%, 54% 100%, 54% 0, 100% 0, 100% 100%, 0 100%);
+/* Controls stay teal for either alliance. These two follow the match. */
+body {
+  --home: var(--blue);
+  --opponent: var(--red);
 }
-.red {
-  --accent: #cf3244;
-  --accent-text: #ff9caa;
+body.red {
+  --home: var(--red);
+  --opponent: var(--blue);
 }
-#scoreboard #awayPoints {
-  color: #ff9caa;
-}
-.red #scoreboard #awayPoints {
-  color: #74bcff;
+#scoreboard .clockStat {
+  color: var(--mist-300);
 }
 #scoreboard :is(#gamePieces, #awayPoints)::before {
   content: '';
   display: inline-block;
-  width: 7px;
-  height: 7px;
-  background: #0779e1;
-  border-radius: 50%;
-  margin: 0 5px 2px 0;
+  width: 8px;
+  height: 8px;
+  background: #4b93f2;
+  margin: 0 7px 2px 0;
 }
-.red #scoreboard #gamePieces::before {
-  background: var(--accent);
-}
-#scoreboard #awayPoints::before {
-  background: currentColor;
+.red #scoreboard #gamePieces::before,
+body:not(.red) #scoreboard #awayPoints::before {
+  background: #e5485c;
 }
 #gridTotal.boosted :is(#gridPoints, #gridLabel),
 #boost:enabled {
-  color: #ffbe75;
+  color: var(--caution);
 }
 #intent,
 #detail {
   color: var(--secondary);
-  font-size: 11px;
+  font: 500 12.5px var(--data);
 }
 #sim .note {
   margin: 8px 0 18px;
 }
+#sim {
+  padding-bottom: 20px;
+}
+.selectWrap {
+  width: 54%;
+}
+#director,
+#stationWrap {
+  width: auto;
+}
+#lineup .heading {
+  min-height: 36px;
+  margin-bottom: var(--seam);
+}
+#lineup h2 {
+  margin: 0;
+}
+#lineup > .heading:has(h2) {
+  margin-top: 26px;
+}
 #scouting {
-  margin-top: 12px;
-  border-block: 1px solid var(--line);
-  padding-block: 10px;
-  font-size: 12px;
+  margin: 14px 0;
+  padding: 12px 14px;
+  background: var(--well);
+  font-size: 13px;
   color: var(--secondary);
 }
 #scouting .row + .row {
-  margin-top: 5px;
+  margin-top: 6px;
 }
 #scouting b {
-  font-weight: 570;
-  color: var(--mist-100);
+  color: var(--ink);
 }
 #scouting #livePlan {
   color: var(--accent-text);
 }
 #scouting #readDetail {
-  margin: 6px 0 0;
-}
-#sim {
-  padding-bottom: 0;
-}
-#timing {
-  width: 28px;
+  margin: 8px 0 0;
 }
 #metrics,
 #rivalStats,
-#readings {
+#readings,
+#allWheels {
   display: grid;
-  gap: 10px;
-  margin: 15px 0 22px;
-  font-size: 12px;
+  margin: 12px 0 24px;
+  font-size: 13px;
   color: var(--secondary);
+}
+:is(#metrics, #rivalStats, #readings, #allWheels) .row {
+  min-height: 30px;
+  padding: 5px 8px;
+}
+:is(#metrics, #rivalStats, #readings, #allWheels) .row:nth-child(odd) {
+  background: #ffffff09;
+}
+:is(#metrics, #rivalStats, #readings, #allWheels) b {
+  font-family: var(--data);
+  text-align: right;
+  color: var(--mist-100);
 }
 :is(#metrics, #rivalStats, #readings) b {
-  color: var(--mist-100);
-  font-weight: 570;
   text-transform: capitalize;
 }
-.joint span {
-  white-space: nowrap;
-}
-.transport {
-  width: min(454px, calc(100vw - var(--rail) - 2 * var(--edge)));
-  position: absolute;
-  bottom: var(--edge);
-  left: calc((100% - var(--rail)) / 2);
-  transform: translateX(-50%);
-  padding: 7px 11px 7px 7px;
-  border-radius: var(--round);
-  border: 0;
-}
-.transport .scrub {
-  margin: 0;
-}
-#status {
-  display: grid;
-  text-align: left;
-  gap: 1px;
-  padding-inline: 5px;
-  min-width: 0;
-}
-#status > * {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-#action {
-  font-size: 12px;
-  font-weight: 570;
-  color: var(--mist-100);
-}
-#boost {
-  width: auto;
-  background: var(--raised);
-  padding: 0 10px;
-  font-size: 12px;
-}
-#stick,
-#commands {
-  position: absolute;
-  touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
-  bottom: calc(var(--edge) + 76px);
-  background: color-mix(in srgb, var(--surface) 94%, transparent);
-}
-#stick {
-  width: 114px;
-  aspect-ratio: 1;
-  left: var(--edge);
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-}
-#stick i {
-  width: 38%;
-  aspect-ratio: 1;
-  background: var(--mist-300);
-  border-radius: 50%;
-  pointer-events: none;
-}
-#commands {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  right: calc(var(--edge) + var(--rail));
-  gap: 4px;
-  padding: 7px;
-}
-#commands button {
-  height: 34px;
-  min-width: 63px;
-  font-size: 12px;
-  background: var(--raised);
-}
-#commands button.active {
-  background: var(--accent);
-  color: white;
-}
-#commands #shoot {
-  height: auto;
-  grid-area: 2 / 3 / 4 / 4;
-  background: var(--accent);
-}
-#commands [data-key='KeyC'] {
-  grid-column: span 2;
-}
-#commands #target {
-  color: var(--accent-text);
-}
-@media (max-width: 800px) {
-  aside {
-    bottom: calc(var(--edge) + 66px);
-    top: auto;
-    max-height: calc(100dvh - 200px);
-  }
-  body:not(.quiet) #hands {
-    display: none;
-  }
-  #commands {
-    right: var(--edge);
-  }
-  #commands button {
-    min-width: 52px;
-    font-size: 11px;
-  }
-  #stick {
-    width: clamp(84px, 25vw, 108px);
-  }
-}
-@media (max-width: 530px), (min-width: 801px) and (max-width: 870px) {
-  .team-mark {
-    font-size: 16px;
-    margin-inline: 7px 2px;
-  }
-  #avgStat,
-  #boost kbd {
-    display: none;
-  }
-  header {
-    width: min(380px, calc(100% - 2 * var(--edge)));
-  }
-  .header-right {
-    justify-content: flex-end;
-  }
-  #status {
-    padding: 0;
-  }
-  #action,
-  #detail {
-    font-size: 10.5px;
-  }
-  #boost {
-    padding: 0 7px;
-    font-size: 11px;
-  }
-  .transport {
-    padding: 6px;
-  }
-}
-@media (max-width: 530px) {
-  aside {
-    max-height: calc(100dvh - 228px);
-  }
-  body:has(#gridTotal:not([hidden])) aside {
-    top: auto;
-  }
-}
-@media (max-height: 520px) {
-  aside {
-    max-height: calc(100dvh - 193px);
-  }
-  #commands,
-  #stick {
-    bottom: 69px;
-  }
-}
-@media (max-width: 365px) {
-  #commands button {
-    min-width: 45px;
-    font-size: 10px;
-  }
-  .team-mark {
-    font-size: 14px;
-  }
-  header {
-    column-gap: 2px;
-  }
-}
 
-#zoneStrip,
-#foulBanner {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-  bottom: calc(100% + 8px);
-  white-space: nowrap;
-  border-radius: var(--round);
-  background: var(--surface);
-  box-shadow: var(--ring);
-  padding: 6px 12px;
-  font-size: 11px;
-  font-weight: 540;
-  pointer-events: none;
-}
-#zoneName {
-  color: var(--zone-color);
-  border-right: 1px solid var(--line);
-  padding-right: 9px;
-  margin-right: 6px;
-}
-#zoneStrip.hold #zoneHint,
-#foulBanner {
-  color: #ffbe75;
-}
-#foulBanner {
-  bottom: calc(100% + 42px);
-}
-#callLog {
-  display: grid;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--secondary);
-  margin-block: 14px 22px;
-}
-#callLog b {
-  font-weight: 570;
-  color: #ffbe75;
-}
-@media (max-width: 530px) {
-  #zoneStrip,
-  #foulBanner {
-    font-size: 10.5px;
-    padding: 5px 10px;
-  }
-}
-@media (max-width: 1090px) {
-  #hands:not([hidden]) ~ .transport #zoneStrip {
-    bottom: calc(100% + 146px);
-  }
-  #hands:not([hidden]) ~ .transport #foulBanner {
-    bottom: calc(100% + 176px);
-  }
-}
-
-.transport {
-  width: min(540px, calc(100vw - var(--rail) - 2 * var(--edge)));
-  border-radius: 23px;
-  padding: 6px 10px 8px;
-}
-#review {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11px;
-  color: var(--secondary);
-  padding: 0 2px 4px;
-}
-#review button {
-  padding-inline: 6px;
-  min-height: 29px;
-  color: var(--mist-200);
-}
-#elapsed {
-  color: var(--mist-100);
-}
-#review #seek {
-  flex: 1;
-  min-width: 0;
-  height: 26px;
-}
-#review #goLive {
-  background: var(--raised);
-  color: #64e1bb;
-  padding-inline: 10px;
-}
-#review #goLive:disabled {
-  opacity: 1;
-}
-#goLive::before {
-  content: '';
-  background: currentColor;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-}
-.reviewing #review #goLive {
-  color: var(--mist-100);
-}
-#replayTag,
-#reviewNotice {
-  color: #ffbe75;
-}
-.reviewing #seek {
-  --c: #ec9e4c;
-}
-.reviewing #lineup,
-body:not(.reviewing) #reviewNotice {
-  display: none;
-}
-#commands,
-#stick {
-  bottom: calc(var(--edge) + 108px);
+/* Driver panel and field labels */
+#decisionSummary {
+  padding: 12px 14px;
+  background: var(--well);
 }
 #decisionSummary,
 #partners,
 #matchId,
 #events,
 .plotKey {
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--secondary);
 }
 #decisionSummary h3 {
   margin: 0;
 }
+#decisionAction,
+#selectedOption {
+  color: #7fe8c4;
+}
 #decisionAction {
-  color: #64e1bb;
-  font-weight: 580;
+  font-size: 13px;
 }
 #optionsList {
   white-space: pre-wrap;
-  line-height: 1.65;
-  margin-block: 5px;
+  line-height: 1.6;
+  margin-block: 6px 8px;
+}
+#optionsList span {
+  display: block;
 }
 #partners .row {
-  margin-top: 6px;
+  margin-top: var(--seam);
 }
 #partners b {
   color: var(--mist-200);
-  font-weight: 500;
+}
+#partners button {
+  font: 500 13px var(--data);
+  color: var(--accent-text);
+  min-width: 38px;
+  padding: 5px 9px;
+  background: var(--tint);
 }
 #decisions {
   position: absolute;
@@ -436,58 +190,225 @@ body:not(.reviewing) #reviewNotice {
   background: currentColor;
   width: 1px;
   height: 100%;
-  opacity: 0.58;
+  opacity: 0.6;
   transform-origin: top;
   transform: rotate(var(--bearing));
 }
 #decisions span {
   position: absolute;
-  border-radius: var(--round);
+  border-radius: var(--corner);
   background: var(--surface);
-  padding: 5px 10px;
-  font-size: 11px;
-  line-height: 13px;
-  font-weight: 610;
+  padding: 5px 9px;
+  font: 500 13px/14px var(--data);
   white-space: nowrap;
-  box-shadow:
-    0 1px 4px #0004,
-    0 0 0 1px #ffffff1a;
+}
+
+/* Playback. The bar centres in the open part of the field. */
+.transport {
+  position: absolute;
+  bottom: var(--edge);
+  left: 0;
+  right: var(--rail);
+  margin-inline: auto;
+  width: min(580px, calc(100vw - var(--rail) - 2 * var(--edge)));
+  padding: 6px 8px 8px;
+  background: var(--surface);
+}
+.transport .scrub {
+  margin: 0;
+  align-items: center;
+}
+#play {
+  width: 46px;
+  height: 42px;
+}
+#status {
+  display: grid;
+  text-align: left;
+  gap: 1px;
+  padding-inline: 10px;
+  min-width: 0;
+}
+#status > * {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#action {
+  font: 500 14px var(--data);
+  color: var(--ink);
+}
+#boost {
+  width: auto;
+  background: var(--raised);
+  padding: 0 12px;
+  font-size: 13px;
+}
+#rate {
+  background: var(--raised);
+}
+#review {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 500 13px var(--data);
+  color: var(--secondary);
+  padding: 0 0 4px;
+}
+#review button {
+  padding-inline: 8px;
+  min-height: 32px;
+  color: var(--mist-200);
+}
+#elapsed {
+  color: var(--ink);
+}
+#review #goLive {
+  background: var(--raised);
+  color: var(--teal);
+  padding-inline: 11px;
+}
+#review #goLive:disabled {
+  opacity: 1;
+}
+#goLive::before {
+  content: '';
+  background: currentColor;
+  width: 7px;
+  height: 7px;
+}
+.reviewing #review #goLive {
+  color: var(--ink);
+}
+#replayTag,
+#reviewNotice {
+  color: var(--caution);
+}
+.reviewing #lineup,
+body:not(.reviewing) #reviewNotice {
+  display: none;
+}
+#zoneStrip,
+#foulBanner {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(100% + 8px);
+  white-space: nowrap;
+  border-radius: var(--corner);
+  background: var(--surface);
+  padding: 7px 12px;
+  font: 500 13px/1.2 var(--data);
+  pointer-events: none;
+}
+#zoneName {
+  color: var(--zone-color);
+  margin-right: 12px;
+}
+#zoneStrip.hold #zoneHint,
+#foulBanner {
+  color: var(--caution);
+}
+#foulBanner {
+  bottom: calc(100% + 42px);
+}
+
+/* Touch controls */
+#stick,
+#commands {
+  position: absolute;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  bottom: calc(var(--edge) + 112px);
+}
+#stick {
+  width: 118px;
+  aspect-ratio: 1;
+  left: var(--edge);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+}
+#stick i {
+  width: 38%;
+  aspect-ratio: 1;
+  background: var(--mist-300);
+  border-radius: 50%;
+  pointer-events: none;
+}
+#commands {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  right: calc(var(--edge) + var(--rail));
+  gap: var(--seam);
+  background: none;
+  box-shadow: none;
+}
+#commands button {
+  height: 40px;
+  min-width: 68px;
+  font-size: 13px;
+  background: var(--surface);
+}
+#commands button.active {
+  background: var(--mist-100);
+  color: var(--canvas);
+}
+#commands #shoot {
+  height: auto;
+  grid-area: 2 / 3 / 4 / 4;
+  background: var(--teal);
+  color: var(--on-teal);
+}
+#commands [data-key='KeyC'] {
+  grid-column: span 2;
+}
+#commands #target {
+  color: var(--accent-text);
+}
+
+/* Match statistics */
+#statViews {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 14px 0 18px;
+  box-shadow: 0 0 0 8px var(--well);
 }
 #breakdown {
-  margin: 12px 0 22px;
+  margin: 12px 0 26px;
   color: var(--secondary);
-  font-size: 12px;
+  font-size: 13px;
 }
 #breakdown > div {
   display: grid;
-  grid-template-columns: 1fr 56px 56px;
+  grid-template-columns: 1fr 60px 60px;
   align-items: center;
-  padding: 7px 0;
+  padding: 7px 8px;
+}
+#breakdown > div:nth-child(even) {
+  background: #ffffff09;
 }
 #breakdown b {
   text-align: right;
-  font-weight: 560;
+  font: 500 14px var(--data);
   color: var(--mist-100);
   text-transform: capitalize;
 }
 #breakdown > div:nth-child(2) {
-  border-block: 1px solid var(--line);
-  margin-bottom: 5px;
-  color: var(--mist-100);
-  font-size: 14px;
+  color: var(--ink);
+  font-size: 15px;
+  background: none;
+  padding-block: 0 14px;
 }
 #breakdown > div:nth-child(2) b {
-  font-size: 22px;
-  font-weight: 660;
-}
-#telemetry {
-  --opponent: #ff9caa;
-}
-.red #telemetry {
-  --opponent: #74bcff;
+  font-size: 34px;
+  line-height: 1;
+  letter-spacing: -0.02em;
 }
 #breakdown > div:nth-child(-n + 2) b {
-  color: var(--accent-text);
+  color: var(--home);
 }
 #breakdown > div:nth-child(-n + 2) b:last-child {
   color: var(--opponent);
@@ -500,25 +421,33 @@ body:not(.reviewing) #reviewNotice {
 #homeLine,
 #awayLine {
   stroke-width: 2;
-  stroke: var(--accent-text);
+  stroke: var(--home);
   stroke-linejoin: round;
 }
 #awayLine {
   stroke: var(--opponent);
 }
+.plotKey {
+  font-family: var(--data);
+}
 #events {
-  margin: 8px 0 20px;
+  display: grid;
+  gap: var(--seam);
+  margin: 10px 0 24px;
 }
 #events button,
 #previousMatch {
   justify-content: flex-start;
   white-space: normal;
   text-align: left;
-  font-size: 12px;
-  padding: 9px;
+  font-size: 13px;
+  padding: 10px 12px;
   width: 100%;
-  border-radius: 9px;
+  background: var(--surface);
   text-transform: capitalize;
+}
+#events button:hover {
+  background: var(--raised);
 }
 #previousMatch {
   color: var(--accent-text);
@@ -527,49 +456,119 @@ body:not(.reviewing) #reviewNotice {
   text-transform: none;
 }
 #events span {
-  color: var(--accent-text);
+  font: 500 13px var(--data);
+  color: var(--secondary);
   min-width: 37px;
 }
-@media (max-width: 800px) {
-  aside {
-    bottom: calc(var(--edge) + 101px);
-    max-height: calc(100dvh - 235px);
+#callLog {
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--secondary);
+  margin-block: 12px 22px;
+}
+#callLog b {
+  color: var(--caution);
+}
+
+@media (max-width: 1090px) {
+  #hands:not([hidden]) ~ .transport #zoneStrip {
+    bottom: calc(100% + 156px);
   }
-  body:not(.quiet) #zoneStrip {
+  #hands:not([hidden]) ~ .transport #foulBanner {
+    bottom: calc(100% + 190px);
+  }
+}
+@media (max-width: 800px) {
+  .transport {
+    bottom: 0;
+    width: 100%;
+    min-height: var(--dock);
+    border-radius: 0;
+    padding: 6px 12px max(10px, env(safe-area-inset-bottom));
+  }
+  aside {
+    top: auto;
+    bottom: var(--dock);
+    height: auto;
+    max-height: calc(100dvh - var(--bar) - var(--dock) - 80px);
+  }
+  body:not(.quiet) :is(#hands, #zoneStrip) {
     display: none;
   }
-  #review {
-    gap: 3px;
+  #commands,
+  #stick {
+    bottom: calc(var(--dock) + 12px);
+  }
+  #commands {
+    right: var(--edge);
+  }
+  #commands button {
+    min-width: 58px;
+  }
+  #stick {
+    width: clamp(92px, 27vw, 118px);
   }
 }
-@media (max-width: 530px) {
-  aside {
-    max-height: calc(100dvh - 263px);
+@media (max-width: 600px) {
+  .transport {
+    padding-inline: 8px;
+  }
+  #scoreboard > #avgStat,
+  #boost kbd {
+    display: none;
+  }
+  #scoreboard .clockStat {
+    min-width: 58px;
+  }
+  #status {
+    padding: 0 8px;
+  }
+  #boost {
+    padding: 0 9px;
+  }
+  #review {
+    gap: 5px;
   }
   #review button {
-    padding-inline: 4px;
-  }
-  #review #goLive {
-    padding-inline: 6px;
-    gap: 4px;
-  }
-  #review {
-    font-size: 10px;
+    padding-inline: 5px;
   }
 }
-#selectedOption {
-  color: #64e1bb;
+/* Keep the current action readable between the timeline and controls. */
+@media (max-width: 420px) {
+  :root {
+    --dock: 120px;
+  }
+  .transport .scrub {
+    grid-template-columns: auto auto 1fr auto;
+  }
+  .transport .scrub > .popover {
+    grid-column: auto;
+  }
+  #status {
+    grid-area: 1 / 1 / 2 / -1;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+    align-items: baseline;
+    padding: 0 2px 4px;
+  }
 }
-#partners button {
-  color: var(--accent-text);
-  font-size: 12px;
-  padding: 5px 8px;
-  background: var(--tint);
+@media (max-width: 365px) {
+  #commands button {
+    min-width: 48px;
+    font-size: 12px;
+  }
+  header > a.team-mark {
+    font-size: 17px;
+  }
 }
-#statViews {
-  position: sticky;
-  top: 8px;
-  z-index: 1;
-  margin-top: 20px;
-  box-shadow: 0 0 0 8px var(--surface);
+@media (max-height: 520px) {
+  aside {
+    max-height: calc(100dvh - var(--bar) - var(--dock));
+  }
+}
+@media (max-height: 520px) and (min-width: 421px) {
+  :root {
+    --dock: 82px;
+  }
 }

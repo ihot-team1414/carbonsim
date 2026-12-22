@@ -70,7 +70,7 @@ export function Slider({
   value,
   unit,
   step = 1,
-  color = 'var(--accent)',
+  color = 'var(--teal)',
 }: {
   id: string
   label: string
@@ -246,7 +246,7 @@ function Planning({ cycle, config }: PlanProps) {
           <>
             <b style={{ color: '#ff8b6d' }}>Red</b> is direct interpolation.{' '}
             {peak > config.limit ? 'Peak ' + num(peak) + ' m exceeds the limit.' : error + '.'}{' '}
-            <b style={{ color: 'var(--accent-text)' }}>Blue</b> uses A* with {route.length - 2}{' '}
+            <b style={{ color: 'var(--blue)' }}>Blue</b> uses A* with {route.length - 2}{' '}
             intermediate poses.
           </>
         )}{' '}

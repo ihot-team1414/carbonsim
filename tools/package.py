@@ -28,6 +28,8 @@ def archive(name, files, base):
             } <= entries
         else:
             assert {"assembly.bin", "2024/robot.bin"} <= entries
+        # The licensed website faces are only for Carbon's domain.
+        assert not any("kmrwaldenburg-" in p.lower() for p in entries)
         assert not any(
             p.lower().endswith((".step", ".pkl", ".stp")) for p in bundle.namelist()
         )
@@ -35,7 +37,8 @@ def archive(name, files, base):
 
 
 if __name__ == "__main__":
-    archive("static site", Path("dist").rglob("*"), "dist")
+    site = (p for p in Path("dist").rglob("*") if not p.is_relative_to("dist/fonts"))
+    archive("static site", site, "dist")
     source = [
         Path(p)
         for p in (

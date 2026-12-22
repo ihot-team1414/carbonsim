@@ -1,18 +1,18 @@
 import { Button, Label, Input } from './components'
 import { useState, type ReactNode } from 'react'
-import {
-  ArrowRight,
-  ChevronRight,
-  Gamepad2,
-  Users,
-  Radio,
-  SlidersHorizontal,
-  UserRound,
-  Check,
-} from 'lucide-react'
+import { ArrowRight, UserRound } from 'lucide-react'
 import { cleanName } from '../multiplayer/name'
 import { FieldBackdrop, type Demo } from './FieldBackdrop'
 import './arcade.css'
+
+// This module is shared by both seasons and runs before the first React render.
+// Keep the webfont kit on the licensed domain, including direct match links.
+if (import.meta.env.WEBSITE_FONTS && location.hostname === 'carbon.ihot1414.com') {
+  const sheet = document.createElement('link')
+  sheet.rel = 'stylesheet'
+  sheet.href = '/fonts/waldenburg.css'
+  document.head.append(sheet)
+}
 
 export function playerName() {
   try {
@@ -71,8 +71,8 @@ export function seasonUrl(current: Season, year: Season) {
 }
 
 type Mode = 'team' | 'drive' | 'auto' | 'lab'
-type ModeChoice = [Mode, typeof Gamepad2, string, string]
-const multiplayer: ModeChoice = ['team', Users, 'Multiplayer', 'Driver & operator • 3v3']
+type ModeChoice = [Mode, string, string]
+const multiplayer: ModeChoice = ['team', 'Multiplayer', 'Driver & operator, 3v3']
 export function Launch({
   year,
   demo,
@@ -89,16 +89,10 @@ export function Launch({
   const [mode, setMode] = useState<Mode>(carbon ? 'team' : 'drive')
   const choices: ModeChoice[] = [
     ...(carbon ? [multiplayer] : []),
-    [
-      'drive',
-      Gamepad2,
-      'Solo drive',
-      carbon ? 'Practice pickups and placements' : 'Intake, aim and fire',
-    ],
-    ['auto', Radio, 'Watch auto', 'Let the robots take over'],
+    ['drive', 'Solo drive', carbon ? 'Practice pickups and placements' : 'Intake, aim and fire'],
+    ['auto', 'Watch auto', 'Let the robots take over'],
     [
       'lab',
-      SlidersHorizontal,
       carbon ? 'Arm lab' : 'Strategy lab',
       carbon ? 'Kinematics, planning & dynamics' : 'Lineups, tactics & replay',
     ],
@@ -108,12 +102,18 @@ export function Launch({
       <FieldBackdrop load={demo} />
       <div className={'launch season' + year}>
         <div className="launchPanel">
-          <div className="launchTop">
+          <div className="launchTitle">
+            <h1>{name}</h1>
+            <p>
+              {game}, FRC {year}
+            </p>
+            <img src={art} alt="" />
             <div className="teamLogo">
-              <i />
-              <b>1414</b> ROBOTICS
+              <b>1414</b> Robotics
             </div>
-            <div className="seasonPicker" aria-label="Season">
+          </div>
+          <form className="launchBody" method="get" action={menuUrl()}>
+            <div className="seasonPicker" role="group" aria-label="Season">
               {([2023, 2024] as const).map((y) => (
                 <a key={y} aria-current={y === year ? 'page' : undefined} href={seasonUrl(year, y)}>
                   {y}
@@ -121,34 +121,20 @@ export function Launch({
                 </a>
               ))}
             </div>
-          </div>
-          <form className="launchBody" method="get" action={menuUrl()}>
-            <div className="launchTitle">
-              <img src={art} alt="" />
-              <div className="seasonKicker">
-                {game} <em /> FRC {year}
-              </div>
-              <h1>{name}</h1>
-            </div>
             <Input
               type="hidden"
               name="mode"
               value={mode === 'drive' ? (carbon ? 'live' : 'manual') : mode}
             />
             <div className="modeList" role="group" aria-label="Play mode">
-              {choices.map(([value, Icon, title, subtitle]) => (
+              {choices.map(([value, title, subtitle]) => (
                 <Button
                   key={value}
                   type="button"
                   aria-pressed={mode === value}
                   onClick={() => setMode(value)}
                 >
-                  <Icon size={22} />
-                  <span>
-                    {title}
-                    <small>{subtitle}</small>
-                  </span>
-                  {mode === value ? <Check size={20} /> : <ChevronRight size={18} />}
+                  <span>{title}</span> <small>{subtitle}</small>
                 </Button>
               ))}
             </div>

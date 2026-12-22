@@ -1,5 +1,15 @@
 @import './coach.css';
 @import './lobby.css';
+.teamMode {
+  --inset: max(14px, env(safe-area-inset-top));
+  --accent-text: var(--teal);
+}
+.teamMode .red {
+  color: var(--red);
+}
+.teamMode .blue {
+  color: var(--blue);
+}
 #crewWorld {
   position: absolute;
   inset: 0;
@@ -12,116 +22,119 @@
 .crewTag {
   position: absolute;
   transform: translate(-50%, -100%);
-  font-size: 11px;
-  font-weight: 680;
-  background: #0c1114e6;
-  padding: 4px 8px;
-  border-radius: 9px;
+  font: 500 13px/1.2 var(--data);
+  background: #161b1de6;
+  padding: 4px 7px;
+  border-radius: var(--corner);
   pointer-events: none;
   white-space: nowrap;
 }
+/* The robot you follow has a solid tag in its alliance color. */
 .crewTag.watch {
-  box-shadow: 0 0 0 1.5px currentColor;
+  z-index: 1;
+  color: white;
 }
-.teamMode .red {
-  color: var(--red);
+.teamMode .crewTag.watch.blue {
+  background: var(--blue-fill);
+  color: white;
 }
-.teamMode .blue {
-  color: var(--blue);
+.teamMode .crewTag.watch.red {
+  background: var(--red-fill);
+  color: white;
 }
-#audioState {
-  font-size: 11px;
-  color: var(--secondary);
+.teamMode #loading {
+  position: fixed;
+  z-index: 10;
+  inset: auto 0 var(--inset);
+  margin-inline: auto;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  height: auto;
+  pointer-events: none;
+  background: var(--raised);
+  padding: 11px 18px;
 }
+
+/* Controller settings */
+#audioState,
 #padCount {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--secondary);
 }
 .padRow {
   display: flex;
-  gap: 8px;
-  margin: 10px 0;
 }
 .padRow label {
   display: block;
   min-width: 0;
   flex: 1;
   color: var(--mist-300);
-  font-size: 11.5px;
-}
-.padToggle {
-  margin-bottom: 10px;
 }
 .padToggle,
 .rumbleOption,
 .rumbleOption label {
   display: flex;
   align-items: center;
-  gap: 7px;
-  font-size: 12px;
+  gap: 9px;
+  font-size: 14px;
   cursor: pointer;
 }
 .rumbleOption label {
   margin-right: auto;
 }
 #rumbleOutput {
-  appearance: auto;
-  font: inherit;
   max-width: 44%;
-  border: 0;
-  padding: 7px 3px;
-  border-radius: 9px;
-  background: var(--raised);
-  color: var(--mist-100);
-}
-#usbHelp a {
-  color: var(--accent-text);
+  height: 40px;
+  padding: 0 10px;
+  font-size: 14px;
 }
 .padToggle input,
 .rumbleOption input {
   appearance: auto;
-  accent-color: var(--accent);
+  accent-color: var(--teal);
   margin: 0;
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
 }
 #rumbleState {
   color: var(--secondary);
-  font-size: 11px;
+  font-size: 13px;
 }
 #bindings {
-  font-size: 12px;
-  margin: 14px 0;
-}
-#bindings summary {
-  cursor: pointer;
-  color: var(--accent-text);
+  margin: 14px 0 0;
 }
 .bindingList {
   display: grid;
-  grid-template-columns: 1fr 1fr auto;
-  gap: 6px;
-  font-size: 11.5px;
-  color: var(--mist-300);
+  grid-template-columns: 1.15fr 1fr auto;
+  font-size: 13.5px;
+  color: var(--mist-200);
+}
+.bindingList > * {
+  padding: 5px 0;
+}
+.bindingList > :nth-child(3n) {
+  min-width: 60px;
+}
+.bindingList > :nth-child(3n + 2),
+.bindingList > :nth-child(3n) {
+  font-family: var(--data);
+  font-weight: 500;
+}
+.bindingList > :nth-child(3n + 1) {
+  padding-left: 10px;
+}
+.bindingList > :is(:nth-child(6n + 4), :nth-child(6n + 5), :nth-child(6n)) {
+  background: #ffffff09;
 }
 .bindingList b {
-  color: white;
-  margin-top: 12px;
+  color: var(--ink);
+  margin-top: 14px;
 }
-.teamMode {
-  --blue: #6cb8ff;
-  --red: #ff838d;
-  --inset: max(16px, env(safe-area-inset-top));
-  --accent: var(--teal);
-  --accent-text: var(--teal);
+.bindingList b:not(:nth-child(3n + 1)) {
+  color: var(--secondary);
 }
-.teamMode #loading {
-  position: fixed;
-  z-index: 10;
-  pointer-events: none;
-  background: var(--plate);
-  padding: 10px 18px;
-}
+
+/* Match HUD */
 .crewActions,
 .crewView,
 #crewScoreboard,
@@ -129,226 +142,260 @@
   position: absolute;
   z-index: 2;
   top: var(--inset);
-  background: var(--plate);
-  box-shadow: var(--ring);
-  border-radius: 9px;
-  padding: 5px;
-  gap: 4px;
+  border-radius: var(--corner);
 }
 .crewActions {
   left: var(--inset);
+  gap: var(--seam);
 }
 .crewView {
   right: var(--inset);
+  gap: var(--seam);
 }
+.crewActions :is(button, a),
 .crewView [data-slot='select-trigger'] {
-  appearance: auto;
-  border: 0;
-  cursor: pointer;
+  height: 44px;
+  min-width: 44px;
+  padding: 0 13px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+  border-radius: var(--corner);
 }
-.crewActions button,
-.crewActions a {
-  padding: 9px 11px;
+.crewActions :is(button, a) {
+  justify-content: center;
+  gap: 8px;
+}
+.crewActions :is(button, a):hover,
+.crewView [data-slot='select-trigger']:hover:enabled {
+  background: var(--hover);
 }
 #crewScoreboard {
   left: 50%;
   transform: translateX(-50%);
-  text-align: center;
-  padding: 0;
-  gap: 0;
-  overflow: hidden;
+  display: flex;
+  gap: var(--seam);
 }
 #crewScoreboard > div {
   display: grid;
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  padding: 8px 18px;
-  min-width: 96px;
+  justify-items: center;
+  font-size: 13px;
+  line-height: 1.2;
+  font-weight: 500;
+  padding: 8px 14px 9px;
+  min-width: 102px;
+  color: white;
 }
 #crewScoreboard .blue {
-  background: linear-gradient(115deg, #075fc3, #134585);
-  color: white;
+  background: var(--blue-fill);
 }
 #crewScoreboard .red {
-  background: linear-gradient(245deg, #d33245, #97273b);
-  color: white;
+  background: var(--red-fill);
+}
+#crewScoreboard .timer {
+  background: var(--surface);
+  min-width: 118px;
 }
 #crewScoreboard b {
-  font: 800 38px/1 var(--sport);
-  letter-spacing: 0.01em;
+  font-size: 38px;
+  line-height: 1;
+  letter-spacing: -0.045em;
+  margin-top: 1px;
 }
-#crewScoreboard small {
-  font-size: 11px;
-  color: var(--teal);
+#crewScoreboard #phase {
+  font: 500 13px/1.2 var(--data);
+  color: var(--secondary);
+  text-transform: lowercase;
+}
+#crewScoreboard #phase::first-letter {
+  text-transform: uppercase;
 }
 #crewScoreboard [data-urgent='true'] b {
-  color: #ffbf55;
+  color: var(--caution);
 }
 #crewReadout {
   top: auto;
   bottom: var(--inset);
-  padding: 14px 17px;
-  line-height: 1.45;
-}
-#crewReadout {
   left: var(--inset);
   display: grid;
-  border-left: 4px solid;
-  min-width: 192px;
+  gap: 3px;
+  min-width: 196px;
+  padding: 14px 16px;
+  background: var(--surface);
 }
 #crewReadout span,
 #crewReadout b {
-  color: white;
-  font-size: 12px;
+  color: var(--mist-200);
+  font-size: 13px;
+  line-height: 1.35;
+}
+#crewReadout b {
+  color: var(--ink);
 }
 #crewReadout strong {
-  font: 800 24px var(--sport);
-  text-transform: uppercase;
+  font-size: 19px;
+  line-height: 1.2;
+  letter-spacing: -0.025em;
+  margin-bottom: 4px;
+}
+
+/* Server connection */
+.teamMode button.connection {
+  min-height: 32px;
+  height: 32px;
+  padding: 0 10px;
+  gap: 7px;
+  background: var(--surface);
+  color: var(--mist-200);
+  font: 500 13px var(--data);
+  pointer-events: auto;
+}
+.teamMode .locker button.connection {
+  min-height: 40px;
+  background: var(--raised);
+}
+.teamMode button.connection svg {
+  color: var(--teal);
+}
+.teamMode button.connection[data-quality='weak'],
+.teamMode button.connection[data-quality='weak'] svg {
+  color: var(--caution);
+}
+.teamMode button.connection[data-quality='offline'],
+.teamMode button.connection[data-quality='offline'] svg {
+  color: var(--red);
+}
+.matchHud > .connection {
+  position: absolute;
+  left: var(--inset);
+  top: calc(var(--inset) + 46px);
+  z-index: 3;
+}
+.connectionInfo {
+  z-index: 100;
+  width: 268px;
+  padding: 18px;
+  color: var(--ink);
+  background: var(--raised);
+  border-radius: var(--corner);
+  box-shadow: var(--lift);
+  font-size: 14px;
+}
+.connectionInfo p {
+  font-size: 13px;
+  color: var(--secondary);
+  margin: 3px 0 16px;
+}
+.connectionInfo a {
+  display: inline-block;
+  margin-top: 14px;
+}
+.connectionInfo dl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  margin: 0;
+}
+.connectionInfo dt {
+  color: var(--mist-300);
+}
+.connectionInfo dd {
+  margin: 0;
+  text-align: right;
+  font: 500 14px var(--data);
+}
+@media (min-width: 941px) and (max-width: 1270px) {
+  .teamMode .connection ~ #crewReadout {
+    top: calc(var(--inset) + 90px);
+  }
 }
 @media (max-width: 940px) {
   .crewActions,
   .crewView {
-    top: calc(var(--inset) + 78px);
+    top: calc(var(--inset) + 74px);
   }
   .crewView [data-slot='select-trigger'] {
-    max-width: 122px;
-    padding: 8px;
+    max-width: 164px;
   }
   .crewActions span {
     display: none;
   }
   #crewReadout {
     bottom: auto;
-    top: calc(var(--inset) + 135px);
+    top: calc(var(--inset) + 126px);
   }
-}
-@media (max-width: 700px) {
-  .teamMode {
-    --inset: max(9px, env(safe-area-inset-top));
-  }
-  #crewScoreboard > div {
-    padding: 7px 13px;
-    min-width: 79px;
-  }
-  #crewScoreboard b {
-    font-size: 31px;
-  }
-  .crewActions,
-  .crewView {
-    top: calc(var(--inset) + 66px);
-  }
-  .crewActions button,
-  .crewActions a {
-    padding: 7px;
-  }
-  .crewView [data-slot='select-trigger'] {
-    max-width: 24vw;
-    font-size: 11px;
-  }
-  #crewReadout {
-    top: calc(var(--inset) + 116px);
-    display: flex;
-    flex-wrap: wrap;
-    padding: 6px 9px;
-    right: var(--inset);
-    align-items: center;
-    gap: 3px 7px;
-  }
-  #crewReadout strong {
-    font-size: 17px;
-  }
-  #crewReadout span,
-  #crewReadout b {
-    font-size: 10px;
-  }
-}
-.teamMode button.connection {
-  background: var(--plate);
-  box-shadow: var(--ring);
-  color: #7be6d6;
-  font-size: 12px;
-  padding: 6px 10px;
-  font-variant-numeric: tabular-nums;
-  gap: 7px;
-  height: auto;
-  pointer-events: auto;
-}
-.teamMode button.connection[data-quality='weak'] {
-  color: #ffd175;
-}
-.teamMode button.connection[data-quality='offline'] {
-  color: #ffaca7;
-}
-.matchHud > .connection {
-  position: absolute;
-  left: var(--inset);
-  top: calc(var(--inset) + 57px);
-  z-index: 3;
-}
-.connectionInfo {
-  z-index: 100;
-  width: 242px;
-  padding: 16px;
-  color: #f1f6fc;
-  background: #101b28;
-  border: 1px solid #334458;
-  box-shadow: 0 10px 28px #0006;
-  border-radius: 12px;
-  font-size: 13px;
-}
-.connectionInfo p {
-  font-size: 11px;
-  color: #9fafc3;
-  margin: 5px 0 14px;
-}
-.connectionInfo a {
-  color: #7be6d6;
-}
-.connectionInfo dl {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 9px;
-  margin: 0;
-}
-.connectionInfo dt {
-  color: #bdcede;
-}
-.connectionInfo dd {
-  margin: 0;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-#inviteArea > div {
-  flex-wrap: wrap;
-}
-#inviteArea #region {
-  flex: 1;
-  min-width: 130px;
-}
-@media (min-width: 941px) and (max-width: 1270px) {
-  .teamMode .connection ~ #crewReadout {
-    top: calc(var(--inset) + 96px);
-  }
-}
-@media (max-width: 940px) {
   .matchHud > .connection {
     top: var(--inset);
   }
 }
-@media (max-width: 680px) {
+@media (max-width: 700px) {
+  .teamMode {
+    --inset: max(8px, env(safe-area-inset-top));
+  }
+  #crewScoreboard {
+    width: calc(100vw - 2 * var(--inset));
+  }
+  #crewScoreboard > div {
+    flex: 1;
+    padding: 7px 10px 8px;
+    min-width: 0;
+  }
+  #crewScoreboard b {
+    font-size: 32px;
+  }
+  .crewActions,
+  .crewView {
+    top: calc(var(--inset) + 65px);
+  }
+  .crewActions :is(button, a) {
+    height: 40px;
+    min-width: 40px;
+    padding: 0;
+  }
+  .crewView [data-slot='select-trigger'] {
+    height: 40px;
+    /* Leave the four match buttons clear on the narrowest phones. */
+    max-width: min(112px, calc((100vw - 2 * var(--inset) - 176px) / 2));
+    padding: 0 clamp(2px, 10vw - 30px, 9px);
+    justify-content: center;
+    font: 500 13px var(--data);
+  }
+  .crewView [data-slot='select-trigger'] > span {
+    white-space: normal;
+    text-wrap: balance;
+    line-height: 1.15;
+  }
+  .crewView [data-slot='select-trigger'] svg {
+    display: none;
+  }
+  #crewReadout {
+    top: calc(var(--inset) + 107px);
+    right: var(--inset);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 1px 10px;
+    padding: 7px 11px 8px;
+  }
+  #crewReadout strong {
+    font-size: 15px;
+    margin: 0;
+  }
+  #crewReadout span,
+  #crewReadout b {
+    font-size: 12.5px;
+  }
+}
+@media (max-width: 700px) {
   .matchHud > .connection {
-    top: calc(var(--inset) + 116px);
+    top: calc(var(--inset) + 107px);
   }
   .teamMode .connection ~ #crewReadout {
-    top: calc(var(--inset) + 152px);
+    top: calc(var(--inset) + 141px);
   }
   .teamMode button.connection span {
     display: none;
-  }
-  .lobbyLinks {
-    flex-wrap: wrap;
-    gap: 5px;
   }
 }

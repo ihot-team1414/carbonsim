@@ -1,6 +1,15 @@
 import { Button, NativeSelect, NativeSelectOption, NativeSelectOptGroup } from './components'
 import { useEffect, useSyncExternalStore, type ReactNode } from 'react'
-import { Camera, ChevronDown, Gamepad2, Layers, Maximize, Minus, Plus, Scan } from 'lucide-react'
+import {
+  Camera,
+  ChevronDown,
+  Gamepad2,
+  Layers,
+  LocateFixed,
+  Maximize,
+  Minus,
+  Plus,
+} from 'lucide-react'
 import { cameras, popover, speedControl, zoomControl, panel, closeMenus } from './chrome'
 import { menuUrl } from './Launch'
 import type { store } from './store'
@@ -115,7 +124,7 @@ export function Tools({
           </div>
           <div className="menu-tools">
             <Button id="home" title="Reset view (H)" aria-label="Reset view">
-              <Scan className="icon" />
+              <LocateFixed className="icon" />
             </Button>
             <Button
               id="minus"

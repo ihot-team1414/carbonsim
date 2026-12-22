@@ -1,0 +1,38 @@
+/* Each face uses its exact PostScript and full names so local installs
+   also work in offline copies of either simulator. */
+@font-face {
+  font-family: 'KMR Waldenburg';
+  font-weight: 400;
+  src: local('KMRWaldenburg-Regular'), local('KMR Waldenburg Regular');
+  font-display: swap;
+}
+@font-face {
+  font-family: 'KMR Waldenburg';
+  font-weight: 500;
+  src: local('KMRWaldenburg-Medium'), local('KMR Waldenburg Medium');
+  font-display: swap;
+}
+@font-face {
+  font-family: 'KMR Waldenburg';
+  font-weight: 700;
+  src: local('KMRWaldenburg-Bold'), local('KMR Waldenburg Bold');
+  font-display: swap;
+}
+@font-face {
+  font-family: 'KMR Waldenburg';
+  font-weight: 800;
+  src: local('KMRWaldenburg-Heavy'), local('KMR Waldenburg Heavy');
+  font-display: swap;
+}
+@font-face {
+  font-family: 'KMR Waldenburg SemiCondensed';
+  font-weight: 500;
+  src: local('KMRWaldenburg-SemiCondensedMedium'), local('KMR Waldenburg SemiCondensed Medium');
+  font-display: swap;
+}
+@font-face {
+  font-family: 'KMR Waldenburg SemiCondensed';
+  font-weight: 700;
+  src: local('KMRWaldenburg-SemiCondensedBold'), local('KMR Waldenburg SemiCondensed Bold');
+  font-display: swap;
+}

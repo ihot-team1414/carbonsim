@@ -161,7 +161,7 @@ try {
     }
     assert.equal(
       await page.locator('#pickup').evaluate((el) => getComputedStyle(el).backgroundColor),
-      'rgb(9, 125, 121)',
+      'rgb(72, 222, 210)',
     )
     await click('#guide')
     await page.locator('dialog[open]').waitFor({ timeout: 2000 })
