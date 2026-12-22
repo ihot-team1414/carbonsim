@@ -121,7 +121,7 @@ Limit teleop acceleration while the elevator is up. The sideways limit at L4 is 
 1. **Roller pickup against a bumper.** Fabric friction, bumper height and the float are the whole mechanism. Test it with plywood in week one, with corals at bad angles.
 2. **L4 release.** The coral leaves the wheels 30° off the vertical pipe and binds after about 2 in. It has to swing free as the robot backs away.
 3. **Algae grip.** Two rows of 2 in flex wheels hold a 16 in ball by friction alone.
-4. **Climb latch.** The spring fingers, the swivel heads and the cage swing need a full-size cage.
+4. **Climb latch.** The spring fingers, the swivel heads and the cage swing need a full-size cage. When the robot hangs at 14°, the chain passes about 1 in behind the mast's top cross tube. Moving the centre of mass back by 0.7 in would use that up, so check it again once the robot is weighed.
 5. **Coral off the station chute.** The robot has no direct station intake. In simulation it needs the human player to keep coral waiting on the carpet: 172.8 points alone that way, 140.8 when they drop on call. If real drops bounce away, this is the first thing to change.
 
 ## Open it in Onshape
