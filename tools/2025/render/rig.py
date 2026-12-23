@@ -58,7 +58,7 @@ class Robot:
     def place(self, x, y, yaw, roll=None):
         self.root.matrix_world = Matrix.Translation((x, y, 0)) @ Matrix.Rotation(yaw, 4, "Z") @ (roll or Matrix())
 
-    def pose(self, Pz=None, arm=None, intake=None, climber=0.0, steer=(0, 0, 0, 0), roll=(0, 0, 0, 0), head=None):
+    def pose(self, Pz=None, arm=None, intake=None, climber=0.0, steer=(0, 0, 0, 0), roll=(0, 0, 0, 0), head=None, front=0.0):
         J, A = D["joints"], D["arm"]
         Pz = J["elevator"]["home"] if Pz is None else Pz
         arm = J["arm"]["home"] if arm is None else arm
@@ -74,12 +74,20 @@ class Robot:
         qx, qz = J["climber"]["pivot"]
         hook = T(qx, 0, qz) @ R(climber, "Y") @ T(-qx, 0, -qz)
         m = {"stage1": Matrix.Translation((0, 0, dz / 2)), "carriage": up, "arm": swing, "ee_wheels_front": swing, "ee_wheels_rear": swing,
-             "intake": fold, "intake_rollers_upper": fold, "climber": hook, "climber_head": hook}
+             "intake": fold, "climber": hook, "climber_head": hook}
         if head is not None:  # cage latched: heads turn with the cage about their pins
             c = J["climber"]
             r = math.radians(c["home_from_vertical"])
             pin = (qx - c["arm"] * math.sin(r), 0, qz - c["arm"] * math.cos(r))
             m["climber_head"] = hook @ T(*pin) @ R(head, "Y") @ T(*[-v for v in pin])
+        for k in ("il", "ol", "ir", "or"):
+            m[f"latch_{k}"] = m["climber_head"]
+        for k in ("intake_swing", *(f"roller_{n}" for n in ("A", "B", "C", "K1", "K2", "K3"))):
+            m[k] = fold
+        if front:  # the sprung front roller hangs from roller C, given in the floor pose
+            hx, hz = J["intake"]["rollers"]["C"]
+            home = T(px, 0, pz) @ R(-J["intake"]["home"], "Y") @ T(-px, 0, -pz)
+            m["roller_A"] = m["intake_swing"] = fold @ home @ T(hx, 0, hz) @ R(-front, "Y") @ T(-hx, 0, -hz) @ home.inverted()
         for i, k in enumerate(("fl", "fr", "rl", "rr")):
             wx, wy = D["chassis"]["wheel_centres"][i]
             s = T(wx, wy, 0) @ Matrix.Rotation(steer[i], 4, "Z") @ T(-wx, -wy, 0)

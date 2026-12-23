@@ -94,22 +94,22 @@ def build(asm):
             e.add(shcs(0.625), frame((FRONT + 0.25, y, z), (1, 0, 0)))
         foot = "0405" if s > 0 else "0406"
         part(foot, "Sway brace foot, billet", cut(box(-1.0, 1.0, *sorted((s * 11.75, s * 12.98)), 2.2, 4.6), box(-0.01, 1.01, *sorted((s * 11.0, s * 13.2)), 4.0, 5.0),
-             box(-0.8, 0.8, *sorted((s * 11.0, s * 13.2)), 2.35, 4.0)), AL, "mill")
+             box(-0.84, 0.84, *sorted((s * 11.0, s * 13.2)), 2.32, 4.0)), AL, "mill")
         e.add(CUSTOM[f"1414-25-P-{foot}"], shift(XC, 0, 0))
         for x, d in ((RAILS[1] + 0.5, 1), (RAILS[0] - 0.5, -1)):
             for y in (11.8, 12.7):
                 e.add(shcs(1.25), frame((x, s * y, 3.0), (d, 0, 0)))
 
     # top brace stands off behind the mast, as in the kit, so the stages pass in front
-    beam(e, "0407", "Mast top cross tube", (BRACE_X, -8, 40.2), (BRACE_X, 8, 40.2), (0, 0, 1), wall=0.0625)
+    beam(e, "0407", "Mast top cross tube", (BRACE_X, -8, 40.2), (BRACE_X, 8, 40.2), (0, 0, 1), w=1, pitch=1, wall=0.0625)
     prof = hull(disc((CHAIN_X, SHAFT_Z), 1.9), disc((-1.6, 4.5), 1.0), disc((-1.6, 9.5), 1.0), disc((-2.6, 9.5), 1.0))
     hb = [(CHAIN_X, SHAFT_Z, 1.125)] + [(x, z, 0.201) for x, z in ((-2.6, 4.5), (-1.6, 4.5), (-2.6, 9.5), (-1.6, 9.5))]
     bottom = flat("0408", "Drive side plate", prof, 0.25, AL, hb)
-    prof = hull(disc((CHAIN_X, TOP_Z), 1.5), disc((-1.6, 37.0), 1.0), disc((-1.6, 40.7), 1.0), disc((BRACE_X, 40.7), 1.0), disc((BRACE_X, 39.7), 1.0))
-    ht = [(CHAIN_X, TOP_Z, 1.125)] + [(x, z, 0.201) for x, z in ((-1.6, 37.0), (-2.6, 38.0), (-1.6, 40.7))] + [(BRACE_X, 40.7, 0.201), (BRACE_X, 39.7, 0.201)]
+    prof = hull(disc((CHAIN_X, TOP_Z), 1.5), disc((-1.6, 37.0), 1.0), disc((-1.6, 40.7), 1.0), disc((BRACE_X, 40.2), 1.0))
+    ht = [(CHAIN_X, TOP_Z, 1.125)] + [(x, z, 0.201) for x, z in ((-1.6, 37.0), (-2.6, 38.0), (-1.6, 40.7))] + [(BRACE_X, 40.2, 0.201)]
     top = flat("0409", "Idler side plate", prof, 0.25, AL, ht)
-    prof = hull(disc((TIE_X, TIE_Z + 0.5), 1.0), disc((TIE_X, TIE_Z - 0.5), 1.0), disc((-1.6, 17.1), 0.9), disc((-1.6, 22.9), 0.9))
-    hm = [(TIE_X, TIE_Z + 0.5, 0.201), (TIE_X, TIE_Z - 0.5, 0.201)] + [(x, z, 0.201) for x, z in ((-1.6, 17.1), (-2.6, 18.6), (-2.6, 21.4), (-1.6, 22.9))]
+    prof = hull(disc((TIE_X, TIE_Z), 1.0), disc((-1.6, 18.0), 0.9), disc((-1.6, 22.0), 0.9))
+    hm = [(TIE_X, TIE_Z, 0.201)] + [(x, z, 0.201) for x, z in ((-1.6, 18.0), (-2.6, 19.0), (-2.6, 21.0), (-1.6, 22.0))]
     mid = flat("0410", "Climber tie plate", prof, 0.25, AL, hm)
     for s in (1, -1):
         for q in (bottom, top, mid):
@@ -121,8 +121,8 @@ def build(asm):
             e.add(bearing("1/2"), frame((CHAIN_X, s * 8.25, z), (0, s, 0)))
             e.add(sprocket(22), frame((CHAIN_X, s * CHAIN_Y - (0.055 if s > 0 else 0.055), z), (0, 1, 0)))
         e.add(pillow(), on_y(6.95 if s > 0 else -6.6))
-        e.add(bearing("1/2"), frame((CHAIN_X, s * 6.7, TOP_Z), (0, -s, 0)))
-        for z in (39.95, 40.95):
+        e.add(bearing("1/2"), frame((CHAIN_X, s * 6.6, TOP_Z), (0, -s, 0)))
+        for z in (39.95, 40.45):
             e.add(shcs(1.5), frame((BRACE_X - 0.5, s * 6.78, z), (-1, 0, 0)))
         c = loop([(CHAIN_X, SHAFT_Z, R22), (CHAIN_X, TOP_Z, R22)], 0.23, 0.13)
         pn = "WCP-0767"
@@ -165,7 +165,7 @@ def drive(g):
     g.add(bearing("1/2"), frame((CHAIN_X, ya - 0.25, SHAFT_Z), (0, -1, 0)))
     for x, z in GEARBOX_POSTS:
         post(g, (x, ya, z), (x, yb - 0.25, z))
-    g.add(shaft(16.7), frame((CHAIN_X, -8.35, SHAFT_Z), (0, 1, 0)))
+    g.add(hexbar(16.7), frame((CHAIN_X, -8.35, SHAFT_Z), (0, 1, 0)))
     retain(g, (CHAIN_X, -8.35, SHAFT_Z), (CHAIN_X, 8.35, SHAFT_Z))
 
 
@@ -179,7 +179,7 @@ def stage(asm):
         bearing_block(st, s * 6.5, s, STAGE[0] + 2.35)
         clamp = fuse(box(-4.35, -1.4, *sorted((s * 6.5, s * 6.75)), 0, 1.0), box(-4.35, -3.25, *sorted((s * 6.5, s * 7.9)), 0, 1.0))
         n = "0421" if s > 0 else "0422"
-        part(n, "Stage chain clamp, billet", cut(clamp, box(-3.94, -3.80, *sorted((s * 7.42, s * 7.58)), -1, 2), box(-3.2, -2.9, *sorted((s * 6.4, s * 6.8)), 0.2, 0.8)), AL, "mill")
+        part(n, "Stage chain clamp, billet", cut(clamp, box(-3.94, -3.80, *sorted((s * 7.42, s * 7.58)), -1, 2), box(-3.2, -2.85, *sorted((s * 6.4, s * 6.8)), 0.15, 0.85), box(-2.35, -1.85, *sorted((s * 6.4, s * 6.8)), 0.15, 0.85), box(-4.2, -3.4, *sorted((s * 6.9, s * 7.3)), 0.15, 0.85)), AL, "mill")
         st.add(CUSTOM[f"1414-25-P-{n}"], shift(z=8.3))
         for x in (-2.6, -1.6):
             for z in (8.55, 9.05):
@@ -194,9 +194,9 @@ def stage(asm):
             st.add(CUSTOM[pn], shift(z=z))
             st.add(shcs(1.25), frame((-4.75, s * 5.26, z), (0, -s, 0)))
     for z in (STAGE[0] + 0.5, STAGE[1] - 0.5):
-        beam(st, "0423", "Stage 1 crossbar", (XC, -5.5, z), (XC, 5.5, z), UPX, wall=0.0625, faces=(1,) if z > 20 else (1, -1))  # nothing proud of the mast top
+        beam(st, "0423", "Stage 1 crossbar", (XC, -5.5, z), (XC, 5.5, z), UPX, w=1, pitch=1, wall=0.0625, faces=(1,) if z > 20 else (1, -1))  # nothing proud of the mast top
         for s in (1, -1):  # side screws through the upright into the plug
-            screws(st, [(XC + o, s * 6.5, z) for o in (-0.5, 0.5)] if abs(z - STAGE[0]) > 1 else [], (0, s, 0), 1.0, 0.4)
+            screws(st, [(XC, s * 6.5, z)] if abs(z - STAGE[0]) > 1 else [], (0, s, 0), 1.0, 0.4)
 
 
 def carriage(asm):
@@ -215,7 +215,7 @@ def arm_mount(c):
     """Three plates make a box around the arm, so the dead axle is held at both ends."""
     P, M = (PIVOT_Y, PZ), ARM_MOTOR
     corners = [(y, z, 0.201) for y in (-4.5, -3.0, 3.0, 4.5) for z in (CAR[0] + 0.5, CAR[1] - 0.5)] + [(s * 4.5, 6.75, 0.201) for s in (1, -1)]
-    posts = [(M[0] - 1.55, M[1] - 1.45, 0.201), (M[0] - 1.6, M[1] + 1.5, 0.201), (M[0] + 1.1, M[1] + 1.65, 0.201), (M[0] + 1.15, M[1] - 1.6, 0.201)]
+    posts = [(M[0] - 1.15, M[1] - 1.68, 0.201), (M[0] - 2.3, M[1] - 0.1, 0.201), (M[0] + 1.4, M[1] + 1.78, 0.201), (M[0] + 1.15, M[1] - 1.6, 0.201)]
     lower = hull(*[disc(k, 0.95) for k in corners])
     upper = hull(disc(P, 2.5), disc((4.5, CAR[1] - 0.5), 0.95), disc((-4.5, CAR[1] - 0.5), 0.95), *[disc(k, 0.85) for k in posts])
     back = soften(unary_union([lower.difference(rect(-3.75, 3.75, 4.5, 9.0, 0.5)), upper]), 0.3)
@@ -224,23 +224,31 @@ def arm_mount(c):
         c.add(shcs(0.75), frame((-0.6, y, z), (1, 0, 0)))
         c.add(spacer(0.25, 0.2, 0.5), frame((FRONT, y, z), (1, 0, 0)))
     b0, face, outer = -0.6, 1.72, 6.32
-    ring = [(M[0] + dx, M[1] + dy, 0.201, 0.1) for dx in (-0.7, 0.7) for dy in (-0.7, 0.7)]
-    mount = hull(disc(M, 2.4), *[disc(k, 0.85) for k in posts])
-    c.add(flat("0433", "Arm motor plate", mount, 0.25, AL, [(*M, 0.8, 0.3)] + posts + ring), on_x(face))
+    # two spur stages, 12:60 and 14:70, run between the inner gear plate and the motor plate
+    N = (M[0] - 0.365, M[1] + 2.068)
+    K = (N[0] - 1.691, N[1] - 0.616)
+    gx = face + 0.25 + 1.2  # inner face of the motor plate
+    ring = [(K[0] + 0.625 * math.cos(t), K[1] + 0.625 * math.sin(t), 0.201, 0.08) for t in (0.3, 1.87, 3.44, 5.01)]
+    c.add(flat("0433", "Arm gear plate", hull(disc(N, 1.7), *[disc(k, 0.85) for k in posts]), 0.25, AL, [(*M, 1.125, 0.2), (*N, 1.125, 0.2)] + posts), on_x(face))
+    c.add(flat("0438", "Arm motor plate", hull(disc(N, 1.7), disc(K, 2.4), *[disc(k, 0.85) for k in posts]), 0.25, AL, [(*M, 1.125, 0.2), (*N, 1.125, 0.2), (*K, 0.76, 0.3)] + posts + ring), on_x(gx))
     nose = soften(unary_union([hull(disc(P, 2.0), disc(posts[2], 0.95), disc(posts[3], 0.95)), hull(*[disc(k, 0.95) for k in posts])]), 0.4)
-    c.add(flat("0434", "Arm mount, outer plate", nose, 0.25, AL, [(*P, 1.0, 0.4), (*M, 2.75, 0.2)] + posts, span=2.6), on_x(outer))
+    c.add(flat("0434", "Arm mount, outer plate", nose, 0.25, AL, [(*P, 1.0, 0.4)] + posts, span=2.6), on_x(outer))
     for y, z, _ in posts:
         post(c, (b0, y, z), (face, y, z))
-        c.add(standoff(round(outer - face - 0.25, 3)), frame((face + 0.25, y, z), (1, 0, 0)))
+        c.add(standoff(1.2), frame((face + 0.25, y, z), (1, 0, 0)))
+        c.add(standoff(round(outer - gx - 0.25, 3)), frame((gx + 0.25, y, z), (1, 0, 0)))
         c.add(shcs(0.625), frame((outer + 0.25, y, z), (1, 0, 0)))
-    st = (5, 5)
-    gx = face + 0.25
-    c.add(planetary(st), frame((gx + planetary_length(st), *M), (-1, 0, 0), (0, 1, 0)))
-    c.add(x44(), frame((gx + planetary_length(st), *M), (-1, 0, 0), (0, 1, 0)))
+    c.add(x44(), frame((gx + 0.25, *K), (-1, 0, 0), (0, 0, 1)))
+    c.add(gear(12, bore="spline", mat="steel"), frame((gx - 0.55, *K), (1, 0, 0)))
+    c.add(gear(60), frame((gx - 0.55, *N), (1, 0, 0)))
+    c.add(gear(14, mat="steel"), frame((face + 0.3, *N), (1, 0, 0)))
+    c.add(gear(70), frame((face + 0.3, *M), (1, 0, 0)))
+    for q in (M, N):
+        c.add(bearing("1/2"), frame((face, *q), (-1, 0, 0)))
+        c.add(bearing("1/2"), frame((gx + 0.25, *q), (1, 0, 0)))
     c.add(bearing("1/2"), frame((b0, *M), (1, 0, 0)))
-    # the planetary output is coupled to a stub so the chain load sits between two bearings
-    c.add(Part("hex coupler", "1/2 in hex shaft coupler, clamping", cut(cyl((0, 0, 0), (0, 0, 1.0), 0.9), moved(extrude(ngon(0.501), 3), shift(z=-1))), "steel", source="WCP", mass=0.09), frame((-0.12, *M), (1, 0, 0)))
-    c.add(shaft(1.2), frame((-0.86, *M), (1, 0, 0)))
+    c.add(hexbar(4.35), frame((-0.88, *M), (1, 0, 0)))
+    c.add(hexbar(1.8), frame((face - 0.05, *N), (1, 0, 0)))
     c.add(sprocket(12, 0.375, mat="steel"), frame((1.216, *M), (1, 0, 0)))
     hub = cut(fuse(cyl((0, 0, 0), (0, 0, 0.8), 1.5), cyl((0, 0, 0), (0, 0, 0.19), 2.2)), cyl((0, 0, -1), (0, 0, 2), 1.0))
     part("0435", "Pivot axle clamp hub, billet", hub, AL, "mill")

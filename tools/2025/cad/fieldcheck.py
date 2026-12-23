@@ -94,40 +94,14 @@ def min_gap(scene, moves, bodies, others):
     return best, sorted(hits, reverse=True)
 
 
-if __name__ == "__main__":
-    robot = build()
-    s = Scene(robot)
-    reef = [Part(f"reef {i}", "reef", x, "steel") for i, x in enumerate(solids_near(sys.argv[1], (168.69, 0), 40))]
-    print(len(reef), "reef solids")
-    up = D["joints"]["intake"]["home"]
-    moving = ("stage1", "carriage", "arm", "ee_wheels_front", "ee_wheels_rear")
-    everything = moving + ("chassis", "intake", "intake_rollers_upper", "climber")
-    P = D["poses"]
-    for side in (1, -1):
-        for lv in ("L1", "L2", "L3", "L4", "algae_low", "algae_high"):
-            branch = 0 if "algae" in lv or lv == "L1" else 6.47 * side
-            # choose the robot position so the arm plane lines up with the branch
-            t = field_to_robot((168.69, 0), ARM_X + branch, FACE_Y)
-            pz, a = P[lv]["Pz"], P[lv]["arm"]
-            mv = pose_transforms(pz, a, up)
-            others = [(p, t) for p in reef if "algae" in lv or p.massprops()[0] < 500]  # coral goes on after the ball is cleared
-            gap, hits = min_gap(s, mv, everything, others)
-            print(f"{lv:10s} side {side:+d}  robot to reef gap {gap[0]:.2f} in ({gap[1]} / {gap[2]})", hits[:4])
-            if "algae" not in lv:
-                r, f = math.radians(a), math.radians(a + SKEW)
-                c = (ARM_X, PIVOT_Y + ARM_R * math.cos(r), pz + ARM_R * math.sin(r))
-                held = [(coral_part(), frame(c, (0, math.cos(f), math.sin(f))))]
-                g2, h2 = min_gap(s, mv, everything, held)
-                hits = [round(volume(held[0][0], held[0][1], p, t), 3) for p, t in others]
-                nose = V(c) + V((0, math.cos(f), math.sin(f))) * CORAL_L / 2
-                print(f"           coral overlap with reef {max(hits):.3f} in^3, nose at y={nose[1]:.2f} z={nose[2]:.2f}; robot/coral contact {[(h[0], h[2]) for h in h2[:5]]}")
-    # climb: latch, swing and hang
+def climb_check(s, up):
+    """Latch, swing and hang, with a deep cage in the heads."""
+    everything = ("stage1", "carriage", "arm", "ee_wheels_front", "ee_wheels_rear", "chassis", "intake", "climber", "climber_head")
     J = D["joints"]["climber"]
     pipes = [box(-0.6575, 0.6575, -0.6575, 0.6575, 0, 24)]
     cage_solids = [cyl((x, y, 0), (x, y, 24), 1.315) for x in (0, -6) for y in (3, -3)] + [box(-6.37, 0.37, -3.37, 3.37, 0.12, 0.87), box(-6.37, 0.37, -3.37, 3.37, 23.12, 23.87)]
     cage = Part("CAGE", "deep cage", compound(cage_solids + [cyl((-3, 0, 23.8), (-3, 0, 26.2), 0.5)]), "steel")
     lean, g = math.radians(J["cage_lean_deg"]), J["pin_to_pipe"]
-    everything += ("climber_head",)
     zl = None
     for frac in (1.0, 0.8, 0.6, 0.4, 0.2, 0.0):
         ang = J["out"] * frac
@@ -147,3 +121,36 @@ if __name__ == "__main__":
     u = unit((eye[0] - g[0], 0, eye[2] - g[2]))
     pts = {"front bumper": (HX + 3.25, 0, 1.25), "rear bumper": (-HX - 3.25, 0, 1.25), "front wheel": (12.375 + 0.5, 0, 0.02), "rear wheel": (-12.375 - 0.5, 0, 0.02)}
     print("hang tilt %.1f deg" % math.degrees(math.atan2(eye[0] - g[0], eye[2] - g[2])), {k: round(29.37 - float((eye - V(q)) @ u), 2) for k, q in pts.items()}, "in above carpet")
+
+
+if __name__ == "__main__":
+    robot = build()
+    s = Scene(robot)
+    if len(sys.argv) < 2:  # no field STEP at hand: only the climb needs none
+        climb_check(s, D["joints"]["intake"]["home"])
+        sys.exit()
+    reef = [Part(f"reef {i}", "reef", x, "steel") for i, x in enumerate(solids_near(sys.argv[1], (168.69, 0), 40))]
+    print(len(reef), "reef solids")
+    up = D["joints"]["intake"]["home"]
+    moving = ("stage1", "carriage", "arm", "ee_wheels_front", "ee_wheels_rear")
+    everything = moving + ("chassis", "intake", "intake_swing", *[f"roller_{k}" for k in ("A", "B", "C", "K1", "K2", "K3")], "climber")
+    P = D["poses"]
+    for side in (1, -1):
+        for lv in ("L1", "L2", "L3", "L4", "algae_low", "algae_high"):
+            branch = 0 if "algae" in lv or lv == "L1" else 6.47 * side
+            # choose the robot position so the arm plane lines up with the branch
+            t = field_to_robot((168.69, 0), ARM_X + branch, FACE_Y)
+            pz, a = P[lv]["Pz"], P[lv]["arm"]
+            mv = pose_transforms(pz, a, up)
+            others = [(p, t) for p in reef if "algae" in lv or p.massprops()[0] < 500]  # coral goes on after the ball is cleared
+            gap, hits = min_gap(s, mv, everything, others)
+            print(f"{lv:10s} side {side:+d}  robot to reef gap {gap[0]:.2f} in ({gap[1]} / {gap[2]})", hits[:4])
+            if "algae" not in lv:
+                r, f = math.radians(a), math.radians(a + SKEW)
+                c = (ARM_X, PIVOT_Y + ARM_R * math.cos(r), pz + ARM_R * math.sin(r))
+                held = [(coral_part(), frame(c, (0, math.cos(f), math.sin(f))))]
+                g2, h2 = min_gap(s, mv, everything, held)
+                hits = [round(volume(held[0][0], held[0][1], p, t), 3) for p, t in others]
+                nose = V(c) + V((0, math.cos(f), math.sin(f))) * CORAL_L / 2
+                print(f"           coral overlap with reef {max(hits):.3f} in^3, nose at y={nose[1]:.2f} z={nose[2]:.2f}; robot/coral contact {[(h[0], h[2]) for h in h2[:5]]}")
+    climb_check(s, up)

@@ -30,7 +30,7 @@ def build(asm):
     X, Y = HX - CORNER, HY - CORNER
     up = (0, 0, 1)
     f = a.sub("Frame")
-    p, t = tube("0101", "Side rail, 2x1x1/8", (-X, HY - 0.5, RAIL_Z), (X, HY - 0.5, RAIL_Z), up)
+    p, t = tube("0101", "Side rail, 2x1x1/16", (-X, HY - 0.5, RAIL_Z), (X, HY - 0.5, RAIL_Z), up, wall=0.0625)
     f.add(p, t)
     f.add(p, frame((-X, -HY + 0.5, RAIL_Z), (1, 0, 0), up))
     p, t = tube("0102", "Front rail, 2x1x1/8", (HX - 0.5, -Y, RAIL_Z), (HX - 0.5, Y, RAIL_Z), up)
@@ -54,11 +54,11 @@ def build(asm):
             c = Polygon([(sx * HX, sy * HY), (sx * 7.0, sy * HY), (sx * 7.0, sy * 7.4), (sx * HX, sy * 7.4)])
             pan = pan.difference(c)
     pan = soften(pan, 0.25)
-    keep = unary_union([sbox(-HX, y - 0.62, -3, y + 0.62) for y in (LT, -LT)]
-                       + [sbox(x - 0.62, -HY, x + 0.62, HY) for x in RAILS]
-                       + [sbox(-HX, HY - 1.1, HX, HY), sbox(-HX, -HY, HX, -HY + 1.1), sbox(HX - 1.1, -HY, HX, HY),
-                          sbox(-HX, -HY, -HX + 1.1, HY)])
-    nodes = [(x, y) for x in np.arange(-13, 14, 2.6) for y in np.arange(-12.4, 12.5, 2.48)]
+    keep = unary_union([sbox(-HX, y - 0.45, -3, y + 0.45) for y in (LT, -LT)]
+                       + [sbox(x - 0.45, -HY, x + 0.45, HY) for x in RAILS]
+                       + [sbox(-HX, HY - 0.95, HX, HY), sbox(-HX, -HY, HX, -HY + 0.95), sbox(HX - 0.95, -HY, HX, HY),
+                          sbox(-HX, -HY, -HX + 0.95, HY)])
+    nodes = [(x, y) for x in np.arange(-12.6, 13, 3.6) for y in np.arange(-12.4, 12.5, 3.1)]
     holes = [(x, y, 0.201) for x in RAILS for y in np.arange(-12, 12.1, 3)]
     holes += [(x, s * (HY - 0.5), 0.201) for x in np.arange(-6, 6.1, 3) for s in (1, -1)]
     holes += [(s * (HX - 0.5), y, 0.201) for y in np.arange(-6, 6.1, 3) for s in (1, -1)]
@@ -75,28 +75,21 @@ def electronics(e):
     strap = extrude(rect(-1.72, 1.72, 0, 6.35, 0.2).difference(rect(-1.6, 1.6, -0.1, 6.2, 0.1)), 1.0)
     e.add(part("0801", "Battery strap bracket", strap, PC, "laser"), frame((-9.95, -1.66, z), (1, 0, 0), (0, 1, 0)))
     e.add(pdh(), frame((8.2, 0, z), (0, 0, 1), (0, 1, 0)))
-    e.add(roborio(), frame((3.6, -9.4, z), (0, 0, 1), (1, 0, 0)))
+    e.add(roborio(), frame((3.85, -9.4, z), (0, 0, 1), (1, 0, 0)))
     e.add(canivore(), frame((2.9, 9.0, z), (0, 0, 1), (0, 1, 0)))
     e.add(pigeon(), frame((2.9, 6.2, z), (0, 0, 1)))
     e.add(breaker(), frame((-7.0, 9.2, z), (0, 0, 1), (1, 0, 0)))
-    # smoked service deck over the rear corner carries radio and signal light
-    from shapely.geometry import box as sbox
-
-    for s, n in ((-1, "0802"),):
-        prof = soften(sbox(-13.6, -12.88, -5.7, -6.0), 0.4)
-        h = [(-13.0, -12.4, 0.201), (-6.2, -12.4, 0.201), (-13.0, -6.6, 0.201), (-6.2, -6.6, 0.201)]
-        e.add(flat(n, "Rear service deck", prof, 0.25, PC, h, rib=0.5, rim=0.45, span=3.6, keep=sbox(-11.6, -12.4, -7.2, -9.4)), on_z(6.775))
-        for x, y, _ in h:
-            e.add(shcs(0.5), frame((x, y, 7.025), (0, 0, 1)))
-    e.add(rsl(), frame((-12.0, -7.6, 7.025), (0, 0, 1)))
     panel = poly([(-4.6, 1.95), (-7.2, 1.95), (-7.2, 6.45), (-13.6, 6.45), (-13.6, 12.6), (-11.2, 14.6), (-4.6, 14.6)], 0.35)
-    ph = [(x, z, 0.201) for x in (-5.1, -6.7) for z in (2.25, 3.25)] + [(-12.9, 7.1, 0.201), (-5.1, 7.1, 0.201)]
+    ph = [(x, z, 0.201) for x in (-5.1, -6.7) for z in (2.25, 3.25)] + [(-6.1, 12.1, 0.201)]
     e.add(flat("0803", "Sponsor panel, 1/16 in", panel, 0.0625, PC, ph, pocket=False), on_y(-HY + 1.0625))
     for x, z, _ in ph[:4]:
         e.add(shcs(0.375), frame((x, -HY + 1.0625, z), (0, 1, 0)))
-    e.add(radio(), frame((-9.4, -10.9, 7.025), (0, 0, 1), (1, 0, 0)))
-    for x, y in ((-13.0, -6.6), (-6.2, -6.6), (-6.2, -12.4)):
-        e.add(standoff(3.025 if y < -6 else 5.15), frame((x, y, 6.9), (0, 0, -1)))
+    face = -HY + 1.0625
+    e.add(radio(), frame((-9.4, face, 9.6), (0, 1, 0), (1, 0, 0)))
+    e.add(rsl(), frame((-12.6, face, 9.6), (0, 1, 0)))
+    # a stay from the top of the panel to an ear of the climber plate keeps it from flapping
+    e.add(standoff(6.84), frame((-6.1, face, 12.1), (0, 1, 0)))
+    e.add(shcs(0.375), frame((-6.1, face - 0.0625, 12.1), (0, -1, 0)))
 
 
 def bumpers(asm):

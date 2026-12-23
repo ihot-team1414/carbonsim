@@ -22,13 +22,11 @@ from meshes import Glb, Pack, pieces, simplify, weld
 
 BODIES = {
     "chassis", "stage1", "carriage", "arm", "ee_wheels_front", "ee_wheels_rear",
-    "intake", "intake_rollers_upper", "climber", "climber_head", "bumpers",
+    "intake", "intake_swing", "climber", "climber_head", "bumpers",
+    *(f"latch_{k}" for k in ("il", "ol", "ir", "or")),
+    *(f"roller_{k}" for k in ("A", "B", "C", "K1", "K2", "K3", "I1", "I3", "T", "U")),
     *(f"{part}_{corner}" for part in ("module", "wheel") for corner in ("fl", "fr", "rl", "rr")),
 }  # fmt: skip
-
-
-# Bodies that some exports leave out.
-OPTIONAL = {"intake_rollers_lower"}
 
 
 def turn(v):
@@ -40,8 +38,7 @@ def turn(v):
 ROLLERS = {
     "ee_wheels_front": 2,
     "ee_wheels_rear": 2,
-    "intake_rollers_upper": 1,
-    "intake_rollers_lower": 1,
+    **{b: 1 for b in BODIES if b.startswith("roller_")},
 }
 
 
@@ -73,7 +70,7 @@ def main():
     pack = Pack()
     before, seen, loose = 0, set(), {}
     for path, _, mesh, world in glb.walk():
-        body = next((p for p in path if p in BODIES | OPTIONAL), None)
+        body = next((p for p in path if p in BODIES), None)
         if body is None:
             raise SystemExit(f"{'/'.join(path)} is outside every known body")
         seen.add(body)

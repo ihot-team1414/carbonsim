@@ -190,7 +190,8 @@ def run(robot, args):
     print("invalid solids:", bad or "none")
     allm = sum(b[0] for b in bodies.values())
     battery_, bump = 13.0, bodies["bumpers"][0]
-    wiring = 4.5  # allowance: 13 motor leads, main power, CAN, connectors, zip ties
+    # 31 ft of paired 12 AWG to 15 motors 1.45, battery leads and SB50 0.6, CAN 0.25, Ethernet and small loads 0.4, connectors 0.15, sleeve and ties 0.25, cable chain 0.4
+    wiring = 3.5
     robot_lb = allm - battery_ - bump + wiring
     cg = sum(b[1] for b in bodies.values()) / allm
     props = {"robot_lb": round(robot_lb, 1), "limit_lb": 115, "bumpers_lb": round(bump, 1), "battery_lb": battery_, "wiring_allowance_lb": wiring,
@@ -210,7 +211,7 @@ def run(robot, args):
         return
     write_glb(robot, OUT / "robot-full.glb")
     start, l4, up = D["poses"]["start"], D["poses"]["L4"], D["joints"]["intake"]["home"]
-    write_step(posed(robot, start["Pz"], start["arm"], up), OUT / "Atoll 1414-25-A-0001.step")
+    write_step(posed(robot, start["Pz"], start["arm"], D["joints"]["intake"]["start"]), OUT / "Atoll 1414-25-A-0001.step")
     write_step(posed(robot, l4["Pz"], l4["arm"], D["joints"]["intake"]["floor"]), OUT / "Atoll L4 and intake down, no fasteners.step", skip=("fastener",))
     for sub in ("dxf", "parts"):
         (OUT / sub).mkdir(exist_ok=True)

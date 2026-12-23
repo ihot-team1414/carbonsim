@@ -76,6 +76,13 @@ def shaft(length, af=0.5):
 
 
 @lru_cache(None)
+def hexbar(length):
+    """1/2 in hex with a 0.2 in bore: a third lighter, same hex drive."""
+    s = cut(extrude(roundhex(0.5), length), cyl((0, 0, -1), (0, 0, length + 1), 0.201))
+    return Part(f"1/2 in rounded hex x {length:.3f}", f"1/2 in rounded hex shaft x {length:.3f}, 7075, tapped ends", s, "6061 tube", "lathe", source="WCP", mass=0.0186 * length)
+
+
+@lru_cache(None)
 def bearing(kind="1/2"):
     """Flange sits on z=0 and projects +Z, body goes -Z through a 1/4 in plate."""
     bore, od, fl = {"1/2": (0.5413, 1.125, 1.225), "3/8": (0.4035, 0.875, 0.965)}[kind]
@@ -83,7 +90,7 @@ def bearing(kind="1/2"):
     s = cut(s, revolve([(bore / 2 + 0.09, 0.035), (od / 2 - 0.09, 0.035), (od / 2 - 0.09, 0.2), (bore / 2 + 0.09, 0.2)]))
     pn = {"1/2": "217-4006", "3/8": "217-5829"}[kind]
     return Part(pn, f"{kind} in rounded hex flanged bearing, {od:g} in OD", s, "steel", source="WCP / VEXpro",
-                mass={"1/2": 0.052, "3/8": 0.029}[kind])
+                mass={"1/2": 0.05, "3/8": 0.029}[kind])
 
 
 @lru_cache(None)
@@ -174,7 +181,7 @@ def flexwheel(od=2.0, width=1.0, bore="hex"):
         if od >= 1.9:
             p = p.difference(slot)
     return Part(f"flex wheel {od:g} x {width:g}", f"{od:g} in flex wheel, {width:g} wide, 45A, {bore} bore",
-                extrude(p, width), "flex", source="WCP")
+                extrude(p, width), "flex", source="WCP", mass={(2.0, 0.5): 0.044, (2.0, 0.98): 0.09}.get((od, width)))
 
 
 @lru_cache(None)
@@ -229,7 +236,7 @@ def planetary(stages):
                   moved(extrude(roundhex(0.5), 1.6), shift(z=length))])
     r = math.prod(stages)
     return Part(f"MAXPlanetary {r}:1", f"MAXPlanetary {'x'.join(map(str, stages))} = {r}:1, 1/2 hex out", s, "black aluminium",
-                source="REV Robotics", mass=0.45 + 0.22 * n)
+                source="REV Robotics", mass=0.636 + sum({3: 0.342, 4: 0.294, 5: 0.303}[k] for k in stages))  # REV-25-2109 base, cartridges and shaft as listed
 
 
 def planetary_length(stages):
@@ -260,7 +267,7 @@ def mk5n(layout):
     t.SetValues(1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0)
     solids = list(_solids(r.OneShape()))
     parts = []
-    look = {"housing": ("black plastic", 1.88), "wheel": ("tread", 0.785), "fork and gears": ("aluminium", 1.0),
+    look = {"housing": ("black plastic", 1.955), "wheel": ("tread", 0.785), "fork and gears": ("aluminium", 1.0),
             "clamp plate": ("aluminium", 0.16), "corner spacer": ("aluminium", 0.02)}
     for n, s in zip(MODULE_NAMES, solids):
         mat, m = look.get(n, ("black steel", 0.02))
@@ -321,7 +328,7 @@ def breaker():
 @lru_cache(None)
 def rsl():
     s = [cyl((0, 0, 0), (0, 0, 0.6), 1.5), revolve([(0, 0.6), (0.68, 0.6), (0.66, 1.4), (0.4, 1.95), (0, 2.05)])]
-    return Part("RSL", "Robot signal light", compound(s), "amber", source="AndyMark", mass=0.2)
+    return Part("RSL", "Robot signal light", compound(s), "amber", source="AndyMark", mass=0.11)
 
 
 @lru_cache(None)
@@ -330,7 +337,7 @@ def camera():
     s = fuse(extrude(soften(Polygon([(-1.9, -1.25), (1.9, -1.25), (1.9, 1.25), (-1.9, 1.25)]), 0.25, 0), 1.1),
              cyl((0, 0, 1.0), (0, 0, 1.45), 0.72))
     s = cut(s, cyl((0, 0, 1.38), (0, 0, 2), 0.5), *[cyl((x, y, 1.02), (x, y, 2), 0.36) for x in (-1.2, 1.2) for y in (-0.6, 0.6)])
-    return Part("Limelight 4", "Limelight 4 AprilTag camera", s, "electronics", source="WCP", mass=0.35)
+    return Part("Limelight 4", "Limelight 4 AprilTag camera", s, "electronics", source="WCP", mass=0.3)
 
 
 @lru_cache(None)

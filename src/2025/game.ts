@@ -1,7 +1,7 @@
 import { DriveWorld, stop, swerve, type Twist } from '../../shared/physics'
 import { DelayedCenters, nextSeed, Perception, STEP_SECONDS as dt } from '../../shared/sim'
 import { atollDrive, atollLimits, bumperMaterial, bumperRebound } from './drivetrain'
-import { inch, poses, type PoseName } from './design'
+import { design, inch, poses, type PoseName } from './design'
 import {
   CAGES,
   FIELD,
@@ -39,7 +39,7 @@ import {
   TELEOP_START,
 } from './rules'
 
-const { abs, cos, hypot } = Math
+const { abs, cos, hypot, max, min } = Math
 
 export type Mode2025 = 'auto' | 'manual'
 export type GameOptions = {
@@ -422,7 +422,9 @@ export class Game2025 {
     }
 
     // Drive. Hanging robots leave the carpet and the contact solver.
-    const cmd = robot.command
+    // The robot code holds the turn rate down while a tube climbs into the mouth.
+    const most = robot.mouthful ? design.mouthTurn : Infinity
+    const cmd = { ...robot.command, omega: max(-most, min(most, robot.command.omega)) }
     const moving: { body: Footprint; request: Twist; index: number }[] = []
     if (robot.climbing === 'no')
       moving.push({ body: robot.body, request: active ? cmd : stop, index: 0 })

@@ -6,6 +6,7 @@ import {
   design,
   dock,
   extension,
+  frontLift,
   inch,
   contactX,
   onPath,
@@ -136,28 +137,31 @@ const gripSeconds = 0.08,
   processorSpeed = 2.4,
   troughSpeed = 5 * 12 * inch, // slow enough to stay in the trough
   straighten = 300 * degree, // per second, vectored wheels on roller A
-  centre = 0.9 // m/s toward the middle of the robot
+  centre = 0.9 // m/s toward the middle of the mouth
 const rollerFront = design.rollers[0][0] + design.rollerRadius,
-  plates = 11.25 * inch // outer face of the side plates in the CAD
-const onBumper = travelAt(20.5 * inch), // tube against the bumper face
-  overTop = travelAt(18.3 * inch), // tube clear of the bumper
+  plates = 11.29 * inch // outer face of the front roller arms in the CAD
+const onBumper = travelAt(20.5 * inch), // tube on top of the roller wall
   waitAt = travelAt(13 * inch) // last spot that stays clear of the tool
 export const loadSeconds = pathLength / design.coralSpeed
 
-// Chance that one contact with roller A takes the tube. A crosswise tube
-// nearly always goes in. An endwise one tends to get kicked ahead. Estimates.
+// Chance that a tube goes from the carpet into the tool. The rates come from
+// 9,360 rigid-body runs in tools/2025/physics, tabled by offset from the
+// middle of the mouth, by angle, and by closing speed.
+const between = (at: readonly number[], v: number) => {
+  let i = 0
+  while (i < at.length - 2 && v > at[i + 1]) i++
+  return [i, min(1, max(0, (v - at[i]) / (at[i + 1] - at[i])))] as const
+}
 export function intakeOdds(skew: number, offset: number, closing: number) {
-  const angle = abs(skew) / degree
-  const heading =
-    angle < 25
-      ? 0.97
-      : angle < 50
-        ? 0.97 - 0.0088 * (angle - 25)
-        : max(0.3, 0.75 - 0.0125 * (angle - 50))
-  const edge = offset <= design.mouth ? 1 : max(0, 1 - (offset - design.mouth) / (3 * inch)) * 0.5
-  // Past the roller speed the tube bounces off the bumper before it climbs.
-  const fast = max(0, closing - 1.25 * design.coralSpeed) * 0.18
-  return max(0, (heading - fast) * edge)
+  const { offset_in, yaw_deg, held, speed_fps, by_speed } = design.odds
+  const [i, u] = between(offset_in, offset / inch)
+  const [j, v] = between(yaw_deg, abs(skew) / degree)
+  const row = (r: number[]) => r[j] * (1 - v) + r[j + 1] * v
+  const place = row(held[i]) * (1 - u) + row(held[i + 1]) * u
+  const [k, w] = between(speed_fps, closing / (12 * inch))
+  const pace = (by_speed[k] * (1 - w) + by_speed[k + 1] * w) / max(...by_speed)
+  const edge = max(0, 1 - max(0, offset - design.mouth) / (3 * inch))
+  return place * pace * edge
 }
 
 export class Atoll {
@@ -221,6 +225,14 @@ export class Atoll {
     }
     this.carry()
   }
+  /** A tube is still on the roller wall. A fast turn would throw it out of the mouth. */
+  get mouthful() {
+    return this.coral?.stage === 'intake' && this.coral.travel < onBumper
+  }
+  /** Lift of the sprung front roller, for the renderer. */
+  get front() {
+    return this.coral?.stage === 'intake' ? frontLift(this.coral.travel) : 0
+  }
   get rise() {
     return this.hang?.lift ?? 0
   }
@@ -277,16 +289,10 @@ export class Atoll {
     }
     if (active) {
       this.lift.step(dt, this.poseGoal())
-      // The rollers float up while a tube climbs the bumper under them.
-      const load = this.coral
-      const angle =
-        load?.stage === 'intake'
-          ? load.travel > 0.2 * onBumper && load.travel < overTop
-            ? design.intakeFloat
-            : design.intakeFloor
-          : c.intake === 'floor'
-            ? design.intakeFloor
-            : design.intake.home
+      // The lowered rollers keep a tube from rolling back out, so they stay
+      // down until the tool has closed on it.
+      const loading = this.coral && this.coral.stage !== 'slot' && this.coral.stage !== 'exit'
+      const angle = loading || c.intake === 'floor' ? design.intakeFloor : design.intake.home
       this.intake.step(dt, angle)
       this.body.scoop =
         this.intake.q < 25 * degree
@@ -329,7 +335,7 @@ export class Atoll {
       if (hypot(p.x - b.x, p.z - b.z) > 0.9) continue
       const [x, y] = this.local(p)
       if (x > contactX + 0.4 * inch || x < design.nose + 1 * inch) continue
-      const offset = abs(y)
+      const offset = abs(y - design.mouthCentre)
       if (offset > design.mouth + 3 * inch) continue
       const [ax, ay] = this.local({ x: b.x + p.dir.x, y: 0, z: b.z + p.dir.z })
       const skew = Math.atan2(ay < 0 ? ax : -ax, abs(ay))
@@ -518,7 +524,11 @@ export class Atoll {
     for (const cage of cages) {
       const { along, lateral } = this.cageError(cage)
       const square = abs(sin(this.body.yaw)) // the Cages hang square to the field
-      if (abs(along) > 0.9 * inch || abs(lateral) > design.hookLateral || square > sin(8 * degree))
+      if (
+        abs(along) > 0.9 * inch ||
+        abs(lateral) > design.hookLateral ||
+        square > sin(design.hookSquare)
+      )
         continue
       if (hypot(this.body.vx, this.body.vz) > 0.35) continue
       this.latched = { x: this.body.x, z: this.body.z, yaw: this.body.yaw }

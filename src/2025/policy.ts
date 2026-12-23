@@ -200,8 +200,9 @@ export class Pilot {
     for (const skew of [0, 0.35, -0.35, 0.6, -0.6])
       for (const flip of [PI / 2, -PI / 2]) {
         const yaw = wrap(p.yaw + flip + skew)
-        const x = p.x - cos(yaw) * contactX,
-          z = p.z - sin(yaw) * contactX
+        // Aim the middle of the mouth, which sits right of the robot's middle.
+        const x = p.x - cos(yaw) * contactX - sin(yaw) * design.mouthCentre,
+          z = p.z - sin(yaw) * contactX + cos(yaw) * design.mouthCentre
         const at = { x, z, yaw }
         const ok =
           legal(at, design.half + 0.03) &&
@@ -674,12 +675,10 @@ export class Pilot {
         s = sin(goal.yaw)
       const left = -((own.x - goal.x) * c + (own.z - goal.z) * s),
         off = abs((own.z - goal.z) * c - (own.x - goal.x) * s)
-      // Take it at the roller speed, slower if a wall is close behind it.
+      // Take it on the run, slower if a wall is close behind it. The physics
+      // study holds as many at 10 ft/s as at 6.
       const room = this.roomAhead(goal) - design.nose
-      const roll = max(
-        0.5,
-        min(1.15 * design.coralSpeed, Math.sqrt(2 * 5 * max(0.02, room - 0.05))),
-      )
+      const roll = max(0.5, min(3, Math.sqrt(2 * 5 * max(0.02, room - 0.05))))
       const lined =
         left > -0.12 && abs(turn) < 0.3 && off < 0.04 + 0.2 * max(0, left) && v.intake < 6 * degree
       exit = roll
@@ -710,7 +709,7 @@ export class Pilot {
       const gap = (goal.x - own.x) * s
       const pre = { x: goal.x - s * 0.36, z: goal.z }
       this.lined =
-        off < (this.lined ? 0.045 : 0.022) &&
+        off < (this.lined ? 0.025 : 0.018) &&
         abs(turn) < 0.05 &&
         v.hooks > design.climberOut - 0.08 &&
         gap < 0.5

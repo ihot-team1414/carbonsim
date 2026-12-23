@@ -8,7 +8,8 @@ SLOT = (ARM_R, 0.0)
 _c = math.radians(SKEW)
 C = V((math.cos(_c), math.sin(_c)))  # coral axis in the arm frame
 W_ = V((-math.sin(_c), math.cos(_c)))  # away from the pivot, normal to the coral axis
-WHEEL_X, FRONT, REAR = 3.0, 3.0, -2.0
+WHEEL_X, FRONT, REAR = 3.15, 3.0, -2.0
+WHEEL_D = 2.25
 E1, E2 = -2.75, -4.25  # inner faces of the two housing plates along w
 OUT = 1.6  # inner face of the outboard wheel plates
 
@@ -36,13 +37,14 @@ def build(asm):
     foot = E2 - 0.625  # centre line of the billet feet that join arm plates to the housing
     cs = (-2.6, -0.4, 1.8, 3.7)
     feet = [(*at(c, foot), 0.201, 0.2) for c in cs]
-    mid = [(4.2, 1.15, 0.201), (4.9, -2.35, 0.201)]
+    mid = [(4.2, 0.75, 0.201), (4.9, -2.35, 0.201)]
     bolts = [(2.05 * math.cos(t), 2.05 * math.sin(t), 0.201) for t in np.arange(6) * math.pi / 3 + 0.35]
     prof = hull(disc((0, 0), 4.9), *[disc(h, 0.7) for h in feet])
     prof = soften(prof, 0.3)
     holes = [(0, 0, 1.5, 0.28)] + feet + mid
+    slim = soften(hull(disc((0, 0), 3.2), *[disc(h, 0.7) for h in feet]), 0.3)  # only the other plate carries the sprocket
     rear = flat("0501", "Arm plate, sprocket side", prof, 0.25, AL, holes + bolts, span=2.7)
-    front = flat("0502", "Arm plate, outer", prof, 0.25, AL, holes, span=2.7)
+    front = flat("0502", "Arm plate, outer", slim, 0.25, AL, holes, span=2.7)
     x0, x1 = ARM_X - HALF - 0.25, ARM_X + HALF
     a.add(rear, arm_frame(x0))
     a.add(front, arm_frame(x1))
@@ -52,7 +54,7 @@ def build(asm):
     big = Part("1 in ID bearing", "1 in ID x 1.5 in OD sealed bearing", pipe((0, 0, 0), (0, 0, 0.25), 1.5, 1.0), "steel", source="WCP", mass=0.05)
     a.add(big, arm_frame(x0))
     a.add(big, arm_frame(x1))
-    a.add(part("0503", "Pivot spacer", pipe((0, 0, 0), (0, 0, 2 * HALF - 0.02), 1.3, 1.02), "black plastic", "lathe"), arm_frame(x0 + 0.26))
+    a.add(part("0503", "Pivot spacer", pipe((0, 0, 0), (0, 0, 2 * HALF - 0.02), 1.2, 1.02), "black plastic", "lathe"), arm_frame(x0 + 0.26))
 
     # 48T #35 sprocket bolted to the rear plate, 12:48 last stage
     s = sprocket(48, 0.375, bore="plate")
@@ -98,9 +100,9 @@ def build(asm):
     for s in idle:
         h.add(shaft(2.15, 0.375), L(s, E2 - 0.32))
         h.add(gear(48, bore="3/8"), L(s, E2 + 0.02))
-    # 24-48-48-24 across the plate makes the two sides counter-rotate
+    # 30-48-48-30 across the plate makes the two sides counter-rotate
     for sx in (1, -1):
-        h.add(gear(24, bore="3/8"), L((sx * WHEEL_X, REAR), E2 + 0.02))
+        h.add(gear(30, bore="3/8"), L((sx * WHEEL_X, REAR), E2 + 0.02))
         belt = loop([(sx * WHEEL_X, REAR, 0.564), (sx * WHEEL_X, FRONT, 0.564)], 0.15, 0.37)
         n = "HTD5 belt 9 mm EE"
         h.add(Part(f"{n} {'front' if sx > 0 else 'rear'}", "HTD 5 mm belt, 9 mm wide", belt, "belt", source="WCP", mass=0.03), T.Multiplied(shift(z=E1 - 0.62)))
@@ -113,18 +115,28 @@ def build(asm):
         for c in (FRONT, REAR):
             g.add(shaft(6.6, 0.375), L((sx * WHEEL_X, c), E2 - 0.32))
             for i in range(2):
-                g.add(flexwheel(2.0, 0.98, "3/8"), L((sx * WHEEL_X, c), -1.02 + i * 1.04))
+                g.add(flexwheel(WHEEL_D, 0.98, "3/8"), L((sx * WHEEL_X, c), -1.02 + i * 1.04))
             g.add(shcs(0.5), L((sx * WHEEL_X, c), 2.03))
             h.add(bearing("3/8"), U((sx * WHEEL_X, c), OUT))
     # outboard plates carry the free ends of the wheel shafts; the slot between them stays open
-    cage = hull(disc((WHEEL_X, FRONT), 1.4), disc((WHEEL_X, REAR), 1.4))
-    cap = flat("0513", "Wheel shaft outboard plate", cage, 0.25, AL, [(WHEEL_X, FRONT, 0.875, 0.2), (WHEEL_X, REAR, 0.875, 0.2), (WHEEL_X, 0.5, 0.201)], pocket=False)
+    cage = hull(disc((WHEEL_X, FRONT), 1.3), disc((WHEEL_X, REAR), 1.3))  # 0.25 in clear of the coral
+    cap = flat("0513", "Wheel shaft outboard plate", cage, 0.25, PC, [(WHEEL_X, FRONT, 0.875, 0.2), (WHEEL_X, REAR, 0.875, 0.2), (WHEEL_X, 0.5, 0.201), (WHEEL_X, 1.5, 0.201), (WHEEL_X, -0.8, 0.201)], pocket=False)
     strut = part("0514", "Wheel cage strut, 1/2 in hex", cut(extrude(ngon(0.5), OUT - E1 - 0.25), cyl((0, 0, -1), (0, 0, 0.6), 0.159), cyl((0, 0, OUT - E1 - 0.85), (0, 0, 9), 0.159)), BK, "lathe")
     for sx in (1, -1):
         h.add(cap, T.Multiplied(shift(0 if sx > 0 else -2 * WHEEL_X, 0, OUT)))
         h.add(strut, L((sx * WHEEL_X, 0.5), E1 + 0.25))
         h.add(shcs(0.625), L((sx * WHEEL_X, 0.5), OUT + 0.25))
         h.add(shcs(0.625), U((sx * WHEEL_X, 0.5), E1))
+    # sloped delrin shoes under the plates steer the coral between the wheels if it sits off centre
+    wedge = moved(extrude(Polygon([(-0.65, 0), (0.3, 0), (0.3, -0.18), (-0.33, -0.42), (-0.39, -0.42)]), 5.6), frame((0, -2.3, 0), (0, 1, 0), (1, 0, 0)))
+    shoe = part("0515", "Coral lead-in shoe", cut(wedge, *[cyl((WHEEL_X - WHEEL_X, c, -1), (0, c, 1), 0.44) for c in (0.5, 1.5, -0.8)], *[cyl((0, c, -1), (0, c, 1), 0.9) for c in (FRONT, REAR)]), "delrin", "mill")
+    for sx in (1, -1):
+        x_ = (1, 0, 0) if sx > 0 else (-1, 0, 0)
+        h.add(shoe if sx > 0 else part("0516", "Coral lead-in shoe, mirrored", mirrored(shoe.shape, (0, 0, 0), (1, 0, 0)), "delrin", "mill"), T.Multiplied(shift(sx * WHEEL_X, 0, OUT + 0.25)))
+    # a second range sensor sees the end of the coral, so the wheels can centre it lengthwise
+    br = part("0517", "End sensor bracket", cut(box(-0.7, 0.7, -5.9, -3.12, 0, 0.19), cyl((0, -5.35, -1), (0, -5.35, 1), 0.62)), "black plastic", "print")
+    h.add(br, T.Multiplied(shift(z=E1 + 0.25)))
+    h.add(ranger(), frame(apply(T, (0, -5.35, E1 + 0.25 - 0.45)), w, x))
     # delrin rails set coral depth against the wheel plate
     rail = part("0512", "Coral rub rail", box(-0.2, 0.2, -3.1, 3.9, 0, 0.23), "delrin", "mill")
     for sx in (1, -1):
@@ -136,7 +148,7 @@ def build(asm):
         lo, hi = sorted((sx * HALF, sx * (HALF - 0.75)))
         bar = box(lo, hi, -3.1, 4.2, 0, 0.75)
         tools = [cyl((sx * 1.2, REAR, 0.65), (sx * 1.2, REAR, 1), 1.0)]
-        tools += [box(*sorted((sx * (HALF - 0.2), 0)), y0, y1, -1, 0.5) for y0, y1 in ((-2.75, -1.95), (-1.05, 0.25), (1.15, 2.3), (3.2, 3.95))]
+        tools += [box(*sorted((sx * (HALF - 0.16), 0)), y0, y1, -1, 0.56) for y0, y1 in ((-2.75, -1.95), (-1.05, 0.25), (1.15, 2.3), (3.2, 3.95))]
         if sx < 0:
             tools.append(cyl((*motor, -1), (*motor, 1), 1.79))
         h.add(part(n, f"Arm foot, {'outer' if sx > 0 else 'sprocket side'}, billet", cut(bar, *tools), AL, "mill"), T.Multiplied(shift(z=E2 - 1.0)))

@@ -9,7 +9,7 @@ import { LENGTH, WIDTH } from '../field'
 import type { Frame } from '../replay'
 import { assetURL } from './arena'
 
-const { PI, max, min } = Math
+const { PI, cos, max, min, sin } = Math
 const corners = ['fl', 'fr', 'rl', 'rr'] as const
 
 // The packed mesh is in the robot's y-up frame (x, z, -y) with every joint at
@@ -26,6 +26,17 @@ export async function createRobot(scene: T.Scene, renderer: T.WebGLRenderer) {
     carriage = group(frame)
   const arm = anchor(carriage, design.planeX, design.elevator.home, -design.pivotY)
   const intake = anchor(frame, design.intakePivot[0], design.intakePivot[1], 0)
+  // The sprung front roller hangs from roller C. The drawing holds the intake
+  // folded, so that shaft starts where the fold leaves it.
+  const [cx, cz] = design.rollers[2],
+    [qx, qz] = design.intakePivot
+  const fold = design.intake.home
+  const front = anchor(
+    intake.inner,
+    qx + (cx - qx) * cos(fold) - (cz - qz) * sin(fold),
+    qz + (cx - qx) * sin(fold) + (cz - qz) * cos(fold),
+    0,
+  )
   const hooks = anchor(frame, design.climberPivot[0], design.climberPivot[1], 0)
   const [pinX, pinZ] = armPin(0)
   const head = anchor(hooks.inner, pinX, pinZ, 0)
@@ -45,14 +56,17 @@ export async function createRobot(scene: T.Scene, renderer: T.WebGLRenderer) {
     climber_head: head.inner,
     ee_wheels_front: arm.inner,
     ee_wheels_rear: arm.inner,
-    intake_rollers_upper: intake.inner,
-    intake_rollers_lower: intake.inner,
+    intake_swing: front.inner,
+    roller_A: front.inner,
+    ...Object.fromEntries(['B', 'C', 'K1', 'K2', 'K3'].map((n) => ['roller_' + n, intake.inner])),
+    ...Object.fromEntries(['I1', 'I3', 'T', 'U'].map((n) => ['roller_' + n, frame])),
+    ...Object.fromEntries(['il', 'ol', 'ir', 'or'].map((n) => ['latch_' + n, head.inner])),
   }
   corners.forEach((c, i) => {
     bodies['module_' + c] = modules[i].steer.inner
     bodies['wheel_' + c] = modules[i].wheel.inner
   })
-  const spinners: { pivot: T.Group; tool: number; axis: 'y' | 'z' }[] = []
+  const spinners: { pivot: T.Group; tool: boolean; sense: number; axis: 'y' | 'z' }[] = []
   const split = new Map<string, T.Group>()
 
   const data = (window as Window & { assembly?: string }).assembly
@@ -93,8 +107,9 @@ export async function createRobot(scene: T.Scene, renderer: T.WebGLRenderer) {
         inner = a.inner
         split.set(body, inner)
         const tool = name.startsWith('ee')
-        const sense = tool ? (name.endsWith('front') ? 1 : -1) : name.endsWith('lower') ? 1 : -1
-        spinners.push({ pivot: a.pivot, tool: tool ? sense : 0, axis: tool ? 'y' : 'z' })
+        // Rollers in front of and above the tube turn against the wall and the belts.
+        const sense = tool ? (name.endsWith('front') ? 1 : -1) : /_[KI]/.test(name) ? 1 : -1
+        spinners.push({ pivot: a.pivot, tool, sense, axis: tool ? 'y' : 'z' })
       }
       parent = inner
     }
@@ -127,6 +142,7 @@ export async function createRobot(scene: T.Scene, renderer: T.WebGLRenderer) {
       carriage.position.y = up
       arm.pivot.rotation.x = a.arm - design.arm.home
       intake.pivot.rotation.z = a.intake - design.intake.home
+      front.pivot.rotation.z = a.front
       hooks.pivot.rotation.z = -a.hooks
       // The heads turn with the arms until they hold a Cage, then with it.
       head.pivot.rotation.z = a.climb ? a.hooks - design.climberOut - design.cageLean * a.climb : 0
@@ -137,7 +153,7 @@ export async function createRobot(scene: T.Scene, renderer: T.WebGLRenderer) {
       const dt = max(0, min(0.1, g.time - last))
       last = g.time
       for (const s of spinners) {
-        const rate = s.tool ? s.tool * a.wheels * 60 : -a.rollers * 70
+        const rate = s.sense * (s.tool ? a.wheels * 60 : a.rollers * 70)
         s.pivot.rotation[s.axis] = (s.pivot.rotation[s.axis] + rate * dt) % (2 * PI)
       }
     },

@@ -45,16 +45,22 @@ export const design = {
   elevator: spec(joints.elevator, inch, joints.elevator.stop, joints.elevator.max),
   arm: spec(joints.arm, degree, joints.arm.min, joints.arm.max),
   intake: spec(joints.intake, degree, joints.intake.floor, joints.intake.home),
-  /** Rest angle on the carpet, and how far a climbing tube may lift it. */
   intakeFloor: joints.intake.floor * degree,
-  intakeFloat: Math.max(...joints.intake.float) * degree,
   coralExit: joints.wheels.surface_fps_coral_out * 12 * inch,
   algaeExit: joints.wheels.surface_fps_algae_net * 12 * inch,
   pullSeconds: joints.climber.pull_seconds,
   wheels: chassis.wheel_centres.map(([x, y]) => [x * inch, y * inch] as const),
   intakePivot: at(joints.intake.pivot),
-  rollers: joints.intake.rollers_floor.map(at),
+  /** Moving rollers in the floor pose, the sprung front one first. */
+  rollers: (['A', 'B', 'C', 'K1', 'K2', 'K3'] as const).map((n) => at(joints.intake.rollers[n])),
   coralPath: joints.intake.coral_path.map(at),
+  /** Lift of the front roller arm at each point of the path. */
+  frontLift: joints.intake.coral_path.map((p) => p[2] * degree),
+  /** The rollers centre a tube here, right of the robot's middle, under the tool. */
+  mouthCentre: joints.intake.centre_y * inch,
+  odds: joints.intake.odds,
+  /** Turn rate allowed while a tube climbs the wall, see docs/2025/design.md. */
+  mouthTurn: 90 * degree,
   coralSpeed: joints.intake.coral_speed * inch,
   climberPivot: at(joints.climber.pivot),
   climberOut: joints.climber.out * degree,
@@ -68,12 +74,13 @@ export const design = {
   /** Robot, battery and bumpers. */
   mass: contract.mass_lb * 0.4536,
   // Estimates that the contract does not carry.
-  /** Largest offset of a crosswise tube that the rollers still take. */
-  mouth: 4.5 * inch,
-  /** Roller radius that gives the 8.3 in reach noted in the contract. */
-  rollerRadius: 0.7 * inch,
+  /** Largest measured offset of a tube. The odds fall to nothing beyond it. */
+  mouth: joints.intake.odds.offset_in.at(-1)! * inch,
+  rollerRadius: 1 * inch,
   climberSwing: 0.45,
-  hookLateral: 1.6 * inch,
+  /** Every simulated try latched inside this offset and angle, see physics/latch.py. */
+  hookLateral: 1 * inch,
+  hookSquare: 4 * degree,
 } as const
 
 export const poses = Object.fromEntries(
@@ -145,6 +152,18 @@ export function onPath(travel: number): readonly [x: number, z: number] {
     left -= legs[i]
   }
   return path[path.length - 1]
+}
+/** How far the tube has pushed the sprung front roller up at this point of the path. */
+export function frontLift(travel: number) {
+  let left = Math.max(0, travel)
+  for (let i = 0; i < legs.length; i++) {
+    if (left <= legs[i]) {
+      const u = left / legs[i]
+      return Math.max(0, design.frontLift[i] * (1 - u) + design.frontLift[i + 1] * u)
+    }
+    left -= legs[i]
+  }
+  return 0
 }
 /** Travel at which the tube reaches a given distance ahead of the frame centre. */
 export function travelAt(x: number) {

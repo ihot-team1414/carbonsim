@@ -241,15 +241,16 @@ test('the intake path runs from the carpet, over the bumper, to the crosswise do
   expect(Math.abs(dock.dir[1])).toBeCloseTo(1, 9)
 })
 
-test('the rollers prefer a crosswise tube inside the mouth', () => {
-  const odds = (deg: number, offset = 0, speed = 1.5) =>
-    intakeOdds((deg * Math.PI) / 180, offset * inch, speed)
+test('the measured odds favour a crosswise tube inside the mouth', () => {
+  const odds = (deg: number, offset = 0, speed = 9) =>
+    intakeOdds((deg * Math.PI) / 180, offset * inch, speed * 0.3048)
   expect(odds(0)).toBeGreaterThan(0.95)
   expect(odds(40)).toBeLessThan(odds(20))
-  expect(odds(90)).toBeLessThan(0.35)
-  expect(odds(0, 6)).toBeLessThan(0.3)
+  expect(odds(90)).toBeLessThan(0.1)
+  expect(odds(0, 4)).toBeGreaterThan(0.85)
   expect(odds(0, 9)).toBe(0)
-  expect(odds(0, 0, 4)).toBeLessThan(odds(0))
+  expect(odds(0, 0, 3)).toBeLessThan(odds(0))
+  expect(odds(0, 0, 15)).toBeGreaterThan(0.95)
 })
 
 test('the rollers stay inside the G415 reach through the whole swing', () => {

@@ -8,7 +8,7 @@ from robot import build
 
 robot, cache = build(), {}
 up, fl = D["joints"]["intake"]["home"], D["joints"]["intake"]["floor"]
-poses = {k: (v["Pz"], v["arm"], fl if k == "hover" else up, 0) for k, v in D["poses"].items() if "Pz" in v}
+poses = {k: (v["Pz"], v["arm"], fl if k == "hover" else D["joints"]["intake"]["start"] if k == "start" else up, 0) for k, v in D["poses"].items() if "Pz" in v}
 poses["climber out"] = (D["poses"]["load"]["Pz"], -111, up, D["joints"]["climber"]["out"])
 print(f"frame perimeter {2 * (2 * HX + 2 * HY):.0f} in (limit 120)")
 for name, (pz, arm, i, c) in poses.items():

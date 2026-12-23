@@ -52,8 +52,8 @@ Each body is posed relative to `home` in `design.json`. Export the CAD again aft
 | Coral | Slides, rolls, falls and gets pushed. It scores on a Branch only if the pipe tip crosses the rim inside the bore's 1.17 in clearance. Otherwise it drops, sometimes into the trough for L1. | [pieces.ts](../../src/2025/pieces.ts) |
 | Algae | A staged ball blocks every Branch whose Coral would touch it. Net shots fly with drag and must fall inside the rim. | [pieces.ts](../../src/2025/pieces.ts), [aim.ts](../../src/2025/aim.ts) |
 | Stations | Human players roll Coral down the 35° chute. Each tube falls 37 in, bounces, turns and rolls. Half come to rest 31 to 40 in from the panel, and the median tube lies 35° off crosswise. | [game.ts](../../src/2025/game.ts), [pieces.ts](../../src/2025/pieces.ts) |
-| Intake | Roller A has to touch a tube on the carpet within 4.5 in of the middle. The chance of taking it falls with its angle and the closing speed. A miss kicks it ahead for a second try. The tube then follows the contract path at 80 in/s and waits if the tool is in the way. | [robot.ts](../../src/2025/robot.ts) |
-| Climb | The hooks need the Cage within 0.9 in along and 1.6 in across. A statics solve finds the tilt and clearance of the hanging robot. | [climb.ts](../../src/2025/climb.ts) |
+| Intake | The chance of taking a tube comes from 9,360 [rigid-body runs](design.md#does-it-work), tabled by offset, angle and closing speed. A miss kicks it ahead for a second try. A tube that is taken follows the mean simulated path at 74 in/s and waits if the tool is in the way. The intake stays down until the tool has closed, and the turn rate is held to 90°/s until the tube is over the wall. | [robot.ts](../../src/2025/robot.ts) |
+| Climb | The heads need the Cage within 0.9 in along, 1 in across and 4°, the range in which nearly every [simulated try](design.md#how-the-climber-grabs) latched. A statics solve finds the tilt and clearance of the hanging robot. | [climb.ts](../../src/2025/climb.ts) |
 | Rules | Table 6-2 points, one Coral per Branch, 60 Coral per alliance, the three ranking points, G403, G405/G418, G409, G415, G421, G427 and G428. | [rules.ts](../../src/2025/rules.ts), [referee.ts](../../src/2025/referee.ts) |
 
 The [pilot](../../src/2025/policy.ts) ranks complete actions by points per second. It counts travel, handling, Branches that a ball would free, the ranking point thresholds and the time a climb needs. It steers from an estimated pose, delayed cameras and partners' calls. It never reads the true pose, another robot's plan or the next random draw.
@@ -71,7 +71,6 @@ These numbers have no measurement behind them. Change them before trusting a sma
 | Bounce | 28% of the vertical speed, with random spin up to a few rad/s |
 | Tread grip and acceleration cap | 1.1, 8 m/s² |
 | Elevator raised | Drive held to 4.8 m/s² for stability |
-| Intake odds per contact | 97% within 25° of crosswise, 75% at 50°, 30% end-on, half at the edge of the mouth |
 | Straightening | 300°/s on the vectored wheels |
 | Tool | 0.08 s to grip, 70 m/s² wheel spin-up, 72% of wheel speed reaches a ball |
 | Net shot spread | 2.5% speed, 1.2° pitch, 1.5° yaw |
@@ -79,22 +78,22 @@ These numbers have no measurement behind them. Change them before trusting a sma
 
 ## Results
 
-Seeds 1 to 24 on Bun 1.3.14 with the contract of 22 December 2026, 07:31. Cycles run from one Coral release to the next in Teleop. Algae trips are counted separately.
+Seeds 1 to 24 on Bun 1.3.14 with the contract of 22 December 2026, evening. Cycles run from one Coral release to the next in Teleop. Algae trips are counted separately.
 
 | | Alone, blue | Six robots, blue | Six robots, red |
 | --- | ---: | ---: | ---: |
-| 1414 points, mean (range) | 172.8 (161–181) | 137.0 (108–158) | 138.0 (116–161) |
-| Auto Coral | 3.7 | 3.7 | 3.4 |
-| L4 / L3 / L2 / L1 | 12.0 / 11.4 / 2.4 / 0.7 | 11.4 / 2.5 / 4.6 / 0.7 | 11.6 / 2.3 / 4.5 / 1.0 |
-| Coral cycle, mean | 4.4 s | 6.3 s | 6.2 s |
-| Coral cycle, median | 4.2 s | 5.5 s | 5.2 s |
-| Coral cycle, 90th percentile | 5.7 s | 9.9 s | 9.9 s |
+| 1414 points, mean (range) | 173.9 (157–184) | 138.8 (113–159) | 139.0 (118–155) |
+| Auto Coral | 3.8 | 3.8 | 3.3 |
+| L4 / L3 / L2 / L1 | 12.0 / 11.4 / 2.9 / 0.4 | 11.6 / 2.8 / 4.0 / 0.9 | 11.7 / 2.8 / 4.1 / 1.1 |
+| Coral cycle, mean | 4.4 s | 6.4 s | 6.1 s |
+| Coral cycle, median | 4.2 s | 5.2 s | 5.1 s |
+| Coral cycle, 90th percentile | 5.7 s | 10.5 s | 9.7 s |
 | Algae scored | 6.0 | 6.0 | 6.0 |
-| Tubes taken per contact | 82% | 81% | 79% |
-| Missed placements | 3.7% | 4.0% | 3.6% |
+| Tubes taken per contact | 85% | 83% | 86% |
+| Missed placements | 2.3% | 3.2% | 5.0% |
 | Deep climbs | 24 of 24 | 24 of 24 | 24 of 24 |
 
-On blue, 1414 averages 126.3 points in the 12 seeds with a defender and 147.7 in the other 12. Alone, it stops scoring L4 because all 12 Branches are full. Of its 4.4 s cycle, 2.1 s goes from the last release to the next pickup and 2.3 s from there to the next release. The median robot speed at pickup is 2.7 m/s.
+Alone, 1414 stops scoring L4 because all 12 Branches are full. The median robot speed at pickup is 2.8 m/s alone and 2.3 m/s in traffic. Tubes taken per contact is below the 98% of the physics study because many tubes lie well off crosswise after the chute.
 
 ### The human player decides the cycle
 
@@ -102,13 +101,13 @@ The table above assumes human players who keep two Coral on the carpet at each b
 
 | Same 24 seeds, blue | Two kept on the carpet | Dropped on call |
 | --- | ---: | ---: |
-| Points alone | 172.8 | 140.8 (123–154) |
-| Points with six robots | 137.0 | 124.0 (92–143) |
+| Points alone | 173.9 | 139.9 (125–147) |
+| Points with six robots | 138.8 | 125.1 (102–147) |
 | Coral cycle alone, mean | 4.4 s | 5.8 s |
-| Coral cycle with six robots, mean | 6.3 s | 7.1 s |
-| Deep climbs with six robots | 24 of 24 | 23 of 24 |
+| Coral cycle with six robots, mean | 6.4 s | 6.9 s |
+| Deep climbs with six robots | 24 of 24 | 24 of 24 |
 
-The previous design took Coral straight from the chute and scored 166.5 alone, 133.0 on blue and 136.6 on red. Dropping on call is therefore worse than that design. The policy and the partners also changed between the two versions, and seeds in traffic vary by about 13 points, so the small gains in traffic are within the noise.
+The first design took Coral straight from the chute and scored 166.5 alone, 133.0 on blue and 136.6 on red. Dropping on call is therefore worse than that design. The policy and the partners also changed between the two versions, and seeds in traffic vary by about 13 points, so the small gains in traffic are within the noise.
 
 ## Known gaps
 

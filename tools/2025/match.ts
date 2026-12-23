@@ -82,6 +82,7 @@ function frame(g: Game2025) {
       elevator: r4(robot.lift.elevator.q),
       arm: r4(robot.lift.arm.q),
       intake: r4(robot.intake.q),
+      front: r4(robot.front),
       climber: r4(robot.hooks.q),
       climb: r4(robot.climb),
       cage: robot.climbing === 'no' ? -1 : g.cages.at[g.side].indexOf(g.nearestCage(robot.body)),

@@ -25,21 +25,24 @@ def volume(a, ta, b, tb):
     return abs(g.Mass()) / IN**3
 
 
-def pose_transforms(Pz, arm, intake, climber=0.0, head=None):
+def pose_transforms(Pz, arm, intake, climber=0.0, head=None, swing_=0.0):
     e, a = J["elevator"], D["arm"]
     dz = Pz - e["home"]
     up = shift(z=dz)
     swing = up.Multiplied(turn((a["plane_x"], a["pivot_y"], e["home"]), (1, 0, 0), arm - J["arm"]["home"]))
     px, pz = J["intake"]["pivot"]
     fold = turn((px, 0, pz), (0, -1, 0), intake - J["intake"]["home"])
+    hx, hz = J["intake"]["rollers"]["C"]  # the front roller arms pivot on roller C, given in the floor pose
+    lift_ = fold.Multiplied(turn((px, 0, pz), (0, -1, 0), J["intake"]["home"])).Multiplied(turn((hx, 0, hz), (0, -1, 0), swing_)).Multiplied(turn((px, 0, pz), (0, 1, 0), J["intake"]["home"]))
     qx, qz = J["climber"]["pivot"]
     hook = turn((qx, 0, qz), (0, 1, 0), climber)
     if head is not None:  # latched: the head turns with the cage about its pin
         r = math.radians(J["climber"]["home_from_vertical"])
         pin = (qx - J["climber"]["arm"] * math.sin(r), 0, qz - J["climber"]["arm"] * math.cos(r))
         latched = hook.Multiplied(turn(pin, (0, 1, 0), head))
-    return {"climber_head": latched if head is not None else hook, "stage1": shift(z=dz / 2), "carriage": up, "arm": swing, "ee_wheels_front": swing, "ee_wheels_rear": swing,
-            "intake": fold, "intake_rollers_upper": fold, "climber": hook}
+    at_head = latched if head is not None else hook
+    return {"climber_head": at_head, **{f"latch_{k}": at_head for k in ("il", "ol", "ir", "or")}, "stage1": shift(z=dz / 2), "carriage": up, "arm": swing, "ee_wheels_front": swing, "ee_wheels_rear": swing,
+            "intake": fold, **{f"roller_{k}": fold for k in ("B", "C", "K1", "K2", "K3")}, "intake_swing": lift_, "roller_A": lift_, "climber": hook}
 
 
 class Scene:
@@ -84,8 +87,8 @@ def paths():
     """Match motions as (label, Pz, arm, intake, climber) samples."""
     h, up = POSE["hover"], J["intake"]["home"]
     lift = lambda n, a, b, k=6: [(n, *(np.array(a) + (np.array(b) - a) * i / k)) for i in range(k + 1)]
-    out = lift("dock to hover", (21.94, -111, up, 0), (h["Pz"], -111, up, 0), 3)
-    out += lift("intake sweep", (h["Pz"], -111, up, 0), (h["Pz"], -111, -3, 0), 8)
+    out = lift("dock to hover", (21.94, -111, up, 0), (h["Pz"], -111, up, 0), 4) + lift("grab, intake still down", (h["Pz"], -111, 0, 0), (21.94, -111, 0, 0), 5)
+    out += lift("intake sweep", (h["Pz"], -111, up, 0), (h["Pz"], -111, J["intake"]["floor"], 0), 10)
     for k in ("L2", "L3", "L4", "algae_low", "algae_high"):
         p = POSE[k]
         clear = max(p["Pz"], 36.0)
@@ -94,9 +97,9 @@ def paths():
         if clear != p["Pz"]:
             out += lift(f"settle to {k}", (clear, p["arm"], up, 0), (p["Pz"], p["arm"], up, 0), 3)
     out += lift("algae to net", (51.4, 34, up, 0), (76, 34, up, 0), 4) + lift("net swing", (76, 34, up, 0), (76, 137, up, 0), 6)
-    out += lift("algae carry", (51.4, 34, up, 0), (20, 80, up, 0), 6) + lift("processor", (20, 80, up, 0), (17, 34, up, 0), 4)
+    out += lift("algae carry", (51.4, 34, up, 0), (20, 80, up, 0), 6) + lift("processor", (20, 80, up, 0), (POSE["processor"]["Pz"], 34, up, 0), 4)
     st = POSE["start"]
-    out += lift("start, preload", (st["Pz"], st["arm"], up, 0), (st["Pz"], st["arm"], up, 0), 1) + lift("start to L4", (st["Pz"], st["arm"], up, 0), (75.57, 9, up, 0), 6)
+    out += lift("start, preload", (st["Pz"], st["arm"], J["intake"]["start"], 0), (st["Pz"], st["arm"], up, 0), 3) + lift("start to L4", (st["Pz"], st["arm"], up, 0), (75.57, 9, up, 0), 6)
     out += lift("start to hover", (st["Pz"], st["arm"], up, 0), (36, 90, up, 0), 3) + lift("to hover", (36, 90, up, 0), (36, -111, up, 0), 8)
     out += lift("climber out", (22, -111, up, 0), (22, -111, up, J["climber"]["out"]), 6)
     return out
@@ -114,7 +117,7 @@ if __name__ == "__main__":
     else:
         seen = {}
         for label, pz, a, i, c in paths():
-            for r in s.clashes(pose_transforms(pz, a, i, c), bodies=("stage1", "carriage", "arm", "ee_wheels_front", "ee_wheels_rear", "intake", "intake_rollers_upper", "climber", "climber_head")):
+            for r in s.clashes(pose_transforms(pz, a, i, c), bodies=("stage1", "carriage", "arm", "ee_wheels_front", "ee_wheels_rear", "intake", "intake_swing", *[f"roller_{k}" for k in ("A", "B", "C", "K1", "K2", "K3")], "climber", "climber_head", "latch_il", "latch_ol", "latch_ir", "latch_or")):
                 if all(any(w in q for w in EXPECT) for q in (r[2], r[4])) and r[1][:2] != "ee" and r[3][:2] != "ee":
                     continue
                 k = (r[2], r[4])

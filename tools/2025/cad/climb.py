@@ -23,31 +23,33 @@ def build(asm):
     a = asm.sub("06 Climber towers", "chassis")
     x0, x1 = -HX + 1, RAILS[0] - 0.5  # between the rear rail and the elevator cross rail
     base = [(x, z, 0.201) for x in (-10.9, -8.9, -6.9, -5.1) for z in (2.25, 3.25)]
-    mast_x = -12.8
-    mast = [(mast_x + o, z, 0.201) for z, o in ((2.75, -0.5), (2.75, 0.5), (6.0, 0.5), (10.5, 0.5), (14.0, 0.5), (17.0, -0.5), (17.0, 0.5))]
-    tie = [(TIE_X, z, 0.201) for z in (TIE_Z - 0.5, TIE_Z + 0.5)]
+    mast_x = -12.3
+    mast = [(mast_x + o, z, 0.201) for z, o in ((2.75, 0), (6.0, 0), (10.5, 0), (14.0, 0), (17.0, 0))]
+    tie = [(TIE_X, TIE_Z, 0.201)]
     foot = hull(disc((-13.45, 2.75), 1.75), disc((x1 - 0.8, 2.75), 1.75), disc((CHAIN_X, SHAFT_Z), 1.9), disc((-13.7, 5.0), 1.2))
-    body = hull(disc((-13.45, 2.75), 1.75), disc(SADDLE, 1.75), disc((mast_x - 0.4, 17.3), 1.0), disc((QX, QZ), 2.6), disc((TIE_X, TIE_Z + 0.6), 0.95), disc((TIE_X, TIE_Z - 0.6), 0.95), disc((CHAIN_X - 0.3, SHAFT_Z + 0.5), 1.9))
+    body = hull(disc((-13.45, 2.75), 1.75), disc(SADDLE, 1.75), disc((-13.2, 17.3), 1.0), disc((QX, QZ), 2.6), disc((TIE_X, TIE_Z), 0.95), disc((CHAIN_X - 0.3, SHAFT_Z + 0.5), 1.9))
     bound = Polygon([(x0 + 0.03, 1.8), (x1 - 0.03, 1.8), (x1 - 0.03, 3.85), (BACK - 0.8, 3.85), (BACK - 0.8, 8.2), (-5.72, 9.6), (-5.72, 30), (-14.98, 30), (-14.98, 3.85), (x0 + 0.03, 3.85)])
     prof = soften(unary_union([foot, body]).intersection(bound), 0.3, 0)
-    ears = [(QX - 2.3, QZ - 2.7, 0.201), (QX + 2.35, QZ - 2.75, 0.201), (M[0] + 1.7, M[1] + 1.5, 0.201), (M[0] - 2.0, M[1] - 1.2, 0.201)]
+    ears = [(QX - 2.5, QZ - 2.7, 0.201), (QX + 2.35, QZ - 2.75, 0.201), (M[0] + 1.7, M[1] + 1.5, 0.201), (M[0] - 2.0, M[1] - 1.2, 0.201)]
     core = [(QX, QZ, 1.5, 0.25), (*SADDLE, 1.0, 0.3), (*M, 1.125, 0.3)] + base + mast + tie + ears
     drive_h = [(CHAIN_X, SHAFT_Z, 1.125, 0.25)]
     pawl = [(QX + 1.5, QZ - 3.5, 0.25)]
     left = flat("0601", "Climber tower inner plate, ratchet side", prof, 0.25, AL, core + drive_h + [(x, z, 0.201) for x, z in GEARBOX_POSTS] + pawl, span=3.9)
-    right = flat("0602", "Climber tower inner plate, motor side", prof, 0.25, AL, core + drive_h, span=4.4)
+    slim = hull(disc((-13.45, 2.75), 1.75), disc((x1 - 0.8, 2.75), 1.75), disc((-13.7, 5.0), 1.2), disc((M[0], M[1] - 0.8), 1.5))
+    lean = hull(disc((-13.45, 2.75), 1.75), disc(SADDLE, 1.75), disc((-13.2, 17.3), 1.0), disc((QX, QZ), 2.6), disc((TIE_X, TIE_Z), 0.95), disc((M[0] + 0.3, M[1] - 1), 1.9))
+    right = flat("0602", "Climber tower inner plate, motor side", soften(unary_union([slim, lean]).intersection(bound), 0.3, 0), 0.25, AL, core, span=4.4)  # the elevator shaft needs no bearing on this side
     outp = hull(disc((QX, QZ), 2.5), disc(M, 2.3), disc(ears[2], 0.8), disc(ears[3], 0.8), disc(ears[1], 0.8), disc(ears[0], 0.8))
     outer_core = [q for q in core if outp.buffer(-0.2).contains(Point(q[:2]))]
-    out = flat("0605", "Climber tower outer plate", outp, 0.25, AL, outer_core + [(M[0] + dx, M[1] + dz, 0.201, 0.1) for dx in (-0.7, 0.7) for dz in (-0.7, 0.7)], span=3.9)
+    out = flat("0605", "Climber tower outer plate", outp, 0.25, PC, outer_core + [(M[0] + dx, M[1] + dz, 0.201, 0.1) for dx in (-0.7, 0.7) for dz in (-0.7, 0.7)], span=3.9)
     a.add(left, on_y(YT))
     a.add(right, on_y(-YT + 0.25))
     a.add(out, on_y(YO))
     a.add(out, on_y(-YO + 0.25))
     yc = YT + 0.5  # tubes fill the 1 in gap
     for s in (1, -1):
-        beam(a, "0610", "Climber mast", (mast_x, s * yc, 1.95), (mast_x, s * yc, 18.2), UPX, wall=0.0625, plugs=(0, 0))
+        beam(a, "0610", "Climber mast", (mast_x, s * yc, 1.95), (mast_x, s * yc, 18.2), UPX, w=1, wall=0.0625, plugs=(0, 0), pitch=0, holes=[("a", z - 1.95, 0, 0.201) for _, z, _ in mast])
         # stub ties the tower across to the elevator side plate
-        beam(a, "0612", "Climber to mast tie", (TIE_X, s * YT, TIE_Z), (TIE_X, s * 8.0, TIE_Z), (0, 0, 1), wall=0.0625, plugs=(1, 1))
+        beam(a, "0612", "Climber to mast tie", (TIE_X, s * YT, TIE_Z), (TIE_X, s * 8.0, TIE_Z), (0, 0, 1), w=1, pitch=1, wall=0.0625, plugs=(1, 1))
         both = {(round(q[0], 3), round(q[1], 3)) for q in outer_core}
         for x, z, _ in base:
             a.add(shcs(1.5), frame((x, s * YT, z), (0, s, 0)))
@@ -60,7 +62,8 @@ def build(asm):
             a.add(locknut(), frame((x, s * (YT - 0.25 - 0.23), z), (0, s, 0)))
         for x, z, _ in ears:
             post(a, (x, s * YT, z), (x, s * (YO - 0.25), z))
-        a.add(bearing("1/2"), frame((CHAIN_X, s * YT, SHAFT_Z), (0, s, 0)))
+        if s > 0:
+            a.add(bearing("1/2"), frame((CHAIN_X, s * YT, SHAFT_Z), (0, s, 0)))
         a.add(bearing("1/2"), frame((M[0], s * (YT - 0.25), M[1]), (0, -s, 0)))
         a.add(bearing("1/2"), frame((M[0], s * YO, M[1]), (0, s, 0)))
         for y in (YT, YO):
@@ -68,7 +71,7 @@ def build(asm):
         a.add(sprocket12(), frame((M[0], s * YS - 0.084, M[1]), (0, 1, 0)))
         r12, r48 = [0.375 / 2 / math.sin(math.pi / n) for n in (12, 48)]
         n = "chain #35 climber"
-        a.add(CUSTOM.get(n) or CUSTOM.setdefault(n, Part(n, "#35 chain loop, climber last stage", loop([(*M, r12), (QX, QZ, r48)], 0.33, 0.19), "black steel", source="WCP", mass=0.5)),
+        a.add(CUSTOM.get(n) or CUSTOM.setdefault(n, Part(n, "#35 chain loop, climber last stage", loop([(*M, r12), (QX, QZ, r48)], 0.33, 0.19), "black steel", source="WCP", mass=round(0.0175 * (2 * math.dist(M, (QX, QZ)) + math.pi * (r12 + r48)), 2))),
               on_y(s * YS + 0.095))
     # hard saddle: the cage pipes roll over this instead of loading the bumper
     a.add(part("0603", "Saddle, 1 in OD x 1/8 wall 6061-T6", pipe((0, 0, 0), (0, 0, 2 * YT), 1.0, 0.75), "6061 tube", "lathe"), frame((SADDLE[0], -YT, SADDLE[1]), (0, 1, 0)))
@@ -85,7 +88,7 @@ def build(asm):
     g = -YO
     a.add(planetary(st), frame((M[0], g - planetary_length(st) - 0.07, M[1]), (0, 1, 0), (1, 0, 0)))
     a.add(x44(), frame((M[0], g - planetary_length(st) - 0.07, M[1]), (0, 1, 0), (0, 0, 1)))
-    a.add(part("0616", "Climber jackshaft, 1/2 in rounded hex steel", shaft(round(2 * YO - 0.9, 2)).shape, "steel", "lathe"), frame((M[0], -YO + 1.1, M[1]), (0, 1, 0)))
+    a.add(part("0616", "Climber jackshaft, 1/2 in rounded hex steel, 0.2 bore", cut(shaft(round(2 * YO - 0.9, 2)).shape, cyl((0, 0, -1), (0, 0, 20), 0.201)), "steel", "lathe"), frame((M[0], -YO + 1.1, M[1]), (0, 1, 0)))
     a.add(bhcs(0.75), frame((M[0], YO + 0.2, M[1]), (0, 1, 0)))
     a.add(ratchet_pawl(), frame((QX + 1.5, YT + 0.02, QZ - 3.5), (0, 1, 0), (0, 0, 1)))
     a.add(bhcs(0.75), frame((QX + 1.5, YT + 0.28, QZ - 3.5), (0, 1, 0)))
@@ -93,7 +96,7 @@ def build(asm):
     c = asm.sub("06 Climber arms", "climber")
     prof = hull(disc((0, 0), 2.9), disc((3.6, 0), 2.5), disc((REACH, 0), 1.3))
     ring = [(0.95 * math.cos(t), 0.95 * math.sin(t), 0.201, 0.12) for t in np.arange(6) * math.pi / 3]
-    ho = [(0, 0, 1.0, 0.7), (REACH, 0, 0.5, 0.25)] + ring
+    ho = [(0, 0, 1.0, 0.7), (REACH, 0, 0.376, 0.25)] + ring
     arm = flat("0607", "Climber arm", prof, 0.25, AL, ho, rib=0.24, rim=0.26, span=2.6)
     x = (DOWN[0], 0, DOWN[1])
     ya = 4.33  # outer face of the arms, just inside the towers
@@ -126,29 +129,43 @@ def build(asm):
     psi = REST + math.radians(OUT_DEG)
     pin = V((QX - REACH * math.sin(psi), QZ - REACH * math.cos(psi)))
     fold = turn((QX, 0, QZ), (0, 1, 0), -OUT_DEG)
-    side = hull(disc((0, 0), 1.0), disc((-0.3, 1.25), 0.8), disc((-2.08, 1.45), 0.8))
-    plate_ = flat("0608", "Latch head plate", side, 0.25, "steel", [(0, 0, 0.5), (-0.2, 1.2, 0.201), (-2.08, 1.45, 0.25)], pocket=False)
-    shoe = part("0609", "Pipe shoe with 40A pad, billet", soften_box(0.42, 1.3, 1.9), AL, "mill")
-    finger = part("0614", "Spring latch finger, billet", latch_shape(), "steel", "mill")
     F = fold.Multiplied(shift(pin[0], 0, pin[1]))
-    yh = 4.03  # outer face of the head plates
-    for s in (1, -1):
-        h.add(plate_, F.Multiplied(on_y(yh if s > 0 else -yh + 0.25)))
-        h.add(shoe, F.Multiplied(frame((-0.26, s * (yh - 0.25 - 0.65), -0.35), (0, 0, 1), (1, 0, 0))))
-        h.add(finger, F.Multiplied(frame((-2.08, s * (yh - 0.26), 1.45), (0, -s, 0), (0, 0, -1))))
-        h.add(bhcs(0.5), F.Multiplied(frame((0, s * (yh - 0.25), 0), (0, -s, 0))))
+    H = J["latch"]  # physics/latch.py writes these numbers
+    s0, s1 = H["slot"]
+    gx, (g0, g1), gl, gt, half = H["gate_x"], H["gate_y"], H["gate_len"], H["gate_t"], H["half"]
+    face = H["seat"] + PIPE_D / 2  # front of the rubber pad
+    ni, no = H["nose_in"], H["nose_out"]
+    stop = [(gx + 0.25, g0 - 0.2, 0.1875, 0.05), (gx + 0.25, g1 + 0.2, 0.1875, 0.05)]
+    hook = Polygon([(0.45, 2.45), (0.45, 4.03), (-0.78, 4.03), (-0.9, H["outer"]), tuple(no), (H["lip"], s1), (face + 0.06, s1), (face + 0.06, s0), (H["lip"], s0), tuple(ni), (ni[0] + 0.12, ni[1] - 0.2), (H["lip"] + 0.1, H["inner"]), (-0.2, H["inner"])])
+    core = [(gx, g0, 0.1875, 0.05), (gx, g1, 0.1875, 0.05)] + stop + [(0.0, 2.75, 0.201), (0.0, 3.75, 0.201)]
+    block = cut(box(face + 0.18, 0.4, 2.5, 4.03, -half + 0.25, half - 0.25), cyl((0, 2, 0), (0, 5, 0), 0.375), *[cyl((0, y, -1), (0, y, 1), 0.159) for y in (2.75, 3.75)], *[box(-0.28, 0.6, 2.95, 3.55, *sorted((z_ * 0.24, z_ * 0.6))) for z_ in (1, -1)])
+    pad = box(face, face + 0.18, 2.45, 3.6, -half + 0.26, half - 0.26)
+    gate = lambda: cut(fuse(extrude(hull(disc((0, 0), 0.3), disc((gl - gt / 2, 0), gt)), 0.9), extrude(hull(disc((0, 0), 0.26), disc((-0.27, 0), 0.14)), 0.9)), cyl((0, 0, -1), (0, 0, 2), 0.189))
+    finger = part("0614", "Latch gate, billet", gate(), AL, "mill")
+    dowel = Part("98381A502", "3/16 x 1.5 in dowel pin", cyl((0, 0, -half), (0, 0, half), 0.1875), "steel", source="McMaster-Carr", mass=0.0117)
+    for s, tag in ((1, "left"), (-1, "right")):
+        m = (lambda p: p) if s > 0 else mirror_y2
+        n = "0608" if s > 0 else "0609"
+        flat(n, f"Latch hook plate, {tag}", soften(m(hook), 0.06, 0.12), 0.25, AL, [(q[0], s * q[1], *q[2:]) for q in core], rib=0.16, rim=0.2, span=2.2, least=0.08)
+        for z in (-half, half - 0.25):
+            h.add(CUSTOM[f"1414-25-P-{n}"], F.Multiplied(shift(0, 0, z)))
+        blk = part("0619" if s > 0 else "0620", f"Latch swivel block, {tag}, billet", block if s > 0 else mirrored(block, (0, 0, 0), (0, 1, 0)), AL, "mill")
+        h.add(blk, F)
+        h.add(part("0621" if s > 0 else "0622", f"Latch pad, {tag}, 40A", pad if s > 0 else mirrored(pad, (0, 0, 0), (0, 1, 0)), "silicone", "fab"), F)
+        for y, d_, k in ((g0, 1, "i"), (g1, -1, "o")):  # closed gates point across the slot; springs are not drawn
+            asm.add(Asm(f"06 Latch gate {tag} {'inner' if k == 'i' else 'outer'}", f"latch_{k}{tag[0]}", [(finger, F.Multiplied(frame((gx, s * y, -0.45), (0, 0, 1), (0, s * d_, 0))))]))
+        for q in core[:4]:
+            h.add(dowel, F.Multiplied(shift(q[0], s * q[1], 0)))
+        for q in core[4:]:
+            for z in (1, -1):
+                h.add(shcs(0.5), F.Multiplied(frame((q[0], s * q[1], z * half), (0, 0, z))))
+        h.add(Part("91259A624", "3/8 x 1.5 in shoulder bolt", fuse(cyl((0, 0, 0), (0, 0, -1.8), 0.374), cyl((0, 0, 0), (0, 0, 0.2), 0.5625)), "steel", source="McMaster-Carr", mass=0.055), F.Multiplied(frame((0, s * 2.49, 0), (0, -s, 0))))  # from the inside, threaded into the arm
 
 
-def soften_box(a, b, c):
-    from shapely.geometry import box as sbox
+def mirror_y2(p):
+    from shapely.affinity import scale
 
-    return extrude(soften(sbox(-a / 2, -b / 2, a / 2, b / 2), 0.15, 0), c)
-
-
-def latch_shape():
-    """Pivot at the origin; the round finger sits behind the pipe, 1.45 below and 0.3 outboard."""
-    s = fuse(extrude(hull(disc((0, 0), 0.75), disc((1.45, 0.0), 0.5)), 0.22), cyl((1.45, 0.0, 0), (1.45, 0.0, 1.35), 0.45))
-    return cut(s, cyl((0, 0, -1), (0, 0, 1), 0.25))
+    return scale(p, 1, -1, origin=(0, 0))
 
 
 @lru_cache(None)

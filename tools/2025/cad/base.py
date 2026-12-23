@@ -116,7 +116,7 @@ def plug(size="2x1"):
     drill += [cyl((x, -1, 0.37), (x, 1, 0.37), 0.159) for x in ((-0.5, 0.5) if size == "2x1" else (0,))]
     drill += [cyl((-2, 0, 0.37), (2, 0, 0.37), 0.159)]
     pn = {"2x1": "WCP-0374", "1x1": "WCP-0376"}[size]
-    return Part(pn, f"{size} aluminium tube plug, 10-32 tapped", moved(cut(s, *drill), shift(z=-0.74)), AL, source="WCP")
+    return Part(pn, f"{size} aluminium tube plug, 10-32 tapped", moved(cut(s, *drill), shift(z=-0.74)), AL, source="WCP", mass={"2x1": 0.07, "1x1": 0.04}[size])
 
 
 def beam(asm, n, name, a, b, up, w=2, t=1, wall=0.125, plugs=(1, 1), pitch=0.5, mat=AL, holes=(), end=0.5, faces=(1, -1)):

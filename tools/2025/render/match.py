@@ -181,7 +181,7 @@ def show(t):
     on = u["cage"] >= 0 and u["climb"] > 0
     m, lean = cage_pose(hook, on)
     robot.pose(pz, arm, math.degrees(g("intake")), hook, steer=[-turn(x[0], y[0], k) for x, y in zip(u["modules"], v["modules"])],
-               roll=[lerp(x[1], y[1], k) for x, y in zip(u["modules"], v["modules"])], head=math.degrees(lean) + C["out"] - hook if on else None)
+               roll=[lerp(x[1], y[1], k) for x, y in zip(u["modules"], v["modules"])], head=math.degrees(lean) + C["out"] - hook if on else None, front=math.degrees(g("front")))
     for o in [*held.children, chain]:
         o.hide_render = not on
     for y, group in cage_parts.items():

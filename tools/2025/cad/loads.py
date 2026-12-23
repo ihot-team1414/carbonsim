@@ -55,7 +55,7 @@ b = M["bodies"]
 lb = lambda *k: sum(b[x]["lb"] for x in k if x in b)
 arm = lb("arm", "ee_wheels_front", "ee_wheels_rear")
 carriage, stage = lb("carriage"), lb("stage1")
-cassette = lb("intake", "intake_rollers_upper", "intake_rollers_lower")
+cassette = lb("intake", "intake_swing", *[f"roller_{k}" for k in ("A", "B", "C", "K1", "K2", "K3")])
 robot = M["robot_lb"] + M["bumpers_lb"] + 13  # battery
 
 # 1 elevator: hard stop from full speed with an algae held out on the arm
@@ -81,14 +81,19 @@ case("Arm plates at the pivot", "same torque, bending in the plane of two pocket
 
 # 3 intake
 side, head = 200.0, 300.0
-T11_8 = punched(rect(1, 1, 0.125), 1, 0.125)
-case("Intake ladder, sideways", "200 lb on roller B", side / 2 * 4.34 / 2 / (T11_8[2] + 0.45 * 5 * 0.25**2 / 6), Y_TUBE, side * 4.34**3 / (24 * E_AL * T11_8[1]), "1x1x1/8 rail plus cheek, between 2x1 cross tubes")
-case("Intake cheek past the ladder", "200 lb sideways on roller B", side / 2 * 2.9 / (0.75 * 3.2 * 0.25**2 / 6), Y_AL, side / 2 * 2.9**3 / (3 * E_AL * 0.75 * 3.2 * 0.25**3 / 12), "1/4 in cheek as a 2.9 in cantilever")
-case("Polycarbonate nose, sideways", "60 lb on roller A", 60 / 2 * 3.4 / (0.7 * 2.0 * 0.25**2 / 6), Y_PC, 60 / 2 * 3.4**3 / (3 * E_PC * 0.7 * 2.0 * 0.25**3 / 12), "bends and springs back; replaced with three screws")
+HEX = (0.0037, 0.0147)  # 1/2 in hex with a 0.2 in bore: I, Z
+Y_7075 = 73000
+CHEEK = 0.55  # share of a pocketed plate that is left at its weakest section
+case("Wall roller shaft, hard coral hit", "1.45 lb coral at 15 ft/s stopped in 0.4 in, 350 lb over three shafts", 350 / 3 * 11.0 / 4 / HEX[1], Y_7075, 350 / 3 * 11.0**3 / (48 * E_AL * HEX[0]), "1/2 in hex 7075, held at both ends and by the centre link")
+case("Intake cheeks, sideways", "50 lb sideways at the lowest roller", 25 * 12.7 / (2.2 * 0.25**2 / 6), Y_AL, 25 * 12.7**3 / (3 * E_AL * 2.2 * 0.25**3 / 12), "two 1/4 in cheeks as 12.7 in cantilevers below the ladder; springs back")
+case("Intake cheeks, sideways and hard", "110 lb sideways at the lowest roller", 55 * 12.7 / (2.2 * 0.25**2 / 6), Y_AL, 55 * 12.7**3 / (3 * E_AL * 2.2 * 0.25**3 / 12), "the plate starts to bend here, before the towers do")
+case("Intake ladder, sideways", "200 lb at roller C", side / 2 * 2.6 / 2 / T11_16[2], Y_TUBE, None, "2x1 and 1x1 cross tubes, moment shared by two joints")
+case("Front roller arms, sideways", "60 lb sideways on roller A", 60 / 2 * 7.9 / (1.7 * 0.25**2 / 6), Y_AL, 60 / 2 * 7.9**3 / (3 * E_AL * 1.7 * 0.25**3 / 12), "two 1/4 in aluminium arms as cantilevers from roller C")
 case("Intake pivot axle", "300 lb head-on, both sides", head / 2 * 1.75 / AXLE[2], 40000, None, "1 in x 1/8 wall 6061-T6 clamped through the beam")
-case("Intake tower, head-on", "300 lb at the pivot", head / 2 * 8.75 / (3.8 * 0.815) / T11_16[0], Y_TUBE, None, "1x1x1/16 diagonal, axial")
-case("Intake tower, sideways", "200 lb at the pivot", side / 2 * (13 - 6) / T12_16[2], Y_TUBE, side / 2 * 7**3 / (3 * E_AL * T12_16[1]), "2x1x1/16 posts tied by the cross tube, gussets not counted")
-case("Intake roller", "40 lb pinch at mid-span", 40 * 19.6 / 4 / ROLLER[2], Y_TUBE, 40 * 19.6**3 / (48 * E_AL * ROLLER[1]), "1.25 in x 1/16 wall tube")
+web = 0.25 * 4.6**2 / 6 * CHEEK
+case("Intake tower, head-on", "300 lb at the pivot", head / 2 * 12.3 / (T21_16[2] + web), Y_TUBE, None, "2x1x1/16 post plus the 1/4 in gusset that runs down to the side rail")
+case("Intake tower to rail screws", "300 lb at the pivot", head / 2 * 13.2 / 2.0 / 2, SCREW, None, "lb per 10-32, four through the gusset into the rail")
+case("Intake tower, sideways", "200 lb at the pivot", side / 2 * (13 - 6) / T12_16[2], Y_TUBE, side / 2 * 7**3 / (3 * E_AL * T12_16[1]), "2x1x1/16 posts tied by the cross tube and its corner gussets")
 
 # 4 climb, everything at twice the static hang
 W = robot
@@ -101,10 +106,13 @@ case("Climber jackshaft, lifting", f"1.25x hang, {2 * Tmax / 2 * 1.25 / 4:.0f} i
 case("Climber jackshaft, on the ratchet", "2x hang, one side carried across to the ratchet", 16 * (Tmax / 4) / (math.pi * 0.5**3), 58000, None, "shear")
 case("#35 climber chain", "2x hang on 48T", Tmax / 2.87, 2100, None, "lb a side against ultimate tensile")
 case("Climber saddle", "2x hang on two pipes 6 in apart", 2 * 300 * W / 145 / 2 * 1.5 / AXLE[2], 40000, None, "1 in x 1/8 wall 6061-T6 on a 9 in span")
+plate_z = 0.25 * 0.95**2 / 6
+case("Climber latch head plate", f"2x hang, {Fh:.0f} lb a side", Fh * 1.3 / plate_z, Y_AL, None, "1/4 in aluminium, was steel")
 case("Climber tower bolts", "2x hang, eight 10-32 a side", Fh * 21 / (8 * 3.2), SCREW, None, "lb per screw, single shear")
 
 # 5 frame
-case("Side rail, bumper hit", "600 lb at mid-span of the 21.5 in rail", 600 * 21.5 / 8 / punched(rect(2, 1, 0.125), 1, 0.125)[2], Y_TUBE, None, "2x1x1/8, ends fixed, cross rails ignored")
+case("Side rail, bumper hit", "600 lb between the swerve module and the first cross rail", 600 * 11.3 / 8 / T12_16[2], Y_TUBE, None, "2x1x1/16, 11.3 in span, ends fixed")
+case("Front rail, bumper hit", "600 lb at mid-span of the 19.5 in rail", 600 * 19.5 / 8 / punched(rect(2, 1, 0.125), 1, 0.125)[2], Y_TUBE, None, "2x1x1/8, ends fixed, bellypan ignored")
 
 
 def stability():
@@ -116,7 +124,7 @@ def stability():
         for k, (w, h) in home.items():
             rise = dz / 2 if k == "stage1" else dz if k in ("carriage", "arm", "ee_wheels_front", "ee_wheels_rear") else 0
             m, z = m + w, z + w * (h + rise)
-        m, z = m + 4.5 + 1.5, z + 4.5 * 4 + 1.5 * (10.5 + dz)
+        m, z = m + 3.5 + 1.5, z + 3.5 * 4 + 1.5 * (10.5 + dz)
         out.append((name, z / m, 11.375 / (z / m), 12.375 / (z / m)))
     return out
 
