@@ -66,8 +66,10 @@ test('Carbon can pinch the top of a Note leaning on a wall if its wheels run slo
       expect(note.held && note.lifted, label).toBeTrue()
       expect(note.grip, label).toBeGreaterThan(10 * 0.235 * 9.80665)
     }
-  // The ring has to pass between the rollers, so the aim matters.
-  expect(offer('against a wall', { shift: 0.04, output: 0.3 }).lifted).toBeFalse()
+  // The ring has to pass between the rollers, so the aim matters. Aimed at the wall,
+  // the hand stops against it. It may still catch the ring on its way back up.
+  for (const shift of [0, 0.02, 0.04, 0.06])
+    expect(offer('against a wall', { shift, output: 0.3 }).held, `${shift}`).toBeFalse()
 })
 
 test('a cone and a cube do not fit under a Note robot’s bumper', () => {

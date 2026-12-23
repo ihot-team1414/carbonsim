@@ -3,6 +3,7 @@ import { otherHalf } from '../src/2023/avoidance'
 import { collide } from '../src/2023/bumperContact'
 import { BUMPER, defaults, DRIVE_ACCEL } from '../src/2023/motion'
 import { driveDemand, driveMotor, stop, swerve, weights } from '../src/2023/physics'
+import { teamDrive } from '../src/2023/team/drivetrain'
 
 const dt = 1 / 180
 
@@ -83,4 +84,51 @@ test('an unavoidable back-EMF spike stays visible even at both acceleration limi
   expect(alpha).toBeCloseTo(8, 9)
   expect(amps).toBeLessThan(50)
   expect(volts).toBeGreaterThan(11.9)
+})
+
+test('a limited drive uses all the acceleration its motors and tires allow', () => {
+  const dt = 1 / 120,
+    mass = 58,
+    accel = 14,
+    spin = 40
+  let seed = 5
+  const random = (most: number) => {
+    seed = (seed * 48271) % 2147483647
+    return (seed / 1073741823.5 - 1) * most
+  }
+  let old = stop,
+    goal = stop,
+    yaw = 0,
+    limited = 0
+  for (let i = 0; i < 6000; i++) {
+    if (i % 24 === 0) goal = { vx: random(4), vz: random(4), omega: random(6) }
+    const { twist, motors } = driveDemand(old, goal, yaw, dt, mass, accel, spin, teamDrive)
+    expect(motors.every((w) => w.usage <= 1)).toBeTrue()
+    // What the tires would do without motor limits, and how much of it they got.
+    const dx = goal.vx - old.vx,
+      dz = goal.vz - old.vz
+    const share = Math.min(1, (accel * dt) / Math.max(1e-8, Math.hypot(dx, dz)))
+    const turn = Math.max(-spin * dt, Math.min(spin * dt, goal.omega - old.omega))
+    const ask = [dx * share, dz * share, turn]
+    const got = [twist.vx - old.vx, twist.vz - old.vz, twist.omega - old.omega]
+    const axis = ask.reduce((m, v, k) => (Math.abs(v) > Math.abs(ask[m]) ? k : m), 0)
+    const fraction = got[axis] / ask[axis]
+    if (Math.abs(ask[axis]) > 1e-6 && fraction < 1 - 1e-9) {
+      limited++
+      const [vx, vz, omega] = ask.map((v) => v * (fraction + 1 / 1024))
+      const more = swerve(
+        { vx: old.vx + vx, vz: old.vz + vz, omega: old.omega + omega },
+        yaw,
+        vx / dt,
+        vz / dt,
+        mass,
+        omega / dt,
+        teamDrive,
+      )
+      expect(more.some((w) => w.usage > 1)).toBeTrue()
+    }
+    old = twist
+    yaw += twist.omega * dt
+  }
+  expect(limited).toBeGreaterThan(500)
 })

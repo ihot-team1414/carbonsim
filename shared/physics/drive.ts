@@ -1,6 +1,6 @@
 // SI field coordinates. Positive yaw turns +X toward +Z.
 // Wheel positions and steering angles are in the chassis frame.
-const { sin, cos, hypot, abs, max, min, atan2, PI } = Math
+const { sin, cos, hypot, abs, max, min, floor, atan2, PI } = Math
 export const neo = { rpm: 5676, stall: 2.6, amps: 105, idle: 1.8 }
 export const mini = { rpm: 11000, stall: 0.97, amps: 100, idle: 1.4 }
 // Wheelbase is the half spacing of a square four-module swerve, in metres.
@@ -107,7 +107,9 @@ export function brace(b: Base & Twist, { x, z, yaw }: Shove, seconds: number) {
 }
 export const origin: Base = { x: 0, z: 0, yaw: 0 }
 export function local(vx: number, vz: number, yaw: number) {
-  return [cos(yaw) * vx + sin(yaw) * vz, -sin(yaw) * vx + cos(yaw) * vz]
+  const c = cos(yaw),
+    s = sin(yaw)
+  return [c * vx + s * vz, -s * vx + c * vz]
 }
 export function swerve(
   t: Twist,
@@ -199,22 +201,42 @@ export function driveDemand(
       drive,
     )
   }
+  const worst = (motors: ReturnType<typeof swerve>) => {
+    let most = 0
+    for (const w of motors) most = max(most, w.usage)
+    return most
+  }
   let motors = demand(1),
     fraction = 1
-  if (motors.some((w) => w.usage > 1)) {
+  const usage = worst(motors)
+  if (usage > 1) {
+    // The most that is feasible, in steps of 1/1024. Usage is close to straight in
+    // the fraction, so a line through the last two tries lands next to the answer.
+    // Every robot does this in every step.
+    const steps = 1024
     let lo = 0,
-      hi = 1
-    for (let i = 0; i < 10; i++) {
-      const mid = (lo + hi) / 2
-      if (demand(mid).some((w) => w.usage > 1)) hi = mid
-      else lo = mid
+      hi = steps,
+      last = { at: steps, usage },
+      next = steps / usage
+    for (let i = 0; hi - lo > 1; i++) {
+      const near = max(lo + 1, min(hi - 1, floor(next)))
+      const at = i < 6 && !Number.isNaN(near) ? near : (lo + hi) >> 1
+      const tried = demand(at / steps),
+        used = worst(tried)
+      if (used > 1) hi = at
+      else {
+        lo = at
+        motors = tried
+      }
+      next = at + ((1 - used) * (last.at - at)) / (last.usage - used)
+      last = { at, usage: used }
     }
-    motors = demand(lo)
-    fraction = lo
+    if (!lo) motors = demand(0)
+    fraction = lo / steps
     // External momentum can spin a module above free speed. In that
     // case even zero acceleration is over the normal operating limit.
     // Brake toward rest until a voltage-limited command is feasible.
-    if (!lo && motors.some((w) => w.usage > 1)) {
+    if (!lo && worst(motors) > 1) {
       const linear = min(1, (accel * dt) / max(1e-8, hypot(old.vx, old.vz)))
       const angular = min(1, turn / max(1e-8, abs(old.omega)))
       function brake(gain: number) {

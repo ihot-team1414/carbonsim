@@ -11,6 +11,7 @@ import {
   length,
   relative,
   rotate,
+  turnBetween,
   type Pose,
   type Quat,
   type Vec3,
@@ -27,7 +28,7 @@ type Part = Placed & {
   middle: Vec3
   half: Vec3
 }
-export type Wall = Part & { party: Party; now: Pose; bounds: Bounds }
+export type Wall = Part & { party: Party; now: Pose; stance: Stance; bounds: Bounds }
 /** Where a link has just run into something. */
 export type Clash = {
   link: string
@@ -55,12 +56,15 @@ type Mover = {
   chassis: Chassis
   q: number[]
   links: Pose[]
+  stances: Stance[]
   bounds: Bounds[]
   /** What this step, or this part of it, asks for. */
   dx: number
   dz: number
   dyaw: number
   dq: number[]
+  /** The furthest any of its parts goes in the step, metres. */
+  way: number
   walls: readonly Wall[]
 }
 
@@ -69,6 +73,8 @@ const stride = 0.02 // m a part may travel before looking again. A post is 42 mm
 const recover = 0.5 // m/s, at which a robot set down inside something comes out
 const spinRadius = 0.135 // m², yaw inertia over mass of a square chassis
 const quiet = 1e-9
+/** Room around a part for how far it goes in a step, metres. */
+const roomFor = (way: number) => slop + Math.min(way, 0.2)
 const floor = 0.01 // m. Whatever is no higher than this cannot catch an arm.
 
 const boxOf = (points: readonly Vec3[]): Pick<Part, 'middle' | 'half'> => {
@@ -105,23 +111,26 @@ function boxAround({ shape }: Solid): Pick<Part, 'middle' | 'half'> {
       return boxOf(shape.points)
   }
 }
-const partOf = (solid: Solid, link: number): Part[] =>
-  placed(solid).map((p) => ({
-    ...p,
-    link,
-    ...boxAround(solid),
-  }))
+const known = new WeakMap<Solid, Omit<Part, 'link'>[]>()
+function partOf(solid: Solid, link: number): Part[] {
+  let found = known.get(solid)
+  if (!found) {
+    found = placed(solid).map((p) => ({ ...p, ...boxAround(solid) }))
+    known.set(solid, found)
+  }
+  return found.map((p) => ({ ...p, link }))
+}
 
-/** An upright box around a part on a frame, with some room to spare. This runs for
- *  every link of every robot in every step, so it makes no other arrays. */
-function boundsOf(
+/** Where a part's own box is: its middle, its three axes and half its size. This
+ *  runs for every link of every robot in every step, so it makes no other arrays. */
+type Stance = readonly number[]
+function stanceOf(
   { middle, half, pose }: Pick<Part, 'middle' | 'half' | 'pose'>,
   { position: [px, py, pz], rotation: [ax, ay, az, aw] }: Pose,
-  room = 0,
-): Bounds {
+): Stance {
   const [bx, by, bz, bw] = pose.rotation
   // Middle in the part's frame, then in the link's, then in the world.
-  let [u, v, t] = middle
+  const [u, v, t] = middle
   let i = 2 * (by * t - bz * v),
     j = 2 * (bz * u - bx * t),
     k = 2 * (bx * v - by * u)
@@ -132,53 +141,90 @@ function boundsOf(
   i = 2 * (ay * mz - az * my)
   j = 2 * (az * mx - ax * mz)
   k = 2 * (ax * my - ay * mx)
-  const cx = mx + aw * i + ay * k - az * j + px,
-    cy = my + aw * j + az * i - ax * k + py,
-    cz = mz + aw * k + ax * j - ay * i + pz
   const x = aw * bx + ax * bw + ay * bz - az * by,
     y = aw * by - ax * bz + ay * bw + az * bx,
     z = aw * bz + ax * by - ay * bx + az * bw,
     w = aw * bw - ax * bx - ay * by - az * bz
-  const [a, b, c] = half
+  return [
+    mx + aw * i + ay * k - az * j + px,
+    my + aw * j + az * i - ax * k + py,
+    mz + aw * k + ax * j - ay * i + pz,
+    1 - 2 * (y * y + z * z),
+    2 * (x * y + w * z),
+    2 * (x * z - w * y),
+    2 * (x * y - w * z),
+    1 - 2 * (x * x + z * z),
+    2 * (y * z + w * x),
+    2 * (x * z + w * y),
+    2 * (y * z - w * x),
+    1 - 2 * (x * x + y * y),
+    half[0],
+    half[1],
+    half[2],
+  ]
+}
+/** An upright box around that, with some room to spare. */
+function boundsOf(s: Stance, room = 0): Bounds {
   const { abs } = Math
-  u =
-    abs(1 - 2 * (y * y + z * z)) * a +
-    abs(2 * (x * y - w * z)) * b +
-    abs(2 * (x * z + w * y)) * c +
-    room
-  v =
-    abs(2 * (x * y + w * z)) * a +
-    abs(1 - 2 * (x * x + z * z)) * b +
-    abs(2 * (y * z - w * x)) * c +
-    room
-  t =
-    abs(2 * (x * z - w * y)) * a +
-    abs(2 * (y * z + w * x)) * b +
-    abs(1 - 2 * (x * x + y * y)) * c +
-    room
-  return [cx - u, cy - v, cz - t, cx + u, cy + v, cz + t]
+  const [x, y, z] = s
+  const a = s[12],
+    b = s[13],
+    c = s[14]
+  const u = abs(s[3]) * a + abs(s[6]) * b + abs(s[9]) * c + room,
+    v = abs(s[4]) * a + abs(s[7]) * b + abs(s[10]) * c + room,
+    w = abs(s[5]) * a + abs(s[8]) * b + abs(s[11]) * c + room
+  return [x - u, y - v, z - w, x + u, y + v, z + w]
 }
 const apart = (a: Bounds, b: Bounds) =>
   a[0] > b[3] || a[3] < b[0] || a[1] > b[4] || a[4] < b[1] || a[2] > b[5] || a[5] < b[2]
-/** Whether one of a part's own axes separates it from an upright box. An arm at a
- *  slant has a box around it that is mostly air, and asking Rapier costs far more. */
-function misses(part: Pick<Part, 'middle' | 'half' | 'pose'>, at: Pose, b: Bounds, room: number) {
-  const { position, rotation } = compose(at, part.pose)
-  const c = add(position, rotate(rotation, part.middle))
-  const [x, y, z] = [(b[0] + b[3]) / 2 - c[0], (b[1] + b[4]) / 2 - c[1], (b[2] + b[5]) / 2 - c[2]]
-  const [u, v, w] = [(b[3] - b[0]) / 2, (b[4] - b[1]) / 2, (b[5] - b[2]) / 2]
-  for (let k = 0; k < 3; k++) {
-    const [i, j, l] = rotate(rotation, axes[k])
-    const reach = part.half[k] + room + Math.abs(i) * u + Math.abs(j) * v + Math.abs(l) * w
-    if (Math.abs(i * x + j * y + l * z) > reach) return true
+/** Whether some direction shows more than `room` between two boxes. The upright box
+ *  around a slanted tube is mostly air, and asking Rapier costs far more than this. */
+function misses(a: Stance, b: Stance, room: number) {
+  const { abs } = Math
+  const x = b[0] - a[0],
+    y = b[1] - a[1],
+    z = b[2] - a[2]
+  // The other box in the frame of this one.
+  for (let i = 0; i < 3; i++) {
+    const n = 3 + 3 * i
+    const t = (between[i] = x * a[n] + y * a[n + 1] + z * a[n + 2])
+    let reach = a[12 + i] + room
+    for (let j = 0; j < 3; j++) {
+      const m = 3 + 3 * j
+      const c = a[n] * b[m] + a[n + 1] * b[m + 1] + a[n + 2] * b[m + 2]
+      cosines[3 * i + j] = c
+      reach += b[12 + j] * abs(c)
+    }
+    if (abs(t) > reach) return true
+  }
+  const [p, q, r] = between
+  for (let j = 0; j < 3; j++) {
+    const c = cosines[j],
+      d = cosines[3 + j],
+      e = cosines[6 + j]
+    const reach = b[12 + j] + room + a[12] * abs(c) + a[13] * abs(d) + a[14] * abs(e)
+    if (abs(p * c + q * d + r * e) > reach) return true
+  }
+  // Two edges that pass each other. These directions are no longer than one, so
+  // `room` counts for at least enough.
+  for (let i = 0; i < 3; i++) {
+    const i1 = (i + 1) % 3,
+      i2 = (i + 2) % 3
+    for (let j = 0; j < 3; j++) {
+      const c1 = cosines[3 * i1 + j],
+        c2 = cosines[3 * i2 + j]
+      const reach =
+        a[12 + i1] * abs(c2) +
+        a[12 + i2] * abs(c1) +
+        b[12 + ((j + 1) % 3)] * abs(cosines[3 * i + ((j + 2) % 3)]) +
+        b[12 + ((j + 2) % 3)] * abs(cosines[3 * i + ((j + 1) % 3)])
+      if (abs(between[i2] * c1 - between[i1] * c2) > reach + room + 1e-9) return true
+    }
   }
   return false
 }
-const axes: readonly Vec3[] = [
-  [1, 0, 0],
-  [0, 1, 0],
-  [0, 0, 1],
-]
+const between = [0, 0, 0]
+const cosines = [0, 0, 0, 0, 0, 0, 0, 0, 0]
 /** Between two boxes, along the axis on which they are furthest apart. */
 function distance(a: Bounds, b: Bounds) {
   return Math.max(a[0] - b[3], b[0] - a[3], a[1] - b[4], b[1] - a[4], a[2] - b[5], b[2] - a[5])
@@ -195,24 +241,24 @@ function join(list: readonly Bounds[]): Bounds {
 
 const here = { position: [0, 0, 0], rotation: identity } as const
 /** One box around several parts, in the frame they share. */
-function around(parts: readonly Part[]): Pick<Part, 'middle' | 'half' | 'pose'> {
-  const [a, b, c, d, e, f] = join(parts.map((p) => boundsOf(p, here)))
-  return {
-    ...boxOf([
-      [a, b, c],
-      [d, e, f],
-    ]),
-    pose: here,
-  }
+function around(parts: readonly Part[]): Hull {
+  const [a, b, c, d, e, f] = join(parts.map((p) => boundsOf(stanceOf(p, here))))
+  const box = boxOf([
+    [a, b, c],
+    [d, e, f],
+  ])
+  return { ...box, pose: here, span: length(...box.half) + length(...box.middle) }
 }
 
 // A wheel is a cylinder here. Its tread gives, but the tube under it does not.
 const tread = 0.004
+/** `span` is how far from the link's origin it can reach. */
+type Hull = Pick<Part, 'middle' | 'half' | 'pose'> & { span: number }
 type Design = {
   all: Part[]
   arm: Part[]
   /** One box around everything on each link, for a first look. */
-  hulls: (Pick<Part, 'middle' | 'half' | 'pose'> | undefined)[]
+  hulls: (Hull | undefined)[]
 }
 const designs = new WeakMap<RobotSpec, Design>()
 /** What a robot is made of. Only the moving links can be stopped by something. The
@@ -256,17 +302,16 @@ function partsOf({ spec, links }: Mechanism) {
   return found
 }
 
+function wallOf(part: Part, party: Party, now: Pose): Wall {
+  const stance = stanceOf(part, now)
+  return { ...part, party, now, stance, bounds: boundsOf(stance, slop) }
+}
 /** A piece as something to steer an arm around. */
 export const obstacle = (solids: readonly Solid[], id: number, now: Pose): Wall[] =>
-  solids.flatMap((solid) =>
-    partOf(solid, 0).map((p): Wall => ({
-      ...p,
-      party: { type: 'piece', id },
-      now,
-      bounds: boundsOf(p, now, slop),
-    })),
-  )
+  solids.flatMap((solid) => partOf(solid, 0).map((p) => wallOf(p, { type: 'piece', id }, now)))
 
+const alike = (a: Pose, b: Pose) =>
+  a.position.every((v, i) => v === b.position[i]) && a.rotation.every((v, i) => v === b.rotation[i])
 const fields = new WeakMap<readonly Fixture[], Wall[]>()
 /** Everything a robot could run into, in one list. */
 function wallsOf(fixtures: readonly Fixture[]) {
@@ -275,12 +320,7 @@ function wallsOf(fixtures: readonly Fixture[]) {
     found = fixtures.flatMap(({ id, parts, at = [0, 0, 0], rotation = identity }) => {
       const now = { position: at, rotation }
       return parts.flatMap((part) =>
-        partOf(part, 0).map((p): Wall => ({
-          ...p,
-          party: { type: 'fixture', id },
-          now,
-          bounds: boundsOf(p, now, slop),
-        })),
+        partOf(part, 0).map((p) => wallOf(p, { type: 'fixture', id }, now)),
       )
     })
     fields.set(fixtures, found)
@@ -300,7 +340,7 @@ export class Clashes {
   private readonly fixed: readonly Wall[]
   /** Bounds of all of those in a row. */
   private readonly corners: Float64Array
-  private readonly moving: readonly Wall[]
+  private moving: readonly Wall[]
   constructor(fixtures: readonly Fixture[] = []) {
     const walls = wallsOf(fixtures)
     const swings = new Set(fixtures.filter((f) => f.moving).map((f) => f.id))
@@ -311,11 +351,10 @@ export class Clashes {
   }
   /** Fixtures that swing, where they are now. */
   private swinging(poses: (id: string) => Pose | undefined): readonly Wall[] {
-    if (!this.moving.length) return this.moving
-    return this.moving.map((w) => {
-      const now = poses((w.party as { id: string }).id) ?? w.now
-      return now === w.now ? w : { ...w, now, bounds: boundsOf(w, now, slop) }
-    })
+    const now = this.moving.map((w) => poses((w.party as { id: string }).id) ?? w.now)
+    if (now.some((pose, i) => !alike(pose, this.moving[i].now)))
+      this.moving = this.moving.map((w, i) => wallOf(w, w.party, now[i]))
+    return this.moving
   }
 
   /**
@@ -342,17 +381,35 @@ export class Clashes {
       const dq = motion.axes.map((a, k) => a.q - q[k])
       const still =
         Math.abs(dx) + Math.abs(dz) + Math.abs(dyaw) < quiet && dq.every((v) => Math.abs(v) < quiet)
-      // Wide enough for where it came from, and a little more in case it slides off.
-      const way =
-        Math.sqrt(dx * dx + dz * dz) +
-        2 * Math.abs(dyaw) +
-        mechanism.swing(
-          q,
-          q.map((v, k) => v + dq[k]),
-        )
-      const boxes = hulls.map((h, k) => h && boundsOf(h, motion.to[k], slop + Math.min(way, 0.2)))
+      // How far anything on each link goes in this step. Its box has to be wide
+      // enough for where it came from.
+      const ways = hulls.map((h, k) => {
+        if (!h || still) return 0
+        const a = motion.from[k],
+          b = motion.to[k]
+        const [x, y, z] = b.position,
+          [u, v, w] = a.position
+        return length(x - u, y - v, z - w) + length(...turnBetween(a.rotation, b.rotation)) * h.span
+      })
+      const stances = hulls.map((h, k) => h && stanceOf(h, motion.to[k]))
+      const boxes = stances.map((s, k) => s && boundsOf(s, roomFor(ways[k])))
       const arm = boxes.filter((b, k): b is Bounds => k > 0 && !!b)
+      // Links that may meet something, and the walls among that.
+      const busy = hulls.map(() => false)
       const near: Wall[] = []
+      const look = (w: Wall) => {
+        let hit = false
+        for (let k = 1; k < boxes.length; k++) {
+          const box = boxes[k]
+          if (
+            box &&
+            !apart(box, w.bounds) &&
+            !misses(stances[k]!, w.stance, roomFor(ways[k]) + slop)
+          )
+            hit = busy[k] = true
+        }
+        if (hit) near.push(w)
+      }
       if (!still || motion.leaning) {
         const reach = join(arm)
         const [a, b, c, d, e, f] = reach
@@ -361,43 +418,78 @@ export class Clashes {
         for (let n = 0, i = 0; n < fixed.length; n++, i += 6) {
           if (a > k[i + 3] || d < k[i] || b > k[i + 4] || e < k[i + 1]) continue
           if (c > k[i + 5] || f < k[i + 2]) continue
-          if (arm.some((box) => !apart(box, fixed[n].bounds))) near.push(fixed[n])
+          look(fixed[n])
         }
-        for (const w of swinging)
-          if (!apart(reach, w.bounds) && arm.some((box) => !apart(box, w.bounds))) near.push(w)
+        for (const w of swinging) if (!apart(reach, w.bounds)) look(w)
       }
-      return { dx, dz, dyaw, dq, way, still, boxes, near, whole: join(boxes.filter((b) => !!b)) }
+      const whole = join(boxes.filter((b) => !!b))
+      return { dx, dz, dyaw, dq, ways, still, stances, boxes, busy, near, whole }
     })
     const pairs: [number, number][] = []
     views.forEach((a, i) => {
       for (let j = i + 1; j < views.length; j++) {
         const b = views[j]
         if ((a.still && b.still) || apart(a.whole, b.whole)) continue
-        // Two chassis are the drive solver's affair.
-        const touch = a.boxes.some((p, k) =>
-          b.boxes.some((q, l) => (k || l) && p && q && !apart(p, q)),
+        let hit = false
+        a.boxes.forEach((p, k) =>
+          b.boxes.forEach((q, l) => {
+            // Two chassis are the drive solver's affair.
+            if (!(k || l) || !p || !q || apart(p, q)) return
+            const room = roomFor(a.ways[k]) + roomFor(b.ways[l])
+            if (!misses(a.stances[k]!, b.stances[l]!, room)) hit = a.busy[k] = b.busy[l] = true
+          }),
         )
-        if (touch) pairs.push([i, j])
+        if (hit) pairs.push([i, j])
       }
     })
-    // Then a closer look, part by part, at whatever that left.
+    // Then a closer look, part by part, at whatever that left. A slanted tube has a
+    // box around it that is mostly air.
+    const close = robots.map(({ mechanism, motion }, i) => {
+      const { near, ways, busy } = views[i]
+      if (!busy.includes(true)) return
+      const all = partsOf(mechanism).all.filter((p) => busy[p.link])
+      const rooms = all.map((p) => roomFor(ways[p.link]))
+      const stances = all.map((p) => stanceOf(p, motion.to[p.link]))
+      const boxes = stances.map((s, k) => boundsOf(s, rooms[k]))
+      const wanted = all.map(() => false)
+      const walls = near.filter((w) => {
+        let hit = false
+        for (let k = 0; k < all.length; k++)
+          if (
+            all[k].link &&
+            !apart(boxes[k], w.bounds) &&
+            !misses(stances[k], w.stance, rooms[k] + slop)
+          )
+            hit = wanted[k] = true
+        return hit
+      })
+      return { all, rooms, stances, boxes, wanted, walls }
+    })
+    const touching = pairs.filter(([i, j]) => {
+      const a = close[i]!,
+        b = close[j]!
+      let hit = false
+      for (let k = 0; k < a.all.length; k++) {
+        if (apart(a.boxes[k], views[j].whole)) continue
+        for (let l = 0; l < b.all.length; l++) {
+          // Two chassis are the drive solver's affair.
+          if (!a.all[k].link && !b.all[l].link) continue
+          if (apart(a.boxes[k], b.boxes[l])) continue
+          if (!misses(a.stances[k], b.stances[l], a.rooms[k] + b.rooms[l]))
+            hit = a.wanted[k] = b.wanted[l] = true
+        }
+      }
+      return hit
+    })
     const movers = robots.map(({ mechanism, motion }, i): Mover | undefined => {
+      const seen = close[i]
+      const parts = seen?.all.filter((_, k) => seen.wanted[k])
+      if (!seen || !parts?.length) return
       const { chassis, q } = before[i]
-      const { dx, dz, dyaw, dq, way } = views[i]
-      const others = pairs.flatMap(([a, b]) => (a === i ? [b] : b === i ? [a] : []))
-      let { near } = views[i]
-      if (!near.length && !others.length) return
-      const { all } = partsOf(mechanism)
-      const boxes = all.map((p) => boundsOf(p, motion.to[p.link], slop + Math.min(way, 0.2)))
-      near = near.filter((w) => all.some((p, k) => p.link && !apart(boxes[k], w.bounds)))
-      const parts = all.filter(
-        (p, k) =>
-          others.some((j) => !apart(boxes[k], views[j].whole)) ||
-          (p.link && near.some((w) => !apart(boxes[k], w.bounds))),
-      )
-      if (!parts.length) return
+      const { dx, dz, dyaw, dq, ways } = views[i]
+      const way = Math.max(...parts.map((p) => ways[p.link]))
       const m = { mechanism, motion, parts, chassis, q: [...q], links: motion.from }
-      return { ...m, bounds: [], dx, dz, dyaw, dq, walls: near }
+      return { ...m, stances: [], bounds: [], dx, dz, dyaw, dq, way, walls: seen.walls }
     })
     const done = robots.map(() => false)
     movers.forEach((m, i) => {
@@ -407,7 +499,7 @@ export class Clashes {
       // Robots that may touch each other are worked out together.
       const group = [i]
       for (const k of group)
-        for (const [a, b] of pairs)
+        for (const [a, b] of touching)
           for (const [mine, theirs] of [
             [a, b],
             [b, a],
@@ -416,7 +508,7 @@ export class Clashes {
               done[theirs] = true
               group.push(theirs)
             }
-      const own = pairs.filter(([a, b]) => group.includes(a) && group.includes(b))
+      const own = touching.filter(([a, b]) => group.includes(a) && group.includes(b))
       this.solve(movers, group, own, before, dt, found)
     })
     return found
@@ -432,7 +524,7 @@ export class Clashes {
   ) {
     const movers = all as readonly Mover[]
     let steps = 1
-    for (const i of group) steps = Math.max(steps, this.travel(movers[i]) / stride)
+    for (const i of group) steps = Math.max(steps, movers[i].way / stride)
     const count = Math.min(6, Math.ceil(steps))
     const share = 1 / count
     const turned = new Set<number>()
@@ -487,26 +579,10 @@ export class Clashes {
       })
     }
   }
-  /** Farthest any of the parts in question goes in a step, going by both ends of
-   *  its longest side. */
-  private travel({ parts, motion: { from, to } }: Mover) {
-    let most = 0
-    for (const p of parts) {
-      const k = p.half.indexOf(Math.max(...p.half))
-      for (const sign of [1, -1]) {
-        const tip = add(p.middle, p.half.map((v, j) => (j === k ? sign * v : 0)) as never)
-        const [a, b] = [from[p.link], to[p.link]].map((l) => {
-          const { position, rotation } = compose(l, p.pose)
-          return add(position, rotate(rotation, tip))
-        })
-        most = Math.max(most, length(...add(b, a, -1)))
-      }
-    }
-    return most
-  }
   private place(m: Mover) {
     m.links = m.mechanism.solve(m.chassis, m.q)
-    m.bounds = m.parts.map((p) => boundsOf(p, m.links[p.link], slop))
+    m.stances = m.parts.map((p) => stanceOf(p, m.links[p.link]))
+    m.bounds = m.stances.map((s) => boundsOf(s))
   }
   private meetings(
     movers: readonly Mover[],
@@ -514,10 +590,11 @@ export class Clashes {
     pairs: readonly [number, number][],
   ) {
     const found: Meeting[] = []
-    const look = (a: number, k: number, other: Part, at: Pose, box: Bounds, b?: number) => {
+    type Other = { at: Pose; stance: Stance; bounds: Bounds; b?: number }
+    const look = (a: number, k: number, other: Part, { at, stance, bounds, b }: Other) => {
       const m = movers[a],
         part = m.parts[k]
-      if (apart(m.bounds[k], box) || misses(part, m.links[part.link], box, slop)) return
+      if (apart(m.bounds[k], bounds) || misses(m.stances[k], stance, 0)) return
       const hit = gap(part, m.links[part.link], other, at)
       if (hit && hit.distance < -slop && !under(m, hit.at))
         found.push({ a, part, b, other, at: hit.at, normal: hit.normal, depth: -hit.distance })
@@ -525,7 +602,8 @@ export class Clashes {
     for (const i of group) {
       const { parts, walls } = movers[i]
       parts.forEach((part, k) => {
-        if (part.link) for (const w of walls) look(i, k, w, w.now, w.bounds)
+        if (part.link)
+          for (const w of walls) look(i, k, w, { at: w.now, stance: w.stance, bounds: w.bounds })
       })
     }
     for (const [i, j] of pairs) {
@@ -534,7 +612,12 @@ export class Clashes {
         other.parts.forEach((theirs, l) => {
           // Two chassis are the drive solver's affair.
           if (part.link || theirs.link)
-            look(i, k, theirs, other.links[theirs.link], other.bounds[l], j)
+            look(i, k, theirs, {
+              at: other.links[theirs.link],
+              stance: other.stances[l],
+              bounds: other.bounds[l],
+              b: j,
+            })
         })
       })
     }
@@ -650,10 +733,12 @@ export class Clashes {
     }
     // No point of the arm moves further than this on the way.
     const far = mechanism.swing(start, to)
+    const at = (u: number) => start.map((v, k) => v + (to[k] - v) * u)
+    const stops = [0, 0.25, 0.5, 0.75, 1]
     const all = join(
-      [start, to].flatMap((q) => {
-        const links = mechanism.solve(chassis, q)
-        return groups.map((g) => boundsOf(g.hull, links[g.link], room + far / 2))
+      stops.flatMap((u) => {
+        const links = mechanism.solve(chassis, at(u))
+        return groups.map((g) => boundsOf(stanceOf(g.hull, links[g.link]), room + far / 8))
       }),
     )
     // The floor is under everything, and lifting off it is no reason to wait.
@@ -667,28 +752,24 @@ export class Clashes {
     // How close each part is to each wall to begin with, where that matters.
     const first = new Map<Part, Map<Wall, number>>()
     for (let u = 0; ;) {
-      const links = mechanism.solve(
-        chassis,
-        start.map((v, k) => v + (to[k] - v) * u),
-      )
+      const links = mechanism.solve(chassis, at(u))
       let free = Infinity
       for (const { link, hull, parts, pin } of groups) {
-        const box = boundsOf(hull, links[link], room)
-        let boxes: Bounds[] | undefined
+        const box = boundsOf(stanceOf(hull, links[link]), room)
+        let stances: Stance[] | undefined
         const some = pin === undefined ? near : pin ? pins : solid
         for (let n = 0; n < some.length; n++) {
           const wall = some[n]
-          const between = distance(box, wall.bounds)
-          if (between > 0) {
-            if (between < free) free = between
+          const off = distance(box, wall.bounds)
+          if (off > 0) {
+            if (off < free) free = off
             continue
           }
           free = 0
-          boxes ??= parts.map((p) => boundsOf(p, links[link], room))
+          stances ??= parts.map((p) => stanceOf(p, links[link]))
           for (let k = 0; k < parts.length; k++) {
             const part = parts[k]
-            if (apart(boxes[k], wall.bounds) || misses(part, links[link], wall.bounds, room))
-              continue
+            if (misses(stances[k], wall.stance, room)) continue
             const hit = gap(part, links[link], wall, wall.now, room)
             if (!hit || hit.distance >= room) continue
             const known = first.get(part) ?? new Map<Wall, number>()
@@ -706,7 +787,7 @@ export class Clashes {
 }
 type Group = {
   link: number
-  hull: Pick<Part, 'middle' | 'half' | 'pose'>
+  hull: Hull
   parts: readonly Part[]
   /** Meets only posts, or everything but posts. All of it when left out. */
   pin?: boolean

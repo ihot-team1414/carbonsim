@@ -34,7 +34,7 @@ const same = (a: readonly number[], b: readonly number[]) => a.every((v, i) => v
 const glance = 0.05 // m the chassis may move before the way ahead is checked again
 const pause = 0.15 // s between looks while waiting
 const blink = 0.08 // s between looks while moving
-const tries = 3 // detours to think through in one look. The next look tries others.
+const tries = 1 // detours to think through in one look. The next look tries another.
 const patience = 2.5 // s without room before it goes regardless, slowly
 const draw = 0.6 // s to draw the hand off a placed piece
 const reluctance = 3 // s before a crew that does not get away folds up anyway
@@ -133,7 +133,7 @@ export class Arm {
     if (lift) this.stroke(lift)
     if (lift ? t < draw && !(t > 0.05 && rigid.arrived) : t < 0.3) return false
     if (t > reluctance) return true
-    if (time - (now.looked ?? -1) < 0.06) return false
+    if (time - (now.looked ?? -1) < blink) return false
     now.looked = time
     return rigid.canSwing(via ?? rigid.spec.poses.stow, {
       avoid: item === undefined ? avoid : [item, ...avoid],
