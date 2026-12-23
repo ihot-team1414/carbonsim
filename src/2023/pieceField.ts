@@ -139,17 +139,18 @@ function solid(spec: RobotSpec) {
   let found = solids.get(spec)
   if (!found) {
     const folded = solveLinks(spec, spec.poses.stow ?? spec.joints.map(() => 0))
-    const colliders = spec.colliders.map((part): LinkCollider => {
+    const onBase = (part: LinkCollider): LinkCollider => {
       const { position: p, rotation: q } = mounted(folded, part)
       return { ...part, link: 'base', at: [p.x, p.y, p.z], rotation: [q.x, q.y, q.z, q.w] }
-    })
+    }
     found = {
       ...bumpers,
       id: spec.id,
       team: spec.team,
       name: spec.name,
       half: spec.half,
-      colliders,
+      colliders: spec.colliders.map(onBase),
+      shell: rigged(spec).shell?.map(onBase),
     }
     solids.set(spec, found)
   }
@@ -327,7 +328,8 @@ export class PieceField {
     // A heading that wraps is a short turn, not a full spin.
     const turned = last.yaw + atan2(sin(yaw - last.yaw), cos(yaw - last.yaw))
     const { height: y, pitch, roll } = terrainPose(x, z, turned, this.tilts)
-    const chassis = { x, z, yaw: turned, y, pitch, roll }
+    // The others are recordings, which nothing can hold up.
+    const chassis = { x, z, yaw: turned, y, pitch, roll, firm: i > 0 }
     // A new recording puts its robots somewhere else. Do not sweep the field.
     if (abs(x - last.x) + abs(z - last.z) > 0.5)
       this.world.swapRobot(i, robot.spec, robot.joints, chassis)

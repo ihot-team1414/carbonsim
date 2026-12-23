@@ -93,6 +93,18 @@ export function motor(
 export type Base = { x: number; z: number; yaw: number }
 export type Twist = { vx: number; vz: number; omega: number }
 export const stop: Twist = { vx: 0, vz: 0, omega: 0 }
+/** How far something held a chassis back from where it was driven. */
+export type Shove = Base
+/** Move a chassis to where it was really able to go within some seconds, and take
+ *  away the speed it lost on the way. */
+export function brace(b: Base & Twist, { x, z, yaw }: Shove, seconds: number) {
+  b.x += x
+  b.z += z
+  b.yaw += yaw
+  b.vx += x / seconds
+  b.vz += z / seconds
+  b.omega += yaw / seconds
+}
 export const origin: Base = { x: 0, z: 0, yaw: 0 }
 export function local(vx: number, vz: number, yaw: number) {
   return [cos(yaw) * vx + sin(yaw) * vz, -sin(yaw) * vx + cos(yaw) * vz]

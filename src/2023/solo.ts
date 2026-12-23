@@ -1,7 +1,7 @@
 // Driving by hand. The arm, the wheels and the alignment are multiplayer's, on
 // the robot of a field that Auto can carry on with. The chassis stays with
 // whoever steps it, so this only hears where it went.
-import type { Body, Twist } from '../../shared/physics'
+import { brace, type Body, type Twist } from '../../shared/physics'
 import { rotate } from '../../shared/physics/rigid/math'
 import type { RobotSpec } from '../../shared/robot'
 import { GRID } from './fieldLayout'
@@ -9,7 +9,7 @@ import { Pieces, type FieldMemory } from './handling'
 import { clamp, RAD, thrown, type Config, type Piece, type Pose } from './kinematics'
 import { slice, type FieldEvent } from './pieceField'
 import type { Base } from './physics'
-import { preload } from './pieces/play'
+import { preload, standing } from './pieces/play'
 import { usualHold } from './pieces/technique'
 import {
   approach,
@@ -51,6 +51,8 @@ export class Solo {
   private took?: number
   private backOut?: { x: number; z: number; heading: number; since: number }
   private letGo = false
+  /** The assist drives, rather than the sticks. */
+  private steered = false
   private speed: [number, number] = [0, 0]
   private seen: number
 
@@ -193,11 +195,12 @@ export class Solo {
       const dx = item.x - b.x,
         dz = item.z - b.z
       const distance = hypot(dx, dz)
-      if (distance > least || dx * cos(b.yaw) + dz * sin(b.yaw) < 0.24) continue
-      const same = this.goal?.item === item.id ? this.goal.heading : atan2(dz, dx)
-      for (const heading of headings(item, same)) {
+      const last = this.goal?.item === item.id ? this.goal : undefined
+      const ahead = dx * cos(b.yaw) + dz * sin(b.yaw)
+      if (distance > least || (ahead < 0.24 && !last?.oneWay)) continue
+      for (const heading of headings(item, last?.heading ?? atan2(dz, dx))) {
         const goal = floorGoal(item, heading, spec)
-        if (!goal || cos(goal.yaw - b.yaw) < 0.6) continue
+        if (!goal || (!goal.oneWay && cos(goal.yaw - b.yaw) < 0.6)) continue
         best = goal
         least = distance
         break
@@ -210,6 +213,7 @@ export class Solo {
     const { hand, field } = this
     const { time } = field
     const previous = this.goal
+    this.steered = false
     const { held } = this
     if (this.backOut && input.align)
       return { vx: -cos(this.backOut.heading), vz: -sin(this.backOut.heading), omega: 0 }
@@ -228,6 +232,8 @@ export class Solo {
       this.again = true
       hand.retry()
     }
+    // With the arm on its way up there has to be room for it.
+    if (held && hand.task === goal.task && !hand.ready) this.committed = false
     // Look once the arm is up, and not again on the way in.
     if (!this.committed) this.aimed = this.trimmed(goal)
     const run = approach(
@@ -240,6 +246,7 @@ export class Solo {
     if (run.committed && !this.committed) this.since = time
     if (run.committed) this.again = false
     this.committed = run.committed
+    this.steered = true
     return run.cmd
   }
 
@@ -247,12 +254,17 @@ export class Solo {
     const { hand } = this
     if (!hand.how) return
     const goal = this.nearest(b)
-    if (!goal) return
+    // Over the wrong end of a fallen cone, the hand stays up.
+    if (!goal || (goal.oneWay && cos(goal.yaw - b.yaw) < 0.86)) return
     if (hand.task === 'ground')
       hand.aim('ground', hand.piece, goal.how !== hand.how && goal.item !== undefined)
     const dx = goal.at.x - b.x,
       dz = goal.at.z - b.z
-    return { gap: dx * cos(b.yaw) + dz * sin(b.yaw), across: dz * cos(b.yaw) - dx * sin(b.yaw) }
+    return {
+      gap: dx * cos(b.yaw) + dz * sin(b.yaw),
+      across: dz * cos(b.yaw) - dx * sin(b.yaw),
+      free: !this.steered,
+    }
   }
 
   /** In place for letting go at a node. */
@@ -263,8 +275,10 @@ export class Solo {
     return hand.ready && settled({ x, z, yaw, vx, vz, omega: 0, mass: 0, half: 0 }, aimed)
   }
 
-  /** Bring arm, wheels and pieces up to where the robots are now. */
+  /** Bring arm, wheels and pieces up to where the robots are now. An arm against
+   *  something solid holds `own` back, which is changed in place. True if so. */
   advance(dt: number, own: Body, peers: readonly Base[]) {
+    let held = false
     const { pieces, hand, field } = this
     pieces.behind += dt
     this.speed = [own.vx, own.vz]
@@ -274,13 +288,9 @@ export class Solo {
         hand.release(field.time)
         this.letGo = false
       }
-      const item = hand.exit?.item
-      const clings =
-        item !== undefined &&
-        field.world.touching(item).some((t) => t.type === 'robot' && t.id === 0)
       // The hand goes by where the robot stands now, before this slice moves it.
       const sight = this.held ? undefined : this.sight(field.robot.chassis)
-      hand.update(field.time, sight, clings)
+      hand.update(field.time, sight, standing([field.board], field.world, field.robot.chassis))
       const chute = hand.task === 'single' && !this.held && sight
       const { reach = 0, past = 0 } = hand.how ?? {}
       const there =
@@ -297,11 +307,17 @@ export class Solo {
         peers: peers.map(({ x, z, yaw }) => ({ x, z, yaw })),
         ...(chute && sight.gap < 2.4 && { cone: there ? 'ready' : 'coming' }),
       })
+      const { shove } = field.robot
+      if (shove) {
+        brace(own, shove, slice)
+        held = true
+      }
       // A robot that was put down somewhere else is a new one to the world.
       hand.rigid = field.robot
       hand.feel(field.time)
       this.take()
     }
+    return held
   }
   /** Carry a new piece off once the wheels have a firm hold of it. */
   private take() {
@@ -319,6 +335,7 @@ export class Solo {
       this.took = undefined
       this.goal = undefined
       this.committed = false
+      if (hand.crooked && hand.task !== 'stow') return hand.release(time, true)
       // Folding up right at a tray or a chute would drag the piece into it.
       if (hand.task === 'shelf' || hand.task === 'single')
         this.backOut = { x, z, heading: yaw, since: time }

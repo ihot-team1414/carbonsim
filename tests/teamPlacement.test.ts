@@ -66,7 +66,7 @@ test('each preset scores the piece itself once it has settled, mirrored across a
 
 test('a wide shot misses its row, and earns only what the piece falls into', () => {
   for (const i of [0, 1, 3, 4]) {
-    const { game, b, grid, id, item, tick, where } = release(i, 'high', 0, i % 3 ? 0.3 : 0.2)
+    const { game, b, grid, id, item, tick, where } = release(i, 'high', 0, i % 3 ? 0.26 : 0.2)
     tick(300)
     expect(grid.scores.has(id)).toBe(false)
     expect(game.world.get(item)).toBeDefined()

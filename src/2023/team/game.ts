@@ -1,7 +1,7 @@
 import type { RobotSpec } from '../../../shared/robot'
 import { RigidWorld, type SavedWorld } from '../../../shared/physics/rigid'
 import { rotate } from '../../../shared/physics/rigid/math'
-import { DriveWorld, stop, swerve, type Body, type Twist } from '../../../shared/physics'
+import { brace, DriveWorld, stop, swerve, type Body, type Twist } from '../../../shared/physics'
 import type { Point } from '../../../shared/planning'
 import { Docking, docked, endgame, returnTime } from './balance'
 import { ZebraPilot } from './zebraPilot'
@@ -11,8 +11,8 @@ import { stationTilts, levelLimit, terrainPose } from '../terrain'
 import { STEP, clamp, type Piece, type Pose } from '../kinematics'
 import { Grid, matches, nodeInfo } from './grid'
 import { chargedUp, stationPoses } from '../pieces'
-import { Board, HumanPlayers, preload, stage } from '../pieces/play'
-import { carryPose, rigged, runUp, technique, usualHold } from '../pieces/technique'
+import { Board, HumanPlayers, preload, stage, standing } from '../pieces/play'
+import { carryPose, rigged, technique, usualHold } from '../pieces/technique'
 import { alliances } from '../pieces/field'
 import { lineup } from '../robots/lineup'
 import { bit, Operator, type DriverInput } from './controls'
@@ -25,6 +25,7 @@ import {
   chuteGoal,
   delta,
   dock,
+  facing,
   field,
   floorGoal,
   gridGoal,
@@ -34,6 +35,7 @@ import {
   pickup,
   placement,
   reflect,
+  runFor,
   settled,
   shelfGoal,
   shelves,
@@ -221,6 +223,17 @@ type Control = {
 }
 const keyOf = (g: Goal) =>
   g.id !== undefined ? `node ${g.id}` : g.item !== undefined ? `item ${g.item}` : g.task + g.piece
+const doing: Record<Task, string> = {
+  stow: 'Stowing',
+  single: 'Single substation',
+  high: 'High node',
+  mid: 'Mid node',
+  hybrid: 'Hybrid',
+  shelf: 'Double substation',
+  ground: 'Ground intake',
+}
+const cramped = 'Back up · no room for the arm'
+const facesAway = 'Cone faces away · hold align'
 const defaultPlayers = {}
 const firmUp = 0.1 // s with a piece in the hand before the arm moves away
 const settle = 0.6 // s for the wheels to take hold of a preload, before kickoff
@@ -477,15 +490,7 @@ export class TeamGame {
     b.task = task
     if (before === task) return
     this.control[i].stable = 0
-    b.status = {
-      stow: 'Stowing',
-      single: 'Single substation',
-      high: 'High node',
-      mid: 'Mid node',
-      hybrid: 'Hybrid',
-      shelf: 'Double substation',
-      ground: 'Ground intake',
-    }[task]
+    b.status = doing[task]
   }
   /** Nodes with a stray piece in the way, as of the last tick. */
   private blocked = [new Set<number>(), new Set<number>()]
@@ -649,7 +654,8 @@ export class TeamGame {
   /** What lies ahead of the hand, for deciding when to bring the arm down. */
   private sight(i: number): Sight | undefined {
     const b = this.robots[i],
-      { hand, assist, goal } = this.control[i]
+      { hand, assist, goal, aligning, guided } = this.control[i]
+    const free = !aligning && !guided
     const { task, piece, how } = hand
     if (!how) return
     const along = (at: { x: number; z: number }, heading: number) => {
@@ -657,14 +663,20 @@ export class TeamGame {
         s = sin(heading)
       const dx = at.x - b.x,
         dz = at.z - b.z
-      return { gap: dx * c + dz * s, across: dz * c - dx * s }
+      return { gap: dx * c + dz * s, across: dz * c - dx * s, free }
     }
     const heading = b.yaw + (how.rear ? PI : 0)
     const known = [assist, goal].find((g) => g?.task === task && g.piece === piece)
     if (known) {
+      // On the way round to the point of a fallen cone, keep the hand up.
+      const ahead = !known.oneWay || cos(heading - known.heading) > 0.86
+      if (!ahead && !aligning) {
+        b.status = facesAway
+        return
+      }
       if (task === 'ground')
         this.arm(i, task, piece, known.how === technique(hand.spec, 'fallen', piece))
-      return along(known.at, heading)
+      return ahead ? along(known.at, heading) : undefined
     }
     if (task === 'shelf') return along(shelfGoal(i, piece, hand.spec)!.at, heading)
     if (task === 'single') return along(chuteGoal(i, hand.spec)!.at, heading)
@@ -674,9 +686,15 @@ export class TeamGame {
       if (item.piece !== piece) continue
       const seen = along(item, heading)
       if (seen.gap < 0.2 || seen.gap > 1.6 || abs(seen.across) > 0.3) continue
+      // Down on the wrong end of a fallen cone, the hand would only roll it away.
+      if (!facing(item, heading)) {
+        b.status = facesAway
+        continue
+      }
       if (best && best.gap <= seen.gap) continue
       best = { ...seen, fallen: item.point !== undefined }
     }
+    if (best && b.status === facesAway) b.status = doing[task]
     if (best && best.gap > how.reach) this.arm(i, 'ground', piece, best.fallen)
     return best
   }
@@ -691,11 +709,7 @@ export class TeamGame {
       } else if (hand.ready) this.release(i)
     }
     const exiting = !!hand.exit
-    const placed = hand.exit && c.shot?.item
-    const clings =
-      placed !== undefined &&
-      this.world.touching(placed).some((t) => t.type === 'robot' && t.id === i)
-    hand.update(this.time, this.sight(i), clings)
+    hand.update(this.time, this.sight(i), standing(this.boards, this.world, b))
     if (exiting && !hand.exit) {
       b.task = hand.task
       // Only now is the piece on its own.
@@ -705,6 +719,9 @@ export class TeamGame {
     // a loaded wrist returning through the same space after a pickup.
     const past = hand.overhang - b.half
     b.limited = past > (b.limited ? 0.1 : 0.14)
+    // Say why an arm stands still, and take that back once it moves.
+    if (hand.waiting && !hand.exit) b.status = cramped
+    else if (b.status === cramped) b.status = doing[b.task]
     if (b.task === 'stow' && b.status === 'Stowing' && hand.ready) b.status = 'Stowed'
   }
 
@@ -752,6 +769,12 @@ export class TeamGame {
       c = this.control[i]
     c.took = undefined
     if (levels.includes(b.task as (typeof levels)[number])) return
+    if (c.hand.crooked) {
+      // No good for any node like this. Give it back and take it the right way.
+      this.release(i, true)
+      b.status = 'Cone was sideways'
+      return
+    }
     // Folding up right at a tray or a chute would drag the piece into it.
     if (b.task === 'shelf' || b.task === 'single') {
       const heading = b.yaw + (c.hand.how?.rear ? PI : 0)
@@ -878,11 +901,7 @@ export class TeamGame {
       (!scored.includes('cone') || scored.at(-1) === 'cube')
     const candidates = this.floor
       .filter((f) => (f.piece === 'cube' ? takeCube : takeCone) && f.id !== c.dropped)
-      .filter(
-        (f) =>
-          this.mayTake(i, f) &&
-          (manualOperator ? f.piece === desired : !preferCone || f.piece === 'cone'),
-      )
+      .filter((f) => this.mayTake(i, f) && (!manualOperator || f.piece === desired))
       .filter(
         (f) =>
           !this.control.some(
@@ -890,8 +909,10 @@ export class TeamGame {
           ),
       )
       .sort((a, d) => hypot(b.x - a.x, b.z - a.z) - hypot(b.x - d.x, b.z - d.z))
-    if (!manualOperator || b.task !== 'shelf')
+    const lying = (only?: Piece) => {
+      if (manualOperator && b.task === 'shelf') return
       for (const item of candidates) {
+        if (only && item.piece !== only) continue
         // A pile by the divider may have no room behind it for a chassis.
         for (const angle of headings(item, yaw + PI)) {
           const goal = floorGoal(item, angle, spec)
@@ -907,6 +928,9 @@ export class TeamGame {
           if (!busy) return goal
         }
       }
+    }
+    const near = lying(preferCone ? 'cone' : undefined)
+    if (near) return near
     let piece: Piece = manualOperator ? p : preferCone ? 'cone' : 'cube'
     const busy = (bay: Piece) =>
       this.robots.some(
@@ -926,9 +950,11 @@ export class TeamGame {
       piece === 'cone' && slot && (manualOperator || !this.queued(i, slot)) ? slot : undefined,
       manualOperator ? undefined : shelfGoal(i, piece === 'cone' ? 'cube' : 'cone', spec),
     ]
-    return feeds.find(
+    const fed = feeds.find(
       (g) => g && !this.shunned(i, g) && (manualOperator || this.useful(i, g.piece)),
     )
+    // No cone to be had after all. A cube is better than standing about.
+    return fed ?? (preferCone ? lying() : undefined)
   }
   /** Somebody nearer is on the way to the same chute. */
   private queued(i: number, slot: Goal) {
@@ -1009,7 +1035,7 @@ export class TeamGame {
       return { vx: 1.7 * side(i), vz: b.z > 3.9 ? -0.45 : 0.45, omega: 0 }
     }
     // Drive to the start of the straight run, then line up and go in.
-    const back = g.how.reach + (g.id === undefined ? runUp : gridRun(false))
+    const back = g.how.reach + runFor(g, gridRun(false))
     const stage = { x: g.at.x - back * cos(g.heading), z: g.at.z - back * sin(g.heading) }
     const targetDistance = hypot(stage.x - b.x, stage.z - b.z)
     if (c.committed || targetDistance < 0.5) {
@@ -1186,7 +1212,10 @@ export class TeamGame {
           c.again = true
           hand.retry()
         }
-        const run = approach(b, trimmed, c.committed && same, ready, c.again && same)
+        // With the arm on its way up there has to be room for it.
+        const rising = goal.id !== undefined && hand.task === goal.task && !hand.ready
+        const going = c.committed && same && !rising
+        const run = approach(b, trimmed, going, ready, c.again && same)
         if (run.committed && !c.committed) c.since = this.time
         if (run.committed || !same) c.again = false
         c.committed = run.committed
@@ -1392,6 +1421,7 @@ export class TeamGame {
     })
     this.players.step()
     this.world.advance(dt)
+    this.robots.forEach((b, i) => this.brace(b, i, dt))
     this.hear()
     this.robots.forEach((_, i) => this.feel(i))
     // A piece has to lie still for a quarter of a second to count, so there is no
@@ -1400,6 +1430,13 @@ export class TeamGame {
     const due = ++this.ticks % 3 === 0 || this.time >= duration
     if (due || this.boards.some((b) => b.strayed)) this.score()
     this.look()
+  }
+  /** An arm that is up against something holds the chassis back. */
+  private brace(b: Robot, i: number, dt: number) {
+    const robot = this.world.robots[i]
+    for (const { other, speed } of robot.clashes)
+      if (other.id !== 'carpet') this.impact(i, speed, true)
+    if (robot.shove) brace(b, robot.shove, dt)
   }
   /** Tell the player at each chute when a cone is wanted, and when the hand is
    *  there to take it. */

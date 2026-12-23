@@ -85,6 +85,9 @@ export type RobotSpec = {
   mass: number
   joints: readonly Joint[]
   colliders: readonly LinkCollider[]
+  /** What else sticks out of the mechanism. It stops the arm at the field and at
+   *  other robots, like the colliders do, but no piece meets it. */
+  shell?: readonly LinkCollider[]
   rollers: readonly Roller[]
   pockets: readonly Pocket[]
   /** Values for the driven joints in order. The season names its poses. */
@@ -156,7 +159,7 @@ export function checkRobot(spec: RobotSpec) {
       problems.push(`${j.id} has unusable limits`)
     seen.add(j.id)
   }
-  for (const part of [...spec.colliders, ...spec.rollers, ...spec.pockets])
+  for (const part of [...spec.colliders, ...(spec.shell ?? []), ...spec.rollers, ...spec.pockets])
     if (!seen.has(part.link)) problems.push(`Unknown link ${part.link}`)
   for (const r of spec.rollers) if (!unit(r.axis)) problems.push(`${r.id} needs a unit axis`)
   const driven = drivenJoints(spec)

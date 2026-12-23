@@ -10,11 +10,13 @@ import {
 import { Match, fixedAgreement, idOf, type Placement, type TeammateScore } from './match'
 import type { Traffic } from './traffic'
 import {
+  brace,
   defaultLimits,
   integrate,
   limitedTwist,
   resolveContacts,
   type Body,
+  type Shove,
 } from '../../shared/physics'
 import { STEP_SECONDS as step, odometry } from '../../shared/sim'
 import { BumperRoll, type Pressure } from './glance'
@@ -40,8 +42,16 @@ import type { Loading } from './loading'
 import { revise } from './rolling'
 import { tipFirst, type Plan } from './motion'
 import type { Driver } from './drive'
-import { pressed, Handler, memoryAt, Pieces, type FieldMemory, type PieceRecord } from './handling'
-import type { Tape } from './pieceField'
+import {
+  pressed,
+  resisted,
+  Handler,
+  memoryAt,
+  Pieces,
+  type FieldMemory,
+  type PieceRecord,
+} from './handling'
+import { slice, type Tape } from './pieceField'
 import { carrying, chute, pieceAt, turned } from './practice'
 
 const { abs, atan2, cos, sin, hypot, min, max } = Math
@@ -282,6 +292,14 @@ class World {
     private readonly strikes?: Impact[],
     private readonly recordRequests = false,
   ) {}
+  /** An arm up against something solid holds the chassis back. */
+  brace(shove: Shove) {
+    const own = this.poses?.[0]
+    if (!own) return
+    // The frame of this tick holds the same body, so the recording agrees.
+    brace(own, shove, slice)
+    this.previous[0] = own
+  }
   advance(
     own: Body,
     peers: Motion[],
@@ -713,7 +731,7 @@ export function restoreContact(original: Plan, data: ContactData) {
     const b = physical.own
     const arm = reachClock(t, 'arm', nominal)
     const joints = arm === nominal ? s.q : p.robot(arm).q
-    const q = pressed([joints[0], joints[1], joints[2], b.x, b.z], piece, t)
+    const q = resisted(pressed([joints[0], joints[1], joints[2], b.x, b.z], piece, t), piece, t)
     return {
       ...s,
       q,
@@ -1253,7 +1271,7 @@ export function observedDrive(
         (!frame.last || now - frame.last.time > 0.35)
       const coming =
         collecting && tipFirst(p.c) && progress < p.grab && progress > p.feedStart - 1.6
-      hands.advance(
+      const shove = hands.advance(
         {
           t: now,
           own: b,
@@ -1263,6 +1281,7 @@ export function observedDrive(
         },
         coming ? (linedUp && progress >= p.feedStart - chute.wait ? 'ready' : 'coming') : undefined,
       )
+      if (shove) world.brace(shove)
       // Once the wheels have closed on it, the wrist knows more than an old image.
       if (progress < p.grab) {
         const clock = (initial?.camera.elapsed ?? 0) + now

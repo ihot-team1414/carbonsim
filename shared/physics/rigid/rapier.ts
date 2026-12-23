@@ -1,6 +1,6 @@
 // The only module that builds Rapier shapes. Its types stop at world.ts.
 import R from '@dimforge/rapier3d-deterministic-compat'
-import { compose, cos, identity, normalize, sin, type Quat, type Vec3 } from './math'
+import { compose, cos, identity, normalize, sin, type Pose, type Quat, type Vec3 } from './math'
 import type { Shape, Solid } from './shapes'
 import type { Bend } from './types'
 
@@ -27,7 +27,7 @@ function ring(r: number, y: number) {
 }
 const cloud = (points: readonly Vec3[]) => new R.ConvexPolyhedron(new Float32Array(points.flat()))
 
-type Placed = { shape: R.Shape; at: Vec3; rotation: Quat }
+type Local = { shape: R.Shape; at: Vec3; rotation: Quat }
 function convex(shape: Exclude<Shape, { type: 'torus' }>): R.Shape {
   switch (shape.type) {
     case 'box': {
@@ -47,7 +47,7 @@ function convex(shape: Exclude<Shape, { type: 'torus' }>): R.Shape {
       return cloud(shape.points)
   }
 }
-function place({ shape, at = [0, 0, 0], rotation = identity }: Solid): Placed[] {
+function place({ shape, at = [0, 0, 0], rotation = identity }: Solid): Local[] {
   if (shape.type !== 'torus') return [{ shape: convex(shape), at, rotation }]
   // A ring of short capsules. Contacts see it as one tube.
   const half = (shape.radius * sin(Math.PI / sides)) / cos(Math.PI / sides)
@@ -77,6 +77,32 @@ export function colliders(solids: readonly Solid[]) {
     .map(({ shape, at, rotation }) =>
       new R.ColliderDesc(shape).setTranslation(...at).setRotation(quaternion(rotation)),
     )
+}
+/** A convex shape on its own, for asking how far it is from another. */
+export type Placed = { readonly shape: unknown; readonly pose: Pose; readonly pin?: boolean }
+export const placed = (solid: Solid & { pin?: boolean }): Placed[] =>
+  place(solid).map(({ shape, at, rotation }) => ({
+    shape,
+    pose: { position: at, rotation },
+    pin: solid.pin,
+  }))
+/** Distance between two shapes, each on a frame of its own. It is negative when
+ *  they overlap, and nothing when they are further apart than `room`. `normal`
+ *  points out of the second. */
+export function gap(a: Placed, frameA: Pose, b: Placed, frameB: Pose, room = 0) {
+  const p = compose(frameA, a.pose),
+    q = compose(frameB, b.pose)
+  const hit = (a.shape as R.Shape).contactShape(
+    vector(p.position),
+    quaternion(p.rotation),
+    b.shape as R.Shape,
+    vector(q.position),
+    quaternion(q.rotation),
+    room,
+  )
+  if (!hit) return
+  const { distance, point2: at, normal2: n } = hit
+  return { distance, at: [at.x, at.y, at.z] as Vec3, normal: [n.x, n.y, n.z] as Vec3 }
 }
 /** Join two bodies so that they bend and twist against a spring. `armA` and
  *  `armB` run from the origin of each to the joint. */
@@ -130,7 +156,7 @@ export function overlapping(solids: readonly Solid[]) {
   let pairs = overlaps.get(solids)
   if (pairs) return pairs
   const parts = solids.map((solid) => place(solid))
-  const meet = (a: Placed, b: Placed) =>
+  const meet = (a: Local, b: Local) =>
     a.shape.intersectsShape(
       vector(a.at),
       quaternion(a.rotation),

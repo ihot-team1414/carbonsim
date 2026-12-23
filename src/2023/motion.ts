@@ -40,6 +40,10 @@ import {
   limits,
   jointTime,
   CONE_REACH,
+  ROLLER_HALF_WIDTH,
+  ROLLER_RADIUS,
+  HAND,
+  CUBE_REACH,
   cubeExtent,
   fk,
   ik,
@@ -187,6 +191,7 @@ export function blocked(
   }
   if (!field) return ''
   if (!fieldClear(base, q[4], BUMPER)) return 'Field boundary'
+  if (c.facing !== undefined && overRail(q, c.facing, pose, cone)) return 'Rail'
   // Robot-plane coordinates point toward the active station. Project the
   // in-plane reach onto the normal of the actual end wall or side rail.
   // A deflected cube can be beside the chute with the wrist facing back
@@ -255,6 +260,36 @@ export function blocked(
   }
   if (loaded && obstacle(x, bottom + 0.119, 0.119 + reserve, 0.12)) return 'Piece near grid'
   return ''
+}
+const railTop = 0.508
+/** Whether the hand, or a cone in it, would go through the rail on either side of
+ *  the field when the robot faces `yaw`. It may go over the top. */
+function overRail(q: Pose, yaw: number, f: ReturnType<typeof fk>, cone: boolean) {
+  const n = sin(yaw),
+    side = ROLLER_HALF_WIDTH * abs(cos(yaw))
+  const through = (u: number, v: number, wide: number) => {
+    if (v > railTop) return false
+    const z = q[4] + (u - q[3]) * n
+    return z + wide > FIELD_MAX_Z || z - wide < FIELD_MIN_Z
+  }
+  if (abs(n) * (max(f.wx, f.mx, f.x) - q[3] + 0.15) + side + abs(q[4] - 1.26) < 4) return false
+  const pitch = f.pitch * RAD,
+    dx = cos(pitch),
+    dy = sin(pitch)
+  for (let i = 0; i <= 6; i++) {
+    const along = (i / 6) * (HAND + ROLLER_RADIUS)
+    for (const off of [-0.062, 0.062])
+      if (through(f.wx + along * dx - off * dy, f.wy + along * dy + off * dx, side)) return true
+  }
+  for (let i = 0; i <= 4; i++) {
+    const r = i / 4
+    if (through(f.wx + r * (f.ex - f.wx), f.wy + r * (f.ey - f.wy) - 0.035, 0.04)) return true
+  }
+  // The flange of a cone reaches past the wheels, and is as wide as it is tall.
+  return (
+    cone &&
+    [-0.107, 0.107].some((off) => through(f.x - off * dy, f.y + off * dx, 0.107 * abs(cos(yaw))))
+  )
 }
 function distance(a: Pose, b: Pose) {
   return hypot(
@@ -532,21 +567,36 @@ export function floorApproach(c: Config, x: number, z: number, yaw: number) {
   if (c.loose && !tipped(c)) {
     let cost = Infinity,
       choice
+    // The hand comes down beyond the piece and to both sides of it, so next to a
+    // rail it only fits square to it. Against the rail it stops a little short, and
+    // the wheels draw the piece the rest of the way.
+    const front = c.piece === 'cone' ? 0.085 : HAND + ROLLER_RADIUS - CUBE_REACH + 0.004
     for (let i = 0; i < 180; i++) {
       const yawAt = angle + (2 * Math.PI * i) / 180
-      const bx = px - r * cos(yawAt),
-        bz = pz - r * sin(yawAt)
+      const u = cos(yawAt),
+        v = sin(yawAt)
+      const side = (ROLLER_HALF_WIDTH + (c.piece === 'cone' ? 0.03 : 0.004)) * abs(u)
+      const over = max(
+        pz + front * v + side - FIELD_MAX_Z,
+        FIELD_MIN_Z - (pz + front * v - side),
+        0,
+      )
+      const short = over ? over / max(abs(v), 0.01) : 0
+      const fits = short < (c.piece === 'cone' ? 0.001 : 0.04)
+      const back = r + (fits ? short : 0)
+      const bx = px - back * u,
+        bz = pz - back * v
       if (!fieldClear(bx, bz, extent(yawAt) + 0.005) || onStation(bx, bz, yawAt)) continue
       const rotation = abs(atan2(sin(yawAt - yaw), cos(yawAt - yaw)))
-      const effort = hypot(bx - x, bz - z) + 0.36 * rotation
+      const effort = hypot(bx - x, bz - z) + 0.36 * rotation + (fits ? 4 * short : 50)
       if (effort < cost) {
         cost = effort
-        choice = { x: bx, z: bz, yaw: yawAt }
+        choice = { x: bx, z: bz, yaw: yawAt, reach: r }
       }
     }
     if (choice) return choice
   }
-  return { x: px - r * cos(angle), z: pz - r * sin(angle), yaw: angle }
+  return { x: px - r * cos(angle), z: pz - r * sin(angle), yaw: angle, reach: r }
 }
 export function floorClear(c: Config, x: number, z: number, yaw: number, incoming?: Throw) {
   const [px, , pz] = sourcePoint(c, incoming)
@@ -599,8 +649,9 @@ function pickup(
           parked,
         )
       : undefined
-  const site = catchSite ?? (floor ? floorApproach(c, from[3], from[4], yaw) : startingBase(c))
-  const reach = catchSite?.reach ?? hypot(fieldX - site.x, fieldZ - site.z)
+  const site: { x: number; z: number; yaw: number; reach?: number } =
+    catchSite ?? (floor ? floorApproach(c, from[3], from[4], yaw) : startingBase(c))
+  const reach = site.reach ?? hypot(fieldX - site.x, fieldZ - site.z)
   // A driver stops a little to one side. Thrown cubes allow for that above.
   const { x: bx, z } = catchSite ?? aside(c, site)
   if (floor && onStation(bx, z, site.yaw)) throw Error('No clear route to the piece.')
@@ -876,6 +927,18 @@ export function withdrawFrom(
   if (distance(q, final) < 1e-5) return
   const measuredExit = !fieldClear(q[3], q[4], extent(yaw))
   function retract() {
+    // Something solid can press the arm to where no plan would put it, such as
+    // against its own bumper. Fold up from there, and stay clear once it is.
+    if (force && blocked(q, c, loaded, false)) {
+      const interpolate = (s: number) => lerp(q, final, smooth(s))
+      let free = false
+      for (let i = 1; i <= 100; i++) {
+        const clear = !blocked(interpolate(i / 100), c, loaded, false)
+        if (free && !clear) throw Error('No way to fold from the measured pose.')
+        free ||= clear
+      }
+      return { interpolate, seconds: max(0.16, 1.875 * jointTime(q, final)) }
+    }
     if (!measuredExit) return transfer(c, 'Retract', search(q, final, c, loaded), loaded)
     // A nearly stowed wrist can still be moving at a handoff. Inside a
     // reserved corner allow only a direct fold entirely within the bumper.
@@ -998,6 +1061,9 @@ export function plan(
   const flight =
     'flight' in result ? result.flight : release(p, c.row, place, withdraw, req.exitSpeed)
   const phases: Phase[] = []
+  // On the carpet, the hand has to unfold and fold clear of the rail.
+  const carpet = c.source === 'floor' || thrown(c) ? { ...c, facing: pickupYaw } : c
+  let arena = carpet
   let total = 0
   if (req.brake) {
     phases.push({ ...req.brake.phase })
@@ -1044,7 +1110,7 @@ export function plan(
     })
   }
   function append(name: string, points: Pose[], loaded: boolean, seconds?: number) {
-    const path = transfer(c, name, points, loaded, seconds)
+    const path = transfer(arena, name, points, loaded, seconds)
     schedule(name, loaded, path.interpolate, path.seconds)
   }
   // Swerve may turn on the way to the pickup. Check the actual corners
@@ -1257,7 +1323,7 @@ export function plan(
       c,
       drive,
       reach,
-      (q) => !blocked(q, c, reach.loaded, true, 0.002),
+      (q) => !blocked(q, arena, reach.loaded, true, 0.002),
       req.predict,
       max(active?.cursor ?? 0, ready > drive.end ? ready - (reach.end - reach.start) : 0),
     )
@@ -1267,16 +1333,24 @@ export function plan(
   }
   function arm(name: string, to: Pose, loaded: boolean) {
     const from = last()
-    for (const margin of [0.025, 0.07, 0.135, 0.24, 0.002, 0]) {
-      try {
-        const guard = { ...c, limit: c.limit - margin, reserve: margin === 0 ? 0.003 : 0.009 }
-        if (blocked(from, guard, loaded) || blocked(to, guard, loaded)) continue
-        const path = search(from, to, guard, loaded)
-        append(name, path, loaded)
-        if (name === 'Deploy' || name === 'Approach') blend()
-        return path
-      } catch {
-        continue
+    // If there is no way that keeps clear of the rail, brush along it.
+    for (const field of arena === c ? [c] : [arena, c]) {
+      arena = field
+      for (const margin of [0.025, 0.07, 0.135, 0.24, 0.002, 0]) {
+        try {
+          const guard = {
+            ...field,
+            limit: c.limit - margin,
+            reserve: margin === 0 ? 0.003 : 0.009,
+          }
+          if (blocked(from, guard, loaded) || blocked(to, guard, loaded)) continue
+          const path = search(from, to, guard, loaded)
+          append(name, path, loaded)
+          if (name === 'Deploy' || name === 'Approach') blend()
+          return path
+        } catch {
+          continue
+        }
       }
     }
     throw Error(
@@ -1507,6 +1581,7 @@ export function plan(
       ? -req.throwElapsed
       : max(0, tipsIn(c) ? intakeStart - chuteLead : intakeStart)
   const driveStart = total
+  arena = c
   let route: Pose[] = [dock, place],
     deploy = Infinity
   if (req.mode !== 'pickup') {
@@ -1564,6 +1639,7 @@ export function plan(
   }
   if (roundTrip) {
     goToPickup('Return')
+    arena = carpet
     arm('Approach', above, false)
   }
   if (p === 'cube' && (incoming || c.source === 'floor')) {

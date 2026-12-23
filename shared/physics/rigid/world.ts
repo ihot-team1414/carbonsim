@@ -16,6 +16,7 @@ import {
   type Quat,
   type Vec3,
 } from './math'
+import { Clashes, obstacle, type Clash, type Swing } from './clash'
 import { Mechanism, type Chassis, type MechanismState } from './mechanism'
 import {
   assertLoaded,
@@ -240,6 +241,7 @@ export class RigidWorld {
     this.rate = spec.rate ?? 120
     this.dt = 1 / this.rate
     this.areas = (spec.regions ?? []).map(area)
+    this.clashes = new Clashes(spec.fixtures)
     if (saved) {
       this.world = R.World.restoreSnapshot(saved.bodies)
       this.live = structuredClone(saved.live) as Live
@@ -673,16 +675,26 @@ export class RigidWorld {
     for (const { motion } of this.live.robots) motion.due = count
     for (const fixture of this.live.fixtures.values()) if (fixture.due) fixture.due = count
     const knocks: Knock[] = []
+    const bumped: Clash[][] = []
     for (let i = 0; i < count; i++) {
       this.step()
       knocks.push(...this.knocks)
+      this.bumped.forEach((met, id) => {
+        const all = (bumped[id] ??= [])
+        for (const clash of met) {
+          const old = all.findIndex((c) => c.link === clash.link && c.other.id === clash.other.id)
+          if (old < 0) all.push(clash)
+          else if (all[old].speed < clash.speed) all[old] = clash
+        }
+      })
     }
+    this.bumped = bumped
     return (this.knocks = knocks)
   }
 
   step() {
     this.moveFixtures()
-    const shafts = this.live.robots.map((robot, i) => this.moveRobot(robot, i))
+    const shafts = this.moveRobots()
     const around = shafts.map(surround)
     for (const record of this.live.pieces.values())
       if (record.solids) this.pressSolids(record, record.solids, shafts, around)
@@ -757,20 +769,60 @@ export class RigidWorld {
     }
   }
 
-  private moveRobot(robot: RobotState, id: number) {
-    const spec = this.specs[id]
-    const mechanism = mechanismOf(spec)
-    const { motion } = robot
-    this.feedWheels(robot, id)
-    mechanism.advance(motion, this.dt)
-    robot.bodies.forEach((handle, i) => {
-      if (handle === undefined) return
-      const { position, rotation } = motion.to[i]
-      const body = this.world.getRigidBody(handle)
-      body.setNextKinematicTranslation(vector(position))
-      body.setNextKinematicRotation(quaternion(rotation))
+  private moveRobots() {
+    const robots = this.live.robots.map(({ motion }, id) => ({
+      motion,
+      mechanism: mechanismOf(this.specs[id]),
+    }))
+    const before = robots.map(({ motion, mechanism }, id) => {
+      const { chassis } = motion,
+        q = motion.axes.map((a) => a.q)
+      this.feedWheels(this.live.robots[id], id)
+      mechanism.advance(motion, this.dt)
+      return { chassis, q }
     })
-    return mechanism.rollers(motion, this.dt)
+    // Arms stop at whatever is solid, before a piece sees where they went.
+    this.bumped = this.clashes.settle(robots, before, this.dt, this.fixtureAt)
+    return robots.map(({ motion, mechanism }, id) => {
+      this.live.robots[id].bodies.forEach((handle, i) => {
+        if (handle === undefined) return
+        const { position, rotation } = motion.to[i]
+        const body = this.world.getRigidBody(handle)
+        body.setNextKinematicTranslation(vector(position))
+        body.setNextKinematicRotation(quaternion(rotation))
+      })
+      return mechanism.rollers(motion, this.dt)
+    })
+  }
+  private clashes: Clashes
+  /** What each robot ran into during the last step or advance. */
+  private bumped: Clash[][] = []
+  private fixtureAt = (id: string) => this.live.fixtures.get(id)?.from
+  /** Used by RigidRobot. */
+  clashesOf(id: number): readonly Clash[] {
+    return this.bumped[id] ?? []
+  }
+  /** Used by RigidRobot. */
+  canSwing(id: number, to: readonly number[], { carry = true, avoid = [], ...swing }: Reach = {}) {
+    const { motion, holds } = this.live.robots[id]
+    const held = carry
+      ? holds.flatMap(({ piece, link, rest }) => {
+          const spec = this.piece(this.live.pieces.get(piece)!.state.kind)
+          if (spec.chain) return []
+          // As in the layers above, a post goes up inside a hollow piece.
+          if (!spec.cavity) return [{ link, rest, solids: spec.body }]
+          return [
+            { link, rest, solids: spec.body, pin: false },
+            { link, rest, solids: spec.cavity, pin: true },
+          ]
+        })
+      : []
+    const beside = avoid.flatMap((piece) => {
+      const state = this.live.pieces.get(piece)?.state
+      return state ? obstacle(this.piece(state.kind).body, piece, state) : []
+    })
+    const mechanism = mechanismOf(this.specs[id])
+    return this.clashes.clear({ mechanism, motion }, to, { ...swing, held, beside }, this.fixtureAt)
   }
 
   private loaded = new Set<Shaft>()
@@ -2115,6 +2167,13 @@ export class RigidWorld {
   }
 }
 
+/** What to assume about a swing of the arm. */
+export type Reach = Omit<Swing, 'held' | 'beside'> & {
+  /** Leave out the piece in the hand. */
+  carry?: boolean
+  /** Pieces to stay clear of as well as the field. */
+  avoid?: readonly number[]
+}
 const probe: Surface = { d: 0, x: 0, y: 0, z: 0, part: 0 }
 const areas = new WeakMap<Region, Area>()
 type Area = Region & { contains: (point: Vec3) => boolean }
@@ -2215,6 +2274,16 @@ export class RigidRobot {
     })
     if (together) this.mechanism.together(motion.axes, pace)
   }
+  /** Stop every joint as soon as it can, and stay there. */
+  hold() {
+    const { motion } = this.state
+    motion.follow = undefined
+    motion.axes.forEach((axis, i) => {
+      const { min, max, acceleration } = this.mechanism.driven[i]
+      const rest = (axis.speed * Math.abs(axis.speed)) / (2 * acceleration * (axis.pace ?? 1) ** 2)
+      axis.goal = clamp(axis.q + rest, min, max)
+    })
+  }
   /** Joint positions at the end of the next step or advance, for a caller that
    *  plans its own arm motion. */
   follow(q: readonly number[]) {
@@ -2284,5 +2353,24 @@ export class RigidRobot {
   }
   link(id: string): Pose {
     return this.state.motion.to[this.mechanism.indexOf(id)]
+  }
+
+  /** What its arm ran into during the last step or advance: the field, or another
+   *  robot. An arm is as solid as they are, so it stops there. */
+  get clashes() {
+    return this.world.clashesOf(this.id)
+  }
+  /** How far that held the chassis back from where it was driven, in metres and
+   *  radians. Hand it to the drive solver, or it keeps pushing. */
+  get shove(): { x: number; z: number; yaw: number } | undefined {
+    const { chassis, target, due, leaning } = this.state.motion
+    if (due || !leaning) return
+    const [x, z, yaw] = [chassis.x - target.x, chassis.z - target.z, chassis.yaw - target.yaw]
+    return x || z || yaw ? { x, z, yaw } : undefined
+  }
+  /** Whether the arm could go straight to a pose from here, with what it holds,
+   *  and stay clear of the field. */
+  canSwing(pose: string | readonly number[], reach?: Reach) {
+    return this.world.canSwing(this.id, jointsOf(this.spec, pose), reach)
   }
 }

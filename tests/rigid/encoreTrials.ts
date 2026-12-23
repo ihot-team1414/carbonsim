@@ -63,7 +63,7 @@ export function cycle(goal: 'speaker' | 'amp', side: number, error: number): Sho
   // It shoots over its back, so it faces away from the goal.
   const stop = speaker
     ? { x: 1.42 + error, z: SPEAKERS.blue.z + error, yaw: 0 }
-    : { x: AMPS.blue.x + error, z: 0.46, yaw: -Math.PI / 2 }
+    : { x: AMPS.blue.x + error, z: 0.475, yaw: -Math.PI / 2 }
   const start = speaker ? { ...stop, x: 2.6, yaw: 0 } : { ...stop, z: 3, yaw: -Math.PI / 2 }
   const [fx, fz] = speaker ? [1, 0] : [0, -1]
   const id = world.add('note', {

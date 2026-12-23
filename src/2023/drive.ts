@@ -14,7 +14,16 @@ import {
   type Config,
   type Pose,
 } from './motion'
-import { swerve, driveDemand, chassis, stop, origin, weights, type Twist } from './physics'
+import {
+  swerve,
+  driveDemand,
+  chassis,
+  stop,
+  origin,
+  weights,
+  type Base,
+  type Twist,
+} from './physics'
 const { abs, sin, cos, min, max, hypot } = Math
 export const INCH = 0.0254
 export { extent }
@@ -123,6 +132,13 @@ export class Driver {
         : swerve(this.twist, b.yaw)
     this.moved = true
     this.pose = { x: b.x, z: b.z, yaw: Math.atan2(sin(b.yaw), cos(b.yaw)) }
+  }
+  /** Take over where a contact left the chassis, and how fast. */
+  bump({ x, z, yaw, vx, vz, omega }: Base & Twist) {
+    this.moved = true
+    this.pose = { x, z, yaw: Math.atan2(sin(yaw), cos(yaw)) }
+    this.twist = { vx, vz, omega }
+    this.wheels = swerve(this.twist, yaw)
   }
   /** The robot as it stands, folded unless the operator has it reaching. */
   sample(joints: readonly number[] = folded()) {

@@ -2,7 +2,19 @@
 // every link reports where it is at both ends of a step, so its colliders and
 // wheels meet a piece at their real speed.
 import { drivenJoints, type RobotSpec, type Vec3 } from '../../robot'
-import { add, clamp, compose, identity, multiply, rotate, turn, type Pose, type Quat } from './math'
+import {
+  add,
+  clamp,
+  compose,
+  cross,
+  dot,
+  identity,
+  multiply,
+  rotate,
+  turn,
+  type Pose,
+  type Quat,
+} from './math'
 import type { Shaft } from './wheels'
 
 /** Chassis pose from the drive solver. Yaw turns +X toward +Z. The rest is for
@@ -14,6 +26,8 @@ export type Chassis = {
   y?: number
   pitch?: number
   roll?: number
+  /** It goes exactly here, whatever is in the way, as a recording does. */
+  firm?: boolean
 }
 
 const axisY: Vec3 = [0, 1, 0]
@@ -43,6 +57,24 @@ export type MechanismState = {
   /** World poses by link index at the start and the end of the step. */
   from: Pose[]
   to: Pose[]
+  /** Something solid held a joint or the chassis back in the last step. */
+  leaning?: boolean
+  /** It has yet to catch up with the positions it follows. */
+  late?: boolean
+}
+
+function sizeOf(shape: RobotSpec['colliders'][number]['shape']) {
+  const length = (v: Vec3) => Math.sqrt(dot(v, v))
+  switch (shape.type) {
+    case 'box':
+      return length(shape.half)
+    case 'ball':
+      return shape.radius
+    case 'cylinder':
+      return Math.sqrt(shape.halfHeight ** 2 + shape.radius ** 2)
+    case 'hull':
+      return Math.max(...shape.points.map(length))
+  }
 }
 
 const stall = 80 // N at the tread. Estimate for a small brushless motor at 30 A.
@@ -65,6 +97,8 @@ export class Mechanism {
     offset: number
   }[]
   private readonly axles: { link: number; at: Vec3; axis: Vec3 }[]
+  /** Farthest anything moves for each radian or metre of a driven joint. */
+  private readonly sweep: number[]
   constructor(readonly spec: RobotSpec) {
     this.links = ['base', ...spec.joints.map((j) => j.id)]
     this.driven = drivenJoints(spec)
@@ -84,6 +118,47 @@ export class Mechanism {
       at: r.at,
       axis: rotate(r.rotation ?? identity, r.axis),
     }))
+    const size = (v: Vec3) => Math.sqrt(dot(v, v))
+    // From each link's own frame to the far end of whatever it carries.
+    const far = this.links.map(() => 0)
+    const parts = [
+      ...[...spec.colliders, ...(spec.shell ?? [])].map((c) => ({ ...c, size: sizeOf(c.shape) })),
+      ...spec.rollers.map((r) => ({ ...r, size: Math.max(...r.wheels.map(Math.abs)) + r.radius })),
+    ]
+    for (const p of parts)
+      far[index.get(p.link)!] = Math.max(far[index.get(p.link)!], size(p.at) + p.size)
+    for (let k = spec.joints.length - 1; k >= 0; k--) {
+      const j = spec.joints[k],
+        parent = index.get(j.parent ?? 'base')!
+      const out = j.type === 'prismatic' ? Math.max(Math.abs(j.min), Math.abs(j.max)) : 0
+      far[parent] = Math.max(far[parent], size(j.origin) + out + far[k + 1])
+    }
+    this.sweep = this.driven.map(() => 0)
+    const share: [number, number][] = []
+    this.joints.forEach((j, k) => {
+      const [i, ratio] = j.source < 0 ? [-1 - j.source, 1] : share[j.source]
+      share.push([i, ratio * (j.source < 0 ? 1 : j.ratio)])
+      this.sweep[i] += Math.abs(share[k][1]) * (j.slides ? 1 : far[k + 1])
+    })
+    this.shares = share
+  }
+  private readonly shares: [number, number][]
+  /** Metres a point on a link moves along a direction for each unit of every
+   *  driven joint, from the link poses. */
+  leverage(links: readonly Pose[], link: number, at: Vec3, along: Vec3) {
+    const found = this.driven.map(() => 0)
+    for (let k = link - 1; k >= 0; k = this.joints[k].parent - 1) {
+      const { slides, parent } = this.joints[k]
+      const axis = rotate(links[parent].rotation, this.joints[k].axis)
+      const [i, ratio] = this.shares[k]
+      const way = slides ? axis : cross(axis, add(at, links[k + 1].position, -1))
+      found[i] += ratio * dot(way, along)
+    }
+    return found
+  }
+  /** The most any part can travel between two sets of joints, metres. */
+  swing(a: readonly number[], b: readonly number[]) {
+    return this.sweep.reduce((s, r, i) => s + r * Math.abs(b[i] - a[i]), 0)
   }
 
   indexOf(link: string) {
@@ -138,13 +213,17 @@ export class Mechanism {
         roll: toward(a.roll, b.roll),
       }
     }
+    let behind = false
     s.axes.forEach((axis, i) => {
       const { min, max } = this.driven[i]
       const { pace = 1 } = axis
       const rate = this.driven[i].rate * pace,
         acceleration = this.driven[i].acceleration * pace * pace
       if (s.follow) {
-        const next = s.due > 1 ? axis.q + (s.follow[i] - axis.q) / s.due : s.follow[i]
+        let next = s.due > 1 ? axis.q + (s.follow[i] - axis.q) / s.due : s.follow[i]
+        // An arm that was held back catches up as fast as its motors can.
+        if (s.late) next = axis.q + clamp(next - axis.q, -rate * dt, rate * dt)
+        behind ||= Math.abs(s.follow[i] - next) > rate * dt
         axis.speed = (next - axis.q) / dt
         axis.q = axis.goal = next
         return
@@ -161,6 +240,7 @@ export class Mechanism {
         axis.speed = 0
       } else axis.q = next
     })
+    if (s.leaning || !behind) s.late = s.leaning
     if (s.due > 0) s.due--
     if (!s.due) s.follow = undefined
     s.drive = s.output.map((v, i) => v + clamp(s.command[i] - v, -dt / spinUp, dt / spinUp))

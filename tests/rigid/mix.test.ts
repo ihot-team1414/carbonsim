@@ -58,10 +58,11 @@ test('Carbon drives over a flat Note in every pose but the low and level one', (
 })
 
 test('Carbon can pinch the top of a Note leaning on a wall if its wheels run slowly', () => {
-  for (const shift of [-0.04, -0.03, -0.015, 0])
+  // The hand is as solid as the wall, so it has to come down short of it.
+  for (const shift of [-0.06, -0.05, -0.04, -0.03])
     for (const side of [0, 0.1]) {
       const note = offer('against a wall', { side, shift, output: 0.3 })
-      const label = `${side} m off centre, ${shift} m past it`
+      const label = `${side} m off centre, ${-shift} m short of it`
       expect(note.held && note.lifted, label).toBeTrue()
       expect(note.grip, label).toBeGreaterThan(10 * 0.235 * 9.80665)
     }

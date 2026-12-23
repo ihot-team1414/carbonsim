@@ -1,7 +1,7 @@
 // One robot, some pieces and a field, run as a repeatable experiment. The start
 // and the list of commands are the whole state: the same two always give the
 // same run, so it can be rewound, repeated, or tried again on another piece.
-import { DriveWorld, stop, type Body } from '../../shared/physics'
+import { brace, DriveWorld, stop, type Body } from '../../shared/physics'
 import {
   RigidWorld,
   Track,
@@ -252,6 +252,7 @@ export class Sim {
     this.drive.step([this.body], [command], this.world.dt)
     robot.drive(this.pose())
     this.world.step()
+    if (robot.shove) brace(this.body, robot.shove, this.world.dt)
     this.step++
     this.length = Math.max(this.length, this.step)
     this.notice(holding, before, wheels)

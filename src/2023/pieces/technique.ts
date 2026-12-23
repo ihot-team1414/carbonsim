@@ -3,13 +3,16 @@
 // and the physics decides whether it works. tools/robots/practice.ts finds the
 // numbers the way a drive team does, by trying, and tests/rigid/robotTrials.ts
 // measures them.
+import { Vector3 } from 'three'
 import {
-  drivenJoints,
+  mounted,
+  solveLinks,
   type Pocket,
   type Quat,
   type RobotSpec,
   type Vec3,
 } from '../../../shared/robot'
+import { shells } from '../robots/shells'
 import { drills, seats } from './drills'
 import { ejectOutput, handles, poseName, strokeFor, type Kind, type Task } from './play'
 
@@ -96,6 +99,7 @@ export function rigged(spec: RobotSpec): RobotSpec {
 export function rigWith(spec: RobotSpec, found?: Record<string, Seat>): RobotSpec {
   let rig: RobotSpec = {
     ...spec,
+    shell: shells[spec.id],
     pockets: spec.pockets.map((p): Pocket => {
       const seat = found?.[p.piece]
       return seat ? { ...p, at: seat.at, rotation: seat.rotation ?? p.rotation } : p
@@ -158,10 +162,58 @@ export function untried(spec: RobotSpec, job: Job, kind: Kind): Drill | undefine
   }
 }
 
-/** Whether the arm has come by a waypoint. It may cut the corner a little rather
- *  than stop there. */
-export const passed = (spec: RobotSpec, joints: readonly number[], via: readonly number[]) =>
-  drivenJoints(spec).every((j, i) => Math.abs(joints[i] - via[i]) < Math.min(0.12 * j.rate, 0.25))
+const spans = new WeakMap<RobotSpec, Map<readonly number[], number>>()
+/** How far out from the middle of the chassis the arm reaches in a pose, below the
+ *  top of the field's rail. Whatever is lower than that cannot go over it. */
+export function lowReach(spec: RobotSpec, pose: readonly number[]) {
+  const known = spans.get(spec) ?? new Map<readonly number[], number>()
+  spans.set(spec, known)
+  let far = known.get(pose)
+  if (far !== undefined) return far
+  far = spec.half
+  const links = solveLinks(spec, pose)
+  const sizes = [
+    ...[...spec.colliders, ...(spec.shell ?? [])].map((c) => {
+      const { shape } = c
+      const half: Vec3 =
+        shape.type === 'box'
+          ? shape.half
+          : shape.type === 'cylinder'
+            ? [shape.radius, shape.halfHeight, shape.radius]
+            : shape.type === 'ball'
+              ? [shape.radius, shape.radius, shape.radius]
+              : [0, 0, 0]
+      return { part: c, half }
+    }),
+    ...spec.rollers.map((r) => ({ part: r, half: [r.radius, r.radius, r.radius] as Vec3 })),
+  ]
+  for (const { part, half } of sizes) {
+    if (part.link === 'base') continue
+    const at = mounted(links, part)
+    for (let i = 0; i < 8; i++) {
+      const [a, b, c] = half.map((v, k) => (i & (1 << k) ? v : -v))
+      const p = new Vector3(a, b, c).applyQuaternion(at.rotation).add(at.position)
+      if (p.y < railTop) far = Math.max(far, Math.abs(p.x))
+    }
+  }
+  known.set(pose, far)
+  return far
+}
+const railTop = 0.508
+
+const learnt = new WeakMap<RobotSpec, readonly (readonly number[])[]>()
+/** Poses this robot uses anyway, for an arm that has to go round something. */
+export function knownPoses(spec: RobotSpec) {
+  let found = learnt.get(spec)
+  if (!found) {
+    const own = Object.entries(drills[spec.id] ?? {})
+      .filter(([name]) => isRow(name.split(':')[0] as Job))
+      .flatMap(([, { pose, lift, via }]) => [via, lift, pose])
+    found = [spec.poses.stow, ...own].filter((q): q is readonly number[] => !!q)
+    learnt.set(spec, found)
+  }
+  return found
+}
 
 /** Chassis speed along a run, m/s, for a distance still to the piece: up to the
  *  closing speed, then braking to stand still where the run ends. */

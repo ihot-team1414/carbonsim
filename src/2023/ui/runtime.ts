@@ -2534,17 +2534,19 @@ function update() {
     metrics.forEach((m, i) => (m.textContent = degrees(actual?.[i] ?? idle.q[i])))
     $('#driving').textContent = onStop
       ? 'Braking…'
-      : driver.held
-        ? 'Holding ' + config.piece
-        : solo && !solo.tucked
-          ? solo.hand.exit
-            ? 'Letting go'
-            : solo.hand.task === 'stow'
-              ? 'Folding'
-              : 'Reaching for ' + config.piece
-          : scored
-            ? 'Scored · Stowed'
-            : 'Ready to intake'
+      : solo?.hand.waiting && !solo.hand.exit
+        ? 'Back up · no room for the arm'
+        : driver.held
+          ? 'Holding ' + config.piece
+          : solo && !solo.tucked
+            ? solo.hand.exit
+              ? 'Letting go'
+              : solo.hand.task === 'stow'
+                ? 'Folding'
+                : 'Reaching for ' + config.piece
+            : scored
+              ? 'Scored · Stowed'
+              : 'Ready to intake'
     const ground = terrainPose(pos.x, pos.z, pos.yaw)
     if (ground.surface !== 'carpet')
       $('#driving').textContent =
@@ -2763,7 +2765,8 @@ function frame(now: number) {
           for (const c of bumpers.observeTeammates(traffic, now, match, idOf(config)))
             solo.pieces.deliver(idOf(c), c.piece)
         }
-        solo.advance(h, ownBody(), (traffic.enabled && bumpers.peers) || [])
+        const own = ownBody()
+        if (solo.advance(h, own, (traffic.enabled && bumpers.peers) || [])) driver.bump(own)
         driver.held = !!solo.held
         driver.across = solo.across
         const { x, z } = driver.pose

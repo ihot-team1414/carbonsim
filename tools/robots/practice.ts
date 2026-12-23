@@ -5,12 +5,19 @@
 // src/2023/pieces/drills.ts and tests/rigid/holds.json. Nothing here runs during
 // a match.
 import { mkdirSync, readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
-import { drivenJoints, mounted, solveLinks, type RobotSpec } from '../../shared/robot'
+import { Vector3 } from 'three'
+import {
+  drivenJoints,
+  mounted,
+  solveLinks,
+  type LinkPose,
+  type RobotSpec,
+} from '../../shared/robot'
 import { robots } from '../../src/2023/robots'
 import { rotate } from '../../shared/physics/rigid/math'
 import { footprint, overlap } from '../../src/2023/robots/reach'
 import { carbon } from '../../src/2023/pieces'
-import { seats } from '../../src/2023/pieces/drills'
+import { drills, seats } from '../../src/2023/pieces/drills'
 import {
   isRow,
   carryPose,
@@ -114,7 +121,11 @@ function start(
   if (isRow(job)) {
     knob('eject', base.eject, 0.35 * base.eject, 0.05, 1)
     knob('wait', 0.4, 0.15, 0.1, 0.9)
-    joints.forEach((_, i) => knob(`lift${i}`, 0, 0.04, -0.5, 0.5))
+    // Draw the hand off a cone the way it points, and up off a cube.
+    const off = drawn(spec, kind, q, kind === 'cone' ? 0.2 : 0.06)
+    joints.forEach((j, i) =>
+      knob(`lift${i}`, off[i] - q[i], j.type === 'revolute' ? 0.1 : 0.04, -1.2, 1.2),
+    )
   } else {
     const over = above ? raised(spec, kind, q, above) : q
     joints.forEach((j, i) =>
@@ -129,11 +140,42 @@ function start(
 }
 
 /** Joints that lift the hand straight up from a pose, as far as they can. */
-function raised(spec: RobotSpec, kind: Kind, q: number[], by: number) {
+const raised = (spec: RobotSpec, kind: Kind, q: number[], by: number) =>
+  shifted(spec, kind, q, ({ position }) => (position.y += by))
+/** Joints that pull the hand back off a piece it has just let go of: along the
+ *  axis of a cone, toward its point, or straight up from a cube. */
+const drawn = (spec: RobotSpec, kind: Kind, q: number[], by: number, rise = 0) =>
+  shifted(spec, kind, q, ({ position, rotation }) => {
+    const up = new Vector3(0, 1, 0)
+    if (kind === 'cone') up.applyQuaternion(rotation)
+    position.addScaledVector(up, by)
+    position.y += rise
+  })
+/** A drill that puts the piece in the right place but takes the hand away badly.
+ *  Keep all of it but the last move. */
+function letGo(source: RobotSpec, job: Job, kind: Kind, old: Saved): Saved | undefined {
+  const spec = rigged(source)
+  const few = Array.from({ length: 8 }, (_, i) => 1 + i)
+  const ways = [0.12, 0.2, 0.28].flatMap((by) =>
+    [0, 0.08, 0.16].flatMap((rise) => {
+      const lift = drawn(spec, kind, [...old.pose], by, rise).map((v) => Math.round(v * 1e4) / 1e4)
+      return [0.14, 0.3].map((wait): Saved => ({ ...old, lift, wait }))
+    }),
+  )
+  const best = ways
+    .map((drill) => ({ drill, merit: merit(spec, job, kind, drill, few).merit }))
+    .toSorted((a, b) => b.merit - a.merit)
+  for (const { drill } of best.slice(0, 2)) {
+    const seeds = Array.from({ length: 40 }, (_, i) => 1 + i)
+    const { good, scrape } = merit(spec, job, kind, drill, seeds)
+    if (good >= 0.93) return { ...drill, rate: good, scrape: +scrape.toFixed(3) }
+  }
+}
+function shifted(spec: RobotSpec, kind: Kind, q: number[], shift: (goal: LinkPose) => void) {
   const joints = drivenJoints(spec)
   const pocket = spec.pockets.find((p) => p.piece === kind)!
   const goal = mounted(solveLinks(spec, q), pocket)
-  goal.position.y += by
+  shift(goal)
   const cost = (v: number[]) => {
     const now = mounted(solveLinks(spec, v), pocket)
     return (
@@ -219,11 +261,15 @@ function merit(spec: RobotSpec, job: Job, kind: Kind, drill: Drill, seeds: numbe
       const quick = isRow(job) ? 1 : min(1, drill.close / 2.5)
       sum += 0.96 + 0.08 * quick - 0.05 * (1 - (drill.haul ?? 1))
       sum -= 0.02 * max(0, (r.seconds ?? 3) - 3)
+      // Get out of the way of the next robot, and leave a low cone standing.
+      if (isRow(job)) sum -= 0.05 * min(2, max(0, (r.folded ?? 3) - 0.6))
+      if (job === 'hybrid' && kind === 'cone' && r.upright! < 0.9) sum -= 0.3
       good++
     } else
       sum +=
-        ({ 'lost on the way': 0.4, crooked: 0.45, jammed: 0.15 }[r.why!] ?? 0) +
+        ({ scraped: 0.5, 'lost on the way': 0.4, crooked: 0.45, jammed: 0.15 }[r.why!] ?? 0) +
         0.3 * max(0, 1 - (r.near ?? 1) / 0.35)
+    sum -= min(0.4, 1.5 * (r.scraped ?? 0)) + min(0.2, r.nudged ?? 0)
     r.world.free()
   }
   // The same place every time is worth more than a deep one.
@@ -236,8 +282,14 @@ function merit(spec: RobotSpec, job: Job, kind: Kind, drill: Drill, seeds: numbe
       spread += (0.1 * holds.reduce((m, h) => m + abs(h.lean - lean), 0)) / holds.length
     }
   }
+  // A hand that reaches past the bumper has no need to run over what it picks up.
+  const [size, out] = [kind === 'cone' ? 0.106 : 0.121, untried(spec, job, kind)!.reach]
+  const carpet = job === 'ground' || (job === 'fallen' && kind === 'cone')
+  const room = spec.half + size + 0.02
+  const over = carpet && out > room ? max(0, room - (drill.reach - (drill.past ?? 0))) : 0
   return {
-    merit: sum / max(1, tries) - 12 * max(0, scrape - 0.015) - 3 * max(0, spread - 0.008),
+    merit:
+      -6 * over + sum / max(1, tries) - 12 * max(0, scrape - 0.015) - 3 * max(0, spread - 0.008),
     good: good / max(1, tries),
     scrape,
     holds,
@@ -414,6 +466,9 @@ function carrying(source: RobotSpec, kind: Kind) {
   )
 }
 function learn(source: RobotSpec, job: Job, kind: Kind) {
+  // Some robots simply cannot do some jobs. Do not go over that every time.
+  const known = drills[source.id]?.[`${job}:${kind}`]?.rate ?? 0
+  if (process.argv.includes('--known') && known < 0.5) return
   const file = `${folder}/${source.id} ${job} ${kind}.json`
   const old: Saved | undefined = existsSync(file)
     ? JSON.parse(readFileSync(file, 'utf8'))
@@ -422,12 +477,20 @@ function learn(source: RobotSpec, job: Job, kind: Kind) {
     // Still true? The robot, the wheels or the trial may have changed since.
     const seeds = Array.from({ length: 40 }, (_, i) => 1 + i)
     old.rate = merit(rigged(source), job, kind, old, seeds).good
-    if (old.rate >= 0.95) {
+    if (old.rate >= 0.95 && !process.argv.includes('--again')) {
       writeFileSync(file, JSON.stringify(hurry(source, job, kind, old)))
       return
     }
   }
   const began = performance.now()
+  if (old && isRow(job)) {
+    const patched = letGo(source, job, kind, old)
+    if (patched) {
+      writeFileSync(file, JSON.stringify(patched))
+      console.log(source.id, `${job}:${kind}`, `${Math.round(patched.rate * 100)}%, lets go better`)
+      return
+    }
+  }
   const seat = `${folder}/${source.id} ${kind}.seat`
   // The first job of a kind also finds out where the piece ends up in the hand.
   const free = source.id !== 'carbon' && !existsSync(seat) && !isRow(job)
@@ -455,7 +518,8 @@ function learn(source: RobotSpec, job: Job, kind: Kind) {
   const { holds, v: _, ...found } = best
   const drill = hurry(source, job, kind, found)
   // The old one keeps its place unless this is better, at the rate it has now.
-  writeFileSync(file, JSON.stringify(!old || best.rate > old.rate ? drill : old))
+  const again = process.argv.includes('--again') && best.rate >= 0.95
+  writeFileSync(file, JSON.stringify(!old || again || best.rate > old.rate ? drill : old))
   if (!isRow(job) && best.rate >= 0.6) widen(source, kind, holds, seat)
   console.log(
     source.id,
@@ -656,11 +720,15 @@ function upClose(spec: RobotSpec, row: Row, kind: Kind, drill: Drill) {
   return best?.via
 }
 function gather() {
-  const found: Record<string, Record<string, Drill>> = {}
+  // Name robots and jobs to leave the rest of the table as it is.
+  const some = ids && ids !== 'all'
+  const found: Record<string, Record<string, Drill>> = some ? structuredClone(drills) : {}
   for (const file of readdirSync(folder)
     .filter((f) => f.endsWith('.json'))
     .sort()) {
     const [id, job, kind] = file.slice(0, -5).split(' ')
+    if (some && !ids.split(',').includes(id)) continue
+    if (some && wanted && !wanted.split(',').includes(`${job}:${kind}`)) continue
     const { scrape: _, holds: __, ...drill } = JSON.parse(readFileSync(`${folder}/${file}`, 'utf8'))
     const source = designs[id]
     const spec = rigged(source)

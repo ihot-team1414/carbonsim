@@ -37,6 +37,9 @@ robot.grasp(cone) // what it would hold if its wheels stopped now, before fricti
 world.contacts(cone) // every point where the piece meets a surface, with depth and force
 world.settled(nodeRegion('blue', 5)) // pieces at rest in a scoring region
 world.knocks // what was hit, how hard, for sound and rumble
+robot.clashes // what its arm ran into
+robot.shove // how far that held the chassis back. Give it to the drive solver
+robot.canSwing('stow') // whether the arm could get there without touching the field
 world.free() // WebAssembly memory is not garbage collected
 ```
 
@@ -44,6 +47,7 @@ world.free() // WebAssembly memory is not garbage collected
 - **Chassis.** [DriveWorld](../../shared/physics/world.ts) still moves robots. `drive` takes its result. `y`, `pitch` and `roll` are what `terrainPose` returns, with `height` renamed to `y`.
 - **Feeders.** `feed(id)` brings a piece. A gated one waits for `open(id)`. A human player's hand is `present(id, pose)`, which moves the waiting piece, and `take(id, piece)`, which picks a loose one up again.
 - **Straight strokes.** `aim(pose, true)` makes every joint arrive together, so the hand runs along one path. A third argument slows the whole move for a hand that would lose its piece at full speed.
+- **Arms are solid.** See [below](#arms-are-solid). After every advance, pass `robot.shove` to [`brace`](../../shared/physics/drive.ts), or the drive solver and the world disagree about where the robot is.
 - **Changing robots.** `swapRobot(slot, spec, pose)` puts another design in a slot. Whatever the old one held is let go where it is.
 - **Moving fixtures.** `move(id, pose)`. Charge stations take their poses from `stationPoses(alliance, tilt)`.
 - **Looking ahead.** `world.fork()` gives an independent copy, and `save()` gives plain data for a worker. Free the copy too.
@@ -63,6 +67,19 @@ A rigid roller touches a rigid piece along a line and shoves it away, whichever 
 **Holding comes from contact.** Once a piece has stopped moving in the hand, the engine takes the field away in a short side calculation and asks whether the stopped wheels and this robot's own surfaces would keep it. If they would, friction sets, and the piece is held exactly where it is. The grip can stand as much force and twist as the friction there can. A harder hit pulls the piece out. If the shape cannot trap the piece, it slips, jams or falls, and that is the right answer.
 
 **Pockets are tuning.** They give a preferred seat where the wheels stop early, a measured hold force, or a pose for planning. A robot with no pockets still picks up whatever fits. The same goes for `Roller.strokes`: these are named wheel programs, and one named after a piece is picked on contact. Without them every shaft runs at full output.
+
+## Arms are solid
+
+A link that meets the field or another robot stops there. [clash.ts](../../shared/physics/rigid/clash.ts) works this out after the joints and the chassis have moved and before a piece sees where they went.
+
+- **Who gives way.** Each contact undoes the motion that caused it. If the arm was swinging, its joints stall. If the chassis was driving, it is held back. Everything slides along the surface otherwise.
+- **What is checked.** The boxes and wheels of the `RobotSpec`, against every fixture and every other robot. Its `shell` holds [boxes made from the mesh](new-robot.md#check-it) for everything else that shows on screen. Pieces are left to Rapier. What gets in low down between a robot's own bumpers, such as a ramp, is left to the drive solver.
+- **Cost.** One box around each link is compared with the field first. Nothing else runs until something is close.
+- **Accuracy.** Surfaces overlap by half a millimetre at rest. A wheel's tread gives 4 mm more.
+
+Stopping is the last resort. [`Arm`](../../src/2023/pieces/arm.ts) looks before it swings. It takes the straight way if `canSwing` says so, goes round by a pose the robot knows, or waits for the chassis to make room. Match hands and [practice](#teach-a-robot-a-job) share it. Auto plans around the same obstacles ahead of time.
+
+This matters for training as well. Before arms were solid, practice had found that the quickest way off a high cone was straight down through the post.
 
 ## Compression
 
@@ -111,8 +128,8 @@ Encore drives over a Note, folds it up into the shooter, carries it off and shoo
 | | |
 | --- | --- |
 | Picked up and kept, 0.6 to 4 m/s | 120 of 120 |
-| Scored in the Speaker | 181 of 200. 8 jam and 11 miss |
-| Scored in the Amp | 187 of 200. 13 jam |
+| Scored in the Speaker | 175 of 200. 7 jam, 17 miss and 1 is never picked up |
+| Scored in the Amp | 160 of 200. 13 jam, 26 miss and 1 is dropped. The shooter ends up against the Amp, so stopping 3 cm out is already too far |
 | From the trigger to the last flywheel | 0.18 s. Encore's own game uses 0.13 s |
 | Exit speed, Speaker and Amp | 8.5 to 10.4 m/s, 2 m/s |
 
@@ -152,8 +169,8 @@ These are success rates over 200 seeds with every pocket removed. Each seed has 
 | Lying flat, hand level and up to 11 cm high, wheels off | Pushed along by the hand |
 | Lying flat, hand level and 7 to 8 cm high, wheels at 25 to 100% | Folds in between the rollers. Held in 42 of 44 tries up to 15 cm off centre, with 58 to 97 N |
 | The same at 15% | Pushed along |
-| Leaning on a wall, wheels at 15 to 50% | The top edge is pinched and lifted, usually with 70 to 80 N, if the hand comes down within a window of 5 cm |
-| Leaning on a wall, wheels at 100% | Pulled straight through, unless the hand is within about 1 cm |
+| Leaning on a wall, wheels at 15 to 50% | The top edge is pinched and lifted, usually with 70 to 80 N, if the hand comes down 3 to 6 cm short of it |
+| Leaning on a wall, wheels at 100% | Pulled straight through, bar a lucky few |
 | From straight above | Not picked up, bar a lucky few. The 47 cm rollers do not fit inside a 25 cm hole |
 
 A rigid ring gave another answer for the flat Note: pushed along at almost every height.
@@ -169,9 +186,12 @@ bun tools/robots/practice.ts 2910 ground:cone,high:cone # or all
 bun tools/robots/practice.ts --write                    # into src/2023/pieces/drills.ts and tests/rigid/holds.json
 ```
 
-- **What counts.** The hand has to take the piece by itself, keep it while the arm folds and the chassis swings away, and hold it square and at the same depth every time. A jammed piece that comes free when the arm lifts does not count. A placement has to work with the arm raised before the run in, and with the arm still coming up on the way.
+- **What counts.** The arm may not scrape along the field, and the bumper may not shove or run over what the hand is reaching for. The hand has to take the piece by itself, keep it while the arm folds and the chassis swings away, and hold it square and at the same depth every time. A jammed piece that comes free when the arm lifts does not count. A placement has to work with the arm raised before the run in, and with the arm still coming up on the way.
 - **Seats.** The CAD shows where a piece fits, not how far the wheels must squeeze it. The first job of a kind also learns the seat, from where real pickups leave the piece. Placing then starts from where the robot's own pickups left the piece, kept in [holds.json](../../tests/rigid/holds.json), so practise the pickups first.
 - **Not good enough.** A robot does not try a job in a match below half its practice runs. `technique()` returns undefined for it.
+- **Slack.** A drill can be perfect at its own speed and useless a few centimetres off, which is all a driver without the assist can manage. Carbon's two carpet pickups therefore also work from a standstill anywhere in a stretch of 10 cm, whichever way a cube is turned. Practice does not check this. [The match tests](../../tests/teamArm.test.ts) do.
+- **Letting go.** The hand draws back along the axis of a cone, toward its point, and up. Practice tries a few of those before it changes anything else about a placement. A low cone that stays standing is worth more than one that falls over.
+- **One robot at a time.** Name robots and jobs with `--write` to leave the rest of the table alone.
 - **Run it again** after a change to a robot, a wheel or the engine. It checks what it knows first, and only works on what no longer holds.
 
 ## Rapier
@@ -229,7 +249,7 @@ A piece spends about a third of a second in the rollers. Six robots loading in t
 
 ## Limits
 
-- Nothing stops a chassis or an arm, because pieces do not push back on them. When a robot squeezes a piece against the field, or against another robot, past twice its `firm` depth or its own thickness, the piece gives way into the robot. The field always wins. Normal pickups reach 80% of that limit at most.
+- Pieces do not push back on a robot. When a robot squeezes a piece against the field, or against another robot, past twice its `firm` depth or its own thickness, the piece gives way into the robot. The field always wins. Normal pickups reach 80% of that limit at most.
 - Cones do not nest inside each other.
 - An impact at 14 m/s sinks about 15 mm into Rapier's soft contact. Give a wall or a piece thinner than 2 cm a solid back.
 - A piece that bends has no `cavity`, bends about joints only, and does not stretch.

@@ -4,7 +4,7 @@
 // through every stage and every delivery, so nothing has to be rebased.
 import type { Body as Chassis } from '../../shared/physics'
 import type { RobotSpec } from '../../shared/robot'
-import { clamp, grip, thrown, type Piece, type Pose } from './kinematics'
+import { clamp, grip, RAD, thrown, type Piece, type Pose } from './kinematics'
 import { windUp } from './motion'
 import { framePeriod, latency, visible } from './perception'
 import {
@@ -75,9 +75,23 @@ export type PieceRecord = {
   ended?: 'missed' | 'dropped' | 'fell' | 'caught'
   /** When the hand pressed down harder on a piece that would not go in. */
   press?: { from: number; to: number }
+  /** Slices in which the arm was up against something solid, and how far that kept
+   *  each joint from where it was sent, degrees. */
+  bent?: [time: number, by: readonly number[]][]
   notes: [number, Pick<FieldMemory, 'pass' | 'reload' | 'letting'>][]
 }
 
+/** The arm where it really was: as commanded, or held back by what it ran into. */
+export function resisted(q: Pose, { bent }: PieceRecord, t: number): Pose {
+  if (!bent) return q
+  const after = bent.find(([at]) => at >= t - 1e-9)
+  if (!after || after[0] > t + slice) return q
+  const before = bent[bent.indexOf(after) - 1]
+  const u = clamp(1 - (after[0] - t) / slice, 0, 1)
+  const near = before && after[0] - before[0] < 1.5 * slice ? before[1] : [0, 0, 0]
+  const by = after[1].map((v, i) => near[i] + (v - near[i]) * u)
+  return [q[0] + by[0], q[1] + by[1], q[2] + by[2], q[3], q[4]]
+}
 /** The arm with any extra press that a run needed, up to 3 degrees. */
 export function pressed(q: Pose, { press }: PieceRecord, t: number): Pose {
   if (!press || t <= press.from) return q
@@ -302,10 +316,12 @@ export class Handler {
     this.record.press ??= { from: now, to: Infinity }
   }
 
-  /** Bring the world up to the drive solver. */
+  /** Bring the world up to the drive solver. Returns how far an arm against
+   *  something solid held the chassis back. */
   advance(now: Instant, cone?: Order['cone']) {
     const { field, record, p } = this
     const last = this.last ?? now
+    let shove: typeof field.robot.shove
     for (;;) {
       const due = field.time + slice - record.origin
       if (due > now.t + 1e-9) break
@@ -318,17 +334,22 @@ export class Handler {
       const { toss, ...rest } = this.player(field.time, now)
       const first = field.tape.orders.length === this.started ? this.first : undefined
       if (first?.add) this.match.add.unshift(...first.add)
+      const q = now.q.map((v, i) => mix(last.q[i], v)) as Pose
       field.step({
         ...first,
         ...this.match.changes(),
         own: pose(last.own, now.own),
-        q: now.q.map((v, i) => mix(last.q[i], v)) as Pose,
+        q,
         wheels: this.wheels(mix(last.progress, now.progress), due),
         peers: now.peers.map((b, i) => pose(last.peers[i] ?? b, b)),
         ...(toss && { toss }),
         ...(cone && !this.holding && { cone }),
         ...rest,
       })
+      const { robot } = field
+      const by = robot.joints.map((v, i) => v / RAD - q[i])
+      if (by.some((v) => abs(v) > 0.01)) (record.bent ??= []).push([due, by])
+      shove = robot.shove ?? shove
       if (first?.add) record.id ??= this.waiting()
       const between = field.robot.gripping.some(({ rollers }) => gripped(rollers))
       this.bite = between ? this.bite + slice : 0
@@ -338,6 +359,7 @@ export class Handler {
     }
     this.match.behind = now.t + record.origin - field.time
     this.last = now
+    return shove
   }
   // A robot that has just let go keeps its wheels turning, even into the next
   // drive. Stopped wheels would take hold of the piece again.

@@ -9,7 +9,9 @@ for (const source of ['low', 'high', 'floor'] as const)
   for (const piece of ['cone', 'cube'] as const)
     test(`${source} ${piece} stays at the measured landing until recaptured and scores exactly once`, () => {
       let same = 0
-      for (const feedError of [-0.35, -0.32, 0.32, 0.35]) {
+      // At a tray the divider and the rail steer a hand that is a little off back in.
+      const wide = source === 'high' && piece === 'cube' ? [0.45, 0.48] : [0.32, 0.35]
+      for (const feedError of wide.flatMap((e) => [-e, e])) {
         const c: Config = {
           ...defaults,
           seed: 11,
@@ -77,10 +79,8 @@ for (const source of ['low', 'high', 'floor'] as const)
         expect(next.source).toBe(c.source)
       }
       // A cube can be taken from any side. A piece still on its tray is taken
-      // from there. The wheels nudge a cube that is 35 cm off to one side too
-      // far along the tray, and the player puts out another.
-      if (source === 'high' && piece === 'cube') expect(same).toBe(2)
-      else if (piece === 'cube' || source === 'high') expect(same).toBe(4)
+      // from there.
+      if (piece === 'cube' || source === 'high') expect(same).toBe(4)
     })
 
 test('a reduced height limit does not cause a roller impulse at the shelf', () => {

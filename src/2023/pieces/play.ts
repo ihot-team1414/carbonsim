@@ -516,5 +516,21 @@ export class Board {
     return { scored, lost }
   }
 }
+/** Scored pieces that a robot's arm could sweep off their nodes from where it is. */
+export function standing(
+  boards: readonly Board[],
+  world: RigidWorld,
+  { x, z }: { x: number; z: number },
+) {
+  const found: number[] = []
+  // Out in the field no arm reaches a node.
+  if (Math.abs(x - FIELD_CENTER_X) < 4) return found
+  for (const { nodes } of boards)
+    for (const node of nodes) {
+      const at = node && world.get(node.piece)?.position
+      if (at && Math.abs(at[0] - x) < 2.2 && Math.abs(at[2] - z) < 1) found.push(node.piece)
+    }
+  return found
+}
 /** Pieces beyond the front edge of a grid are the only ones that can score. */
 const home = (side: Alliance, x: number) => mirror(side, x) > 1.5

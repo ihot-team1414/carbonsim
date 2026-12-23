@@ -1,29 +1,24 @@
 // One robot's arm and wheels. It turns a preset into joint and wheel commands
 // and reports what the hand really has. It never touches a piece.
 import type { PieceState, RigidRobot } from '../../../shared/physics/rigid'
-import { rotate } from '../../../shared/physics/rigid/math'
-import type { RobotSpec } from '../../../shared/robot'
+import { dot, identity, rotate } from '../../../shared/physics/rigid/math'
+import { drivenJoints, type RobotSpec } from '../../../shared/robot'
+import { Arm, type Leaving } from '../pieces/arm'
 import { ejectOutput, strokeFor } from '../pieces/play'
-import { carryPose, isRow, passed, technique, type Technique } from '../pieces/technique'
+import { carryPose, isRow, knownPoses, technique, type Technique } from '../pieces/technique'
 import type { Piece } from '../kinematics'
 import type { Task } from './alignment'
 
 /** Where the piece lies ahead of the hand: along the run and to its right. */
-export type Sight = { gap: number; across: number; fallen?: boolean }
-type Exit = {
-  item?: number
-  began: number
-  wait: number
-  from?: Technique
-  /** The chassis as the wheels turned. */
-  x: number
-  z: number
+export type Sight = {
+  gap: number
+  across: number
+  fallen?: boolean
+  /** A driver steers by hand, so the robot will not stop where the drill does. */
+  free?: boolean
 }
-/** Folding up with the hand still on a placed piece would take it along, so back
- *  off this far first, metres. */
-const clear = 0.25
-/** Seconds before a crew that does not get away folds up anyway. */
-const patience = 1.6
+/** Speed past a piece at which a hand coming down would only knock it over, m/s. */
+const rush = 1.6
 /** Seconds the wheels may take to catch a piece that slips. */
 const patch = 0.4
 
@@ -32,10 +27,11 @@ export class Hand {
   piece: Piece
   how?: Technique
   /** Set from the moment the wheels reverse until the hand is clear. */
-  exit?: Exit
+  exit?: Leaving
+  private arm: Arm
   /** Share of its speed the arm may use with what it holds. */
   private haul?: number
-  /** Still to pass on the way to the preset. */
+  /** Where the arm passes on the way to and from the preset. */
   private via?: readonly number[]
   private fallen = false
   private down = false
@@ -47,12 +43,23 @@ export class Hand {
   private slipping?: Readonly<PieceState>
 
   constructor(
-    public rigid: RigidRobot,
+    private robot: RigidRobot,
     piece: Piece,
   ) {
     this.piece = piece
+    this.arm = new Arm(robot)
+    const rigid = robot
     // A preload is already between the wheels.
     if (rigid.held.length) this.wheels = 'in'
+  }
+  get rigid() {
+    return this.robot
+  }
+  /** The same robot, set down somewhere else. */
+  set rigid(robot: RigidRobot) {
+    if (robot === this.robot) return
+    this.robot = robot
+    this.arm = new Arm(robot)
   }
   get spec(): RobotSpec {
     return this.rigid.spec
@@ -65,9 +72,22 @@ export class Hand {
   get busy() {
     return !this.held && this.wheels === 'in' && this.rigid.gripping.length > 0
   }
+  /** It holds a piece so far off its seat that it could never place it. */
+  get crooked() {
+    const [piece] = this.rigid.held
+    const pocket = piece && this.spec.pockets.find((p) => p.piece === piece.kind)
+    if (!pocket || piece.kind !== 'cone') return false
+    const { rotation } = this.rigid.link(pocket.link)
+    const seat = rotate(rotation, rotate(pocket.rotation ?? identity, [0, 1, 0]))
+    return dot(seat, rotate(piece.rotation, [0, 1, 0])) < 0.75
+  }
   /** The arm is where the preset wants it. */
   get ready() {
-    return this.sent && !this.via && this.rigid.arrived
+    return this.sent && this.arm.there
+  }
+  /** The arm cannot go where it is wanted until the chassis makes room. */
+  get waiting() {
+    return this.arm.waiting
   }
   can(task: Task, piece: Piece) {
     return task === 'stow' || !!technique(this.spec, task, piece)
@@ -111,8 +131,8 @@ export class Hand {
     this.rigid.eject(output, strokeFor(this.spec, kind))
     this.wheels = 'out'
     this.firm = this.slipping = undefined
-    const { x, z } = this.rigid.chassis
-    this.exit = { item, began: time, wait: how?.wait ?? 0.35, from: how, x, z }
+    const { wait = 0.35, lift, via } = how ?? {}
+    this.exit = { item, began: time, wait, lift, via }
   }
 
   /** See what the hand has, after the pieces have moved. */
@@ -133,19 +153,11 @@ export class Hand {
     this.slipping = caught ? last.piece : undefined
     if (!caught) this.firm = undefined
   }
-  /** Send this tick's commands. `clings` says the hand still touches what it let
-   *  go of. */
-  update(time: number, sight?: Sight, clings = false) {
+  /** Send this tick's commands. `avoid` lists pieces to leave where they are. */
+  update(time: number, sight?: Sight, avoid: readonly number[] = []) {
     const { rigid, exit } = this
     if (exit) {
-      const t = time - exit.began
-      if (t < exit.wait) return
-      const { x, z } = rigid.chassis
-      const near = clings && Math.hypot(x - exit.x, z - exit.z) < clear
-      if (t < exit.wait + (near ? patience : 0.4)) {
-        if (exit.from?.lift) rigid.aim(exit.from.lift)
-        return
-      }
+      if (!this.arm.leave(exit, time, avoid)) return
       this.exit = undefined
       this.stop()
       this.aim('stow', this.piece)
@@ -153,19 +165,40 @@ export class Hand {
     this.sent = true
     const { how, held } = this
     const collecting = this.task === 'ground' || this.task === 'shelf' || this.task === 'single'
+    const go = (to: readonly number[]) =>
+      this.arm.to(to, time, {
+        pace: held ? this.haul : 1,
+        via: this.via,
+        known: collecting ? [] : knownPoses(this.spec),
+        avoid,
+      })
     if (!how) {
       // An empty hand folds right down.
       const { poses } = this.spec
-      this.move(held ? carryPose(this.spec, held.kind as Piece) : poses.stow)
+      go(held ? carryPose(this.spec, held.kind as Piece) : poses.stow)
     } else if (how.ready && collecting) {
       // Come down once the piece is under the hand, and up again if it is not.
-      const start = how.reach + (how.lead ?? 0)
-      if (sight && sight.gap > start + 0.1) this.lifted = false
-      if (!sight || sight.gap > start + 0.15 || Math.abs(sight.across) > 0.16) this.down = false
-      else if (!this.lifted && sight.gap <= start && Math.abs(sight.across) < 0.1) this.down = true
-      if (this.down) rigid.aim(how.pose, true)
-      else this.move(how.ready)
-    } else this.move(how.pose)
+      const { reach, lead = 0, past = 0 } = how
+      const speed = this.pace(time, sight)
+      // A drill starts down at the right place for the way it stops. A driver
+      // brakes later or not at all, so allow for some of the way the robot makes
+      // while the hand comes down, and stay up while it rushes past.
+      // A cube cannot fall over, so it may come as fast as it likes.
+      const cone = this.piece === 'cone'
+      const early = (cone ? 0.25 : 0.5) * Math.max(0, speed) * this.fall(how)
+      const start = reach + (sight?.free ? early : lead)
+      const over = !(sight?.free && cone) || (sight.gap > reach - past - 0.05 && speed < rush)
+      const away = Math.max(start, reach + lead)
+      if (sight && sight.gap > away + 0.1) this.lifted = false
+      if (!sight || sight.gap > away + 0.15 || Math.abs(sight.across) > 0.16) this.down = false
+      else if (!this.lifted && over && sight.gap <= start && Math.abs(sight.across) < 0.1)
+        this.down = true
+      if (this.down && !this.short(how, time, sight)) this.arm.stroke(how.pose)
+      else {
+        this.landed = undefined
+        go(how.ready)
+      }
+    } else go(how.pose)
     if (held) return
     if (collecting && how) {
       if (this.wheels === 'in') return
@@ -173,17 +206,38 @@ export class Hand {
       this.wheels = 'in'
     } else this.stop()
   }
-  /** Go to a pose, past the waypoint that keeps the arm off its own chassis, and
-   *  no faster than the grip can stand. */
-  private move(to: readonly number[]) {
-    const { rigid, via } = this
-    if (via) {
-      if (passed(this.spec, rigid.joints, via)) this.via = undefined
-      else to = via
-    }
-    const { held } = this
-    rigid.aim(to, true, held ? this.haul : 1)
+  /** Seconds the hand takes from over a piece down onto it. */
+  private fall({ ready, pose }: Technique) {
+    return drivenJoints(this.spec).reduce((most, { rate, acceleration }, i) => {
+      const way = Math.abs(ready![i] - pose[i])
+      return Math.max(most, 2 * Math.sqrt(way / acceleration), way / rate + rate / acceleration)
+    }, 0)
   }
+  /** How fast the piece is coming closer, m/s, over the last few ticks. */
+  private pace(time: number, sight?: Sight) {
+    const { track } = this
+    if (!sight || !track || time - track.time > 0.1 || Math.abs(track.gap - sight.gap) > 0.2)
+      return (this.track = sight && { time, gap: sight.gap, speed: 0 })?.speed ?? 0
+    if (time > track.time) {
+      const now = (track.gap - sight.gap) / (time - track.time)
+      this.track = { time, gap: sight.gap, speed: track.speed + 0.35 * (now - track.speed) }
+    }
+    return this.track!.speed
+  }
+  private track?: { time: number; gap: number; speed: number }
+  /** Down beside the piece rather than on it, the hand only pushes it along. Come
+   *  up for a moment, so that the chassis can close the rest of the way. */
+  private short({ reach }: Technique, time: number, sight?: Sight) {
+    if (this.peck !== undefined && time < this.peck) return true
+    this.peck = undefined
+    this.landed ??= time
+    const beside = sight && sight.gap > reach + 0.025 && !this.rigid.gripping.length
+    if (!beside || time - this.landed < 0.5) return false
+    this.peck = time + 0.35
+    return true
+  }
+  private landed?: number
+  private peck?: number
   private stop() {
     if (this.wheels === 'off') return
     this.rigid.stop()

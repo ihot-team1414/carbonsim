@@ -1,0 +1,163 @@
+// Takes an arm from one pose to the next without touching anything on the way. It
+// looks before it swings, goes round by a pose it knows if the straight way is
+// shut, and otherwise waits for the chassis to make room. Hands in a match and
+// the drills in tools/robots/practice.ts share it, so a robot practises what it
+// will do. If it is wrong, the arm runs into something solid and stops there.
+import type { Chassis, RigidRobot } from '../../../shared/physics/rigid'
+import { drivenJoints } from '../../../shared/robot'
+
+export type Trip = {
+  /** Share of its speed the arm may use. */
+  pace?: number
+  /** Joints to pass on the way, because the straight way would take the arm or its
+   *  piece through the robot's own chassis. */
+  via?: readonly number[]
+  /** Other poses it knows, for going round. */
+  known?: readonly (readonly number[])[]
+  /** Pieces to leave alone. */
+  avoid?: readonly number[]
+}
+/** Letting go of a piece, and what comes after. */
+export type Leaving = {
+  /** When the wheels turned, and how long to keep still. */
+  began: number
+  wait: number
+  /** Joints that draw the hand off the piece, and any to pass while folding. */
+  lift?: readonly number[]
+  via?: readonly number[]
+  /** The piece it let go of. */
+  item?: number
+  /** When it last looked whether it can fold without taking the piece along. */
+  looked?: number
+}
+const same = (a: readonly number[], b: readonly number[]) => a.every((v, i) => v === b[i])
+const glance = 0.05 // m the chassis may move before the way ahead is checked again
+const pause = 0.15 // s between looks while waiting
+const blink = 0.08 // s between looks while moving
+const tries = 3 // detours to think through in one look. The next look tries others.
+const patience = 2.5 // s without room before it goes regardless, slowly
+const draw = 0.6 // s to draw the hand off a placed piece
+const reluctance = 3 // s before a crew that does not get away folds up anyway
+const foresight = 0.2 // s of chassis motion to allow for
+
+export class Arm {
+  /** Where it was last sent. */
+  goal?: readonly number[]
+  /** Something is in the way, and it waits for the chassis to make room. */
+  waiting = false
+  private legs: (readonly number[])[] = []
+  private began = 0
+  private looked = -Infinity
+  private checked = -Infinity
+  private stood?: Readonly<Chassis>
+  private via?: readonly number[]
+  private next = 0
+  /** The chassis a tick ago, for telling how it moves. */
+  private last?: { time: number; chassis: Readonly<Chassis> }
+
+  constructor(private readonly rigid: RigidRobot) {}
+
+  /** It is where it was sent. */
+  get there() {
+    return !!this.goal && !this.waiting && this.legs.length < 2 && this.rigid.arrived
+  }
+
+  /** Call every tick with where the arm should end up. */
+  to(goal: readonly number[], time: number, trip: Trip = {}) {
+    const { rigid, last } = this
+    const { chassis } = rigid
+    this.last = { time, chassis }
+    const fresh = !this.goal || !same(goal, this.goal)
+    if (fresh) {
+      this.goal = goal
+      this.legs = []
+      this.waiting = false
+      this.began = time
+      this.via = trip.via && !this.passed(trip.via) ? trip.via : undefined
+    }
+    // Cut the corner at a waypoint only if that is clear as well.
+    if (this.legs.length > 1 && this.passed(this.legs[0]) && time - this.checked > blink) {
+      this.checked = time
+      if (rigid.arrived || rigid.canSwing(this.legs[1], { avoid: trip.avoid })) {
+        if (same(this.legs[0], this.via ?? [])) this.via = undefined
+        this.legs.shift()
+      }
+    }
+    if (!fresh && !this.waiting && this.there) return
+    const { x, z, yaw } = chassis
+    const moved = this.stood
+      ? Math.hypot(x - this.stood.x, z - this.stood.z) + 0.8 * Math.abs(yaw - this.stood.yaw)
+      : Infinity
+    const idle = time - this.looked
+    if (fresh || (this.waiting ? idle > pause : moved > glance && idle > blink)) {
+      this.looked = time
+      this.stood = { x, z, yaw }
+      // Where the chassis is going counts as much as where it is.
+      const spots: Chassis[] = [chassis]
+      if (last && time > last.time) {
+        const ahead = foresight / (time - last.time)
+        const on = (key: 'x' | 'z' | 'yaw') =>
+          chassis[key] + ahead * (chassis[key] - last.chassis[key])
+        const next = { ...chassis, x: on('x'), z: on('z'), yaw: on('yaw') }
+        if (Math.hypot(next.x - x, next.z - z) + Math.abs(next.yaw - yaw) > 0.03) spots.push(next)
+      }
+      const legs = this.way(goal, trip, spots)
+      if (legs) {
+        this.legs = legs
+        this.waiting = false
+      } else if (!this.waiting) {
+        this.waiting = true
+        this.began = time
+        rigid.hold()
+      }
+    }
+    if (!this.waiting) return rigid.aim(this.legs[0], true, trip.pace)
+    if (time - this.began > patience) rigid.aim(this.via ?? goal, true, 0.4 * (trip.pace ?? 1))
+  }
+  /** A single stroke, down onto a piece for example. Contact stops it. */
+  stroke(goal: readonly number[]) {
+    this.goal = goal
+    this.legs = [goal]
+    this.waiting = false
+    this.stood = this.via = undefined
+    this.rigid.aim(goal, true)
+  }
+
+  /** Leave a piece where it was put: let it go, draw the hand off it, and fold only
+   *  once that does not drag it along. True when it is time to fold. */
+  leave(now: Leaving, time: number, avoid: readonly number[] = []) {
+    const { rigid } = this
+    const { lift, via, item } = now
+    const t = time - now.began - now.wait
+    if (t < 0) return false
+    if (lift) this.stroke(lift)
+    if (lift ? t < draw && !(t > 0.05 && rigid.arrived) : t < 0.3) return false
+    if (t > reluctance) return true
+    if (time - (now.looked ?? -1) < 0.06) return false
+    now.looked = time
+    return rigid.canSwing(via ?? rigid.spec.poses.stow, {
+      avoid: item === undefined ? avoid : [item, ...avoid],
+    })
+  }
+
+  /** Whether it has come by a waypoint. It may cut the corner a little rather than
+   *  stop there. */
+  private passed(via: readonly number[]) {
+    const { joints, spec } = this.rigid
+    return drivenJoints(spec).every(
+      (j, i) => Math.abs(joints[i] - via[i]) < Math.min(0.12 * j.rate, 0.25),
+    )
+  }
+  private way(goal: readonly number[], { known = [], avoid }: Trip, spots: readonly Chassis[]) {
+    const { rigid, via } = this
+    const open = (to: readonly number[], from?: readonly number[]) =>
+      spots.every((chassis) => rigid.canSwing(to, { chassis, from, avoid }))
+    if (via) return open(via) ? [via, goal] : undefined
+    if (open(goal)) return [goal]
+    const others = known.filter((pose) => !same(pose, goal))
+    for (let i = 0; i < Math.min(tries, others.length); i++) {
+      const pose = others[this.next++ % others.length]
+      if (open(pose) && open(goal, pose)) return [pose, goal]
+    }
+  }
+}

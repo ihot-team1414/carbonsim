@@ -21,10 +21,18 @@ import { matches, nodeInfo, nodeZ, type Grid } from './grid'
 import { trayOffset } from '../pieces/play'
 import { robots } from '../robots'
 import { carbon } from '../pieces/carbon'
-import { rigged, runSpeed, runUp, technique, type Job, type Technique } from '../pieces/technique'
+import {
+  lowReach,
+  rigged,
+  runSpeed,
+  runUp,
+  technique,
+  type Job,
+  type Technique,
+} from '../pieces/technique'
 import type { DriverInput } from './controls'
 
-const { abs, cos, sin, hypot, atan2, PI, sqrt, min, sign } = Math
+const { abs, cos, sin, hypot, atan2, PI, sqrt, min, max, sign } = Math
 export const side = (i: number) => (i < 3 ? 1 : -1)
 export const reflect = (x: number, i: number) => (i < 3 ? x : 2 * FIELD_CENTER_X - x)
 export const delta = (a: number) => atan2(sin(a), cos(a))
@@ -89,7 +97,13 @@ export type Goal = {
   at: { x: number; z: number }
   heading: number
   how: Technique
+  /** It can only be taken from this side, so go round to there first. */
+  oneWay?: boolean
+  /** Straight run there is room for, where that is less than usual, metres. */
+  room?: number
 }
+/** How far back from the end of a run the robot lines up. */
+export const runFor = (g: Goal, atGrid: number) => (g.id === undefined ? (g.room ?? runUp) : atGrid)
 
 /** A run at something along a heading. Undefined if this robot cannot do it. */
 function run(
@@ -157,17 +171,33 @@ export function placement(
   return best
 }
 
+/** Whether a piece can be taken along a heading. A hand only closes on a cone's
+ *  point, so one that lies on its side has to be met from that end. */
+export const facing = ({ point }: Loose, heading: number, least = 0.86) =>
+  point === undefined || cos(heading - point) < -least
 export function floorGoal(item: Loose, heading: number, spec: RobotSpec): Goal | undefined {
   const fallen = item.point !== undefined
-  // A hand only closes on a cone's point, so come at it from that end.
-  if (fallen && cos(heading - item.point!) > -0.92) return
+  if (!facing(item, heading, 0.92)) return
   const goal = run(spec, fallen ? 'fallen' : 'ground', item.piece, item, heading)
   if (!goal) return
   const { x, z, yaw } = goal
   const r = spec.half * (abs(cos(yaw)) + abs(sin(yaw)))
   if (!fieldClear(x, z, r) || !clearSegment(x, z, 0.1, item.x, item.z, 0.1)) return
-  return { ...goal, item: item.id }
+  // Nor may the hand end up in the rail behind the piece.
+  const { how } = goal
+  const over = lowReach(spec, how.pose) - how.reach + (how.past ?? 0)
+  const [u, v] = [item.x + over * cos(heading), item.z + over * sin(heading)]
+  const [west, east, north, south] = field.bounds
+  if (u < west || u > east || v < north - edge || v > south + edge) return
+  // Between a wall and the piece there may be less room to line up in.
+  let room = runUp
+  while (room > 0.1 && !fieldClear(x - room * cos(heading), z - room * sin(heading), r + 0.02))
+    room -= 0.04
+  return { ...goal, item: item.id, oneWay: fallen, ...(room < runUp && { room }) }
 }
+/** The wheels have a piece before the hand is all the way in, so some of the way
+ *  may be missing, metres. */
+const edge = 0.06
 /** Headings worth trying for a piece on the carpet, best first. */
 export function headings(item: Loose, first: number) {
   if (item.point !== undefined) return [item.point + PI]
@@ -200,7 +230,8 @@ export function pickup(
     const distance = hypot(g.x - b.x, g.z - b.z)
     const turn = abs(delta(g.yaw - b.yaw))
     const keep = previous?.task === g.task && previous.item === g.item && previous.piece === g.piece
-    if (distance > (keep ? 1.35 : 1.1) || turn > (keep ? 1.05 : 0.87)) return
+    const [near, askew] = g.oneWay ? [detour, PI] : [1.1, 0.87]
+    if (distance > near + (keep ? 0.25 : 0) || turn > askew + (keep ? 0.18 : 0)) return
     const value = distance + 0.5 * turn - (keep ? 0.26 : 0)
     if (value < cost) {
       best = g
@@ -215,10 +246,13 @@ export function pickup(
       dz = item.z - b.z
     const rear = technique(spec, item.point === undefined ? 'ground' : 'fallen', item.piece)?.rear
     const front = rear ? -1 : 1
-    if (hypot(dx, dz) > 2.05 || front * (dx * cos(b.yaw) + dz * sin(b.yaw)) < 0.24) continue
+    const tracked = previous?.item === item.id
+    const ahead = front * (dx * cos(b.yaw) + dz * sin(b.yaw))
+    // It may drop out of view on the way round to the other side of a cone.
+    if (hypot(dx, dz) > 2.05 || (ahead < 0.24 && !(tracked && previous?.oneWay))) continue
     // Approach along the observed bearing, then keep that heading while
     // drawing in. Backing off a little is legal when the bumper is too close.
-    const bearing = previous?.item === item.id ? previous.heading : atan2(dz, dx)
+    const bearing = tracked ? previous!.heading : atan2(dz, dx)
     for (const heading of headings(item, bearing)) {
       const g = floorGoal(item, heading, spec)
       consider(g)
@@ -262,12 +296,16 @@ export function approach(
   const turn = delta(g.yaw - b.yaw)
   const { how } = g
   const placing = g.id !== undefined
-  const stage = how.reach + (placing ? run : runUp)
+  const stage = how.reach + runFor(g, run)
   const lined = abs(across) < (placing ? 0.03 : 0.04) && abs(turn) < 0.06
   if (!committed) {
     const from = again ? stage - 0.08 : how.reach - 0.05
     committed = lined && ready && gap < stage + 0.2 && gap > from
   } else committed = abs(across) < 0.1 && abs(turn) < 0.2
+  if (!committed && g.oneWay) {
+    const way = goRound(b, g)
+    if (way) return { cmd: way, committed, gap, across }
+  }
   const left = gap - stage
   // A hand that is still off line must not sweep the piece aside.
   const room = abs(across) < 0.25 || left < 0 ? 1 : 0.4
@@ -289,6 +327,27 @@ export function approach(
   }
 }
 
+/** Furthest the assist goes to get to the right side of a piece, metres. */
+const detour = 3.3
+/** Steering around a piece that has to be taken from its far side, on a circle
+ *  wide enough for the bumpers. Undefined once the way in is open. */
+function goRound(b: Body, { at, heading, yaw }: Goal): Twist | undefined {
+  const dx = b.x - at.x,
+    dz = b.z - at.z
+  const away = hypot(dx, dz)
+  const left = delta(heading + PI - atan2(dz, dx))
+  if (abs(left) < 0.5 || away > 2.6) return
+  const ring = b.half * sqrt(2) + 0.36
+  const out = clamp(4 * (ring - away), -1.2, 1.2)
+  const along = sign(left) * min(1.7, 3 * abs(left)) * clamp((away - 0.55) / 0.3, 0.2, 1)
+  const [u, v] = [dx / max(away, 0.01), dz / max(away, 0.01)]
+  return {
+    vx: out * u - along * v,
+    vz: out * v + along * u,
+    omega: clamp(4 * delta(yaw - b.yaw), -3, 3),
+  }
+}
+
 /** Whether a driver's stick, buttons and pose let the assist take over. */
 export function canAlign(b: Body, g: Goal, d: DriverInput, tracking = false) {
   if (
@@ -303,10 +362,10 @@ export function canAlign(b: Body, g: Goal, d: DriverInput, tracking = false) {
     return false
   const intake = g.id === undefined
   // Allow room for the measured chassis to brake after acquisition.
-  const range = (intake ? 0.85 : 0.6) + (tracking ? 0.25 : 0)
+  const range = (g.oneWay ? detour : intake ? 0.95 : 1) + (tracking ? 0.25 : 0)
   return (
     hypot(g.x - b.x, g.z - b.z) <= range &&
-    abs(delta(g.yaw - b.yaw)) <= (intake ? 0.86 : 0.67) &&
+    (g.oneWay || abs(delta(g.yaw - b.yaw)) <= (intake ? 0.86 : 0.67)) &&
     hypot(b.vx, b.vz) <= 2.3 &&
     abs(b.omega) <= 2.8
   )

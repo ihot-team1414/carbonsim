@@ -39,6 +39,9 @@ export type Config = {
     id?: number
     origin: 'floor' | 'high' | 'low'
   }
+  /** Heading of a pickup off the carpet, for keeping the arm out of the rail. Only
+   *  set while the arm's path is worked out. */
+  facing?: number
   passage?: 'auto' | 'bump' | 'clear' | 'station'
   reserve?: number
   massScale: number

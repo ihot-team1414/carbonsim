@@ -78,7 +78,8 @@ The pose finder gets its targets from `reach.ts` beside the robots. For a new ga
 4. `node tools/robots/preview.mjs 2910` photographs each pose on the 2023 field into `output/npc`. Compare them with the team's own renders. Look for parts that point the wrong way when the arm moves.
 5. `node tools/render-benchmark.mjs` after a build, against the numbers from before.
 
-5. `bun tools/robots/practice.ts <team> all`, then `--write`, so that it can really [collect and place](physics.md#teach-a-robot-a-job). A pose that reaches is not enough.
+6. `bun tools/robots/shells.ts` boxes in whatever the mesh shows outside the colliders, so that the arm [stops where it seems to touch](physics.md#arms-are-solid). Pieces ignore these boxes. Run it again after a change to a mesh or a collider.
+7. `bun tools/robots/practice.ts <team> all`, then `--write`, so that it can really [collect and place](physics.md#teach-a-robot-a-job). A pose that reaches is not enough.
 
 ## Mistakes that cost us time
 

@@ -1,5 +1,6 @@
 export { loadPhysics } from './rapier'
-export { gravity, RigidWorld, type RigidRobot, type SavedWorld } from './world'
+export { gravity, RigidWorld, type Reach, type RigidRobot, type SavedWorld } from './world'
+export type { Clash } from './clash'
 export type { Chassis } from './mechanism'
 // Trigonometry that gives every JavaScript engine the same bits. Use it for
 // season data and commands that a replay on another machine must reproduce.

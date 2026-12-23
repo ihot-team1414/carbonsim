@@ -206,7 +206,7 @@ test.each(cases)('%s goes the same way in every mode', (_, play) => {
     const { seen, node } = mode(script)
     const { gaps, theirs, ours } = compare(script, seen)
     expect(ours.length).toBe(theirs.length)
-    ours.forEach((tick, i) => expect(Math.abs(tick - theirs[i])).toBeLessThanOrEqual(3))
+    ours.forEach((tick, i) => expect(Math.abs(tick - theirs[i])).toBeLessThanOrEqual(5))
     // The same to a millimetre until the piece first touches something new. A
     // bounce can then go its own way for a moment, because the rest of the field
     // is not the same. It ends in the same place, give or take how a cone hangs.

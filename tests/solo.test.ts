@@ -50,7 +50,10 @@ function at(c: Config, spot: Spot, back = 0.5, off = 0.1) {
     const end = now + most
     while (now < end && !done()) {
       const aid = align ? solo.assist(body(), { ...input, align }, node) : undefined
-      const step = (_: number, h: number) => solo.advance(h, body(), [])
+      const step = (_: number, h: number) => {
+        const own = body()
+        if (solo.advance(h, own, [])) driver.bump(own)
+      }
       driver.step(c, new Set(), 1 / 60, undefined, step, undefined, aid ?? { vx, vz: 0, omega: 0 })
       now += 1 / 60
     }
