@@ -3,7 +3,7 @@ import type { ReactNode, SVGProps } from 'react'
 // One drawing system on a 20-unit grid: square ends, mitred corners, a 2-unit
 // line and solid shapes for objects. Game pieces are their own silhouettes.
 type Props = SVGProps<SVGSVGElement> & { size?: number }
-function glyph(art: ReactNode) {
+export function glyph(art: ReactNode) {
   return function Glyph({ size = 20, className = 'icon', ...props }: Props) {
     return (
       <svg

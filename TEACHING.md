@@ -10,18 +10,20 @@ Open `?start=toss&traffic=0&seed=1414`. The player throws from the low chute as 
 
 What happens if the robot aims at the first bounce? **Feed alignment → Shuffle run** changes the seed. Compare direction, spin and bounces. **Replay seed** repeats the initial conditions. **R** rewinds the current plan. **Previous cycle** (**Shift+R**) steps through up to six earlier Auto plans, including retries.
 
-Try `?start=toss&seed=23&view=top&speed=0.25&allies=0`. Watch team 125 near 0.45 s. Compare the cube’s trail (**T**) with the floor ribbon (**N**). Behind the wheels you see where 1414 drove. The fading tip ahead shows up to 0.4 s of steering. Press **Backslash** to open the controls and watch the speed readout. How long after the hit does 1414 start braking for the missing cube? Why can the wait be longer than the camera’s 80 ms delay?
+Try `?start=toss&seed=1414&match=2023cmptx_sf8m1&view=top&speed=0.25`. Watch team 125 near 2.2 s. Compare the cube’s trail (**T**) with the floor ribbon (**N**). Behind the wheels you see where 1414 drove. The fading tip ahead shows up to 0.4 s of steering. Press **Backslash** to open the controls and watch the speed readout. How long after the hit does 1414 turn toward the moving cube? Why can the wait be longer than the camera’s 80 ms delay?
 
-With a nonzero seed the player can throw as soon as Auto assigns the pickup. The cube can come to rest before 1414 arrives. The driver responds to delayed observations. A blocked pass can require another low throw with a different aim. An earlier cube that stayed in bounds can still be knocked away.
+The player winds up for 0.45 s after the call and then throws. The cube can come to rest before 1414 arrives. The driver responds to delayed observations. A blocked pass can require another low throw with a different aim. An earlier cube that stayed in bounds can still be knocked away.
 
-For a fixed overhead calibration throw use `?start=toss&traffic=0&seed=0`. The cube center starts 2.30 m up, moving forward at 6.09 m/s and upward at 2.00 m/s. Before impact, estimate height using metres and seconds.
+For a throw that is always the same use `?start=toss&traffic=0&seed=0`. The cube center starts 0.94 m up at X = −11.37 m, moving forward at 4.8 m/s and upward at 0.5 m/s. Before impact, estimate its path as if there were no air. Use metres and seconds.
 
 ```text
-y(t) = 2.30 + 2.00t − 4.903325t²
-x(t) = −13.2366 + 6.09t
+y(t) = 0.94 + 0.54t − 4.905t²
+x(t) = −11.37 + 4.82t
 ```
 
-At 0.90 s the center is about 13 cm off the floor. The rounded cube rotates, so its lowest corner can touch before its center reaches the flat-face height. First impact occurs around X = −7.75 m. The cube settles near X = −7.15 m. That 60 cm difference is larger than the roller opening. The simulator predicts the landing from the release state. A competition robot would need observations, such as camera measurements, to estimate that state and correct its prediction.
+At 0.50 s this puts the cube at X = −8.96 m, on the carpet. In the simulator it is 78 cm further back, at −9.74 m, and its center is still 17 cm up. A cube is mostly air. It weighs 71 g and is 24 cm wide, so drag takes more than half of its forward speed before it lands. Calculate the drag at release with ½ρCdAv², using ρ = 1.2 kg/m³, Cd = 0.8 and A = 0.058 m². How does the deceleration compare with gravity?
+
+The cube rotates, so its lowest corner can touch before its center reaches the flat-face height. It settles near X = −9.34 m, another 40 cm on. That is wider than the roller opening. The simulator predicts the landing from the release state. A competition robot would need observations, such as camera measurements, to estimate that state and correct its prediction.
 
 ## 2. Find out whether the grip worked · 4 minutes
 
@@ -29,7 +31,7 @@ Press **I** for the intake view. A cube can meet a powered roller on one shoulde
 
 Open `?traffic=0&seed=0`. The cone slides tip-first. The front roller axes are 82.6 mm apart and each roller has a 22.7 mm radius. Calculate the gap. The tip seats against the rear pair 166 mm from the wrist. A 326 mm cone puts its open base 492 mm from the wrist.
 
-Add `&feed=20` to each calibration query, then try `&feed=32`. In these two simulations the rollers draw in both pieces at a 20 cm offset and miss both at 32 cm. Watch the first contact on the cone tip or cube. How do tread overlap, compression and traction affect the result? Auto can try the fallen cone or call for a fresh throw after a missed pass. In Live drive use **8** for a tracked dropped piece.
+Add `&feed=10` to each calibration query, then `&feed=20` and `&feed=32`. The rollers draw in the cone at 20 cm and miss it at 32 cm. The cube fits at 10 cm. At 20 cm it meets a side plate and gets pushed away. Watch the first contact on the cone tip or cube. How do tread overlap, compression and traction affect the result? Auto can try the fallen cone or call for a fresh throw after a missed pass. In Live drive use **8** for a tracked dropped piece.
 
 At the grid, call out when the rollers eject the piece and when it settles. Watch the wrist withdraw. Which event changes **1414 scored**? If the next plan has already started, pause and use **Shift+R** to replay the handoff.
 
@@ -144,7 +146,7 @@ In **Dynamics**, pause near maximum extension. The blue dot marks the estimated 
 | Shoulder and elbow | Two NEOs each, estimated 409.6∶1 and 101.6∶1 reductions |
 | Wrist and rollers | One NEO 550 each, estimated 90∶1 and 40∶6 |
 | Drive | Four MK5i R2 modules in the speed model, 4″ wheels, 6.03∶1 |
-| Feed resistance | 18 N cone, cube roller lift uses estimated traction |
+| Feed resistance | 18 N cone, 10 N cube |
 | Timing checks | 11.5 V, 50 A per NEO, 32 A per NEO 550, 28 mm support reserve |
 
 The CAD identifies motor families. [WPILib motor data](https://github.com/wpilibsuite/allwpilib/blob/v2025.3.2/wpimath/src/main/java/edu/wpi/first/math/system/plant/DCMotor.java) supply the DC motor constants. Gear reductions, mass distribution and friction are estimates. The model converts joint torque and speed through the reduction, estimates current and back EMF, and stretches arm and drive phases when sampled demand is high. The model uses damped springs and gear play to simulate up to 2° of flex per joint. The base of the arm can sway up to 1.45° and twist up to 1.05°. The response depends on acceleration, load and the surface under the wheels. It fades during grip and release. A static overload can remain at any speed.
@@ -157,8 +159,8 @@ Pair a student writing a specification with one trying to break it. Choose a pro
 
 > Generate poses two inches short of each grid node. Add a random lateral error with a seed. Check the chosen lane, the grip pose at release and the bumper clearance during early deployment. Save the worst case as a regression test.
 
-> Replan halfway through a seeded throw. Assert that the cube position and velocity stay continuous, and that it cannot be held before roller contact. Repeat after seeking backward and after a missed pickup.
+> Replan halfway through a seeded throw. Assert that the cube position and velocity stay continuous, and that it cannot be held before the rollers touch it. Repeat after seeking backward and after a missed pickup.
 
 > Keep the roster and prior scouting fixed. Change the replay start time and simulate a shove during a retry. Verify that column ownership stays fixed, a teammate’s stop in 1414’s column scores zero and replaying a valid link counts it once.
 
-**Simulation only.** The model uses idealized localization, estimated grip forces, simplified robot surfaces and planar scoring contacts. Loose cubes react independently to robots. Pieces do not collide with each other. A replay cannot establish a team's actual scoring or validate hardware safety, timing or control limits.
+**Simulation only.** The model uses idealized localization, estimated grip and friction, and simplified robot surfaces. Pieces hit robots, the field and each other, but they do not push a robot back. A replay cannot establish a team's actual scoring or validate hardware safety, timing or control limits.

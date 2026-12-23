@@ -1,4 +1,3 @@
-import { CUBE_ENTRY, FLOOR_CUBE_INTAKE, SHELF_CLEARANCE } from './intake'
 import { type Base, dynamics, wheelbase } from './physics'
 import {
   RAD,
@@ -9,11 +8,6 @@ import {
   extent,
   fk,
   cubeExtent,
-  CUBE_FEED,
-  clamp,
-  ik,
-  jointTime,
-  smooth,
   ROLLER_HALF_WIDTH,
   WRIST_HALF_WIDTH,
 } from './kinematics'
@@ -180,13 +174,7 @@ export function approachPhase(
     duration = reach.end - reach.start
   const heading = drive.yaw(stop)
   const grid = reach.name === 'Deploy'
-  const cubePickup = reach.name === 'Approach' && c.piece === 'cube'
-  // Allow for the larger deflection under braking at shelf height.
-  // Lower through the last 180 ms with the full horizontal reach.
-  const shelf = c.source === 'high'
-  const descent = shelf ? 0.18 : FLOOR_CUBE_INTAKE
-  const height = CUBE_FEED - CUBE_ENTRY + (shelf ? SHELF_CLEARANCE : 0)
-  const settle = grid ? 0.08 : c.piece === 'cube' ? 0.37 : 0.15
+  const settle = grid ? 0.08 : 0.15
   const dt = 0.005
   const window = min(1.78, stop - drive.start - dt, stop - cursor)
   const distances = [0]
@@ -212,6 +200,8 @@ export function approachPhase(
       // Start only after the last tire is clear of a ramp. Looking
       // backwards also excludes opening before a subsequent crossing.
       (road[i] = terrainPose(x, z, yaw)).surface === 'charge station' ||
+      // Even the cable bump throws a cone out of a hand at arm's length.
+      (road[i].surface !== 'carpet' && reach.loaded && c.piece === 'cone') ||
       (local && abs(yaw - heading) > 1e-9)
     )
       break
@@ -235,30 +225,17 @@ export function approachPhase(
     // Finish the horizontal reach before the final brake. Keep the
     // original duration on short runs.
     const span = max(duration, overlap - settle)
-    const raising = min(span, settle)
     // Stretch just the opening stroke. Integrating a smoothstep in rate
     // around the intersection of the two clocks rejoins the checked wrist
     // motion at the original position, velocity and acceleration.
     const rate = pivot ? pivot / (pivot + extra) : 1
-    let unreachable = false
     const armAt = (t: number) => {
       let elapsed = t - original
       if (pivot && elapsed < pivot + ramp / 2) {
         const u = max(0, (elapsed - pivot) / ramp + 0.5)
         elapsed = rate * (t - start) + (1 - rate) * ramp * u ** 3 * (1 - u / 2)
       }
-      const q = reach.at(reach.start + (elapsed * duration) / span)
-      if (!cubePickup || elapsed <= span - raising || t >= stop) return q
-      // The entry pose clears the rounded shoulder only when aligned.
-      // Extend over the flat top first. Lower through the final brake
-      // without changing horizontal reach, pitch or the intake clock.
-      const rise = smooth(clamp(1 - (span - elapsed) / raising, 0, 1))
-      const lower = smooth(clamp((stop - t) / descent, 0, 1))
-      const lift = height * rise * lower
-      const f = fk(q, c.piece)
-      const raised = ik(f.x, f.y + lift, f.pitch, -1, c.piece, q[3], q[4])
-      if (!raised) unreachable = true
-      return raised ?? q
+      return reach.at(reach.start + (elapsed * duration) / span)
     }
     if (pivot) {
       const a = fk(armAt(start), c.piece)
@@ -309,11 +286,6 @@ export function approachPhase(
         const ahead: Pose = [after[0], after[1], after[2], q[3], q[4]]
         if (!valid(i, ahead, t, yaw)) return
       }
-      // The original fitter bounded joint speed before the raised arc.
-      // Recheck it here. Dynamics below includes its new acceleration.
-      // A cruise at the fitter's padded limit can round a few ulps above it
-      // when differencing absolute poses. Allow one picosecond of roundoff.
-      if (cubePickup && (unreachable || jointTime(before, q) * 1.001 > dt + 1e-12)) return
       const load = dynamics(
         c,
         reach.loaded,
@@ -343,14 +315,8 @@ export function approachPhase(
           distance: distances[steps],
           stop,
           duration,
-          // Do not skip the moving descent when a guard reverses the arm.
-          span: (cubePickup ? max(span, overlap) : span) + extra,
+          span: span + extra,
           retryRate: span / duration,
-          // Only the level interval between two strokes is at rest. Short
-          // approaches can overlap the descent and have no pause at all.
-          pause: cubePickup && span < overlap - descent
-            ? { lead: overlap - span, descent: descent }
-            : undefined,
         },
       }
   }

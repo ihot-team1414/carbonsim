@@ -4,10 +4,9 @@ import {
   GRID,
   BUMPER,
   EXTEND_SPEED,
-  CHUTE_SLIDE,
   type Plan,
   CUBE_REACH,
-  CUBE_FEED,
+  minReach,
   CUBE_OFFSET,
   CUBE_GAP,
   REAR_RADIUS,
@@ -28,6 +27,15 @@ import {
 } from '../src/2023/motion'
 import { objectCenter } from '../src/2023/renderer/trails'
 import { squeeze } from '../src/2023/intake'
+import { idOf } from '../src/2023/match'
+import { nodeRegion } from '../src/2023/pieces'
+import { regions } from '../src/2023/pieces/field'
+
+function nodeBox(node: number) {
+  const { volume } = regions.find((r) => r.id === nodeRegion('blue', node))!
+  if (volume.shape.type !== 'box') throw Error('Nodes are boxes')
+  return { center: volume.at!, half: volume.shape.half }
+}
 test('the shell fits each roller gap and relaxes away from the rollers', () => {
   const [x, z] = squeeze(CONE_REACH - HAND, 0.063, 1)
   expect(x * 0.063).toBeCloseTo(ROLLER_HALF_SPACING - ROLLER_RADIUS, 6)
@@ -36,71 +44,78 @@ test('the shell fits each roller gap and relaxes away from the rollers', () => {
   expect(squeeze(CONE_REACH - HAND, 0.063, 0)).toEqual([1, 1])
   expect(squeeze(0.04, 0.075, 1)).toEqual([1, 1])
 })
-// Resolve a world point in the wrist frame. The planar FK x includes the chassis origin.
-function wristFrame(s: ReturnType<Plan['sample']>, x: number, y: number, z: number) {
-  const dx = x - s.q[3],
-    dz = z - s.q[4]
-  const forward = dx * Math.cos(s.yaw) + dz * Math.sin(s.yaw) - (s.f.wx - s.q[3])
-  const up = y - s.f.wy
-  expect(dz * Math.cos(s.yaw) - dx * Math.sin(s.yaw)).toBeCloseTo(0, 7)
-  const u = Math.cos(s.f.pitch * RAD),
-    v = Math.sin(s.f.pitch * RAD)
-  return { along: forward * u + up * v, normal: up * u - forward * v }
+const { abs, cos, hypot, sin } = Math
+const sources = ['floor', 'low', 'high'] as const
+/** Every way to collect a kind of piece and every row to take it to. */
+function each(piece: 'cone' | 'cube', check: (p: Plan) => void) {
+  for (const source of sources)
+    for (const side of source === 'floor' ? ([-1, 1] as const) : ([-1] as const))
+      for (const row of [0, 1, 2]) {
+        const col = piece === 'cube' ? 1 : 2
+        check(plan({ ...defaults, piece, source, side, row, col, distance: minReach(piece) }))
+      }
+}
+/** The seat a piece is carried in. It must not wander while the arm swings. */
+function carried(p: Plan, slip: number) {
+  const { position, rotation } = p.sample(p.driveStart).grasp!
+  for (let t = p.driveStart; t < p.drop; t += 0.02) {
+    const s = p.sample(t)
+    expect(s.held).toBeTrue()
+    expect(s.insertion).toBe(1)
+    expect(hypot(...s.grasp!.position.map((v, i) => v - position[i]))).toBeLessThan(slip)
+    const turned = s.grasp!.rotation.reduce((sum, v, i) => sum + v * rotation[i], 0)
+    expect(abs(turned)).toBeGreaterThan(0.999)
+    if (t < p.deploy) expect(inside(s.q, p.c.piece, true)).toBe(true)
+  }
+  return { position, rotation }
 }
 
-test('cone feeds on axis, reaches the rear rollers, rotates rigidly and clears before seating', () => {
-  for (const source of ['floor', 'low', 'high'] as const)
-    for (const side of (source === 'floor' ? [-1, 1] : [-1]) as (1 | -1)[])
-      for (const row of [0, 1, 2]) {
-        const p = plan({ ...defaults, piece: 'cone', source, side, row })
-        const start = p.phases.find((ph) => ph.name === 'Intake')!.start
-        for (let i = 0; i <= 100; i++) {
-          const t = start + ((p.free - start) * i) / 100
-          const s = p.sample(t)
-          const { cargo, cargoYaw, roll, insertion, q } = s
-          const d = CONE_HEIGHT * Math.sin(roll)
-          const tip = wristFrame(
-            s,
-            cargo[0] - d * Math.cos(cargoYaw),
-            cargo[1] + CONE_HEIGHT * Math.cos(roll),
-            cargo[2] - d * Math.sin(cargoYaw),
-          )
-          expect(tip.normal).toBeCloseTo(0, 7)
-          const remaining = tip.along - REAR_ROLLER
-          if (source === 'low' && t < p.grab && remaining > FEED) expect(insertion).toBe(0)
-          else expect(remaining).toBeCloseTo((1 - insertion) * FEED, 7)
-          if (t >= p.driveStart && t < p.deploy) expect(inside(q, 'cone', true)).toBe(true)
-        }
-        expect(p.sample(p.grab).insertion).toBe(1)
-        expect(p.sample(p.free).insertion).toBeCloseTo(0)
-        expect(p.sample(p.total).roll).toBeCloseTo(0)
-        expect(p.forces((start + p.grab) / 2).roller.rpm).toBeGreaterThan(0)
-        expect(p.forces((p.drop + p.free) / 2).roller.rpm).toBeLessThan(0)
-      }
+test('a cone goes in on the axis of the rollers, rides there and leaves the same way', () => {
+  each('cone', (p) => {
+    const { position, rotation: q } = carried(p, 0.004)
+    // Point first between the pairs, no deeper than its flange allows.
+    const [out, up, across] = position
+    expect(out).toBeWithin(HAND, CONE_REACH + 0.01)
+    expect(abs(up)).toBeLessThan(0.02)
+    expect(abs(across)).toBeLessThan(0.02)
+    const axis = [2 * (q[0] * q[1] - q[2] * q[3]), 1 - 2 * (q[0] ** 2 + q[2] ** 2)]
+    // The chute leaves it 13 degrees nose down.
+    expect(axis[0]).toBeLessThan(-cos(16 * RAD))
+    // Before the hand comes down on it, it stands or lies out of reach.
+    expect(p.sample(p.intakeStart).insertion).toBe(0)
+    expect(p.sample(p.free).insertion).toBeLessThan(0.5)
+    expect(p.sample(p.free).held).toBeFalse()
+    // The post holds it by the inside of its tip, a few degrees off upright.
+    expect(abs(p.sample(p.total).roll)).toBeLessThan(0.15)
+    expect(p.forces((p.intakeStart + p.grab) / 2).roller.rpm).toBeGreaterThan(0)
+    expect(p.forces((p.drop + p.free) / 2).roller.rpm).toBeLessThan(0)
+  })
 })
 
-test('the single substation slides a cone tip first down 35 degrees into a fixed wrist', () => {
+test('the wrist waits still at 49 degrees while the chute brings the cone tip first', () => {
   const p = plan({ ...defaults, source: 'low', piece: 'cone' })
-  const start = p.phases.find((ph) => ph.name === 'Intake')!.start
+  const start = p.intakeStart
   const end = p.sample(p.grab)
-  expect(end.f.pitch).toBeCloseTo(35, 8)
-  expect(CHUTE_SLIDE).toBeGreaterThan(FEED)
+  expect(end.f.pitch).toBeCloseTo(49, 8)
+  const travel = (t: number) => {
+    const { cargo } = p.sample(t)
+    return hypot(...cargo.map((v, i) => v - end.cargo[i]))
+  }
+  // The piece does the moving. It has further to come than the rollers reach.
+  expect(travel(p.feedStart)).toBeGreaterThan(FEED)
   let previous = Infinity
   for (let i = 0; i <= 80; i++) {
-    const s = p.sample(start + ((p.grab - start) * i) / 80)
+    const t = start + ((p.grab - start) * i) / 80
+    const s = p.sample(t)
     for (let j = 0; j < 5; j++) expect(s.q[j]).toBeCloseTo(end.q[j], 8)
     expect(s.yaw).toBeCloseTo(end.yaw, 8)
-    expect(Math.cos(s.cargoYaw - s.yaw)).toBeCloseTo(1, 8)
-    const base = wristFrame(s, s.cargo[0], s.cargo[1], s.cargo[2])
-    const remaining = base.along - CONE_REACH
-    expect(base.normal).toBeCloseTo(0, 8)
-    expect(Math.sin(s.roll)).toBeCloseTo(Math.cos(35 * RAD), 8)
-    expect(Math.cos(s.roll)).toBeCloseTo(-Math.sin(35 * RAD), 8)
-    expect(remaining).toBeLessThan(previous)
-    if (i === 0) expect(remaining).toBeCloseTo(CHUTE_SLIDE, 8)
-    if (i === 80) expect(remaining).toBeCloseTo(0, 8)
-    previous = remaining
+    // Close to the plane of the hand, point down and towards it.
+    if (s.insertion || travel(t) < CONE_HEIGHT)
+      expect(abs(sin(s.cargoYaw - s.yaw))).toBeLessThan(0.1)
+    expect(travel(t)).toBeLessThan(previous + 0.004)
+    previous = travel(t)
   }
+  expect(previous).toBeLessThan(1e-6)
 })
 test('snap chooses the closest compatible lane from either direction across all three grids', () => {
   for (const piece of ['cube', 'cone'] as const)
@@ -128,23 +143,35 @@ test('each of 27 nodes accepts its intended piece on the stopped robot with yaw 
           // At the two outer nodes the yawed bumper only fits on the inboard side.
           const lateral = z > 0 ? -0.0508 : 0.0508
           const p = plan(c, { mode: 'score', x, z: z + lateral, yaw: 0.074 })
-          expect(p.phases.some((ph) => ph.name === 'Strafe')).toBe(true)
-          expect(p.sample(p.drop).cargo[2]).toBeCloseTo(z, 8)
+          // Only a cube for the low row needs a little more room than this.
+          const dock = p.dock[3]
+          if (piece === 'cone' || row < 2) expect(dock).toBeCloseTo(x, 8)
+          else expect(dock).toBeWithin(x - 0.12, x)
+          expect(p.phases.some((ph) => ['Strafe', 'Drive'].includes(ph.name))).toBe(true)
+          expect(Math.abs(p.sample(p.drop).cargo[2] - z)).toBeLessThan(0.015)
           expect(p.flight.scored).toBeTrue()
-          const rest=p.sample(p.total).cargo
-          expect(rest[0]).toBe(p.flight.at(2).x)
-          expect(rest[1]).toBeCloseTo(p.goal.rest,3)
-          expect(Math.abs(rest[0]-p.goal.x)).toBeLessThan(piece==='cube'?.13:row===2?.03:.001)
+          // Where it stops is up to the post, the shelf and its own bounces.
+          // The field counts it once it lies still in the volume of its node.
+          const rest = p.recorded(p.total)
+          const { position } = rest.tape.track.sample(rest.time).pieces[0]
+          const { center, half } = nodeBox(idOf(c))
+          expect(Math.abs(position[0] - center[0])).toBeLessThan(half[0] + 0.06)
+          expect(Math.abs(position[2] - center[2])).toBeLessThan(half[2] + 0.06)
+          if (piece === 'cone' && row < 2)
+            expect(Math.hypot(position[0] - p.goal.x, position[2] - z)).toBeLessThan(0.06)
           for (let t = 0; t < p.total; t += 0.012) {
             const { q, yaw, held, phase, speed } = p.sample(t)
             const issue = blocked(q, c, held)
             if (issue) throw Error(JSON.stringify({ c, t, issue }))
+            // A piece on the low row counts once the bumper has backed off it.
+            const back = phase.name === 'Stow' && row === 2 ? 0.081 : 0
             if (
               ['Place', 'Release', 'Clear', 'Stow'].includes(phase.name) &&
-              (Math.abs(q[3] - x) > 1e-5 ||
+              (q[3] > dock + 1e-5 ||
+                q[3] < dock - back - 1e-5 ||
                 Math.abs(q[4] - z) > 1e-6 ||
                 Math.abs(yaw) > 1e-7 ||
-                speed > 1e-7)
+                (speed > 1e-7 && !back))
             )
               throw Error('Base moved while scoring')
             if (t >= p.deploy) expect(speed).toBeLessThanOrEqual(EXTEND_SPEED)
@@ -154,38 +181,38 @@ test('each of 27 nodes accepts its intended piece on the stopped robot with yaw 
   expect(count).toBe(36)
 }, 30000)
 
-test('cube grips from either side stay centered in the front-to-rear pocket through intake and release', () => {
+test('a cube sits between the front and rear rollers wherever it came from', () => {
   expect(CUBE_GAP).toBeCloseTo(0.18155, 7)
   expect(CUBE_REACH - CUBE_GAP / 2).toBeCloseTo(REAR_ROLLER + REAR_RADIUS, 8)
   expect(CUBE_REACH + CUBE_GAP / 2).toBeCloseTo(HAND - ROLLER_RADIUS, 8)
-  for (const source of ['floor', 'high', 'low'] as const)
-    for (const side of (source === 'floor' ? [-1, 1] : [-1]) as (1 | -1)[])
-      for (const row of [0, 1, 2]) {
-        const p = plan({ ...defaults, piece: 'cube', col: 1, row, source, side })
-        const start = p.phases.find((ph) => ph.name === 'Intake')!.start
-        for (let i = 0; i <= 150; i++) {
-          const t = start + ((p.free - start) * i) / 150
-          const s = p.sample(t)
-          const center = objectCenter(s, 'cube')
-          const { along, normal } = wristFrame(s, center.x, center.y, center.z)
-          expect(along).toBeCloseTo(CUBE_REACH, 7)
-          expect(normal).toBeCloseTo(-(CUBE_OFFSET + (1 - s.insertion) * CUBE_FEED), 7)
-          if (t >= p.driveStart && t < p.deploy) expect(inside(s.q, 'cube', true)).toBe(true)
-        }
-        expect(p.sample(p.free).insertion).toBeCloseTo(0)
-        expect(p.sample(p.total).roll).toBeCloseTo(p.sample(p.settled).roll, 8)
-        expect(Math.sin(2 * p.sample(p.total).roll)).toBeCloseTo(0, 4)
-      }
+  each('cube', (p) => {
+    const { position } = carried(p, 0.01)
+    const [out, up, across] = position
+    expect(out).toBeWithin(REAR_ROLLER, HAND)
+    // Under the hand, pressed up against the lower pair.
+    expect(up).toBeWithin(-CUBE_OFFSET, -0.03)
+    expect(abs(across)).toBeLessThan(0.02)
+    expect(p.sample(p.free).insertion).toBe(0)
+    expect(p.sample(p.intakeStart).insertion).toBe(0)
+    // The upper pair turns the other way for a cube.
+    expect(p.forces((p.intakeStart + p.grab) / 2).roller.rpm).toBeLessThan(0)
+    expect(p.forces((p.drop + p.free) / 2).roller.rpm).toBeGreaterThan(0)
+  })
 })
-test('the 3D path tracks the cone center through yaw and terminates at its seated height', () => {
+test('the 3D path tracks the cone center through yaw and ends on the post', () => {
   const p = plan(defaults, { mode: 'score', x: -3.2, z: 0.57, yaw: 1.1 })
   const s = p.sample(0)
   const v = objectCenter(s, 'cone')
-  const centerDistance = CONE_REACH - CONE_HEIGHT / 2
-  const along = s.f.wx - s.q[3] + centerDistance * Math.cos(s.f.pitch * RAD)
-  expect(v.x).toBeCloseTo(s.q[3] + along * Math.cos(s.yaw), 8)
-  expect(v.z).toBeCloseTo(s.q[4] + along * Math.sin(s.yaw), 8)
-  expect(v.y).toBeCloseTo(s.f.wy + centerDistance * Math.sin(s.f.pitch * RAD), 8)
-  expect(objectCenter(p.sample(p.total), 'cone').y).toBeCloseTo(p.goal.rest + CONE_HEIGHT / 2, 3)
+  // Out along the wrist and across it, from where the wheels hold the base.
+  const { position, rotation: q } = s.grasp!
+  const tilt = [2 * (q[0] * q[1] - q[2] * q[3]), 1 - 2 * (q[0] ** 2 + q[2] ** 2)]
+  const [out, up] = [0, 1].map((i) => position[i] + (tilt[i] * CONE_HEIGHT) / 2)
+  const pitch = s.f.pitch * RAD
+  const along = s.f.wx - s.q[3] + out * cos(pitch) - up * sin(pitch)
+  expect(v.x).toBeCloseTo(s.q[3] + along * cos(s.yaw) - position[2] * sin(s.yaw), 2)
+  expect(v.z).toBeCloseTo(s.q[4] + along * sin(s.yaw) + position[2] * cos(s.yaw), 2)
+  expect(v.y).toBeCloseTo(s.f.wy + out * sin(pitch) + up * cos(pitch), 2)
+  const end = objectCenter(p.sample(p.total), 'cone')
+  expect(Math.hypot(end.x - p.goal.x, end.z - laneZ(p.c.section, p.c.col))).toBeLessThan(0.05)
   expect(p.forces(0).roller.rpm).toBe(0)
 })

@@ -1,10 +1,9 @@
 import { reachGap, toolFront } from './approach'
 import { clearance, otherHalf, trafficRisk, type Robot } from './avoidance'
-import { BUMPER, clamp, jointTime, WRIST_HALF_WIDTH, type Pose } from './kinematics'
+import { BUMPER, clamp, WRIST_HALF_WIDTH, type Pose } from './kinematics'
 import type { Phase, Plan } from './motion'
 import type { Passing } from './passing'
 import { framePeriod, type Estimate } from './perception'
-import { retime } from './physics'
 import { halfWidth, stations, terrainPose } from './terrain'
 
 const { hypot, min, max } = Math
@@ -22,14 +21,18 @@ export function approachingRamp(own: Robot, lateralReserve = 0.08, frames = 12) 
     const t = i * framePeriod
     // A wheel can just cut a ramp corner between forecasts. Include a
     // small lateral reserve when the measured motion is diagonal.
-    const x = own.x + t * own.vx, z = own.z + t * own.vz
+    const x = own.x + t * own.vx,
+      z = own.z + t * own.vz
     if (lateralReserve && Math.abs(own.vz) > 0.3 && Math.abs(own.vx) > 0.3) {
       const station = stations.find((s) => Math.abs(s.x - x) < 1.6)
-      if (station && terrainPose(x, z - Math.sign(z - station.z) * lateralReserve, own.yaw).surface === 'charge station')
+      if (
+        station &&
+        terrainPose(x, z - Math.sign(z - station.z) * lateralReserve, own.yaw).surface ===
+          'charge station'
+      )
         return true
     }
-    if (terrainPose(x, z, own.yaw).surface === 'charge station')
-      return true
+    if (terrainPose(x, z, own.yaw).surface === 'charge station') return true
   }
   return false
 }
@@ -79,6 +82,7 @@ function conflict(
 ) {
   const stop = phase.approach?.stop ?? phase.start
   const goal = phase.at(stop)
+  const docked = clocks.drive >= min(stop, phase.end) - 0.06
   const distance = hypot(goal[3] - own.x, goal[4] - own.z)
   const heading = phase.yaw(stop)
   const direction = Math.abs(Math.atan2(Math.sin(heading - own.yaw), Math.cos(heading - own.yaw)))
@@ -90,7 +94,7 @@ function conflict(
   // another robot with the wrist out, or reach from a displaced chassis.
   if (
     (distance > 0.1 && closing < -0.08) ||
-    (distance > 0.18 && clocks.drive >= stop - 0.06 && hypot(d.x, d.z) > 0.18) ||
+    (distance > 0.18 && docked && hypot(d.x, d.z) > 0.18) ||
     (phase.name === 'Deploy' && distance < 0.62 && (direction > 0.022 || error > 0.09)) ||
     (error > 0.18 && (distance > 0.9 || direction > 0.12 || closing < 0.4)) ||
     (view.tracks.length && distance > 1.04 && closing < 0.72) ||
@@ -142,7 +146,8 @@ function conflict(
     const width = WRIST_HALF_WIDTH + otherHalf * Math.SQRT2 + (peer.uncertainty ?? 0)
     for (let k = 0; k <= steps; k++) {
       const { dt, x, z, yaw } = approachAt(k)
-      const dx = peer.x + dt * peer.vx - x, dz = peer.z + dt * peer.vz - z
+      const dx = peer.x + dt * peer.vx - x,
+        dz = peer.z + dt * peer.vz - z
       const side = dz * Math.cos(yaw) - dx * Math.sin(yaw)
       if (Math.abs(side) <= width + 0.5 * intakeAccel * dt * dt) return true
     }
@@ -206,7 +211,7 @@ function conflict(
     const t = min(phase.end, clocks.arm + dt * (near ? 1 : max(0.6, rate)))
     const next =
       collecting && clocks.arm + dt > phase.end
-        ? p.sample(min(p.grab + 0.2, clocks.arm + dt))
+        ? p.robot(min(p.grab + 0.2, clocks.arm + dt))
         : undefined
     const front = next
       ? toolFront(next.q, p.c, next.held)
@@ -216,15 +221,22 @@ function conflict(
       // A parked bumper behind a stationary chute pickup cannot cross
       // the extended hand. Use its measured pose for these two ticks,
       // keeping the moving forecast above for the whole arm sweep.
-      const docked = collecting && p.c.source === 'low' && p.c.piece === 'cone' &&
-        distance < 0.01 && hypot(own.vx, own.vz) < 0.05 && hypot(x - own.x, z - own.z) < 0.01
-      const traffic = docked ? others.map((b, i) => {
-        const track = view.tracks[i]
-        const rear = track.stationary
-        if (!rear || (rear.x - x) * Math.cos(yaw) + (rear.z - z) * Math.sin(yaw) > -BUMPER)
-          return b
-        return { ...rear, uncertainty: track.uncertainty }
-      }) : others
+      const parked =
+        collecting &&
+        p.c.source === 'low' &&
+        p.c.piece === 'cone' &&
+        distance < 0.01 &&
+        hypot(own.vx, own.vz) < 0.05 &&
+        hypot(x - own.x, z - own.z) < 0.01
+      const traffic = parked
+        ? others.map((b, i) => {
+            const track = view.tracks[i]
+            const rear = track.stationary
+            if (!rear || (rear.x - x) * Math.cos(yaw) + (rear.z - z) * Math.sin(yaw) > -BUMPER)
+              return b
+            return { ...rear, uncertainty: track.uncertainty }
+          })
+        : others
       if (!movingApproach) {
         if (trafficRisk({ x, z, yaw }, traffic) < -0.07) return 'hold'
         continue
@@ -252,34 +264,9 @@ function conflict(
   }
 }
 
-// An extended wrist can be at rest before a final vertical descent.
-// Skip only the stationary part. Once lowering, brake on the checked path.
-function strokeEnd(phase: Phase, arm: number) {
-  if (phase.approach?.pause) {
-    const { stop, pause } = phase.approach
-    return arm <= stop - pause.descent ? stop - pause.lead : stop
-  }
+// An extended wrist can be at rest before the chassis stops.
+function strokeEnd(phase: Phase) {
   return phase.approach ? phase.start + phase.approach.span : phase.end
-}
-
-// The slow descent is timed to the moving chassis. Once stopped, time
-// the upward return on those same poses with the base at the dock.
-function liftRate(p: Plan, phase: Phase, descent: number) {
-  const [, , , x, z] = phase.at(phase.end)
-  const at = (u: number): Pose => {
-    const [a, b, w] = phase.at(phase.end - descent * u)
-    return [a, b, w, x, z]
-  }
-  const steps = Math.ceil(descent / 0.005)
-  let seconds = descent / 2.45
-  let before = at(0)
-  for (let i = 1; i <= steps; i++) {
-    const q = at(i / steps)
-    seconds = max(seconds, jointTime(before, q) * steps * 1.001)
-    before = q
-  }
-  const lift = retime(p.c, false, at, seconds, () => phase.yaw(phase.end))
-  return lift.peak <= 0.986 ? (0.88 * descent) / lift.duration : 1
 }
 
 export class ReachGuard {
@@ -287,11 +274,13 @@ export class ReachGuard {
   private waitUntil = -Infinity
   private withdrawUntil = -Infinity
   private armRate = 1
-  private ascentRate?: number
   private rampRetreat = false
   private start = -Infinity
   clocks?: ReachClocks
-  constructor(lead = 0, private initialRate?: number) {
+  constructor(
+    lead = 0,
+    private initialRate?: number,
+  ) {
     if (lead > 0) this.clocks = { drive: lead, arm: 0 }
     if (initialRate !== undefined) this.armRate = initialRate
   }
@@ -334,7 +323,7 @@ export class ReachGuard {
     // across the field. The feed keeps its original release clock.
     const intake =
       phase.name === 'Intake' &&
-      t < (p.capture?.contact ?? Infinity) &&
+      t < p.grab &&
       (this.clocks || (displaced && hypot(own.x - p.pick[3], own.z - p.pick[4]) > 0.14)) &&
       p.phases[p.phases.indexOf(phase) - 1]?.name === 'Approach'
     if (placing || intake) phase = p.phases[p.phases.indexOf(phase) - 1] ?? phase
@@ -354,9 +343,11 @@ export class ReachGuard {
       return advance
     }
     const current = this.clocks ?? { drive: t, arm: t }
+    // A stroke down onto a piece starts while the chassis still rolls out its
+    // last centimetre. A late hand keeps the drive clock at the start of it.
+    const docked = current.drive >= min(stop, end) - 1e-9
     if (this.start !== phase.start) {
       this.start = phase.start
-      this.ascentRate = undefined
       this.rampRetreat = false
       this.next = now
       this.waitUntil = this.withdrawUntil = -Infinity
@@ -380,10 +371,7 @@ export class ReachGuard {
     const struck = lastImpact !== undefined && now - lastImpact < 0.18
     const braking = current.arm > current.drive + 1e-10
     const blocked =
-      braking ||
-      struck ||
-      now < this.waitUntil ||
-      (displaced && (intake || !pilot || current.drive < stop))
+      braking || struck || now < this.waitUntil || (displaced && (intake || !pilot || !docked))
     if (!this.clocks) {
       this.armRate = rate
       if (!blocked) return advance
@@ -393,14 +381,12 @@ export class ReachGuard {
     // joints are already at rest, even if the wrist clock changes rate.
     // Hold the pickup at its interrupted roller position. A steering
     // trial must never see the loaded departure until the grip is real.
-    const drive = intake
-      ? t
-      : min(end, displaced && current.drive >= stop ? current.drive + dt : advance)
+    const drive = intake ? t : min(end, displaced && docked ? current.drive + dt : advance)
     const maxRate = max(1, min(2.45, (phase.approach?.retryRate ?? 1) * 0.88))
     // Slow down before rejoining a slower reference. Place has
     // its own actuator limits even when the preceding reach was stretched.
     const room = max(0, current.drive - current.arm)
-    const join = current.drive >= stop ? maxRate : rate + min(8 * room, Math.sqrt(3.4 * room))
+    const join = docked ? maxRate : rate + min(8 * room, Math.sqrt(3.4 * room))
     const retry = min(maxRate, join, 1 + 6 * max(0, phase.end - current.arm))
     const out = toolFront(phase.at(min(phase.end, current.arm)), p.c, phase.loaded) - BUMPER
     // A retreat can briefly slow enough to lose the ramp forecast while
@@ -423,23 +409,15 @@ export class ReachGuard {
     // steer clear of. Check the next 400 ms for the last part of stow.
     const frames = displaced || this.rampRetreat || this.armRate > 0 ? 12 : 8
     const retract =
-      braking ||
-      out > -0.12 ||
-      (blocked && phase.loaded && approachingRamp(own, 0, frames))
-    // After lowering begins the wrist must also climb back up. Use the
-    // full retry budget on the horizontal return for an urgent warning.
-    const pause = phase.approach?.pause
-    const late = blocked && urgent && pause && !intake && current.drive >= stop && t > stop - pause.descent
-    const climbing = late && current.arm > stop - pause.descent
-    const reverse = climbing
-      ? (this.ascentRate ??= liftRate(p, phase, pause.descent))
-      : late ? maxRate : 0.84 * reserve
-    const desired = blocked ? (retract ? -reverse : 0) : retry
+      braking || out > -0.12 || (blocked && phase.loaded && approachingRamp(own, 0, frames))
+    // An empty hand has torque to spare on the way in.
+    const share = urgent && !phase.loaded ? 0.98 : 0.84
+    const desired = blocked ? (retract ? -share * reserve : 0) : retry
     if (blocked && atStart(phase, current.arm) && this.armRate > 0) this.armRate = 0
     // Reverse from the actual end of travel, skipping any dwell with
     // the rollers already out. Both joint velocity and acceleration
     // are zero here. Never skip a moving intake or rewind the feed.
-    const ready = strokeEnd(phase, current.arm)
+    const ready = strokeEnd(phase)
     const atRest = blocked && current.arm >= ready && current.arm <= phase.end
     if (atRest) this.armRate = desired
     // Leave the wrist motor enough voltage to turn at the requested
@@ -450,9 +428,7 @@ export class ReachGuard {
       this.armRate + clamp(desired - this.armRate, -brake * dt, (4.5 - 3.25 * ramp) * dt)
     const delta = (this.armRate + speed) / 2
     this.armRate = speed
-    // End a timed ascent at rest even when the pause is shorter than a tick.
-    const floor = climbing ? max(phase.start, stop - pause.descent) : phase.start
-    const arm = max(floor, (atRest ? ready : current.arm) + delta * dt)
+    const arm = max(phase.start, (atRest ? ready : current.arm) + delta * dt)
     if (arm >= drive - 1e-10 && !blocked && !displaced) {
       this.clocks = undefined
       return min(advance, arm)
@@ -464,7 +440,7 @@ export class ReachGuard {
     // Let the joints reach the stationary endpoint without starting
     // the rollers. The delivery clock must stay in Approach.
     const commit = blocked || displaced ? max(t, end - dt) : end
-    this.clocks = { drive, arm: min(limit, arm, late ? end : commit) }
+    this.clocks = { drive, arm: min(limit, arm, commit) }
     return max(t, min(drive, this.clocks.arm, commit))
   }
 }

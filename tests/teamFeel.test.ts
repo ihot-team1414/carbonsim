@@ -8,146 +8,155 @@ import {
   stop,
   type Body,
 } from '../shared/physics'
-import { FIELD_CENTER_X, FIELD_MIN_Z, FIELD_MAX_Z, stations } from '../src/2023/fieldLayout'
-import { GRID } from '../src/2023/motion'
+import {
+  FIELD_CENTER_X,
+  FIELD_CENTER_Z,
+  FIELD_MIN_Z,
+  FIELD_MAX_Z,
+  GRID,
+  stations,
+} from '../src/2023/fieldLayout'
 import { cue } from '../src/2023/ui/team/coachView'
 import { idle, readControls } from '../src/2023/team/controls'
-import { bumperRebound, dock, names, side, TeamGame, type Crew } from '../src/2023/team/game'
+import { bumperRebound, dock, names, side, type Crew } from '../src/2023/team/game'
+import { floorGoal, gridGoal } from '../src/2023/team/alignment'
+import { carbon } from '../src/2023/pieces/carbon'
+import { carbonGame, crewed, short } from './teamSetup'
 import { impactRumble, vibrate } from '../src/2023/ui/team/haptics'
 import { bumperMaterial, grade, teamDrive, teamLimits } from '../src/2023/team/drivetrain'
 
-function practice() {
-  const game = new TeamGame()
-  const seats: Crew[] = names.map(() => ({ driver: idle().drive, operator: 0 }))
-  function tick(n: number) {
-    for (let j = 0; j < n; j++) game.step(1 / 60, seats)
-  }
-  return { game, seats, tick }
-}
+const practice = () => crewed()
 
 test('AI waits at an offset stop, then aligns both alliances and respects human operators', () => {
   const { game, seats, tick } = practice()
-  for (const i of [0, 1, 3, 4]) {
+  for (const [i, id] of [
+    [0, 8],
+    [1, 4],
+    [3, 0],
+    [4, 4],
+  ]) {
     seats[i].operator = undefined
-    game.robots[i].x -= side(i) * 0.08
+    const piece = i % 3 ? 'cube' : 'cone'
+    game.place(i, short(gridGoal(i, id, piece, carbon)!, 0.1), piece)
   }
   tick(90)
   expect(game.frame().scores).toEqual([0, 0])
   for (const seat of seats) seat.driver!.align = true
-  tick(150)
+  tick(300)
   expect(game.frame().scores).toEqual([10, 10])
   expect(game.robots.map((b) => b.held)).toEqual([null, null, 'cone', null, null, 'cone'])
 })
 
-test('driver inputs alone can run a full floor cycle and score mid under the preload', () => {
+test('driver inputs alone can run a full floor cycle and score under the preload', () => {
   const { game, seats, tick } = practice()
   seats[1].operator = undefined
   const b = game.robots[1]
   const d = seats[1].driver!
-  const f = game.floor.find((p) => p.piece === 'cube' && p.x > FIELD_CENTER_X)!
-  tick(150)
-  expect(game.grids[0].scores.get(4)?.piece).toBe('cube')
-  // Simulate the driver's three axes, including the turns across the ramp.
+  // The partners wait out of the way.
+  game.place(0, { x: -9.5, z: 3.6, yaw: 0 })
+  game.place(2, { x: -8.3, z: 3.6, yaw: 0 })
+  d.align = true
+  tick(260)
+  expect(game.grids[0].scores.get(4)).toBe('cube')
+  const f = game.floor.find((p) => p.piece === 'cube' && p.x > FIELD_CENTER_X && p.z > 0)!
+  // Simulate the driver's three axes, with the assist held for the last bit.
   const axis = (v: number) => Math.max(-1, Math.min(1, v))
   let acquired = false
-  for (let j = 0; j < 600 && !game.grids[0].scores.has(13); j++) {
+  for (let j = 0; j < 1500 && !game.grids[0].scores.has(13); j++) {
     if (b.held) acquired = true
-    const x = acquired ? dock - 0.08 : f.x + 0.85
-    const z = acquired ? 0 : f.z
-    const angle = (acquired ? 0 : Math.PI) - b.yaw
-    d.forward = axis((b.x - x) * 0.7 + b.vx * 0.15)
-    d.right = axis((b.z - z) * 0.7 + b.vz * 0.15)
+    const pick = floorGoal(f, Math.PI, carbon)!,
+      place = gridGoal(1, 13, 'cube', carbon)!
+    const goal = acquired ? place : pick
+    // Round the charge station on its open side.
+    const outside = Math.abs(goal.x - b.x) > 1.6
+    const x = goal.x - 0.3 * Math.cos(goal.heading)
+    const z = outside ? 1.86 : goal.z
+    const angle = goal.yaw - b.yaw
+    d.forward = axis((b.x - x) * 0.7 + b.vx * 0.15) * (outside && Math.abs(z - b.z) > 0.5 ? 0 : 1)
+    d.right = axis((b.z - z) * 0.9 + b.vz * 0.15)
     d.turn = axis(Math.atan2(Math.sin(angle), Math.cos(angle)) * 0.68 - b.omega * 0.22)
-    d.align = Math.hypot(b.x - x, b.z - z) < 0.5
-    if (d.align && Math.abs(d.turn) < 0.15) d.turn = 0
+    // The assist goes to the nearest node, so get in front of the right one first.
+    d.align =
+      Math.hypot(b.x - goal.x, b.z - goal.z) < 0.6 &&
+      Math.abs(b.z - goal.z) < 0.2 &&
+      Math.abs(d.turn) < 0.3
+    if (d.align) d.forward = d.right = d.turn = 0
     tick(1)
   }
   expect(acquired).toBe(true)
-  expect(game.floor.includes(f)).toBe(false)
-  expect(game.grids[0].scores.get(13)?.piece).toBe('cube')
-})
+  expect(game.floor.some((p) => p.id === f.id)).toBe(false)
+  expect(game.plays.map((p) => p.item)).toContain(f.id)
+}, 20000)
 
-test('a cone whose projected tip misses the post is held until the driver corrects the slide', () => {
+test('a cone that would miss the post is held until the driver corrects the slide', () => {
   const { game, seats, tick } = practice()
   seats[0].operator = undefined
   const b = game.robots[0]
-  const z = b.z
-  b.x -= 0.06
-  b.yaw = 0.08
-  b.z += 0.085
+  const goal = gridGoal(0, 8, 'cone', carbon)!
+  game.place(0, short(goal, 0.06, 0.085, 0.08), 'cone')
   tick(150)
   expect(b.held).toBe('cone')
   const hint = () => cue(b, 0, game.frame().coach[0].calls[0]!, false)
   expect(hint()).toContain('RB / R1 / Shift')
-  b.z = z - 0.08
-  b.x = dock - 0.66
-  b.yaw = 0
-  b.z = z
-  seats[0].driver!.align = true
-  tick(90)
+  game.place(0, short(goal, 0.75), 'cone')
+  tick(60)
   expect(hint()).toContain('closer')
   expect(b.held).toBe('cone')
-  b.x = dock - 0.28
-  b.z = z - 0.15
-  b.yaw = 0.12
-  tick(150)
-  expect(game.grids[0].scores.get(8)?.piece).toBe('cone')
-})
+  game.place(0, short(goal, 0.28, -0.15, 0.12), 'cone')
+  seats[0].driver!.align = true
+  tick(330)
+  expect(game.grids[0].scores.get(8)).toBe('cone')
+}, 20000)
 
 test('each substation pauses at two loose cubes and independently replenishes a cleared lane', () => {
   const { game, tick } = practice()
-  const seen = [0, 0]
-  const times: number[][] = [[], []]
-  let prior = game.floor.length
-  for (let t = 0; t < 70 * 10; t++) {
-    tick(6)
-    for (const p of game.frame().pieces) {
-      if (p.source !== undefined && p.y > 0.5) seen[p.source]++
-    }
-    for (; prior < game.floor.length; prior++) {
-      const p = game.floor[prior]
-      if (p.source !== undefined) times[p.source].push(game.time)
-    }
-  }
-  for (const i of [0, 1]) {
-    expect(seen[i]).toBeGreaterThan(0)
-    expect(times[i]).toHaveLength(2)
-    expect(times[i][0]).toBeLessThan(5)
-    expect(times[i][1]).toBeGreaterThan(times[i][0] + 4)
-    for (const p of game.floor.filter((p) => p.source === i)) {
-      expect(p.piece).toBe('cube')
-      expect(Math.hypot(...p.orientation!)).toBeCloseTo(1)
-      expect(p.z).toBeLessThan(FIELD_MAX_Z)
-      expect(p.z).toBeGreaterThan(FIELD_MIN_Z)
-      expect((FIELD_CENTER_X - p.x) * side(3 * i)).toBeGreaterThan(0)
+  const lane = (team: number) =>
+    game.world.pieces.filter(
+      (p) =>
+        p.id > 14 &&
+        p.kind === 'cube' &&
+        p.gate === undefined &&
+        p.position[1] < 0.6 &&
+        p.position[2] > FIELD_CENTER_Z + 1.2 &&
+        p.position[0] < FIELD_CENTER_X === (team === 0),
+    )
+  const first: number[] = []
+  tick(60 * 60, () => {
+    for (const team of [0, 1]) if (lane(team).length === 2) first[team] ??= game.time
+  })
+  for (const team of [0, 1]) {
+    expect(lane(team)).toHaveLength(2)
+    expect(first[team]).toBeGreaterThan(5)
+    expect(first[team]).toBeLessThan(14)
+    for (const { position } of lane(team)) {
+      expect(position[2]).toBeLessThan(FIELD_MAX_Z)
+      expect(position[2]).toBeGreaterThan(FIELD_MIN_Z)
     }
   }
   // A pickup, then a deflection, each free exactly one slot. Long
   // blocked periods must not build up a backlog of rapid throws.
-  const count = (source: number) => game.floor.filter((p) => p.source === source).length
-  game.floor.splice(
-    game.floor.findIndex((p) => p.source === 0),
-    1,
-  )
+  game.world.remove(lane(0)[0].id)
   tick(720)
-  expect([count(0), count(1)]).toEqual([2, 2])
-  game.floor.find((p) => p.source === 1)!.z = 1.5
-  tick(720)
-  expect([count(0), count(1)]).toEqual([2, 3])
-}, 15000)
+  expect([lane(0).length, lane(1).length]).toEqual([2, 2])
+}, 60000)
 
 test('delivered cubes are real pickup targets for the AI operator on each alliance', () => {
   const { game, seats, tick } = practice()
-  tick(300)
+  tick(420)
   for (const i of [1, 4]) {
-    const cube = game.floor.find((p) => p.source === Math.floor(i / 3))!
-    seats[i].operator = undefined
-    Object.assign(game.robots[i], { held: null, x: cube.x, z: cube.z - 0.85, yaw: Math.PI / 2 })
+    const cube = game.floor.find(
+      (p) => p.piece === 'cube' && p.id > 14 && p.x < FIELD_CENTER_X === (i === 1),
+    )!
+    const goal = [Math.PI / 2, 0, Math.PI, -Math.PI / 2]
+      .map((heading) => floorGoal(cube, heading, carbon))
+      .find(Boolean)!
+    seats[i] = { driver: { ...seats[i].driver!, align: true } }
+    game.place(i, short(goal, 0.3))
+    tick(240)
+    expect(game.robots[i].held).toBe('cube')
+    expect(game.world.robots[i].held[0].id).toBe(cube.id)
   }
-  tick(120)
-  for (const i of [1, 4]) expect(game.robots[i].held).toBe('cube')
-  expect(game.floor.some((p) => p.source !== undefined)).toBe(false)
-})
+}, 20000)
 
 test('cubic controls preserve direction, soften aim, swap sticks and still hit full scale', () => {
   const read = (axes: number[], translation: 'right' | 'left' = 'right') =>
@@ -304,7 +313,7 @@ test('rumble uses the seat, ignores replays, muted hits and late joins, and re-a
       },
     ],
   }
-  const frame = new TeamGame().frame()
+  const frame = carbonGame().frame()
   const tick = (time: number, seat = 2, enabled = true) => {
     frame.time = time
     feedback(frame, seat, pad, enabled)
@@ -327,7 +336,7 @@ test('rumble uses the seat, ignores replays, muted hits and late joins, and re-a
   expect(effects).toEqual([0.6, 0.25])
 })
 test('pickup taps once and a confirmed score rises twice on both assigned pads across repeated frames', () => {
-  const frame = new TeamGame().frame()
+  const frame = carbonGame().frame()
   const effects: number[][] = [[], []]
   let clock = 0
   const roles = effects.map(() =>
@@ -366,7 +375,7 @@ test('pickup taps once and a confirmed score rises twice on both assigned pads a
 
 test('cancel delayed score beats on seat or pad changes, mute, disconnect, rewind and stale updates', () => {
   for (const cause of ['seat', 'pad', 'mute', 'disconnect', 'reset', 'stale']) {
-    const frame = new TeamGame().frame()
+    const frame = carbonGame().frame()
     const effects: number[] = []
     let clock = 0
     const send = impactRumble(

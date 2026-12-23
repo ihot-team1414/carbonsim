@@ -80,24 +80,24 @@ export function revise(base: Plan, changes: Change[]): Plan {
     phases[d.leg] = steer(phases[d.leg], d)
     if (d.until > phases[d.leg].end) phases[d.leg + 1] = steer(phases[d.leg + 1], d)
   }
-  function sample(t: number) {
-    const s = base.sample(t)
+  function robot(t: number) {
+    const s = base.robot(t)
     const phase = phases[base.phases.indexOf(s.phase)]
     if (s.phase === phase) return s
     const q = phase.at(t)
     const dx = q[3] - s.q[3],
       dz = q[4] - s.q[4]
     if (!dx && !dz) return { ...s, phase }
-    const cargo = s.held ? [s.cargo[0] + dx, s.cargo[1], s.cargo[2] + dz] : s.cargo
-    return { ...s, phase, q, cargo, speed: phase.speed(t), f: fk(q, base.c.piece) }
+    return { ...s, phase, q, speed: phase.speed(t), f: fk(q, base.c.piece) }
   }
+  const sample = (t: number) => ({ ...base.sample(t), ...robot(t) })
   const forces = (t: number) => {
     const old = base.forces(t),
       h = 0.01
     if (!changes.some((d) => t > d.from - h && t < d.until + h)) return old
-    const a = sample(t - h),
-      b = sample(t),
-      c = sample(t + h)
+    const a = robot(t - h),
+      b = robot(t),
+      c = robot(t + h)
     const load = dynamics(
       base.c,
       b.held,
@@ -111,7 +111,7 @@ export function revise(base: Plan, changes: Change[]): Plan {
     )
     return { ...load, roller: old.roller, usage: max(old.roller.usage, load.usage) }
   }
-  return { ...base, phases, sample, forces }
+  return { ...base, phases, robot, sample, forces }
 }
 type Target = Point & { reason: Reason }
 function tracking(p: Plan, leg: Phase, from: number, original: Phase): Target | undefined {
@@ -255,11 +255,6 @@ export class RollingPlan {
       if (leg.name === 'To pickup' && base.incoming) {
         const hit = base.incoming.impact
         const cues = [0.085, hit + 0.07, hit + 0.42, hit + 0.79]
-        for (const strike of base.req.deflection?.hits ?? []) {
-          // Estimate the new velocity from two observations after contact.
-          const cue = strike.time + 0.075
-          if (cues.every((other) => Math.abs(cue - other) > 0.05)) cues.push(cue)
-        }
         for (const age of cues) {
           const from = base.feedStart + age
           if (from >= begin + 0.06 && from < leg.end - 0.87) this.prompts.push({ from, leg: index })

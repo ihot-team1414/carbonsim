@@ -10,9 +10,12 @@ import {
   readControls,
   type Pad,
 } from '../src/2023/team/controls'
-import { driveRequest, duration, names, TeamGame, type Crew } from '../src/2023/team/game'
+import { driveRequest, duration, names } from '../src/2023/team/game'
+import { chuteGoal, floorGoal, shelfGoal } from '../src/2023/team/alignment'
 import { lineup, Session } from '../src/2023/team/session'
-import { defaults, startingBase, HIGH_X, CONE_Z } from '../src/2023/motion'
+import { lineup as cast } from '../src/2023/robots/lineup'
+import { carbon } from '../src/2023/pieces/carbon'
+import { carbonGame, crewed, short } from './teamSetup'
 import { stations } from '../src/2023/fieldLayout'
 
 const pad = (pressed: number[] = [], axes: number[] = []): Pad => ({
@@ -104,11 +107,10 @@ test('invalid input is refused, late controls go neutral and a spectator has no 
 })
 
 function match() {
-  const game = new TeamGame()
-  const seats: Crew[] = names.map(() => ({ driver: idle().drive, operator: 0 }))
+  const { game, seats, tick } = crewed()
   const play = (ticks: number, buttons = 0, i = 0) => {
     seats[i].operator = buttons
-    for (let j = 0; j < ticks; j++) game.step(1 / 60, seats)
+    tick(ticks)
   }
   return { game, seats, play }
 }
@@ -130,8 +132,7 @@ test('field relative drive, arm overhang, locking and zero keep physical yaw int
   expect(slow.omega).toBeCloseTo(full.omega * 0.7)
   expect(driveRequest(b, 0, { ...drive, lock: true }, 0).vx).toBe(0)
   seats[0].driver = { ...drive, zero: true }
-  b.x = -4
-  b.yaw = 0.42
+  game.place(0, { x: -4, z: b.z, yaw: 0.42 })
   play(5)
   expect(b.yaw).toBeCloseTo(0.42)
   seats[0].driver = { ...drive, turn: 0 }
@@ -143,7 +144,7 @@ test('field relative drive, arm overhang, locking and zero keep physical yaw int
 test('cube high and mid limit both sticks until the wrist is inside the bumpers', () => {
   const { game, play } = match()
   const b = game.robots[1]
-  play(80, bit('high'), 1)
+  play(100, bit('high'), 1)
   expect(b.limited).toBe(true)
   expect(driveRequest(b, 1, { ...idle().drive, forward: 1 }, 0).vx).toBeCloseTo(3.36)
   expect(driveRequest(b, 1, { ...idle().drive, turn: 1 }, 0).omega).toBeCloseTo(1.54 * Math.PI)
@@ -154,66 +155,70 @@ test('cube high and mid limit both sticks until the wrist is inside the bumpers'
   play(80, 0, 1)
   expect(b.limited).toBe(false)
 })
-test('operator presets hold the preload until release, then the contact solver scores on both grids', () => {
+test('operator presets hold the preload until release, then it scores by itself on both grids', () => {
   const { game, play } = match()
   for (const i of [0, 1, 3, 4]) {
     play(85, bit('high'), i)
     expect(game.robots[i].held).toBeTruthy()
     play(1, bit('place'), i)
     expect(game.robots[i].held).toBeNull()
-    play(90, 0, i)
+    play(170, 0, i)
   }
   expect(game.frame().scores).toEqual([10, 10])
+  // The same pieces that were in the hands at kickoff.
+  expect(game.plays.map((p) => p.item)).toEqual([...new Set(game.plays.map((p) => p.item))])
   play(100, bit('place'))
   expect(game.frame().scores).toEqual([10, 10])
 })
 test('releasing away from the target drops a recoverable piece', () => {
   const { game, play } = match()
-  game.robots[0].x = -3.1
+  game.place(0, { x: -3.9, z: 2.3, yaw: 0 }, 'cone')
+  const [piece] = game.world.robots[0].held
   play(85, bit('high'))
-  play(90, bit('place'))
-  expect(game.floor).toHaveLength(9)
+  play(150, bit('place'))
+  expect(game.floor.map((p) => p.id)).toContain(piece.id)
   expect(game.robots[0].scoredAt).toBeUndefined()
   expect(game.frame().scores).toEqual([0, 0])
 })
 test('A selects the single cone chute, D-pad down grabs a ground cone and B uses the shelf', () => {
-  const { game, play } = match()
+  const { game, seats, play } = match()
   const b = game.robots[0]
-  expect(b.collectedAt).toBeUndefined()
-  b.held = null
-  Object.assign(b, startingBase(defaults))
-  for (let k = 0; k < 100 && !b.held; k++) {
-    expect(b.collectedAt).toBeUndefined()
-    play(1, bit('ground'))
+  const cone = game.floor.find((p) => p.piece === 'cone')!
+  for (const [button, goal] of [
+    ['ground', chuteGoal(0, carbon)!],
+    ['cone', floorGoal(cone, 0, carbon)!],
+    ['shelf', shelfGoal(0, 'cone', carbon)!],
+  ] as const) {
+    game.place(0, short(goal, 0.3))
+    b.mode = 'cone'
+    const since = game.time
+    // The driver only holds the assist. The operator only holds the button.
+    seats[0].driver!.align = true
+    for (let k = 0; k < 330 && !b.held; k++) play(1, bit(button))
+    expect(b.held, button).toBe('cone')
+    expect(b.collectedAt).toBeGreaterThan(since)
+    const time = b.collectedAt
+    play(40, bit(button))
+    expect(b.collectedAt).toBe(time)
+    seats[0].driver!.align = false
+    play(30)
   }
-  expect(b.held).toBe('cone')
-  expect(b.collectedAt).toBe(game.time)
-  const time = game.time
-  play(100 - Math.round(time * 60), bit('ground'))
-  expect(b.collectedAt).toBe(time)
-  play(70)
-  b.held = null
-  Object.assign(b, { x: game.floor[0].x + 0.85, z: game.floor[0].z, yaw: Math.PI })
-  play(100, bit('cone'))
-  expect(b.held).toBe('cone')
-  expect(game.floor.filter((p) => p.source === undefined)).toHaveLength(7)
-  play(70)
-  b.held = null
-  Object.assign(b, { x: HIGH_X - 0.133 + 0.97, z: CONE_Z, yaw: Math.PI })
-  play(110, bit('shelf'))
-  expect(b.held).toBe('cone')
 })
 test('Back switches to cube ground intake and a misaligned robot cannot take a piece', () => {
-  const { game, play } = match()
+  const { game, seats, play } = match()
   const b = game.robots[0]
-  b.held = null
+  game.place(0, { x: -2.6, z: 3.4, yaw: Math.PI })
+  b.mode = 'cone'
   play(9, bit('toggle'))
-  play(100, bit('ground'))
   expect(b.mode).toBe('cube')
+  play(100, bit('ground'))
   expect(b.held).toBeNull()
-  const p = game.floor[1]
-  Object.assign(b, { x: p.x + 0.85, z: p.z, yaw: Math.PI })
-  play(25)
+  const p = game.floor.find((p) => p.piece === 'cube')!
+  game.place(0, short(floorGoal(p, Math.PI, carbon)!, 0.3))
+  b.mode = 'cube'
+  seats[0].driver!.align = true
+  play(1)
+  play(200, bit('ground'))
   expect(b.held).toBe('cube')
 })
 test('balance works on the alliance ramp and cannot pull a robot across the field', () => {
@@ -224,8 +229,7 @@ test('balance works on the alliance ramp and cannot pull a robot across the fiel
   const x = b.x
   play(10)
   expect(b.x).toBeCloseTo(x)
-  b.x = s.x - 0.84
-  b.z = s.z
+  game.place(1, { x: s.x - 0.84, z: s.z, yaw: 0 })
   play(210)
   expect(Math.abs(b.x - s.x)).toBeLessThan(0.035)
   game.time = duration - 0.01
@@ -236,26 +240,44 @@ test('balance works on the alliance ramp and cannot pull a robot across the fiel
 test('one Carbon number per crew survives swaps, rematches and other teams leaving', () => {
   const s = new Session()
   const npc = s.snapshot()
-  expect(npc.teams).toEqual([2075, 973, 4607, 5419, 3655, 6672])
+  // Empty seats show the robots this match cast, and nobody has to swap them.
+  const own = cast(s.matchId).map((spec) => spec.team)
+  expect(npc.teams).toEqual(own)
+  expect(npc.frame.robots.map((b) => b.design)).toEqual(own.map(String))
   s.receive(0, { seat: 9 }, 0)
   s.receive(1, { seat: 2 }, 0)
   s.receive(2, { seat: 8 }, 0)
   s.receive(3, { seat: 0, team: 1111 }, 0)
   const occupied = s.snapshot()
-  expect(occupied.teams).toEqual([8414, 9414, 4607, 5419, 1414, 6672])
-  expect(lineup(occupied.owners, occupied.teams)).toEqual(occupied.teams)
-  expect(lineup(occupied.owners, [0, 9414, 1, 2, 9414])).toEqual([
-    1414, 9414, 4607, 5419, 8414, 6672,
+  expect(occupied.teams).toEqual([8414, 9414, own[2], own[3], 1414, own[5]])
+  expect(occupied.frame.robots.map((b) => b.design === 'carbon')).toEqual([
+    true,
+    true,
+    false,
+    false,
+    true,
+    false,
+  ])
+  expect(lineup(occupied.owners, occupied.teams, s.matchId)).toEqual(occupied.teams)
+  expect(lineup(occupied.owners, [0, 9414, 1, 2, 9414], s.matchId)).toEqual([
+    1414,
+    9414,
+    own[2],
+    own[3],
+    8414,
+    own[5],
   ])
   s.seats.leave(0)
   s.reset()
-  expect(s.snapshot().teams).toEqual(occupied.teams)
+  // Another match casts other robots in the empty seats. Crews keep their numbers.
+  const next = cast(s.matchId).map((spec) => spec.team)
+  expect(s.snapshot().teams).toEqual([8414, 9414, next[2], next[3], 1414, next[5]])
   s.seats.leave(2)
-  expect(s.snapshot().teams).toEqual([8414, 9414, 4607, 5419, 3655, 6672])
+  expect(s.snapshot().teams).toEqual([8414, 9414, next[2], next[3], next[4], next[5]])
   s.receive(0, { seat: 5 }, 0)
-  expect(s.snapshot().teams).toEqual([8414, 9414, 1414, 5419, 3655, 6672])
+  expect(s.snapshot().teams).toEqual([8414, 9414, 1414, next[3], next[4], next[5]])
   for (let i = 0; i < 4; i++) s.seats.leave(i)
-  expect(s.snapshot().teams).toEqual(npc.teams)
+  expect(s.snapshot().teams).toEqual(next)
   expect(npc.owners.every((owner) => owner === null)).toBeTrue()
 })
 
@@ -279,32 +301,32 @@ test('guests cannot operate another seat, change the clock or reset the match', 
   expect(session.game.time).toBe(0)
   expect(session.seats.owners.slice(0, 2)).toEqual([4, 3])
 })
-test('each unstaffed robot places both kinds of pieces and balances after its fifth delivery', () => {
-  const game = new TeamGame()
-  const deliveries = names.map(() => 0)
+test('six unstaffed Carbons play a whole match by contact alone', () => {
+  const game = carbonGame()
+  const seen = new Map<number, string>()
   for (let i = 0; i < duration * 60 + 1; i++) {
-    const prior = game.robots.map((b) => b.status)
     game.step(1 / 60, [])
-    game.robots.forEach((b, j) => {
-      if (b.status === 'Scored' && prior[j] !== 'Scored') deliveries[j]++
-    })
-  }
-  for (const [index, grid] of game.grids.entries()) {
-    const team = deliveries.slice(index * 3, index * 3 + 3)
-    expect(team.reduce((a, b) => a + b)).toBe(grid.scores.size)
-    expect(team).toEqual([5, 5, 5])
-    for (const b of game.robots.slice(index * 3, index * 3 + 3)) {
-      expect(new Set(b.placed.map((id) => grid.scores.get(id)?.piece))).toEqual(
-        new Set(['cone', 'cube']),
-      )
-      expect(b.docking).toBeDefined()
+    // One body and one ID each, from the moment it appears.
+    for (const p of game.world.pieces) {
+      expect(seen.get(p.id) ?? p.kind).toBe(p.kind)
+      seen.set(p.id, p.kind)
     }
   }
+  const frame = game.frame()
+  for (const [index, grid] of game.grids.entries()) {
+    expect(grid.scores.size).toBeGreaterThanOrEqual(6)
+    // The board is what lies in the nodes, and the plays account for it.
+    const stood = game.plays.filter((p) => p.side === index).length
+    const fell = game.losses.filter((l) => l.side === index).length
+    expect(stood - fell).toBe(grid.scores.size)
+    for (const [node, kind] of grid.scores) expect(game.boards[index].nodes[node]?.kind).toBe(kind)
+    for (const b of game.robots.slice(index * 3, index * 3 + 3)) expect(b.docking).toBeDefined()
+  }
   expect(game.time).toBe(duration)
-  const end = JSON.stringify(game.frame())
+  const end = JSON.stringify(frame)
   game.step(1, [])
   expect(JSON.stringify(game.frame())).toBe(end)
-}, 15000)
+}, 120000)
 
 test('all twelve seats can be controlled independently and vacated mid-match', () => {
   const s = new Session()

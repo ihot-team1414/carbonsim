@@ -34,7 +34,9 @@ export type Config = {
     yaw: number
     roll: number
     bank?: number
-    printFrame?: PrintFrame
+    /** Exact orientation, and which piece of the match this is. */
+    rotation?: PieceTurn
+    id?: number
     origin: 'floor' | 'high' | 'low'
   }
   passage?: 'auto' | 'bump' | 'clear' | 'station'
@@ -100,8 +102,11 @@ export const feedLength = (p: Piece) => (p === 'cone' ? FEED : CUBE_FEED)
 export function objectRoll(p: Piece, pitch: number) {
   return (((pitch + (p === 'cone' ? 90 : 0) + 900) % 360) - 180) * RAD
 }
+/** A cube is a box of this half size, rounded by this radius. */
+export const cubeCore = 0.082,
+  cubeRadius = 0.039
 export function cubeExtent(pitch: number) {
-  return 0.039 + 0.082 * (abs(cos(pitch * RAD)) + abs(sin(pitch * RAD)))
+  return cubeRadius + cubeCore * (abs(cos(pitch * RAD)) + abs(sin(pitch * RAD)))
 }
 export function fk(q: Pose, p: Piece) {
   const a = q[0] * RAD,
@@ -142,6 +147,51 @@ export function ik(
     b = e / RAD,
     w = ((pitch - a - b + 540) % 360) - 180
   return [a, b, w, bx, bz]
+}
+/** A rigid pose in the terms the planner uses. */
+export type Body = {
+  /** Middle of the side a piece stands on when it is upright. */
+  cargo: number[]
+  /** Tilt about a level axis square to `cargoYaw`, then about the piece's own. */
+  roll: number
+  cargoYaw: number
+  bank: number
+  rotation: PieceTurn
+}
+export type PieceTurn = readonly [number, number, number, number]
+type Rigid = { position: readonly [number, number, number]; rotation: PieceTurn }
+export function bodyOf(piece: Piece, { position: [px, py, pz], rotation }: Rigid): Body {
+  const [x, y, z, w] = rotation
+  const cargo = [px, py - grip(piece), pz]
+  if (piece === 'cone') {
+    // A cone looks the same all the way round. Face it along its lean, as the
+    // hand that holds it does, with the tip pointing back.
+    const ax = 2 * (x * y - w * z),
+      ay = 1 - 2 * (x * x + z * z),
+      az = 2 * (y * z + w * x)
+    const lean = Math.hypot(ax, az)
+    const cargoYaw =
+      lean > 0.02 ? atan2(-az, -ax) : atan2(2 * (x * z - w * y), 1 - 2 * (y * y + z * z))
+    return { cargo, roll: atan2(lean, ay), cargoYaw, bank: 0, rotation }
+  }
+  // THREE.Euler(bank, -cargoYaw, roll, 'YZX').
+  return {
+    cargo,
+    roll: Math.asin(clamp(2 * (x * y + w * z), -1, 1)),
+    cargoYaw: -atan2(2 * (w * y - x * z), 1 - 2 * (y * y + z * z)),
+    bank: atan2(2 * (x * w - y * z), 1 - 2 * (x * x + z * z)),
+    rotation,
+  }
+}
+/** Heading of a level side of a piece at rest, whichever way up it lies. */
+export function restingYaw([x, y, z, w]: PieceTurn) {
+  const axes = [
+    [1 - 2 * (y * y + z * z), 2 * (x * z - w * y)],
+    [2 * (x * y - w * z), 2 * (y * z + w * x)],
+    [2 * (x * z + w * y), 1 - 2 * (x * x + y * y)],
+  ]
+  const [u, v] = axes.sort((a, b) => Math.hypot(b[0], b[1]) - Math.hypot(a[0], a[1]))[0]
+  return atan2(v, u)
 }
 export function lerp(a: Pose, b: Pose, t: number): Pose {
   return a.map((v, i) => v + (b[i] - v) * t) as Pose

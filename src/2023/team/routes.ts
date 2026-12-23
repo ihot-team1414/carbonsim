@@ -5,26 +5,42 @@ import { BUMPER } from '../kinematics'
 import { field, side } from './alignment'
 
 const { abs, hypot, max, min } = Math
-const routes = field.obstacles.map((b) => expandBox(b, 0.49))
-const tight = field.obstacles.map((b) => expandBox(b, BUMPER - 0.0001))
-const inside = (x: number, z: number) =>
-  z >= FIELD_MIN_Z + BUMPER &&
-  z <= FIELD_MAX_Z - BUMPER &&
-  x >= field.bounds[0] + BUMPER &&
-  x <= field.bounds[1] - BUMPER
+// Every robot plans with its own bumpers.
+function clearance(half: number) {
+  return {
+    routes: field.obstacles.map((b) => expandBox(b, half + 0.039)),
+    tight: field.obstacles.map((b) => expandBox(b, half - 0.0001)),
+    inside: (x: number, z: number) =>
+      z >= FIELD_MIN_Z + half &&
+      z <= FIELD_MAX_Z - half &&
+      x >= field.bounds[0] + half &&
+      x <= field.bounds[1] - half,
+  }
+}
+const sizes = new Map<number, ReturnType<typeof clearance>>()
+function room(half = BUMPER) {
+  let found = sizes.get(half)
+  if (!found) sizes.set(half, (found = clearance(half)))
+  return found
+}
 
 // Both charge stations have the cable on the same field edge. Red's
 // numbered driver stations run in the opposite order to Blue's.
 export const homeLane = (i: number) => (1 - (i % 3)) * side(i)
-function passage(i: number, from: Point, to: Point): Box[] {
+function passage(i: number, from: Point, to: Point, aroundDeck = false): Box[] {
   const s = stations[i < 3 ? 0 : 1]
-  const span = s.guardHalfLength + 0.53
-  const left = s.x - span,
-    right = s.x + span
+  const full = s.guardHalfLength + 0.53
   // Only constrain a crossing of our own community. A robot entering
   // the station to balance, or working inside one bay, can turn freely.
-  if ((from[0] - s.x) * (to[0] - s.x) >= 0 || abs(to[0] - s.x) <= span) return []
-  const lane = homeLane(i)
+  if ((from[0] - s.x) * (to[0] - s.x) >= 0 || abs(to[0] - s.x) <= full) return []
+  // One that cuts the corner is still on its way to its lane, so begin just past
+  // it. Between the guards the choice is made.
+  const span = min(full, abs(from[0] - s.x) - 0.01)
+  if (span < s.guardHalfLength) return []
+  const left = s.x - span,
+    right = s.x + span
+  // The ramp shakes a cone out of the hand. Take the nearer side instead.
+  const lane = aroundDeck && !homeLane(i) ? (from[1] + to[1] > 2 * s.z ? 1 : -1) : homeLane(i)
   if (lane === 1) return [[left, right, FIELD_MIN_Z, s.z + s.halfWidth + 0.62]]
   if (lane === -1) return [[left, right, s.z - s.halfWidth - 0.62, FIELD_MAX_Z]]
   return [
@@ -33,11 +49,18 @@ function passage(i: number, from: Point, to: Point): Box[] {
   ]
 }
 
-export function route(i: number, robots: readonly Body[], goal: { x: number; z: number }) {
+export function route(
+  i: number,
+  robots: readonly Body[],
+  goal: { x: number; z: number },
+  /** Carrying something that would not survive the charge station. */
+  aroundDeck = false,
+) {
   const b = robots[i]
+  const { routes, tight, inside } = room(b.half)
   const from: Point = [b.x, b.z],
     to: Point = [goal.x, goal.z]
-  const preferred = passage(i, from, to)
+  const preferred = passage(i, from, to, aroundDeck)
   const slow = robots.flatMap((other) => {
     if (b === other || hypot(other.vx, other.vz) > 0.65) return []
     const { x, z } = other
@@ -66,6 +89,7 @@ export function bypass(i: number, robots: readonly Body[], goal: { x: number; z:
     dx = goal.x - b.x,
     dz = goal.z - b.z
   const distance = hypot(dx, dz)
+  const { tight, inside } = room(b.half)
   if (distance < 1.1 || !inside(goal.x, goal.z)) return
   const traffic: Box[] = []
   let stopped = false

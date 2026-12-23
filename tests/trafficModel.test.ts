@@ -5,6 +5,16 @@ import { trafficModel } from '../src/2023/renderer/trafficModel'
 import { BUMPER, folded, grip, ik, RAD } from '../src/2023/kinematics'
 import { practiceModels } from '../src/2023/renderer/team/fleet'
 import { zebraMatches } from '../src/2023/zebra'
+import { readFileSync } from 'node:fs'
+import { gunzipSync } from 'node:zlib'
+import { decodeAssembly } from '../shared/view/assembly'
+import { buildRobot, robotModel } from '../shared/view/robot'
+import { clothPrint } from '../shared/view/traffic'
+import { lerp, type Pose } from '../src/2023/kinematics'
+import { ArmPose } from '../src/2023/renderer/team/armPose'
+import { Handoff } from '../src/2023/renderer/team/handoff'
+import { robots } from '../src/2023/robots'
+import type { Task } from '../src/2023/team/alignment'
 
 const teams = [123, 456, 789, 2345, 6789].map((team, i) => ({
   team,
@@ -46,11 +56,12 @@ test('five folded machines fit their bumpers and batch opaque shadow casters', (
 test('multiplayer NPCs match the default replay, collision footprint and pickup and release poses', () => {
   const fleet = practiceModels(new T.Scene())
   expect(fleet).toHaveLength(6)
-  const original = fleet.map(({ base }) => base.children.length)
-  for (const [i, { base, reach }] of fleet.entries()) {
+  const original = fleet.map(({ standIn }) => standIn.children.length)
+  for (const [i, { base, standIn, reach }] of fleet.entries()) {
     const { team, alliance } = zebraMatches[0].teams[i]
     expect(base.name).toBe(`Team ${team} · ${alliance}`)
-    expect((base.children.at(-1) as T.Mesh).material.name).toBe(`${alliance} bumper · ${team}`)
+    const cloth = (standIn.children.at(-1) as T.Mesh).material as T.Material
+    expect(cloth.name).toBe(`${alliance} bumper · ${team}`)
     const home = reach(folded(), 'cone')
     expect(home.y).toBeCloseTo(0.306)
     expect(home.roll).toBe(0)
@@ -73,7 +84,7 @@ test('multiplayer NPCs match the default replay, collision footprint and pickup 
       expect(reach(folded(), p).y - grip(p)).toBeCloseTo(0.306)
       expect(new T.Box3().setFromObject(base).max.x).toBeCloseTo(BUMPER, 6)
     }
-    expect(base.children.length).toBe(original[i])
+    expect(standIn.children.length).toBe(original[i])
   }
 })
 
@@ -145,4 +156,89 @@ test('roster order, positive yaw toward +Z and terrain orientation survive scrub
   update([slope, flat])
   expect(second.visible).toBe(true)
   expect(second.position.y).toBe(0)
+})
+
+test('CAD robots skin every link to the described joints in two draws and a shadow', () => {
+  const spec = robots[2910]
+  const raw = gunzipSync(readFileSync('public/' + spec.mesh))
+  const batches = [...decodeAssembly(new Uint8Array(raw).buffer)]
+  const mesh = buildRobot(spec, batches, clothPrint)
+  const paint = new T.MeshStandardMaterial()
+  const model = robotModel(spec, mesh, { solid: paint, clear: paint, cloth: paint })
+  const drawn: T.Mesh[] = []
+  model.group.traverse((o) => void (o instanceof T.Mesh && drawn.push(o)))
+  const camera = new T.Layers()
+  expect(drawn.filter((o) => o.layers.test(camera)).length).toBeLessThanOrEqual(3)
+  expect(drawn.filter((o) => o.castShadow)).toHaveLength(2)
+
+  // Put the arm over the back and follow a vertex of every link through.
+  const q = spec.poses['high:cone']
+  const links = model.pose(q)
+  model.group.position.set(1, 0, 2)
+  model.group.updateMatrixWorld(true)
+  const body = drawn.find((o) => o instanceof T.SkinnedMesh) as T.SkinnedMesh
+  body.skeleton.update()
+  let at = 0
+  for (const { body: link, surface, geometry } of batches) {
+    if (surface.startsWith('bumper') || surface.startsWith('clear')) continue
+    const { position, rotation } = links.get(link)!
+    const { position: source } = geometry.attributes
+    const expected = new T.Vector3()
+      .fromBufferAttribute(source, 0)
+      .applyQuaternion(rotation)
+      .add(position)
+    const shown = body.getVertexPosition(at, new T.Vector3())
+    expect(shown.distanceTo(expected)).toBeLessThan(2e-4)
+    at += source.count
+  }
+  // The number reads on the closed sides and never crosses the intake opening.
+  const { uv, position } = mesh.bumper.attributes
+  let printed = 0
+  for (let i = 0; i < uv.count; i++) {
+    const inside = Math.abs(uv.getX(i) - 0.5) < 0.2 && uv.getY(i) > clothPrint.band + 0.1
+    if (!inside) continue
+    printed++
+    expect(position.getX(i)).toBeLessThan(0.43)
+  }
+  expect(printed).toBeGreaterThan(0)
+})
+
+test('an arm follows the match from stowed to its own pose, and a seek lands in the same place', () => {
+  const spec = robots[2614]
+  const bot = { q: folded(), task: 'stow' as Task, mode: 'cone' as const, held: 'cone' as const }
+  const arm = new ArmPose()
+  expect(arm.update(spec, bot, 1).q).toEqual(spec.poses['stow:cone'])
+  // Where matches of version 1 drove Carbon's arm for a high cone.
+  const end: Pose = [82.656, -54.215, -56.441, 0, 0]
+  const path = [0, 0.25, 0.5, 0.75, 1].map((t) => ({
+    ...bot,
+    task: 'high' as Task,
+    q: lerp(folded(), end, t),
+  }))
+  let last = -1
+  for (const [i, b] of path.entries()) {
+    arm.update(spec, b, 1.1 + i * 0.1)
+    expect(arm.progress).toBeGreaterThanOrEqual(last)
+    last = arm.progress
+  }
+  expect(arm.progress).toBeCloseTo(1, 5)
+  arm.shown.forEach((v, i) => expect(v).toBeCloseTo(spec.poses['high:cone'][i], 5))
+  const seek = new ArmPose().update(spec, path[4], 60).q
+  seek.forEach((v, i) => expect(v).toBeCloseTo(spec.poses['high:cone'][i], 5))
+})
+
+test('a collected or released piece glides between the hand and the match', () => {
+  const handoff = new Handoff()
+  const seat = new T.Vector3(0.6, 0.5, 0)
+  const floor = [{ piece: 'cone' as const, x: 0.9, y: 0, z: 0.1 }]
+  handoff.update(null, undefined, floor, floor, 1)
+  const first = handoff.update('cone', seat, [], floor, 1.016)!
+  expect(first.offset.add(seat).x).toBeCloseTo(0.9, 2)
+  expect(handoff.update('cone', seat, [], [], 1.3)).toBeUndefined()
+  const flight = [{ piece: 'cone' as const, x: 0.8, y: 0.6, z: 0 }]
+  const release = handoff.update(null, undefined, flight, [], 1.316)!
+  expect(release.index).toBe(0)
+  expect(release.offset.x).toBeCloseTo(-0.2, 2)
+  // Seeking never carries an offset across.
+  expect(handoff.update(null, undefined, flight, [], 9)).toBeUndefined()
 })

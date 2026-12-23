@@ -1,6 +1,7 @@
 // bun tools/benchmark.ts [seed] [cycles] [match index] [team index]
 // Mirror Auto's handoffs, observations and collision clock. The launch
 // interval starts at the preceding release and ends at 0.2 m/s.
+import { loadPhysics } from '../shared/physics/rigid'
 import { Traffic } from '../src/2023/traffic'
 import { terrainPose } from '../src/2023/terrain'
 import { Match, departure, endBase, idOf, launchTime } from '../src/2023/match'
@@ -18,10 +19,12 @@ import { trafficRisk } from '../src/2023/avoidance'
 import { draw, nextDelivery } from '../src/2023/variation'
 import { zebraMatches } from '../src/2023/zebra'
 import { checkRoute, retryThrow, rejoin } from '../src/2023/rejoin'
-import { resumeSource } from '../src/2023/recovery'
+import { resumeSource, retryMiss } from '../src/2023/recovery'
 import { openingTime } from '../src/2023/opening'
 import { Compliance } from '../src/2023/compliance'
 import { routeClear } from '../tests/routeClearance'
+
+await loadPhysics()
 
 const seed = Number(process.argv[2] ?? 0) >>> 0
 const cycles = Number(process.argv[3] ?? 27)
@@ -32,7 +35,9 @@ const recording = zebraMatches[index]
 const team = recording.teams[Number(process.argv[5] ?? 0)].team
 const traffic = new Traffic(true, recording, team)
 const initial = { ...defaults, seed, toss: true }
-let match = new Match()
+// What counts, and what the next plan may aim for while a piece still falls.
+let match = new Match(),
+  open = match
 const arm = new Compliance(seed)
 const start = startingBase(initial)
 let raw = match.auto(initial, start)!
@@ -46,6 +51,7 @@ let seconds = 0,
   hits = 0,
   adjustments = 0,
   retries = 0,
+  fallen = 0,
   prior = 0,
   flex = 0,
   sway = 0,
@@ -57,34 +63,40 @@ let previous: { plan: Plan; base: Plan; time: number } | undefined
 for (let n = 1; n <= cycles; n++) {
   const before = performance.now()
   const initial = previous?.plan.historyAt?.(previous.time)
-  const candidate = traffic.start(raw, 0, match, true, initial?.camera)
+  const candidate = traffic.start(raw, 0, open, true, initial?.camera)
   const epoch = traffic.timeAt(0)
   const world = traffic.world()
   const {
     plan: base,
     impacts,
     stages,
-  } = checkRoute(candidate, world, 0, true, undefined, initial, match)
+  } = checkRoute(candidate, world, 0, true, undefined, initial, open)
   if (impacts?.last) hits++
   const planning = performance.now() - before
-  if (base.lostThrow || impacts?.aligned === false) {
+  if (base.lostThrow || base.missed || impacts?.aligned === false) {
     if (++retries > cycles) throw Error('No progress after repeated attempts')
     if (base.flight.scored || Number.isFinite(base.free))
       throw Error('Scored on a blocked approach')
-    const priorPoints = match.points
-    match.record(base)
-    if (match.points !== priorPoints) throw Error('False points')
+    // Only the piece from before this attempt may still come to rest in it.
+    const counted = match.recordLandings(base, base.total).credited
+    if (counted.some(({ placement }) => idOf(placement) === idOf(base.c)))
+      throw Error('False points')
+    open = match
     const end = base.sample(base.total)
     traffic.sample(base.total)
     seconds += base.total
-    const attempt = base.lostThrow ? retryThrow(base) : rejoin(base, match)
+    const attempt = base.lostThrow
+      ? retryThrow(base)
+      : base.missed
+        ? retryMiss(base)
+        : rejoin(base, match)
     if (attempt.sample(0).q.some((v, i) => Math.abs(v - end.q[i]) > 0.00001))
       throw Error('Discontinuous retry')
     console.error(
       'Retry',
       n,
       base.c.seed,
-      base.lostThrow ? (base.req.deflection?.lost ? 'lost' : 'no grip') : 'blocked',
+      base.lostThrow ? 'lost' : base.missed ? 'no grip' : 'blocked',
       base.total,
     )
     previous = { plan: base, time: base.total, base }
@@ -92,9 +104,8 @@ for (let n = 1; n <= cycles; n++) {
     n--
     continue
   }
-  if (!Number.isFinite(base.settled) || base.missed || !base.flight.scored)
-    throw Error('Could not score node ' + idOf(base.c))
-  const handoff = n === 27 ? base.total : launchTime(base)
+  if (!Number.isFinite(base.free)) throw Error('Never let go at node ' + idOf(base.c))
+  const handoff = n === cycles ? base.total : launchTime(base)
   if (previous) arm.handoff(previous.plan, previous.time, base, previous.base)
   let gap = Infinity,
     moved = Infinity,
@@ -159,8 +170,11 @@ for (let n = 1; n <= cycles; n++) {
   near = Math.min(near, gap)
   adjustments += turns
   traffic.sample(handoff)
-  // On early departure the outgoing score is reserved until landing.
-  match = match.projected(p)
+  // On early departure the outgoing score is reserved until landing. A piece
+  // that bounces out leaves its node to be filled again.
+  fallen += match.recordLandings(p, handoff).lost.length
+  if (handoff >= p.total && !p.flight.scored) fallen++
+  open = match.projected(p, handoff)
   // A camera correction or new bay must keep the real payload and
   // encoder readings. An interrupted command cannot award a score.
   for (let i = 1; i < stages.length; i++) {
@@ -179,7 +193,8 @@ for (let n = 1; n <= cycles; n++) {
   }
   let verified: boolean | undefined
   if (p.incoming) {
-    verified = p.sample(p.grab).held && !p.sample(p.grab - 1e-5).held
+    // The wheels bite at `grab` and have it for good before the robot leaves.
+    verified = p.sample(p.driveStart).held && !p.sample(p.grab - 0.2).held
     if (!verified) throw Error('Missing physical grip on lap ' + n)
   }
   console.log(
@@ -208,14 +223,18 @@ for (let n = 1; n <= cycles; n++) {
       aim: p.req.throwSeed,
       release: p.incoming && p.feedStart,
       grip: p.incoming && p.grab,
-      deflections: p.req.deflection?.hits,
       verified,
     }),
   )
   prior = handoff - p.free
   previous = { plan: p, time: handoff, base }
-  if (n < cycles)
-    raw = match.auto(nextDelivery(resumeSource(p.c)), endBase(p, handoff), departure(p, handoff))!
+  if (n < cycles) {
+    const next = nextDelivery(resumeSource(p.c))
+    const from = [endBase(p, handoff), departure(p, handoff)] as const
+    raw = (open.auto(next, ...from) ?? (open = match).auto(next, ...from))!
+    // A full grid with nothing left to fill ends the run early.
+    if (!raw) break
+  }
 }
 launches.sort((a, b) => a - b)
 console.log(
@@ -231,6 +250,7 @@ console.log(
     hits,
     adjustments,
     retries,
+    fallen,
     flex,
     sway,
     twist,

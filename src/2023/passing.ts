@@ -330,7 +330,7 @@ function maneuver(
     const ref = points[15]
     // A stationary lift has no drive tangent yet. Step across the
     // lengthwise traffic lane, then join the original departure.
-    const direction = lifting ? undefined : p.sample(min(stop, t + 1))
+    const direction = lifting ? undefined : p.robot(min(stop, t + 1))
     const x = direction ? direction.q[3] - points[0].q[3] : 1,
       z = direction ? direction.q[4] - points[0].q[4] : 0
     const norm = max(1e-6, hypot(x, z))
@@ -504,9 +504,12 @@ export class Passing {
   abandonOffset(now: number, progress: number) {
     const current = this.current
     if (
-      !current || current.goal || now - current.time <= decisionPeriod + 1e-8 ||
+      !current ||
+      current.goal ||
+      now - current.time <= decisionPeriod + 1e-8 ||
       now >= current.time + (current.knots.length - 1) * interval
-    ) return false
+    )
+      return false
     // Stop the preview at the same instant as the controller.
     this.intents.push({ time: now, progress, goal: 1, knots: [] })
     this.current = this.alternative = undefined
@@ -544,7 +547,7 @@ export class Passing {
       this.changes.push({ time: now, change: revision.change })
     this.last = revision.change
     const p = this.plan
-    const s = p.sample(progress)
+    const s = p.robot(progress)
     const i = p.phases.indexOf(s.phase)
     const next = p.phases[i + 1]
     // As soon as the cube is secured, the drive can start easing
@@ -577,15 +580,15 @@ export class Passing {
         ? (p.phases[driveIndex + 1]?.approach?.stop ?? p.phases[driveIndex].end)
         : (s.phase.approach?.stop ?? progress)
     if (stop - progress > 0.08 && (estimate.tracks.length || deviated)) {
-      const heading = p.sample(stop).yaw
+      const heading = p.robot(stop).yaw
       // Wheel odometry and the IMU report a shove before the next
       // camera frame. Start the next trial at the measured state so it
       // can take a different side instead of chasing a displaced target.
       let start = d
       if (measured && hypot(measured.x - s.q[3] - d.x, measured.z - s.q[4] - d.z) > 0.045) {
         const h = 0.003
-        const a = p.sample(progress - h).q,
-          b = p.sample(progress + h).q
+        const a = p.robot(progress - h).q,
+          b = p.robot(progress + h).q
         start = {
           x: measured.x - s.q[3],
           z: measured.z - s.q[4],

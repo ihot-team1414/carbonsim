@@ -1,4 +1,4 @@
-import { summarize, type Result, type Tape } from '../../team/recording'
+import { openTape, storedTape, summarize, type Result, type Tape } from '../../team/recording'
 
 // The portable build and local development never publish to production.
 export const online =
@@ -52,7 +52,7 @@ export async function retryPending() {
 
 export async function saveMatch(tape: Tape): Promise<SaveState> {
   try {
-    const data = new Blob([JSON.stringify(tape)])
+    const data = new Blob([JSON.stringify(storedTape(tape))])
     const bytes = await new Response(
       data.stream().pipeThrough(new CompressionStream('gzip')),
     ).blob()
@@ -106,10 +106,10 @@ export async function loadMatch(id: string): Promise<Tape> {
     if (res.ok) bytes = await res.blob()
   }
   if (!bytes) throw Error('Replay unavailable')
-  const tape: Tape = await new Response(
-    bytes.stream().pipeThrough(new DecompressionStream('gzip')),
-  ).json()
-  if (tape.id !== id || tape.version !== 1) throw Error('Unsupported replay')
+  const tape = openTape(
+    await new Response(bytes.stream().pipeThrough(new DecompressionStream('gzip'))).json(),
+  )
+  if (tape.id !== id) throw Error('Unsupported replay')
   return tape
 }
 

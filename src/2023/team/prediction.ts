@@ -1,5 +1,5 @@
 import { DriveWorld } from '../../../shared/physics'
-import { driveRequest, type Frame, type Robot } from './game'
+import { driveRequest, type Frame, type FramePiece, type Robot } from './game'
 import { field } from './alignment'
 import { teamDrive, teamLimits, bumperRebound, grade } from './drivetrain'
 import { stationContact, stationRequest } from './crossing'
@@ -23,9 +23,41 @@ export class DriverPrediction {
   private previous?: Robot
   private last = 0
   private correction = { x: 0, z: 0, yaw: 0 }
+  private latest?: Frame
+  private motion = new Map<number, readonly number[]>()
   private resetPose() {
     this.previous = this.seen = undefined
     this.correction = { x: 0, z: 0, yaw: 0 }
+  }
+  /** Loose pieces, carried on at the speed they had between the last two
+   *  updates. A held one goes with its hand instead. */
+  private pieces(frame: Frame, lag: number): FramePiece[] {
+    const last = this.latest
+    if (last !== frame) {
+      this.latest = frame
+      this.motion.clear()
+      const dt = frame.time - (last?.time ?? Infinity)
+      if (last && dt > 0 && dt < 0.12) {
+        const before = new Map(last.pieces.map((p) => [p.id, p]))
+        for (const { id, at, by } of frame.pieces) {
+          const from = before.get(id)
+          if (!from || by !== undefined || from.by !== undefined || from.at === at) continue
+          this.motion.set(
+            id,
+            at.map((v, k) => (v - from.at[k]) / dt),
+          )
+        }
+      }
+    }
+    if (!this.motion.size) return frame.pieces
+    return frame.pieces.map((p) => {
+      const v = this.motion.get(p.id)
+      if (!v) return p
+      const [x, y, z] = p.at
+      // Never through the carpet between a bounce and the news of it.
+      const height = Math.max(y + v[1] * lag, Math.min(y, p.piece === 'cube' ? 0.11 : 0))
+      return { ...p, at: [x + v[0] * lag, height, z + v[2] * lag] }
+    })
   }
   accept(driver: number, heading: number, ack: number) {
     if (driver !== this.driver || driver < 0) {
@@ -50,6 +82,7 @@ export class DriverPrediction {
       return frame
     }
     const lag = Math.min(50, age) / 1000
+    const pieces = this.pieces(frame, lag)
     const robots = frame.robots.map((b) => ({
       ...b,
       x: b.x + b.vx * lag,
@@ -67,7 +100,7 @@ export class DriverPrediction {
       robot.alignment
     ) {
       this.resetPose()
-      return { ...frame, robots }
+      return { ...frame, robots, pieces }
     }
     const b = { ...robot }
     this.tilts = frame.tilts
@@ -97,7 +130,7 @@ export class DriverPrediction {
     )
     if (near || frame.time - (b.hit?.time ?? -1) < 0.12) {
       this.resetPose()
-      return { ...frame, robots }
+      return { ...frame, robots, pieces }
     }
     const dt = Math.min(0.05, (now - this.last) / 1000)
     if (this.seen !== robot && this.previous) {
@@ -113,6 +146,6 @@ export class DriverPrediction {
     this.last = now
     this.seen = robot
     this.previous = robots[this.driver] = b
-    return { ...frame, robots }
+    return { ...frame, robots, pieces }
   }
 }

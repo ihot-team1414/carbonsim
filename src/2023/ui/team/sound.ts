@@ -2,6 +2,7 @@ import { setRange } from '../../../../shared/ui/RangeControl'
 import { endgame } from '../../team/balance'
 import { duration, type Frame } from '../../team/game'
 import { robotAudio } from './robotAudio'
+import { hallSend } from './hall'
 import { Commentary, type Controls } from './commentary'
 import type { Call } from '../../team/coach'
 import offsets from './audio/coach.json'
@@ -47,7 +48,8 @@ export function matchAudio() {
       for (const channel of channels) {
         const gain = (gains[channel] = audio.createGain())
         gain.gain.value = volume[channel]
-        gain.connect(audio.destination)
+        // The coach talks in your ear. The field and the robots fill the hall.
+        gain.connect(channel === 'coach' ? audio.destination : hallSend(audio, 0.34))
       }
       for (const key of Object.keys(sources) as Sound[]) {
         void fetch(sources[key])

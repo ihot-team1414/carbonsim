@@ -13,7 +13,7 @@ def archive(name, files, base):
     with ZipFile(output) as bundle:
         assert bundle.testzip() is None
         entries = set(bundle.namelist())
-        assert {"index.html", "2024/index.html"} <= entries
+        assert {"index.html", "2024/index.html", "bench/index.html"} <= entries
         if name == "source":
             assert {
                 "shared/package.json",
@@ -57,7 +57,7 @@ if __name__ == "__main__":
             "vercel.json",
         )
     ]
-    for folder in ["2024", "public", "src", "tests", "tools", "api", "server", "shared", "docs"]:
+    for folder in ["2024", "bench", "public", "src", "tests", "tools", "api", "server", "shared", "docs"]:
         source.extend(
             p
             for p in Path(folder).rglob("*")

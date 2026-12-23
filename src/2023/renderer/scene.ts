@@ -5,7 +5,7 @@ import { createStage } from '../../../shared/view/renderer'
 import { Compliance } from '../compliance'
 import { roadInput } from '../roadInput'
 import { FieldTour } from './camera'
-import { cameraSpeed, droppedFeed, ThrowCamera } from './replayView'
+import { cameraSpeed, ThrowCamera } from './replayView'
 import { trafficModel } from './trafficModel'
 import { zebraTeams } from '../zebra'
 import type { Robot } from '../avoidance'
@@ -15,29 +15,16 @@ import type { Placement } from '../match'
 import { Trails } from './trails'
 import { Predictions } from './predictions'
 import type { Estimate } from '../perception'
-import type { RollingPlan } from '../rolling'
 import type { Driver } from '../drive'
-import { gamePiece, setCubePrintFrame } from './gamePiece'
-import {
-  folded,
-  grip,
-  tool,
-  HAND,
-  type Config,
-  thrown,
-  LOW_X,
-  STATION_X,
-  CUBE_Z,
-  HIGH_Z,
-  CONE_Z,
-  target,
-  BUMPER,
-  STEP,
-  matches,
-} from '../motion'
+import { missedFeed } from './replayView'
+import { carried as movedWith, MatchPieces } from './team/pieces'
+import type { FieldView } from '../pieceView'
+import { carbon } from '../pieceField'
+import { gamePiece } from './gamePiece'
+import { grip, HAND, type Config, LOW_X, target, BUMPER, STEP, matches } from '../motion'
 import * as T from 'three'
 import type { Station } from '../../../shared/view/stations'
-import { floorIrradiance } from './fieldMaterials'
+import { photos } from './photos'
 import { bindRayLighting } from './rayLighting'
 import { createTerrain } from './terrainModel'
 import { terrainPose } from '../terrain'
@@ -46,7 +33,10 @@ import { FIELD_CENTER_X, FIELD_CENTER_Z, FIELD_MIN_Z } from '../fieldLayout'
 import { H, GRID, RAD, fk, clamp, type Pose, type Plan } from '../motion'
 const V = T.Vector3
 import { group, mesh, box, shadow, robotDetails } from './model'
-import { carbonRig, gridDetails, shelfStock, finishField } from './carbon'
+import { carbonRig, gridDetails, finishField } from './carbon'
+/** The robot while somebody drives it, with whatever its hand holds. */
+export type LiveSample = ReturnType<Driver['sample']> &
+  Pick<ReturnType<Plan['sample']>, 'cargo' | 'roll' | 'cargoYaw' | 'rollerAngle' | 'insertion'>
 export type View = 'Perspective' | 'Side' | 'Top' | 'Front' | 'Intake' | 'Grid'
 export async function createScene(host: HTMLElement, runSeed = 0) {
   const flex = new Compliance(runSeed)
@@ -59,7 +49,10 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
     controls: control,
     station,
     render,
-  } = createStage(host, FIELD_CENTER_X, FIELD_CENTER_Z, floorIrradiance, {
+    refine,
+    ready,
+    prepare,
+  } = createStage(host, FIELD_CENTER_X, FIELD_CENTER_Z, {
     near: 0.03,
     far: 150,
     dampingFactor: 0.13,
@@ -67,7 +60,7 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
     maxDistance: 106,
     maxPolarAngle: Math.PI * 0.495,
     enablePan: true,
-    hall: { desk: true },
+    hall: { photos },
   })
   const terrain = createTerrain(scene)
   const traffic = trafficModel(scene, zebraTeams)
@@ -179,36 +172,21 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
 
   const { rollers, wheels, deckReady } = robotDetails(base, upper, lower, hand)
   gridDetails(field)
-  const settled = group(scene)
-  const onGrid = new Map<Placement, T.Group>()
-  const loosePieces = group(scene)
-  const looseModels = new Map<NonNullable<Config['loose']>, T.Group>()
-  const cargo = { cone: gamePiece(scene, 'cone'), cube: gamePiece(scene, 'cube') }
-  let cargoPrint: Plan['printFrame'], fallingPrint: Plan['printFrame']
-  // Separate meshes keep the next piece on its shelf while the active
-  // game piece deforms in the rollers or comes to rest on the grid.
-  const waiting = { cone: gamePiece(scene, 'cone'), cube: gamePiece(scene, 'cube') }
-  waiting.cone.userData.compress(0)
-  waiting.cube.userData.grip(0, 0)
+  // Every piece on the field, wherever the engine has it.
+  const matchPieces = new MatchPieces(scene)
+  // The lamps in the hand only need to know what it holds, and where.
+  const cargo = { cone: group(scene), cube: group(scene) }
+  group(cargo.cube)
+  const model = { cone: gamePiece(scene, 'cone'), cube: gamePiece(scene, 'cube') }
+  model.cone.visible = model.cube.visible = false
   // The replay does not show which piece came from a double shelf.
   // Carry a model only when the pickup itself identified the piece.
   let roster = zebraTeams
   const carried = Array.from({ length: 2 }, () => {
-    const pieces = { cone: waiting.cone.clone(), cube: waiting.cube.clone() }
-    for (const model of Object.values(pieces)) {
-      model.visible = false
-      traffic.group.add(model)
-    }
+    const pieces = { cone: model.cone.clone(), cube: model.cube.clone() }
+    traffic.group.add(pieces.cone, pieces.cube)
     return pieces
   })
-  // The previous score still moves after the next pickup leg has begun.
-  // Share the resting meshes, never the live intake's deformable geometry.
-  const falling = { cone: waiting.cone.clone(), cube: waiting.cube.clone() }
-  for (const piece of Object.values(falling)) {
-    scene.add(piece)
-    piece.visible = false
-  }
-  const stock = shelfStock(high)
   const shade = shadow(scene, 0.45, 0.42, 0.28, 0.009)
   const dot = group(scene),
     ringMat = new T.MeshBasicMaterial({
@@ -269,8 +247,6 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
     center = new V()
   let recent: Plan | undefined
   let cameraPlan: Plan | undefined
-  let recentRoute: RollingPlan | undefined
-  let recentTime = 0
   const labels = Array.from(host.querySelectorAll<HTMLElement>('.joint'))
   const gridOwners = host.querySelector<HTMLElement>('#gridOwners')!
   const gizmo = host.querySelector<SVGSVGElement>('#xyz')!
@@ -560,13 +536,13 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
     plan: Plan,
     t: number,
     q?: Pose,
-    live?: ReturnType<Driver['sample']>,
+    live?: LiveSample,
     physics = false,
     active = -1,
     animate = false,
     others?: Robot[],
-    route?: RollingPlan,
     estimate?: Estimate,
+    view3d?: FieldView,
   ) {
     othersNow = others
     traffic.group.visible = !!others
@@ -581,12 +557,9 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
     low.visible = !focus && (view !== 'Side' || (atStation && aim.c.source === 'low'))
     perimeter.visible = !focus && view !== 'Side' && view !== 'Grid'
     terrain.group.visible = !focus
-    settled.visible = !focus && !compare && !physics
-    loosePieces.visible = settled.visible
     const preview =
       live &&
       !live.held &&
-      !live.placed &&
       !live.moved &&
       plan.req.mode === 'cycle' &&
       active === plan.c.row * 9 + plan.c.section * 3 + 3 + plan.c.col
@@ -594,10 +567,9 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
     if (live) trails.record(live, plan.c.piece, performance.now() / 1000)
     const forces = live ? undefined : plan.forces(t)
     const data = live ?? plan.sample(t)
-    const age = t - plan.feedStart
     if (live) tossOffset.set(0, 0, 0)
     else {
-      const offset = throwCamera.at(plan, t, route?.base)
+      const offset = throwCamera.at(plan, t)
       tossOffset.set(offset.x, offset.y, offset.z)
     }
     // Widen the shot using only chassis speeds measured through this frame.
@@ -642,42 +614,6 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
       trail.position.set(b[3], 0, b[4])
     }
     const p = plan.c.piece
-    const restock =
-      !focus &&
-      !plan.incoming &&
-      plan.c.source !== 'high' &&
-      !live &&
-      !!plan.req.roundTrip &&
-      t >= plan.stowed
-    waiting.cone.visible = restock && p === 'cone'
-    waiting.cube.visible = restock && p === 'cube'
-    if (restock) {
-      const {
-        cargo: [x, y, z],
-        cargoYaw,
-        roll,
-      } = plan.sample(0)
-      waiting[p].position.set(x, y, z)
-      waiting[p].rotation.set(0, -cargoYaw, roll, 'YXZ')
-    }
-    const refill =
-      aim.c.source !== 'high' ||
-      (live
-        ? live.placed || (live.held && data.q[3] > STATION_X + 2)
-        : (t >= plan.driveStart && data.q[3] > STATION_X + 2) || t >= plan.stowed)
-    const swap = aim.c.source === 'high' && aim.c.pickupVariant === 'otherShelf'
-    stock.cone.position.z = (swap ? CUBE_Z : CONE_Z) - HIGH_Z
-    stock.cube.position.z = (swap ? CONE_Z : CUBE_Z) - HIGH_Z
-    stock.cone.visible = p !== 'cone' || refill
-    stock.cube.visible = p !== 'cube' || refill
-    if (plan !== recent && recent && route && recentRoute === route && !compare) {
-      const adjustment = route.current.change
-      if (adjustment && adjustment.from >= recentTime) trails.revise(plan, adjustment.from)
-      else trails.plan(plan, false)
-      recent = plan
-    }
-    recentRoute = route
-    recentTime = t
     if (plan !== recent) {
       recent = plan
       trails.plan(plan, compare)
@@ -713,27 +649,24 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
       animate,
     )
     // Fixed-step response follows the corrected path, even when scrubbing.
-    pose =
-      q ??
-      (live
-        ? flex.step(data.q, data.yaw, data.held, plan.c, 0)
-        : flex.at(plan, t, data, route?.base))
+    pose = q ?? (live ? flex.step(data.q, data.yaw, data.held, plan.c, 0) : flex.at(plan, t, data))
     roadGain = q ? 0 : flex.gain
-    const miss = droppedFeed(plan, t)
+    const miss = missedFeed(plan, t)
     const releaseTime = miss?.drop ?? plan.drop
-    const released = track && !q && !live && t >= releaseTime
-    const center = released
-      ? new V(
-          data.cargo[0] - (p === 'cone' ? 0.152 * Math.sin(data.roll) : 0),
-          data.cargo[1] + (p === 'cone' ? 0.152 * Math.cos(data.roll) : 0.121),
-          data.cargo[2],
-        )
-      : undefined
+    const released = track && !q && t >= releaseTime ? plan.sample(t) : undefined
+    const center =
+      released && !live
+        ? new V(
+            released.cargo[0] - (p === 'cone' ? 0.152 * Math.sin(released.roll) : 0),
+            released.cargo[1] + (p === 'cone' ? 0.152 * Math.cos(released.roll) : 0.121),
+            released.cargo[2],
+          )
+        : undefined
     joints(
       pose,
       q ? 0 : data.yaw,
       center,
-      released
+      center
         ? T.MathUtils.smoothstep(t, releaseTime, miss ? releaseTime + 0.15 : plan.free + 0.08)
         : 0,
     )
@@ -745,40 +678,7 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
     targets.forEach((m, i) => {
       if (view === 'Side' && Math.floor((i % 9) / 3) - 1 !== activeSection) m.visible = false
     })
-    cargo.cone.visible = !focus && !live?.placed && p === 'cone'
-    const awaitingThrow = live ? live.awaitingThrow : thrown(aim.c) && !!aim.incoming && age < 0
-    const lost = live ? live.lost : plan.req.deflection?.lost && age >= plan.req.deflection.duration
-    cargo.cube.visible = !focus && !live?.placed && p === 'cube' && !awaitingThrow && !lost
-    cargo[p].position.set(data.cargo[0], data.cargo[1], data.cargo[2])
-    const cone = cargo.cone
-    cone.rotation.set(0, -data.cargoYaw, data.roll, 'YXZ')
-    if (p === 'cone') cone.userData.compress(data.insertion)
-    else {
-      const frame = live ? live.printFrame : viewPlan ? viewPlan.printed : plan.printFrame
-      if (frame !== cargoPrint) setCubePrintFrame(cargo.cube, (cargoPrint = frame))
-      const face = 'face' in data ? data.face : 0
-      cargo.cube.rotation.set(0, face - data.cargoYaw, 0)
-      const roll = data.held && !q ? fk(pose, p).pitch * RAD : data.roll
-      cargo.cube.userData.grip(data.insertion, roll, 'bank' in data ? data.bank : 0, face)
-    }
-    if (data.held && !q) {
-      // Use the actual hand frame so the pocket, cargo, printed panels and
-      // intake view stay together through side bending, lift and braking.
-      const [reach, normal] = tool(p)
-      const piece = cargo[p]
-      hand.localToWorld(piece.position.set(reach, normal, 0))
-      if (p === 'cube') {
-        piece.quaternion.copy(base.quaternion).multiply(mount.quaternion)
-        piece.translateY(-grip(p))
-      } else {
-        hand.getWorldQuaternion(piece.quaternion)
-        piece.rotateZ(Math.PI / 2)
-      }
-    }
-    shade.visible = !focus && !live?.placed && !awaitingThrow && !lost
-    shade.position.x = cargo[p].position.x
-    shade.position.z = cargo[p].position.z
-    shade.material.opacity = 0.3 * clamp(1 - cargo[p].position.y * 2, 0, 1)
+    showPieces(focus ? undefined : view3d)
     dot.visible =
       !live &&
       !focus &&
@@ -793,28 +693,49 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
     const acquired = T.MathUtils.smoothstep(armTime - aim.deploy, -0.9, 0.16)
     ringMat.opacity = animate ? approach * (0.45 + 0.46 * acquired) : 0.88
     dot.scale.setScalar(animate ? (0.47 + 0.53 * approach) * (1.55 - 0.55 * acquired) : 1)
-    // Cone enters between the front pair. A cube enters below them,
-    // on the rearward side of the lower front roller. Reverse the pair
-    // for that pocket, including its opposite travel during release.
-    const rollerAngle = p === 'cube' ? -data.rollerAngle : data.rollerAngle
+    // The front pair turns inward for a cone. A cube comes up from below on the
+    // back of the lower one, so the same wheels run the other way.
+    const { rollerAngle } = data
     rollers.forEach((roller, i) => (roller.rotation.z = (i ? -1 : 1) * rollerAngle))
     return pose
+  }
+  const spot = new T.Matrix4(),
+    size = new V()
+  function showPieces(field?: FieldView) {
+    cargo.cone.visible = cargo.cube.visible = shade.visible = false
+    if (!field) return matchPieces.hide()
+    // A held piece leans, flexes and rides the ramps with the hand as drawn.
+    hand.updateWorldMatrix(true, false)
+    const carry = movedWith(field.links.wrist, hand.matrixWorld)
+    const { pieces, links, joints } = field
+    matchPieces.show({ pieces, robots: [{ joints }] }, [{ spec: carbon, links }], () => carry)
+    const held = pieces.find((p) => p.by !== undefined)
+    if (!held) return
+    const proxy = cargo[held.piece]
+    proxy.visible = shade.visible = true
+    spot.compose(new V(...held.at), new T.Quaternion(...held.turn), size.setScalar(1))
+    spot.premultiply(carry).decompose(proxy.position, proxy.quaternion, size)
+    shade.position.x = proxy.position.x
+    shade.position.z = proxy.position.z
+    shade.material.opacity = 0.3 * clamp(1 - proxy.position.y * 2, 0, 1)
   }
   function draw() {
     if (!station.locked) control.update()
     if (trails.tickLive(performance.now() / 1000)) changed = true
-    if (!changed) return false
+    if (!changed) {
+      refine()
+      return false
+    }
     for (const m of targets) m.quaternion.copy(camera.quaternion)
     render(reflected, updateRays)
     annotate()
     changed = false
     return true
   }
-  const [, deck] = await Promise.all([robot, deckReady])
+  const [, deck] = await Promise.all([robot, deckReady, ready])
   const { sections, perimeter } = finishField(scene, field, high, low)
+  await prepare()
   const reflected = createReflections(renderer, scene, base, deck, [
-    ...Object.values(cargo),
-    ...Object.values(waiting),
     cg,
     loadPoint,
     trail,
@@ -822,9 +743,7 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
     ...targets,
     shade,
   ])
-  const updateRays = lights.rays
-    ? bindRayLighting({ base, upper, lower, hand, cargo }, lights.carpet, lights.carpetShadows)
-    : undefined
+  const updateRays = lights.rays ? bindRayLighting({ base, upper, lower, hand, cargo }) : undefined
   function advanceTour(dt: number) {
     if (!fieldTour) return
     const shot = fieldTour.sample(dt, availableAspect)
@@ -836,15 +755,15 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
     update,
     advanceTour,
     resetFlex: () => flex.reset(),
-    handoff: (previous: Plan, t: number, next: Plan, base: Plan) => {
-      flex.handoff(previous, t, next, base)
-      throwCamera.handoff(previous, t, next, base)
+    handoff: (previous: Plan, t: number, next: Plan) => {
+      flex.handoff(previous, t, next)
+      throwCamera.handoff(previous, t, next)
     },
     get settling() {
       return flex.settling
     },
-    driveArm({ pose, held }: Driver, c: Config, dt: number) {
-      flex.step(folded(pose.x, pose.z), pose.yaw, held, c, dt, 0)
+    driveArm(q: Pose, { pose, held }: Driver, c: Config, dt: number) {
+      flex.step(q, pose.yaw, held, c, dt, 0)
     },
     onFree(fn: () => void) {
       onFree = fn
@@ -878,7 +797,7 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
       traffic.roster(teams)
       predictions.roster(teams)
     },
-    teammates(states: AllyState[] | undefined, now: number, times: WeakMap<Placement, number>) {
+    teammates(states?: AllyState[]) {
       carried.forEach((pieces, i) => {
         pieces.cone.visible = pieces.cube.visible = false
         const pickup = states?.[i]?.pickup
@@ -888,6 +807,12 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
         if (!robot?.visible) return
         const model = pieces[pickup.piece]
         model.visible = true
+        const held = traffic.carry(slot, pickup.piece)
+        if (held) {
+          model.quaternion.copy(robot.quaternion).multiply(held.rotation)
+          model.position.copy(held.position).applyQuaternion(robot.quaternion).add(robot.position)
+          return
+        }
         model.quaternion.copy(robot.quaternion)
         // Use the same terrain roll and deck pitch as the folded intake.
         model.position
@@ -895,80 +820,12 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
           .applyQuaternion(robot.quaternion)
           .add(robot.position)
       })
-      // A stop identifies a delivery, not an arm trajectory. Show only
-      // the final drop over the open post or shelf. The short rebound is
-      // a function of simulation time, so pause and rewind are exact.
-      for (const [c, model] of onGrid) {
-        if (!c.teammate || !c.landing) continue
-        const age = Math.max(0, now - (times.get(c) ?? -Infinity))
-        const post = c.piece === 'cone' && c.row !== 2
-        const height = post ? 0.255 : 0.115
-        const fall = Math.sqrt((2 * height) / 9.81)
-        const rebound = (post ? 0.13 : 0.24) * fall
-        const after = age - fall
-        const lift =
-          after < 0
-            ? height - 4.905 * age * age
-            : Math.max(0, 4.905 * after * (2 * rebound - after))
-        model.position.y = c.landing.cargo[1] + lift
-      }
-    },
-    landing: (plan?: Plan, t = 0) => {
-      falling.cone.visible = falling.cube.visible = false
-      if (!plan || t >= plan.settled || focus || compare || dynamicsOn) return
-      const s = plan.sample(t)
-      const piece = falling[plan.c.piece]
-      if (plan.c.piece === 'cube' && plan.printFrame !== fallingPrint)
-        setCubePrintFrame(piece, (fallingPrint = plan.printFrame))
-      piece.visible = true
-      piece.position.fromArray(s.cargo)
-      const pivot = plan.c.piece === 'cube' ? piece.children[0] : piece
-      pivot.rotation.z = s.roll
-    },
-    dropped: (list: Placement[]) => {
-      for (const [pose, model] of looseModels) {
-        if (list.some((c) => c.loose === pose)) continue
-        looseModels.delete(pose)
-        loosePieces.remove(model)
-      }
-      for (const { piece, loose } of list) {
-        if (!loose) continue
-        let copy = looseModels.get(loose)
-        if (!copy) {
-          copy = waiting[piece].clone()
-          copy.visible = true
-          looseModels.set(loose, copy)
-          loosePieces.add(copy)
-        }
-        copy.position.set(loose.x, loose.y, loose.z)
-        copy.rotation.set(0, -loose.yaw, piece === 'cone' ? loose.roll : 0, 'YXZ')
-        if (piece === 'cube') {
-          setCubePrintFrame(copy, loose.printFrame)
-          copy.children[0].rotation.set(loose.bank ?? 0, 0, loose.roll, 'ZXY')
-        }
-      }
     },
     scores: (list: Placement[], agreement?: readonly number[]) => {
       columns = agreement
-      for (const [placement, model] of onGrid) {
-        if (list.includes(placement)) continue
-        settled.remove(model)
-        onGrid.delete(placement)
-      }
       occupied.clear()
       for (const c of list) {
         occupied.add(c.row * 9 + (c.section + 1) * 3 + c.col)
-        if (onGrid.has(c)) continue
-        const v = target(c)
-        const copy = waiting[c.piece].clone()
-        copy.visible = true
-        copy.position.fromArray(c.landing?.cargo ?? [v.x, v.rest, v.z])
-        copy.rotation.set(0, 0, 0)
-        if (c.piece === 'cube') setCubePrintFrame(copy, c.landing?.printFrame)
-        const pivot = c.piece === 'cube' ? copy.children[0] : copy
-        pivot.rotation.z = c.landing?.roll ?? 0
-        settled.add(copy)
-        onGrid.set(c, copy)
       }
     },
     resize,

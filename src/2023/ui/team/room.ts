@@ -8,10 +8,12 @@ import {
   type Result,
 } from '../../team/recording'
 import { loadMatch, retryPending, saveMatch, type SaveState } from './matchStore'
+import { loadPhysics } from '../../../../shared/physics/rigid'
 import { store } from '../../../../shared/ui/store'
 import { playerName } from '../../../../shared/ui/Launch'
-import { duration } from '../../team/game'
-import { Session, type Snapshot } from '../../team/session'
+import { duration, type Frame } from '../../team/game'
+import { npcTeams, Session, type Snapshot } from '../../team/session'
+import { shownTeams } from '../../robots/lineup'
 import type { Input } from '../../team/controls'
 
 import { ArenaClient, directory } from './arena'
@@ -53,13 +55,25 @@ export function displayName(snapshot: Snapshot, owner: number | null) {
 export const owned = (state: RoomState, role: number) =>
   state.snapshot?.owners.findIndex((v, i) => v === state.player && i % 2 === role) ?? -1
 
+// The first recordings carry the numbers of a real match in their empty seats.
+// Show robots that we can draw instead. Later ones name their own cast.
+const withCast = (snapshot: Snapshot): Snapshot => ({
+  ...snapshot,
+  teams: shownTeams(snapshot, npcTeams),
+})
+
 // A replay projects onto the same HUD and scene without replacing the live
 // network snapshot, permissions, or the host's simulation clock.
 export function displayState(state: RoomState): RoomState {
-  const review = state.review
-  return review
-    ? { ...state, player: -1, open: false, snapshot: snapshotAt(review.tape, review.time) }
-    : state
+  const { review } = state
+  if (!review) return state
+  const at = snapshotAt(review.tape, review.time)
+  return {
+    ...state,
+    player: -1,
+    open: false,
+    snapshot: review.tape.version === 1 ? withCast(at) : at,
+  }
 }
 
 // All roster changes enter through Session.receive, including the host's own.
@@ -70,7 +84,7 @@ export class Room {
   get canInvite() {
     return this.host && hosted
   }
-  private session = this.host ? new Session() : undefined
+  private session?: Session
   private recorder?: Recorder
   private finished?: Tape
   private loadVersion = 0
@@ -101,12 +115,40 @@ export class Room {
         network: 'Old invite. Ask for a new link from the multiplayer lobby.',
       })
     else {
-      this.send({ name: this.name })
+      void this.openSession()
       const query = new URLSearchParams(location.search)
       const replay = query.get('replay')
       if (query.has('archive') || replay) this.browse(true)
       if (replay) void this.watch(replay)
     }
+  }
+  /** A local match needs the engine. Watching a replay or joining a game does
+   *  not, so the rest of the page works without it. */
+  private async openSession() {
+    try {
+      await loadPhysics()
+    } catch (error) {
+      console.error(error)
+      this.patch({
+        error: true,
+        network:
+          'The physics engine did not load, so a local match cannot start. Reload the page, or update your browser.',
+      })
+      return
+    }
+    if (this.arena || !this.host) return
+    this.session = new Session()
+    this.send({ name: this.name })
+    this.sync()
+  }
+  /** The local match as it is this instant. The snapshot only updates 25 times
+   *  a second, which would leave a piece behind the hand that carries it. */
+  live(frame: Frame): Frame {
+    return this.session?.running ? { ...frame, ...this.session.game.poses() } : frame
+  }
+  private closeSession() {
+    this.session?.dispose()
+    this.session = undefined
   }
   rename = (name: string) => {
     this.name = name
@@ -252,7 +294,11 @@ export class Room {
     }
     this.recorder?.roster(snapshot)
     if (this.recorder && snapshot.frame.time >= duration) {
-      this.finished = this.recorder.finish(snapshot.frame, this.session.game.plays)
+      this.finished = this.recorder.finish(
+        snapshot.frame,
+        this.session.game.plays,
+        this.session.game.losses,
+      )
       this.session.record = undefined
       this.recorder = undefined
       void this.publish()
@@ -333,7 +379,7 @@ export class Room {
             const first = !!this.session
             const promoted = this.host !== (leader === player)
             this.host = leader === player
-            this.session = undefined
+            this.closeSession()
             if (first) history.replaceState(null, '', url.href)
             if (previous.snapshot?.matchId !== snapshot.matchId) {
               this.finished = undefined

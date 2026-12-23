@@ -27,7 +27,7 @@ import {
 import { Guide } from './Guide'
 import { ScoringGrid, Pieces } from './ScoringGrid'
 import { Lessons, Slider } from './Lessons'
-import { MAX_FEED_ERROR } from '../capture'
+import { MAX_FEED_ERROR } from '../variation'
 import {
   ArrowDown,
   ArrowLeft,
@@ -441,9 +441,8 @@ function LiveControls() {
           </div>
           <div id="gap"></div>
         </div>
-        <Button id="pickup" className="go">
+        <Button id="pickup" className="go" title="Let the robot drive there">
           <span>Intake</span>
-          <Kbd>Space</Kbd>
         </Button>
       </div>
     </>

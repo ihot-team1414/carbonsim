@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { launchTime } from '../src/2023/match'
-import { CUBE_FEED, folded, grip, inside } from '../src/2023/motion'
+import { CUBE_FEED, folded, grip, inside, windUp } from '../src/2023/motion'
 import { terrainPose } from '../src/2023/terrain'
 import { cleanDrive, cleanPairs, cleanSummary } from '../tools/armTiming'
 
@@ -9,7 +9,8 @@ for (const cube of [false, true]) {
   test(`the ${piece} timing control keeps the same feed, docks, grip and landing`, () => {
     const stopped = cleanDrive(1414, 0, cube, false)
     const moving = cleanDrive(1414, 0, cube, true)
-    const p = moving.next, baseline = stopped.next
+    const p = moving.next,
+      baseline = stopped.next
     expect(stopped.handoff).toBe(stopped.prior.stowed)
     expect(baseline.req.brake).toBeUndefined()
     expect(moving.handoff).toBe(launchTime(moving.prior))
@@ -21,45 +22,48 @@ for (const cube of [false, true]) {
     for (const { prior, handoff, next } of [stopped, moving]) {
       expect(next.sample(0).q).toEqual(prior.sample(handoff).q)
       expect(next.sample(0).yaw).toBe(prior.sample(handoff).yaw)
-      expect(next.capture!.contact).toBeGreaterThan(next.intakeStart)
-      expect(next.sample(next.capture!.contact).held).toBeFalse()
-      expect(next.sample(next.grab - 1e-5).held).toBeFalse()
-      expect(next.sample(next.grab).held).toBeTrue()
+      expect(next.sample(next.intakeStart).held).toBeFalse()
+      expect(next.sample(next.driveStart).held).toBeTrue()
       expect(next.sample(next.grab).speed).toBe(0)
       expect(next.sample(next.drop).speed).toBe(0)
       expect(next.flight.scored).toBeTrue()
       if (cube) {
-        expect(next.feedStart).toBe(0)
-        expect(next.incoming!.duration).toBeLessThan(next.intakeStart)
+        expect(next.feedStart).toBeCloseTo(windUp, 9)
+        expect(next.feedStart + next.incoming!.duration).toBeLessThan(next.intakeStart)
       }
     }
     expect(p.sample(0).q.slice(3)).toEqual(baseline.sample(0).q.slice(3))
     expect(p.pick).toEqual(baseline.pick)
     expect(p.dock).toEqual(baseline.dock)
-    expect(p.printFrame).toEqual(baseline.printFrame)
     expect(p.sample(p.feedStart).cargo).toEqual(baseline.sample(baseline.feedStart).cargo)
-    expect(p.sample(p.grab).cargo).toEqual(baseline.sample(baseline.grab).cargo)
-    expect(p.sample(p.settled).cargo).toEqual(baseline.sample(baseline.settled).cargo)
+    // The same pickup and release, give or take how the piece happens to bounce.
+    const apart = (a: number, b: number) =>
+      Math.hypot(...p.sample(a).cargo.map((v, i) => v - baseline.sample(b).cargo[i]))
+    expect(apart(p.grab, baseline.grab)).toBeLessThan(0.02)
+    expect(apart(p.settled, baseline.settled)).toBeLessThan(cube ? 0.3 : 0.08)
 
     const approach = p.phases.find((ph) => ph.name === 'Approach')!
     const stop = approach.approach!.stop
     const ready = p.sample(stop - (cube ? 0.3 : 0.1))
     expect(ready.speed).toBeGreaterThan(0.1)
     if (cube) {
-      // Full forward extension is required during braking. Matching
-      // joint angles here would lower the shaft into the flat top.
-      const entry = p.sample(stop)
-      expect(ready.f.mx - ready.q[3]).toBeCloseTo(entry.f.mx - entry.q[3], 9)
-      expect(ready.f.pitch).toBeCloseTo(entry.f.pitch, 9)
-      expect(ready.f.y).toBeCloseTo(grip('cube') + CUBE_FEED, 9)
+      // The hand is nearly all the way out while the robot brakes, high above the
+      // cube, and comes down over it.
+      const entry = p.sample(p.intakeStart)
+      expect(ready.f.mx - ready.q[3]).toBeWithin(
+        entry.f.mx - entry.q[3] - 0.15,
+        entry.f.mx - entry.q[3] + 1e-9,
+      )
       expect(ready.f.y).toBeGreaterThan(entry.f.y)
+      expect(entry.f.y).toBeGreaterThan(grip('cube') + CUBE_FEED)
     } else expect(ready.q.slice(0, 3)).toEqual(p.sample(stop).q.slice(0, 3))
     expect(inside(ready.q, piece, false)).toBeFalse()
     const parked = baseline.phases.find((ph) => ph.name === 'Approach')!
     expect(parked.at(parked.start).slice(0, 3)).toEqual(folded().slice(0, 3))
     expect(parked.at(parked.start).slice(3)).toEqual(parked.at(parked.end).slice(3))
     for (let i = 0; i / 180 < p.free; i++) {
-      const t = i / 180, s = p.sample(t)
+      const t = i / 180,
+        s = p.sample(t)
       if (terrainPose(s.q[3], s.q[4], s.yaw).surface === 'charge station')
         expect(s.q.slice(0, 3)).toEqual(folded().slice(0, 3))
       expect(p.forces(t).usage).toBeLessThanOrEqual(1)

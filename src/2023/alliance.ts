@@ -1,3 +1,4 @@
+import type { RobotSpec } from '../../shared/robot'
 import type { Forecast } from './avoidance'
 import type { GridAgreement } from './agreement'
 import type { Match, Placement } from './match'
@@ -16,6 +17,8 @@ export type Roster = {
 // A pinned target can still share the board with the other two robots.
 export type AllianceWorld = Forecast & {
   alliance?: { roster: Roster; board?: Match; agreement?: GridAgreement }
+  /** The robot behind each recorded path, in the order of the poses. */
+  robots?: readonly RobotSpec[]
 }
 
 type Stop = Point & { site: Source | 'grid'; since: number; slowest: number }

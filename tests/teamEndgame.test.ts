@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import { matchResults } from '../src/2023/team/results'
-import { TeamGame, duration, names } from '../src/2023/team/game'
+import { duration, names } from '../src/2023/team/game'
+import { carbonGame } from './teamSetup'
 import { endgame, returnTime, docked } from '../src/2023/team/balance'
 import { stations, levelLimit, terrainPose } from '../src/2023/terrain'
 import { idle } from '../src/2023/team/controls'
@@ -12,7 +13,7 @@ import { zebraMatches } from '../src/2023/zebra'
 import clips from '../src/2023/ui/team/audio/coach.json'
 
 test('one physical station supports both noses, shares its tilt, and excludes wheels on carpet', () => {
-  const g = new TeamGame(),
+  const g = carbonGame(),
     s = stations[0],
     [a, b, c] = g.robots
   Object.assign(a, { x: s.x - 0.47, z: s.z - 0.51 })
@@ -32,12 +33,12 @@ test('one physical station supports both noses, shares its tilt, and excludes wh
 })
 
 test('holding balance routes a player from the field and releasing restores manual steering in one tick', () => {
-  const g = new TeamGame(),
+  const g = carbonGame(),
     seats = names.map(() => ({ driver: idle().drive, operator: 0 }))
   g.time = duration - endgame
   const b = g.robots[1],
     s = stations[0]
-  Object.assign(b, { x: s.x - 4, z: 1.9 })
+  g.place(1, { x: s.x - 4, z: 1.9, yaw: 0 })
   seats[1].driver.balance = true
   for (let j = 0; j < 60 * 8; j++) g.step(1 / 60, seats)
   expect(b.docking).toBe('Balanced')
@@ -49,7 +50,7 @@ test('holding balance routes a player from the field and releasing restores manu
 })
 
 test('six returning drivers coordinate three physical berths on each deck, including an operator-only crew', () => {
-  const g = new TeamGame()
+  const g = carbonGame()
   g.time = duration - returnTime
   const seats = [{ operator: 0 }, { driver: { ...idle().drive, balance: true } }]
   for (let k = 0; k <= 60 * returnTime; k++) g.step(1 / 60, seats)
@@ -58,7 +59,7 @@ test('six returning drivers coordinate three physical berths on each deck, inclu
 })
 
 test('recorded velocity guides each team, can reacquire after displacement and yields to the final approach', () => {
-  const g = new TeamGame()
+  const g = carbonGame()
   for (const [i, b] of g.robots.entries()) {
     const pilot = new ZebraPilot(i)
     const p = Array.from({ length: 150 }, (_, k) => zebraMatches[0].pose(i, k / 10)).find(
@@ -92,7 +93,7 @@ test('field sounds follow clock edges once, including a stopped final snapshot a
 
 test('spoken calls use the followed driver’s column, hand off from intake to placement and avoid repeating a static plan', () => {
   expect(Object.keys(clips).sort()).toEqual(Object.keys(lines).sort())
-  const g = new TeamGame(),
+  const g = carbonGame(),
     f = g.frame(),
     call = f.coach[0].calls[0]!
   const b = f.robots[0]
@@ -128,7 +129,7 @@ test('spoken calls use the followed driver’s column, hand off from intake to p
 })
 
 test('results count actual hybrid pieces, prior crews, links and station points', () => {
-  const f = new TeamGame().frame()
+  const f = carbonGame().frame()
   f.time = duration
   f.coach[0].board.splice(18, 3, 'cube', 'cone', 'cone')
   f.coach[1].board[19] = 'cone'

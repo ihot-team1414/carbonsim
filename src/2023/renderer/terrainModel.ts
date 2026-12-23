@@ -1,7 +1,51 @@
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { fieldMaterial } from './fieldMaterials'
+import { layerShader } from '../../../shared/view/cloth'
+import { photo } from '../../../shared/view/photo'
+import stationPhoto from './photo/station.webp'
 import { cable, deckHalf, halfWidth, levelLimit, stationProfile, stations } from '../terrain'
+
+// Every robot that climbs the station leaves rubber on it. By the elimination
+// matches the clear top is half black. `from` and `size` place the marks in the
+// part's own X and Z, in metres.
+function driven<M extends T.Material>(material: M, map: T.Texture, from: number[], size: number[]) {
+  return layerShader(material, 'driven-' + from + size, (shader) => {
+    shader.uniforms.driven = { value: map }
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vDriven; varying float vTop;')
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vDriven=(position.xz-vec2(${from.map((n) => n.toFixed(3))}))/vec2(${size.map((n) => n.toFixed(3))});
+        vTop=normal.y;`,
+      )
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nuniform sampler2D driven; varying vec2 vDriven; varying float vTop;',
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `
+        if(vTop>.6) {
+          vec3 marks=texture2D(driven,vDriven).rgb;
+          vec3 room=totalDiffuse/max(diffuse,vec3(.05));
+          float cover=1.-(1.-.22-.28*marks.b)*(1.-.94*marks.r);
+          vec3 film=room*mix(vec3(.30,.305,.31)+.5*marks.g,vec3(.012),smoothstep(.03,.7,marks.r));
+          #ifdef OPAQUE
+            float below=1.;
+          #else
+            float below=diffuseColor.a;
+          #endif
+          float a=1.-(1.-below)*(1.-cover);
+          outgoingLight=(outgoingLight*below*(1.-cover)+(film+.55*totalSpecular)*cover)/max(a,.001);
+          diffuseColor.a=a;
+        }
+        #include <opaque_fragment>`,
+      )
+  })
+}
 
 const sides = [-1, 1]
 const bays = [-0.9144, -0.3048, 0.3048, 0.9144]
@@ -100,9 +144,12 @@ export function createTerrain(scene: T.Scene) {
   const bright = fieldMaterial('steel', 0xe3e7ed)
   const steel = fieldMaterial('plate', 0x4e5967)
   const hdpe = fieldMaterial('plastic')
-  const tread = fieldMaterial('tread')
   const clear = fieldMaterial('deck')
   const edge = fieldMaterial('edge')
+  const marks = photo(stationPhoto, { repeat: true, anisotropy: 8 })
+  const top = driven(fieldMaterial('deck'), marks, [-deckHalf, -1.22], [1.93, 2.44])
+  const incline = driven(fieldMaterial('edge'), marks, [-1.3, -1.22], [1.93, 2.44])
+  const grit = driven(fieldMaterial('tread'), marks, [-0.7, -1.1], [1.93, 2.44])
   const label = placard()
 
   const base = assembly('Base frame, side guards and cable run')
@@ -166,7 +213,7 @@ export function createTerrain(scene: T.Scene) {
     deck.box(metal, 0, -0.0318, sign * 1.1684, 1.1303, 0.04445, 0.04445)
     deck.box(steel, 0, -0.043, sign * 1.2049, 1.0985, 0.0631, 0.0286)
     deck.box(edge, 0, -0.039, sign * 1.2224, 2 * deckHalf, 0.0705, 0.00635)
-    deck.box(clear, 0, -0.003175, sign * deckHalf, 2 * deckHalf, 0.00635, 1.2192)
+    deck.box(top, 0, -0.003175, sign * deckHalf, 2 * deckHalf, 0.00635, 1.2192)
     deck.box(bright, 0, -0.0318, sign * 0.0223, 1.1303, 0.04445, 0.04445)
     for (const z of bays) {
       deck.box(metal, sign * 0.378, -0.0286, z, 0.3746, 0.0381, 0.0381)
@@ -192,8 +239,8 @@ export function createTerrain(scene: T.Scene) {
   const length = 0.4
   for (const sign of sides) {
     const z = sign * deckHalf
-    ramp.box(edge, length / 2, -0.003175, z, length, 0.00635, 1.2192)
-    ramp.box(tread, 0.319, -0.007, z, 0.158, 0.003, 1.2128)
+    ramp.box(incline, length / 2, -0.003175, z, length, 0.00635, 1.2192)
+    ramp.box(grit, 0.319, -0.007, z, 0.158, 0.003, 1.2128)
     ramp.box(bright, 0.029, -0.009, z, 0.055, 0.007, 0.9144)
     ramp.pin(steel, 0.008, -0.009, z, 0.008, 0.9144, 'z')
     for (let i = -4; i <= 4; i++) ramp.pin(steel, 0.033, -0.005, z + i * 0.1016, 0.005, 0.003)
@@ -216,10 +263,9 @@ export function createTerrain(scene: T.Scene) {
       left = leaf.clone(),
       right = leaf.clone()
     root.add(frame.clone(), platform, left, right)
-    const lamp = new T.MeshStandardMaterial({
-      color: station.alliance === 'blue' ? 0x0054e0 : 0xe11b28,
-      roughness: 0.33,
-    })
+    // Diffuser strips are milky until the station is level and they light.
+    const lit = new T.Color(station.alliance === 'blue' ? 0x0f62ff : 0xff1f2c)
+    const lamp = new T.MeshStandardMaterial({ color: 0x9aa3ad, roughness: 0.42, emissive: lit })
     const lights = assembly('Level indicators')
     for (const sign of sides) {
       lights.box(lamp, 0, -0.021, sign * 1.216, 0.959, 0.018, 0.014)
@@ -244,8 +290,7 @@ export function createTerrain(scene: T.Scene) {
       const p = stationProfile(angle)
       platform.position.set(p.x, p.y, 0)
       platform.rotation.z = p.tilt
-      lamp.emissive.copy(lamp.color)
-      lamp.emissiveIntensity = Math.abs(p.tilt) <= levelLimit ? 2.6 : 0
+      lamp.emissiveIntensity = Math.abs(p.tilt) <= levelLimit ? 3.4 : 0
       for (const r of [p.left, p.right]) {
         const mesh = r.side === 1 ? right : left
         mesh.position.set(r.edgeX, r.edgeY, 0)

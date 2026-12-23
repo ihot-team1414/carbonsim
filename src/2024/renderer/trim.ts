@@ -53,7 +53,8 @@ export async function finishes() {
 }
 
 export function electronics(root: T.Group) {
-  const led = new T.MeshBasicMaterial({ color: 0x80edff })
+  // An LED strip is far brighter than anything it lights. Let the lens glow.
+  const led = new T.MeshBasicMaterial({ color: new T.Color(0.35, 1.5, 6) })
   const glow = texture(96, 96, (c) => {
     const v = c.createRadialGradient(48, 48, 0, 48, 48, 48)
     v.addColorStop(0, '#60dfff')
@@ -67,7 +68,7 @@ export function electronics(root: T.Group) {
     blending: T.AdditiveBlending,
     transparent: true,
     depthWrite: false,
-    opacity: 0.66,
+    opacity: 0.3,
   })
   for (const k of [-1, 1]) {
     box(root, led, -0.03, 0.192, k * 0.211, 0.46, 0.004, 0.005)
@@ -77,9 +78,6 @@ export function electronics(root: T.Group) {
       dot.scale.setScalar(0.109)
       root.add(dot)
     }
-    const light = new T.PointLight(0x1768ff, 0.052, 0.45)
-    light.position.set(-0.09, 0.223, k * 0.212)
-    root.add(light)
     const wire = new T.CatmullRomCurve3(
       [
         [-0.25, 0.08, 0.11],

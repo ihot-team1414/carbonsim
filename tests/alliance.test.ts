@@ -1,7 +1,9 @@
 import { expect, test } from 'bun:test'
 import { Alliance, type AllyPickup, type Roster } from '../src/2023/alliance'
 import { Match, idOf, nodeInfo, type Placement } from '../src/2023/match'
-import { defaults, laneZ, matches, plan, startingBase, target } from '../src/2023/motion'
+import { Pieces } from '../src/2023/handling'
+import { slice } from '../src/2023/pieceField'
+import { defaults, laneZ, matches, plan, startingBase } from '../src/2023/motion'
 import { Traffic } from '../src/2023/traffic'
 import { zebraMatches } from '../src/2023/zebra'
 import { allianceTotals, gameOptions } from '../tools/game'
@@ -26,8 +28,6 @@ test('the observed column stays fixed while link value, occupied rows and the ac
   expect(view.scores.has(11)).toBeTrue()
   expect(view.gain(node(11)).total).toBe(0)
   expect(scored.teammate).toEqual(shelf)
-  const v = target(scored)
-  expect(scored.landing?.cargo).toEqual([v.x, v.rest, v.z])
   expect(board.links).toBe(1)
   expect(board.points).toBe(14)
   expect(idOf(board.recordDelivery(shelf, lane, 2)!)).toBe(20)
@@ -36,6 +36,18 @@ test('the observed column stays fixed while link value, occupied rows and the ac
   expect(board.recordDelivery(shelf, lane)).toBeUndefined()
   for (const c of board.choices(defaults, startingBase(defaults)))
     expect(board.scores.has(idOf(c.config))).toBeFalse()
+})
+
+test('a partner’s delivery puts a real piece in the node, where it counts and stays', () => {
+  const pieces = new Pieces(undefined, undefined, 0)
+  const own = { x: -4, z: 0, yaw: 0 }
+  for (let id = 0; id < 27; id++) pieces.deliver(id, id % 3 === 1 ? 'cube' : 'cone')
+  for (let t = 0; t < 4; t += slice) pieces.field.step({ own, peers: [], ...pieces.changes() })
+  const { events } = pieces.field.tape
+  const counted = events.filter((e) => e.type === 'scored').map((e) => e.node!)
+  expect(counted.sort((a, b) => a - b)).toEqual(Array.from({ length: 27 }, (_, id) => id))
+  expect(events.some((e) => e.type === 'lost')).toBeFalse()
+  pieces.field.free()
 })
 
 test('both shelves can supply either type, a low cone or a field cube can only use compatible rows', () => {
@@ -282,10 +294,14 @@ test('a change of owner cannot take a reserved node or inherit its score', () =>
 test('a cross-team link belongs to the later landing, with no carryover at a reset or the horn', () => {
   const agreement = [4607, 4607, 4607, 973, 973, 973, 1414, 1414, 1414]
   const first = [6, 7, 8, 16, 17, 24, 25, 26].map((id, i) => ({
-    grid: 1, time: i + 1, placement: node(id),
+    grid: 1,
+    time: i + 1,
+    placement: node(id),
   }))
   const partners = [14, 13].map((id, i) => ({
-    grid: 1, time: i + 9, placement: { ...node(id), teammate: shelf },
+    grid: 1,
+    time: i + 9,
+    placement: { ...node(id), teammate: shelf },
   }))
   const last = { grid: 1, time: 135, placement: node(15) }
   const at = allianceTotals([last, ...first, ...partners], agreement)
@@ -293,11 +309,16 @@ test('a cross-team link belongs to the later landing, with no carryover at a res
   expect(at).toMatchObject({ ownPoints: 45, teammatePoints: 6, links: 3, fullGrids: 1 })
   const after = allianceTotals([...first, ...partners, { ...last, time: 135.001 }], agreement)
   expect(after).toMatchObject({ ownPoints: 37, teammatePoints: 6, links: 2, fullGrids: 0 })
-  const reset = allianceTotals([
-    ...first, ...partners, { ...last, time: 11 }, { ...last, grid: 2 },
-  ], agreement, [0, 12])
+  const reset = allianceTotals(
+    [...first, ...partners, { ...last, time: 11 }, { ...last, grid: 2 }],
+    agreement,
+    [0, 12],
+  )
   expect(reset.ownTurns.at(-1)).toMatchObject({ grid: 2, node: 15, points: 3 })
-  expect(reset.grids.map((g) => [g.points, g.links])).toEqual([[51, 3], [3, 0]])
+  expect(reset.grids.map((g) => [g.points, g.links])).toEqual([
+    [51, 3],
+    [3, 0],
+  ])
 })
 
 test('filling the last assigned node at the horn completes a grid without a second reset', () => {

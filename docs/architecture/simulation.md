@@ -14,13 +14,35 @@ Run
 
 [`runtime.ts`](../../src/2023/ui/runtime.ts) defaults to looping Auto with traffic, passing assist and teammate scoring. [`Match.auto`](../../src/2023/match.ts) chooses a delivery. [Planning](./planning.md) covers drive and arm timing. For a nonzero seed, [`openingTime`](../../src/2023/opening.ts) checks actual recorded positions at candidate starts for bumper clearance. `run` calls [`Traffic.start`](../../src/2023/traffic.ts) to align the recording. Then `setup` calls `resolveBumpers` to obtain the checked run.
 
+## One world under every delivery
+
+Every piece in Auto and solo lives in one [`RigidWorld`](./physics.md), set up by the same [play.ts](../../src/2023/pieces/play.ts) as multiplayer. It holds the staged pieces, both substations, the pieces already scored and the five replay robots. [`PieceField`](../../src/2023/pieceField.ts) steps it in slices of 1/60 s, which is what multiplayer does and exactly three ticks of the 180 Hz contact solver.
+
+Auto plans a whole delivery ahead, samples it at any time and solves the next one in a worker. Four rules keep that working:
+
+1. **A plan is a command.** `plan()` says where the chassis, arm and wheels go and when it expects each event. It never says where the piece is. `robot(t)` reads the robot alone. `sample(t)` adds the piece, which always comes from a recorded world.
+2. **The world runs beside the drive solver.** `observedDrive` moves the chassis three ticks, then hands the measured pose, the arm and the wheel program to the world. The world only moves forward. When the robot learns something that changes its mind, the stage ends there, and the next command starts from the same world.
+3. **Time belongs to the recording.** Each stage keeps a `Track`. The slider, the renderer and the board read it and never step the physics. A stage also keeps a `save()` of its start. Stepping a copy of that save through the recorded robot motion gives the exact world at any moment, for an edit, a handoff or a takeover. The worker receives one save and returns the tracks and the save at its handoff.
+4. **Predictions are rollouts.** [`rollouts.ts`](../../src/2023/rollouts.ts) runs the same engine for a second or two in a separate, empty field. It answers three questions: where will this throw stop, where will the cube I just saw stop, and does this release pose score? The answers are cached. They depend only on rounded inputs, so it does not matter which thread asked first.
+
+### What the robot may use
+
+| Source | What it tells the robot | When |
+| --- | --- | --- |
+| The player's call | The throw as announced: its aim and speed | When the robot calls for it |
+| Wrist | Whether the wheels pull on a piece, and whether it still moves in them | At once |
+| Camera | Position and velocity of the cube, if in range and not hidden | 20 Hz, 80 ms late |
+| Scoreboard | Which nodes count | Once the piece has settled |
+
+A rollout starts from one of these and nothing else. It has no other robots and no loose pieces in it, because the robot does not know what they will do. So a predicted landing can be wrong, and the robot finds out by looking. The simulator never passes the live world, a fork of it or a later frame to a decision.
+
 ## Which clock is running?
 
 | Owner | Meaning |
 | --- | --- |
 | `main.ts` → `frame` | Browser frame intervals vary. Convert milliseconds to seconds, cap at 0.1, multiply by playback speed and add to cursor `t`. A seek sets `t` directly. Extra time at a handoff carries into the next attempt. |
 | `checkRoute` | Each new stage starts its command clock at zero. `playback` joins stages at their actual start times so one slider covers the attempt. |
-| [`observedDrive`](../../src/2023/contacts.ts) | Steps the traffic simulation at 180 Hz. Each physics frame records the bodies and the corresponding progress through the command. [`ReachGuard`](../../src/2023/reachGuard.ts) can pause or reverse the reach while the wheels keep advancing. A released cube keeps flying during a wait. |
+| [`observedDrive`](../../src/2023/contacts.ts) | Steps the traffic simulation at 180 Hz. Each physics frame records the bodies and the corresponding progress through the command. [`ReachGuard`](../../src/2023/reachGuard.ts) can pause or reverse the reach while the wheels keep advancing. A released cube keeps going during a wait. |
 | `Traffic` | `timeAt(t)` adds the attempt’s recording origin to its cursor. `world()` captures that origin so solving ahead leaves the displayed recording time alone. `sample(t)` moves the replay cursor. |
 | [`GameClock`](../../src/2023/game.ts) | Adds the current cursor to elapsed simulation time across attempts. A handoff advances the origin by the time actually played. Each period lasts 135 seconds. A settlement exactly at the horn counts in the ending period. |
 
@@ -28,7 +50,9 @@ Run
 
 ## Follow a low cube
 
-**1. Call for the pass.** In the [browser test](../../tools/browser.mjs), `?start=toss&seed=23&match=2023cmptx_sf8m1` requests a cube via `fromBase`. [`throwFor`](../../src/2023/cubeThrow.ts) supplies the expected flight and landing. [`cubeTumble`](../../src/2023/cubeTumble.ts) models translation, spin, carpet and rail impacts in 3D. [`playerRelease`](../../src/2023/playerRelease.ts) checks physical bumper clearance and the player’s reload time. Either can delay the throw. The robot learns of a missing pass from a delivered image or an empty pickup at the wrist.
+Open `?start=toss&seed=1414&match=2023cmptx_sf8m1`. It asks for a cube through `fromBase`, and another robot hits that cube on its way.
+
+**1. Call for the pass.** [`throwFor`](../../src/2023/rollouts.ts) rolls the announced throw out in an empty field. That gives the plan a flight and a place to stop. The player in [`Handler`](../../src/2023/handling.ts) hears the call, takes 0.45 s to wind up and lets go. They hold on to the cube while a robot covers the opening or while they are still picking up the next one.
 
 **2. Drive toward the expected landing.** [`Passing.update`](../../src/2023/passing.ts) revisits steering every 100 ms using a 1.6-second forecast. In `contacts.ts`, `World.advance` applies `limitMotion` to 1414’s requested motion. [`driveDemand`](../../src/2023/physics.ts) limits changes in chassis velocity using four swerve modules. The linear acceleration limit is the smaller of 6.15 m/s² and 324 N divided by the current mass in kilograms. The motor model checks 11.5 V and 50 A per drive motor.
 
@@ -38,15 +62,17 @@ The contact solver enforces [field boundaries](../../src/2023/fieldContact.ts) a
 
 **3. Separate the hit from the reaction.** [The Zebra packer](../../tools/packZebra.py) filters 10 Hz position data from real matches and estimates headings. [`zebra.ts`](../../src/2023/zebra.ts) interpolates the packed 5 Hz control points forward and backward. Five robots follow those references after 1414 replaces the sixth. Contact can displace them, and they steer back toward the unchanged tracks.
 
-[`reactToThrow`](../../src/2023/throwTraffic.ts) checks the cube against [robot surfaces](../../src/2023/cubeBumpers.ts) at their simulated positions. [`Perception.record`](../../src/2023/perception.ts) samples bodies after contact resolution at 20 Hz with a 7.5 m range and occlusion. `Perception.snapshot` uses readings at least 80 ms old. The driver estimates other robots’ velocities from [noisy position readings](../../tests/observedDrive.test.ts). The cube has a separate observation path. `reactToThrow` traces the physical flight through the reaction time. Its estimate uses evidence through the exposure and projects the cube forward without further robot hits.
+The cube is a body in the same world as those robots, so a bumper, a hand or another piece can hit it at any time. [`Perception.record`](../../src/2023/perception.ts) samples the robots after contact resolution at 20 Hz with a 7.5 m range and occlusion. `Perception.snapshot` uses readings at least 80 ms old. The driver estimates other robots’ velocities from [noisy position readings](../../tests/observedDrive.test.ts). `Handler.watch` looks at the cube through the same camera. Each image says whether a cube is in view, how it moves, and whether the place where ours should be is in plain sight and empty.
 
-In the example, team 125 hits the cube around 0.45 seconds, outside camera range. The exposure at 1.40 seconds shows an empty pickup spot. Braking starts around 1.48 seconds.
+In the example, 1414 sees the cube where it should be at 1.83 s. Team 125 hits it at 2.17 s. The image from 2.25 s shows an empty spot, and that image arrives at 2.33 s. An empty spot alone is no news, because the player may still be waiting for a gap. The robot drives on. The image from 2.65 s shows the cube rolling somewhere else. That ends the stage at 2.73 s.
 
-To compute this, `checkRoute` first runs `observedDrive` for the current command. It checks player release and cube contact against the resulting motion. If a reaction falls inside that interval, it cuts the run at that time, discards later decisions and starts a new stage from measured pose and velocity. The [handoff test](../../tests/throwCut.test.ts) checks a cut between physics ticks while another robot is pushing 1414. Applying the impulse twice would change the new stage’s starting velocity.
+To compute this, `checkRoute` runs `observedDrive` for the current command. The world advances one slice for every three contact ticks. When the camera, the wheels or a sustained stall gives the robot a reason to change its mind, the stage ends there. The next stage starts from the measured pose, velocity and world. [`chase`](../../src/2023/search.ts) aims it at the place where the cube, as last seen, would stop. Nothing that happens later can reach that decision. [One test](../../tests/handling.test.ts) stops every other robot after a cut and expects the same drive up to it.
 
-**4. Earn the grip and the score.** The example leads to a retry. For each pickup, `plan` calls [`createCapture`](../../src/2023/capture.ts) to find the first [roller contact](../../src/2023/intake.ts) along the proposed motion. [`rollerDraw`](../../src/2023/rollerDraw.ts) integrates lift and centering from compression and tread overlap in steps up to 2 ms. The rollers can catch a [bouncing cube](../../tests/capture.test.ts) that would otherwise pass right through. After contact the cube moves toward the measured wrist. A seated cube becomes held at `grab`.
+**4. Earn the grip and the score.** A pickup lowers the hand with its wheels running, as in multiplayer. `grab` is when the wheels should bite. The rollers of the [engine](./physics.md) then pull the piece in by friction, or fail to. `Handler` reads the wheel loads. Once more than one pair has been loaded for 0.1 s, the arm goes on. Otherwise it presses down up to 3° harder. If the hand still comes up empty, the run ends as `missed`. The robot then looks for the piece and tries again. A piece that slips out on the way ends the stage as `dropped`.
 
-At the grid, `drop` starts ejection and `free` marks roller clearance. `score` tests the selected pose at nominal exit speed. For a seeded run, `plan` calls [`releaseMotion`](../../src/2023/pieceMotion.ts) with the delivery seed to model slip and exit spin. An explicit `exitSpeed` disables this variation. [`cubeContact`](../../src/2023/cubeContact.ts) advances a rounded square through a vertical grid section in 1 ms steps. It checks for 20 quiet steps and a final position on the intended row. `flight.scored` can be known during planning. The board credits an open, legal node only once the release succeeds and the piece settles.
+Two things about the carpet are planned for, because the physics would otherwise punish them. The base of a cone swings 23 cm outward as the wrist folds, so beside a rail or a divider the robot first slides away with it (`clearRail` in [`motion.ts`](../../src/2023/motion.ts)). A cone on its side can only be taken by its point, so a robot behind it drives past first (`goAround`). A piece that went over the rail is out of the match. [`onCarpet`](../../src/2023/team/alignment.ts) leaves it out for every mode.
+
+At the grid, `drop` starts the wheels in reverse and `free` is when the hand is clear. During planning, [`release`](../../src/2023/rollouts.ts) lets go of a piece in that pose in an empty field and sees whether the node counts it. That answer picks the pose. It does not decide the run. In the run, the piece falls, bounces or tips over in the shared world, and the play itself counts it once it lies still in a node and no robot of its own touches it. `flight.scored` and `landed` on a solved run report that. A piece can also be knocked out of its node later. The board then takes the points back.
 
 ## What becomes history?
 
@@ -56,23 +82,23 @@ Auto can solve the whole attempt before the first frame. `restoreContact` builds
 - `plan.observedAt?.(t, true)` gives the issued command and progress, plus measured `twist` and `wheelRequest` when recorded.
 - `plan.estimateAt?.(t)` gives the driver’s traffic estimate at the last decision.
 
-[`scene.ts`](../../src/2023/renderer/scene.ts) draws this motion and adds [damped arm flex](../../src/2023/compliance.ts) from link loads and terrain. Visual deflection leaves the grip decision intact. [`FloorCubes.seek`](../../src/2023/cubeFloor.ts) separately advances loose cubes against the recorded motion, restoring their starting states on rewind.
+[`scene.ts`](../../src/2023/renderer/scene.ts) draws this motion and adds [damped arm flex](../../src/2023/compliance.ts) from link loads and terrain. Visual deflection leaves the grip decision intact. [`pieceView.ts`](../../src/2023/pieceView.ts) reads every piece from the tape, so a rewind shows the same frames again.
 
-**Only events through the cursor carry into a branch.** [`switchField`](../../src/2023/switching.ts) preserves the played motion and solves the remainder. `historyAt` carries camera timing, queued exposures and peer state. `pendingThrow` preserves a pass in progress. A new lineup clears old peer readings while retaining camera timing. The current attempt keeps its assigned columns. [Switching tests](../../tests/switching.test.ts) cover edits before and after exposure.
+**Only events through the cursor carry into a branch.** [`switchField`](../../src/2023/switching.ts) preserves the played motion and solves the remainder. `historyAt` carries camera timing, queued exposures, peer state and the field. The field is a save of the world at the last finished slice, plus what the robot knows of a pass in progress. A new lineup clears old peer readings while retaining camera timing. The current attempt keeps its assigned columns. [Switching tests](../../tests/switching.test.ts) cover edits before and after exposure.
 
 [`Alliance`](../../src/2023/alliance.ts) infers teammate deliveries from resolved positions, including a qualifying grid stop of at least half a second. Zebra supplies no placement records. The field can report a completed node outside camera range. [`Scoring`](../../src/2023/scoring.ts) gets board updates and a camera forecast.
 
-`showGrid` previews events through `t`. At handoff, `commitDelivery` records played teammate events. If `launchTime` permits departure during a rebound, `nextBoard` reserves the node and `updateLanding` adds or removes the placement as the cursor crosses settlement. [Grid links](../../tests/allianceReplay.test.ts) and [1414’s period count](../../tests/game.test.ts) depend on settlement. A practice grid reset leaves the clock running.
+`showGrid` previews events through `t`. At handoff, `commitDelivery` records played teammate events and every piece that has landed. If `launchTime` permits departure during a rebound, `nextBoard` keeps that node taken for the next plan. The piece counts in whichever run it comes to rest. [Grid links](../../tests/allianceReplay.test.ts) and [1414’s period count](../../tests/game.test.ts) depend on settlement. A practice grid reset leaves the clock running.
 
 ## Where the work runs
 
 - **Worker.** [`Lookahead`](../../src/2023/lookahead.ts) can prefetch an Auto continuation or replacement throw. [`solve` in `trafficWorker.ts`](../../src/2023/trafficWorker.ts) runs the same `checkRoute` and returns prepared motion and packed recordings. `restoreRun` reconstructs the decisions. Only the main thread adopts a result. At handoff, `take` checks plan and field identity, time, agreement and board. Late or stale results trigger a [synchronous fallback](../../tests/lookahead.test.ts).
-- **Manual Live drive.** [`Driver.step`](../../src/2023/drive.ts) splits up to 60 ms per browser frame into steps of at most 1/180 second with the contact callback. `LiveContact.advance` feeds impacts back into the driver. Requested pickup and scoring motions return to plan playback.
-- **Traffic switches.** A fresh `?traffic=0` run skips `checkRoute`. A seeded approach can still use [`RollingPlan`](../../src/2023/rolling.ts) to track the cube. A continuation can require checking even with traffic off. `?assist=0` keeps collisions and disables assisted passing.
+- **Manual Live drive.** [`Driver.step`](../../src/2023/drive.ts) splits up to 60 ms per browser frame into steps of at most 1/180 second with the contact callback. `LiveContact.advance` feeds impacts back into the driver. [`Solo`](../../src/2023/solo.ts) works the arm with multiplayer’s [`Hand`](../../src/2023/team/hand.ts) and [alignment](../../src/2023/team/alignment.ts) in a `PieceField` of its own. Space, A and RB reach, raise and let go. The Intake and Score buttons and Enter hand the robot and its field to the planner, and take them back afterwards.
+- **Traffic switches.** `?traffic=0` leaves out the other robots. The pieces still need a run, so it goes through `checkRoute` too. `?assist=0` keeps collisions and disables assisted passing.
 - **Headless.** [`tools/game.ts`](../../tools/game.ts) advances by handoffs and retries through one period. The CLI enables teammate scoring by default. The exported `game` function defaults it off. [`tools/benchmark.ts`](../../tools/benchmark.ts) samples checked motion every 5 ms with teammate scoring off.
 
 ## What to carry forward
 
-Preserve separate commands, observations and physical history. [`draw(seed, channel)`](../../src/2023/variation.ts) keeps a throw repeatable across replans. `nextDelivery` advances the sequence after a completed delivery. Seed zero selects the calibration run. To reproduce manual play, also keep the controls and their timing. `rememberCycle` stores up to six Auto attempts with contacts, scores, clock and loose cubes for rewind.
+Preserve separate commands, observations and physical history. [`draw(seed, channel)`](../../src/2023/variation.ts) keeps a throw repeatable across replans. `nextDelivery` advances the sequence after a completed delivery. Seed zero selects the calibration run. To reproduce manual play, also keep the controls and their timing. `rememberCycle` stores up to six Auto attempts with their tapes, scores and clock for rewind.
 
-For [another game](./README.md#try-a-fictional-game-with-two-bins), revisit 1414’s geometry, gearing and mass estimates separately from CHARGED UP feeds, field contacts and grid rules. Those concerns still meet inside `Config`, `Plan` and `checkRoute`. Cube impacts leave chassis motion unchanged, pieces move independently, and the stability check stops short of modeling a tip-over. Validate loads and timing on hardware.
+For [another game](./README.md#try-a-fictional-game-with-two-bins), revisit 1414’s geometry, gearing and mass estimates separately from CHARGED UP feeds, field contacts and grid rules. Those concerns still meet inside `Config`, `Plan` and `checkRoute`. Pieces cannot push a chassis in Auto or solo, because the drive solver moves it first and the world follows. The stability check stops short of modeling a tip-over. Validate loads and timing on hardware.

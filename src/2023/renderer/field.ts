@@ -6,8 +6,8 @@ import { fieldMaterial } from './fieldMaterials'
 import { vinylColor } from './gamePiece'
 import { FIELD_CENTER_X as cx, FIELD_CENTER_Z as cz } from '../fieldLayout'
 
-const blue = 0x0854d4,
-  red = 0xd11f32
+const blue = 0x0f62c8,
+  red = 0xc31c2c
 const white = 0xe1e2de,
   black = 0x151820
 

@@ -2,8 +2,8 @@ import { reachGap, toolFront } from './approach'
 import { occupancy, pathCost } from './availability'
 import { clearance, otherHalf, type Robot } from './avoidance'
 import { measuredBrake } from './braking'
-import { coneFootprint, turnSpace } from './coneClearance'
-import { freeThrowClear } from './cubeThrow'
+import { coneFootprint, slide, turnSpace } from './coneClearance'
+import { passAt } from './handling'
 import {
   BUMPER,
   extent,
@@ -11,63 +11,74 @@ import {
   minReach,
   plan,
   plannedBumperClear,
+  restingYaw,
   startingBase,
   thrown,
+  type Body,
   type Config,
   type Plan,
   type Request,
 } from './motion'
 import { forecast, framePeriod, horizon, latency } from './perception'
+import { throwClear } from './search'
 import { alternateAim, alternatePickups, draw, preferredPickup } from './variation'
 
-const { abs, cos, sin, hypot } = Math
-const tipReach = 1.34
+const { abs, cos, sin, hypot, max } = Math
+/** From the chassis to the base of a cone on its side, and at the closest. */
+const tipReach = { usual: 1.36, least: 1.31 }
 const samplesPerSecond = 180
 const cameraStride = Math.round(framePeriod * samplesPerSecond)
 const trafficMargin = 0.02
+/** Near side of the divider beside the loading lane. */
+const laneEdge = 2.739
 
-// A missed piece stays in field coordinates. A truncated worker recording
-// can end before the drop, even if its original command predicted a miss.
-function settledMiss(p: Plan) {
-  if (!p.missed || !p.capture || p.capture.caught) throw Error('No missed feed to recover.')
-  if (!Number.isFinite(p.capture.settled) || p.capture.settled > p.total)
-    throw Error('The missed feed has not settled.')
-  if (p.phases.at(-1)!.end > p.total + 1e-9) throw Error('The empty withdrawal has not finished.')
-  const end = p.sample(p.total)
-  if (end.held) throw Error('The piece is still held.')
+/** A piece on the carpet as something to collect, from the way it lies there. */
+export function lying(c: Config, body: Body, id: number): Config {
   const {
     cargo: [x, y, z],
     roll,
     cargoYaw,
-  } = end
-  const tipped = p.c.piece === 'cone' && abs(roll) > 0.6
-  const fallen = {
-    ...p.c,
+    rotation,
+  } = body
+  const cube = c.piece === 'cube'
+  const tipped = !cube && abs(roll) > 0.6
+  const near = cube ? 1.02 : minReach('cone')
+  return {
+    ...c,
     source: 'floor',
     feedError: 0,
-    distance: tipped
-      ? tipReach
-      : p.c.source === 'high'
-        ? 1.08
-        : p.c.piece === 'cube'
-          ? 1.02
-          : minReach('cone'),
+    distance: tipped ? tipReach.usual : c.source === 'high' ? 1.08 : near,
     loose: {
       x,
       y: Math.max(0, y),
       z,
-      yaw: cargoYaw,
-      roll,
-      ...(p.c.piece === 'cube' && end.bank ? { bank: end.bank } : {}),
-      printFrame: p.printFrame,
-      origin: p.c.loose?.origin ?? p.c.source,
+      yaw: cube ? restingYaw(rotation) : cargoYaw,
+      roll: cube ? 0 : roll,
+      rotation,
+      id,
+      origin: c.loose?.origin ?? c.source,
     },
-  } satisfies Config
-  return { end, fallen }
+  }
 }
 
+// A missed piece stays where it came to rest. The run that missed it ends once
+// the arm is folded and the piece lies still.
+function settledMiss(p: Plan) {
+  const id = p.pieces?.piece.id
+  if (!p.missed || id === undefined) throw Error('No missed feed to recover.')
+  const end = p.sample(p.total)
+  if (end.held) throw Error('The piece is still held.')
+  const fallen = lying(p.c, end, id)
+  return { end, fallen: { ...fallen, loose: fallen.loose! } }
+}
+
+/** The wheels closed on nothing at all, because nobody had set a piece out yet. */
+const nothingThere = (p: Plan) =>
+  p.missed && p.pieces !== undefined && p.pieces.piece.id === undefined
+
+/** What to go after once a run has missed: that piece where it lies now. */
 export function recoverPiece(p: Plan): Config {
-  return settledMiss(p).fallen
+  return nothingThere(p) ? resumeSource(p.c) : settledMiss(p).fallen
 }
 
 export function resumeSource(c: Config): Config {
@@ -84,12 +95,11 @@ export function resumeSource(c: Config): Config {
 // When another robot is driving us along with a pinned cube the stop
 // predicted by our brakes alone is optimistic. Give the shove one
 // observation horizon to clear while driving to the next pickup.
-function movingPin(p: Plan, speed: number, flight?: Request['deflection']) {
-  if (!flight || speed < 0.65) return false
-  const seen = p.passNotice ? p.passNotice.time - latency : Math.floor((p.total - latency) / framePeriod) * framePeriod
-  if (seen < p.feedStart || seen - p.feedStart >= flight.duration) return false
-  const { q } = p.sample(seen)
-  const { cargo } = flight.at(seen - p.feedStart)
+function movingPin(p: Plan, speed: number) {
+  const last = passAt(p, p.total)?.seen
+  if (!last || speed < 0.65 || p.total - last.time >= last.flight.duration) return false
+  const { q } = p.robot(max(0, last.time))
+  const { cargo } = last.flight.at(0)
   return hypot(q[3] - cargo[0], q[4] - cargo[2]) < 0.8
 }
 
@@ -118,16 +128,21 @@ export function replacementCue(p: Plan, speed: number) {
   const aims = retry ? Array.from({ length: 6 }, (_, i) => alternateAim(seed, i)) : [source.seed]
   // Both the worker and direct retry use this cue. Only a delivered
   // observation can reserve a previous landing or indicate a pin.
-  const pass = thrown(p.c)
-  const observed = pass ? p.passNotice?.flight : p.req.deflection
-  const pin = retry && movingPin(p, speed, observed)
-  const cue = p.withheld?.cue ?? (!observed && p.queuedAt !== undefined ? p.queuedAt : p.feedStart)
-  const signal = Math.max(pin ? horizon : 0, reload - (p.total - cue))
-  const flight = pass ? observed : p.incoming
-  const previous = flight && !observed?.lost && p.total - p.feedStart >= flight.duration + latency
-    ? flight.landing : undefined
+  const last = passAt(p, p.total)?.seen
+  const pin = retry && movingPin(p, speed)
+  const cue = p.cue ?? p.feedStart
+  const waited = Number.isFinite(cue) ? p.total - cue : reload
+  const signal = Math.max(pin ? horizon : 0, reload - waited)
+  const previous =
+    last && p.total - last.time >= last.flight.duration + latency ? last.flight.landing : undefined
   const camera = p.estimateAt?.(p.total)
-  return { source, aims, signal, previous, camera: camera && { time: camera.time, tracks: camera.tracks } }
+  return {
+    source,
+    aims,
+    signal,
+    previous,
+    camera: camera && { time: camera.time, tracks: camera.tracks },
+  }
 }
 
 export function replacementCube(p: Plan, request: Request) {
@@ -156,7 +171,7 @@ export function planReplacement(
     for (const aim of aims) {
       try {
         const next = plan(c, retry ? { ...request, throwSeed: aim, signal } : request)
-        if (next.missed || (request.mode === 'cycle' && !next.flight.scored)) continue
+        if (request.mode === 'cycle' && !next.flight.scored) continue
         const landing = next.incoming?.landing
         if (previous && landing && hypot(previous.x - landing.x, previous.z - landing.z) < 0.38) {
           blocked ??= next
@@ -164,16 +179,17 @@ export function planReplacement(
         }
         if (!view?.tracks.length) return next
         const until = Math.min(next.grab, horizon) - next.feedStart
-        const rail = c.pickupVariant === 'railPass'
         const crossing = (t: number) => view.predict(view.time + next.feedStart + t)
-        if (pass && aim && (
-          !freeThrowClear(aim, crossing, until, rail) ||
-          (fixed.length && !freeThrowClear(aim, () => fixed, next.incoming!.duration, rail))
-        )) {
+        const flight = pass ? next.incoming : undefined
+        if (
+          flight &&
+          (!throwClear(flight, crossing, Math.min(until, flight.duration)) ||
+            (fixed.length && !throwClear(flight, () => fixed)))
+        ) {
           blocked ??= next
           continue
         }
-        const { q, yaw } = next.sample(next.grab)
+        const { q, yaw } = next.robot(next.grab)
         const gap = occupancy(view, q[3], q[4], next.intakeStart, yaw)
         const reach = reachGap(q[3], q[4], yaw, toolFront(q, c, true), fixed)
         // A legal but tight dock can repeatedly trip the reach guard.
@@ -195,32 +211,76 @@ export function planReplacement(
   // give the player a few camera frames to let it pass. The forecast can
   // be wrong. A fresh physical strike still requires another real throw.
   if (blocked) return plan(blocked.c, { ...blocked.req, signal: Math.max(signal, 0.45) })
+  const aside = clearLane(source, request)
+  for (const c of aside ? feeds : [])
+    for (const aim of aims)
+      try {
+        return plan(c, { ...aside!, throwSeed: aim, signal: Math.max(signal, 0.45) })
+      } catch {
+        // Another aim lands somewhere else.
+      }
   throw Error('No substation is reachable for a replacement cube.')
 }
 
+// A robot that stops in the middle of the loading lane cannot turn to any cube a
+// player could throw there. Slide over beside the divider first, without turning.
+function clearLane(c: Config, req: Request): Request | undefined {
+  const { x, z, yaw, brake } = req
+  if (!thrown(c) || x === undefined || z === undefined || yaw === undefined) return
+  const [from, heading] = brake
+    ? [brake.final, brake.phase.yaw(brake.phase.end)]
+    : [folded(x, z), yaw]
+  // Below the divider it is only the divider that is in the way of a turn.
+  const room = BUMPER * Math.SQRT2 + 0.04
+  const edge = from[4] > laneEdge ? laneEdge + room : laneEdge - room
+  if (abs(from[4] - edge) < 0.02) return
+  const move = slide(c, from[3], from[4], heading, 0, edge - from[4])
+  if (!move) return
+  const start = brake?.phase.end ?? 0
+  const part = <T>(t: number, before: ((t: number) => T) | undefined, after: (t: number) => T) =>
+    before && t < start ? before(t) : after(t - start)
+  const phase = {
+    ...move,
+    end: start + move.end,
+    peak: max(move.peak, brake?.phase.peak ?? 0),
+    at: (t: number) => part(t, brake?.phase.at, move.at),
+    yaw: (t: number) => part(t, brake?.phase.yaw, move.yaw),
+    speed: (t: number) => part(t, brake?.phase.speed, move.speed),
+  }
+  const { vx = 0, vz = 0, omega = 0 } = brake ?? {}
+  return { ...req, brake: { phase, final: move.at(move.end), vx, vz, omega } }
+}
+
 export function retryMiss(p: Plan, saved?: Config): Plan {
+  if (nothingThere(p)) {
+    const { q, yaw } = p.sample(p.total)
+    const brake = measuredBrake(p, p.total, false)
+    const { mode, exitSpeed } = p.req
+    const request: Request = { mode, x: q[3], z: q[4], yaw, brake, exitSpeed }
+    return p.c.piece === 'cube' ? replacementCube(p, request) : freshCone(p.c, request)
+  }
   if (p.c.piece === 'cone') return retryCone(p, saved)
   const { end, fallen } = settledMiss(p)
   const loose: Config['loose'] = saved ? saved.loose : fallen.loose
-  const body = fallen.loose
   if (
     !loose ||
     (saved && (saved.piece !== 'cube' || saved.source !== 'floor' || saved.seed !== p.c.seed)) ||
-    loose.x !== body.x || loose.z !== body.z || loose.y !== body.y ||
-    loose.yaw !== body.yaw || loose.roll !== body.roll || (loose.bank ?? 0) !== (body.bank ?? 0) ||
-    loose.origin !== body.origin ||
-    loose.printFrame?.length !== body.printFrame?.length ||
-    loose.printFrame?.some((value, i) => value !== body.printFrame?.[i])
-  ) throw Error('The retry must use the settled cube.')
+    !sameLanding(loose, fallen.loose)
+  )
+    throw Error('The retry must use the settled cube.')
   const request: Request = {
-    mode: p.req.mode, x: end.q[3], z: end.q[4], yaw: end.yaw,
-    brake: measuredBrake(p, p.total, false), exitSpeed: p.req.exitSpeed,
+    mode: p.req.mode,
+    x: end.q[3],
+    z: end.q[4],
+    yaw: end.yaw,
+    brake: measuredBrake(p, p.total, false),
+    exitSpeed: p.req.exitSpeed,
   }
-  if (!p.c.loose && !thrown(p.c)) {
+  // Whatever way it came, a cube that got away lies right here now.
+  if (!p.c.loose && hypot(loose.x - end.q[3], loose.z - end.q[4]) < 3) {
     const cube = { ...fallen, loose, passage: saved?.passage ?? fallen.passage }
     try {
-      const next = plan(cube, request)
-      if (!next.missed) return next
+      return plan(cube, request)
     } catch {
       // A cube against the glass may have no reachable face.
     }
@@ -228,11 +288,15 @@ export function retryMiss(p: Plan, saved?: Config): Plan {
   return replacementCube(p, request)
 }
 
+// The same piece, still lying where the failed run left it.
+const sameLanding = (a: NonNullable<Config['loose']>, b: NonNullable<Config['loose']>) =>
+  a.id === b.id && a.x === b.x && a.y === b.y && a.z === b.z && a.origin === b.origin
+
 // A stationary neighbour can already be inside the camera safety margin.
 // Allow a departure only while the bumper gap holds or grows, restoring
 // the full margin as soon as there is room. The exposed arm must stay clear.
 function trafficConflict(
-  { q, yaw, held, f }: ReturnType<Plan['sample']>,
+  { q, yaw, held, f }: ReturnType<Plan['robot']>,
   c: Config,
   others: Robot[],
   prior?: number[],
@@ -252,13 +316,13 @@ function trafficConflict(
 // Freeze the camera history and measured brake once for all candidates.
 function recoveryRoutes(
   p: Plan,
-  end: ReturnType<Plan['sample']>,
+  end: ReturnType<Plan['robot']>,
   loose: NonNullable<Config['loose']>,
 ) {
   const { q, yaw } = end
   const x = q[3],
     z = q[4]
-  const moving = end.speed > 1e-5 || abs(p.sample(p.total - 0.001).yaw - yaw) > 1e-7
+  const moving = end.speed > 1e-5 || abs(p.robot(p.total - 0.001).yaw - yaw) > 1e-7
   const tucked = folded(x, z).every((a, i) => abs(a - q[i]) < 1e-7)
   const req: Request = {
     mode: p.req.mode,
@@ -307,11 +371,12 @@ function recoveryRoutes(
     const until = leave ? leave.end : next.grab
     const steps = Math.ceil(until * samplesPerSecond)
     let crossing = false,
+      pushing = false,
       priorGap = brakingGap(0),
       priorTime = 0
     for (let i = 0; i <= steps; i++) {
       const t = (i * until) / steps
-      const s = next.sample(t)
+      const s = next.robot(t)
       const { q, yaw } = s
       const x = q[3],
         z = q[4]
@@ -320,12 +385,13 @@ function recoveryRoutes(
       if (c.loose && s.held) continue
       const gap = body.gap(x, z, yaw)
       if (gap <= 0) {
-        if (!struck || c.loose || t >= next.grab) return
+        if (c.loose) return
+        if (!struck || t >= next.grab) pushing = true
         // During measured runout permit only what braking cannot avoid.
         // The rest of the maneuver must separate without recontact.
         // Use the exact stop between samples as the start of retreat.
         const limit = priorTime < stop ? brakingGap(Math.min(t, stop)) : priorGap
-        if (gap < limit - 1e-7) return
+        if (gap < limit - 1e-7) pushing = true
       }
       priorGap = gap
       priorTime = t
@@ -334,7 +400,7 @@ function recoveryRoutes(
       if (view && !crossing && t <= horizon && i % cameraStride === 0)
         crossing = trafficConflict(s, c, view.predict(view.time + t))
     }
-    return crossing ? 'crossing' : 'clear'
+    return pushing ? 'pushing' : crossing ? 'crossing' : 'clear'
   }
   return { req, x, z, body, struck, check }
 }
@@ -350,17 +416,12 @@ export function retryCone(p: Plan, saved?: Config): Plan {
     p.c.piece !== 'cone' ||
     !loose ||
     (saved && saved.piece !== 'cone') ||
-    loose.x !== fallen.loose.x ||
-    loose.z !== fallen.loose.z ||
-    loose.y !== fallen.loose.y ||
-    loose.yaw !== fallen.loose.yaw ||
-    loose.roll !== fallen.loose.roll ||
-    loose.origin !== fallen.loose.origin
+    !sameLanding(loose, fallen.loose)
   )
     throw Error('The retry must use the settled cone.')
   const goal: Config = { ...fallen, loose, passage: saved?.passage ?? fallen.passage }
   const { req, x, z, body, struck, check } = recoveryRoutes(p, end, loose)
-  let yielding: Plan | undefined
+  let yielding: Plan | undefined, pushing: Plan | undefined
   function attempt(c: Config, request = req) {
     let next: Plan
     try {
@@ -376,6 +437,11 @@ export function retryCone(p: Plan, saved?: Config): Plan {
       yielding ??= next
       return
     }
+    // The bumpers can shove a cone out of the way if nothing leads around it.
+    if (status === 'pushing') {
+      pushing ??= next
+      return
+    }
     if (status === 'clear') return next
   }
 
@@ -383,7 +449,7 @@ export function retryCone(p: Plan, saved?: Config): Plan {
   // on an already failed floor grip or chase a cone across the field.
   const nearby = hypot(loose.x - x, loose.z - z) <= goal.distance + 2 * BUMPER
   if (!p.c.loose && !struck && nearby && body.inField()) {
-    const tighter = abs(loose.roll) > 0.6 ? 1.24 : minReach('cone')
+    const tighter = abs(loose.roll) > 0.6 ? tipReach.least : minReach('cone')
     const same =
       attempt(goal) ?? (tighter < goal.distance && attempt({ ...goal, distance: tighter }))
     if (same) return same
@@ -391,14 +457,7 @@ export function retryCone(p: Plan, saved?: Config): Plan {
 
   // Ask a player for a fresh feed. A floor preference is a future
   // assignment, never permission to create a second centre-field cone.
-  const original = preferredPickup(resumeSource(goal))
-  const distance = (c: Config) => {
-    const b = startingBase(c)
-    return hypot(b.x - x, b.z - z)
-  }
-  const feeds = [original, ...alternatePickups(original)]
-    .filter((c) => c.source !== 'floor')
-    .sort((a, b) => distance(a) - distance(b))
+  const feeds = coneFeeds(goal, req)
   function replacement(request: Request) {
     for (const feed of feeds) {
       const next = attempt(feed, request)
@@ -412,5 +471,40 @@ export function retryCone(p: Plan, saved?: Config): Plan {
     const clear = replacement(retreat) ?? yielding
     if (clear) return clear
   }
+  if (pushing) return pushing
+  // A robot parked at our node closes the way back for now. Leave anyway. It
+  // has several seconds to move, and until then the controller waits for it.
+  return freshCone(goal, { ...req, parked: undefined })
+}
+
+/** The nearest substations first. */
+function coneFeeds(c: Config, { x = 0, z = 0 }: Request) {
+  const original = preferredPickup(resumeSource(c))
+  const distance = (c: Config) => {
+    const b = startingBase(c)
+    return hypot(b.x - x, b.z - z)
+  }
+  return [original, ...alternatePickups(original)]
+    .filter((c) => c.source !== 'floor')
+    .sort((a, b) => distance(a) - distance(b))
+}
+/** Something else of the same kind, from the first player the robot can get to. */
+export function freshPiece(c: Config, request: Request): Plan {
+  if (c.piece === 'cone') return freshCone(c, request)
+  for (const feed of replacementFeeds(preferredPickup(resumeSource(c))))
+    try {
+      return plan(feed, request)
+    } catch {
+      // Try the next one.
+    }
+  throw Error('No substation is reachable for a replacement cube.')
+}
+function freshCone(c: Config, request: Request) {
+  for (const feed of coneFeeds(c, request))
+    try {
+      return plan(feed, request)
+    } catch {
+      // Nothing leads to this one even on an open field.
+    }
   throw Error('No substation is reachable for a replacement cone.')
 }

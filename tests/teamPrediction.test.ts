@@ -3,6 +3,7 @@ import { nearestRegion } from '../shared/multiplayer/regions'
 import { DriverPrediction } from '../src/2023/team/prediction'
 import { idle } from '../src/2023/team/controls'
 import { Session } from '../src/2023/team/session'
+import './teamSetup'
 
 test('regional routing chooses the closest server and handles missing coordinates', () => {
   expect(nearestRegion('37.77', '-122.42')).toBe('sfo1')
@@ -44,4 +45,28 @@ test('prediction is bounded and gives way to assist and traffic', () => {
   frame.robots[0] = { ...frame.robots[1], x: frame.robots[1].x + 0.9 }
   prediction.sample(3, 212, { ...idle().drive, turn: 1 })
   expect(prediction.render(frame, 235, 216, 45).robots[1].omega).toBe(0)
+})
+
+test('loose pieces move on between updates, held and resting ones do not', () => {
+  const session = new Session()
+  const first = session.snapshot().frame
+  const [resting, moving] = first.pieces.filter((p) => p.by === undefined)
+  const held = first.pieces.find((p) => p.by !== undefined)!
+  const shift = (p: typeof resting, x: number) => ({
+    ...p,
+    at: [p.at[0] + x, p.at[1], p.at[2]] as const,
+  })
+  const next = {
+    ...first,
+    time: first.time + 1 / 30,
+    pieces: first.pieces.map((p) => (p === moving || p === held ? shift(p, 0.1) : p)),
+  }
+  const prediction = new DriverPrediction()
+  prediction.render(first, 100, 100, 40)
+  const drawn = prediction.render(next, 155, 135, 40).pieces
+  const at = (id: number) => drawn.find((p) => p.id === id)!.at
+  // 3 m/s for 20 ms.
+  expect(at(moving.id)[0]).toBeCloseTo(moving.at[0] + 0.1 + 0.06, 3)
+  expect(at(resting.id)).toBe(resting.at)
+  expect(at(held.id)[0]).toBeCloseTo(held.at[0] + 0.1, 6)
 })

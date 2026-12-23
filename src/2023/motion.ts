@@ -4,16 +4,20 @@ import {
   slew,
   weightedPath,
 } from '../../shared/planning'
-import { CHUTE_OVERHANG, createCapture } from './capture'
-import { CHUTE_PITCH, coneFeed, frontContact, timeToSeat } from './coneFeed'
-export { CHUTE_PITCH, CHUTE_SLIDE } from './coneFeed'
-import { throwFor, turnPrintFrame, type DeflectedThrow } from './cubeThrow'
-import { core as cubeCore, radius as cubeRadius } from './cubeTumble'
+import { release, releaseHold, retreat, throwFor, type Flight, type Release } from './rollouts'
+import {
+  carrying,
+  pieceAt,
+  practise,
+  supply,
+  tipsIn,
+  traySpot,
+  turned,
+  type Practice,
+} from './practice'
+import { pickup as stroke, placing, tray } from './pieces'
 import { intercept } from './intercept'
-import { chuteSkew, draw, offset } from './variation'
-import { outfeed, releaseMotion } from './pieceMotion'
-import { CUBE_ENTRY, CUBE_STOP, FLOOR_CUBE_INTAKE, SHELF_CLEARANCE } from './intake'
-import { rollerTravel } from './rollerDraw'
+import { draw, offset } from './variation'
 import { joinDrive } from './handoff'
 import { clearExit } from './fieldContact'
 import { approachPhase, BUMPER_EXIT_SPEED } from './approach'
@@ -22,10 +26,11 @@ import {
   thrown,
   type Config,
   type Pose,
+  type Body,
   type Piece,
-  type PrintFrame,
+  cubeCore,
+  cubeRadius,
   H,
-  HAND,
   BUMPER,
   DRIVE_ACCEL,
   STEP,
@@ -34,12 +39,7 @@ import {
   names,
   limits,
   jointTime,
-  grip,
-  ROLLER_RADIUS,
   CONE_REACH,
-  FEED,
-  feedLength,
-  objectRoll,
   cubeExtent,
   fk,
   ik,
@@ -73,11 +73,12 @@ import {
 } from './fieldLayout'
 export { GRID, HIGH_X, HIGH_Z, LOW_X, LOW_Z }
 import { retime, dynamics, rollerMotor, swerve, weights } from './physics'
-// Leave clearance at the two walls beside the sliding shelves. Both
-// reference points stay on the shelf and inside the polycarbonate dividers.
+import { onStation } from './terrain'
 export const STATION_X = HIGH_X + 0.962
-export const CONE_Z = HIGH_Z + 0.098,
-  CUBE_Z = HIGH_Z + 1.594,
+/** Middle of the lane to each tray of the double substation, where its player
+ *  sets a piece so that a bumper clears the divider and the rail. */
+export const CONE_Z = traySpot(1, 'cone').at[2],
+  CUBE_Z = traySpot(2, 'cube').at[2],
   CHUTE_Z = LOW_Z - 1.105
 export const FIELD_HALF_WIDTH = (FIELD_MAX_Z - FIELD_MIN_Z) / 2
 // SDS MK5 R2 with a NEO. The table gives a free speed, before load.
@@ -85,13 +86,16 @@ export const DRIVE_SPEED = 16.9 * 0.3048
 // Keep both loose pieces in open carpet. The reach setting moves the
 // chassis around a stationary target, never the target under the intake.
 export const FLOOR_X = FIELD_CENTER_X
-export const minReach = (p: Piece) => (p === 'cone' ? 0.62 : 0.8)
+export const minReach = (p: Piece) => (p === 'cone' ? 0.62 : 0.84)
 // Keep the field and shelf fixed. A cube can be drawn in from closer to
 // the tray, reducing the distance the wrist has to cover on the way out.
 const CONE_STOP_Z = LOW_Z - 0.94
 const CUBE_STOP_X = STATION_X - 0.02
-const rampAngle = CHUTE_PITCH * RAD
-export const tipFirst = (c: Config) => c.source === 'low' && c.piece === 'cone'
+/** Slope of the chute, degrees. */
+export const CHUTE_PITCH = 35
+/** Where the hand waits for a cone from the chute: out, up and its pitch. */
+const chuteGrip = { reach: 0.85, height: 0.7, pitch: 49 }
+export { tipsIn as tipFirst }
 export const defaults: Config = {
   piece: 'cone',
   row: 0,
@@ -135,7 +139,7 @@ export function target(c: Config) {
     GRID +
     (c.row === 2 ? (cone ? 0.205 : 0.154) : cone ? [1.009, 0.577][c.row] : [0.973, 0.582][c.row])
   const y = c.row === 2 ? 0.004 : cone ? [1.166, 0.861][c.row] : [0.827, 0.523][c.row]
-  return { x, y, z, rest: cone && c.row !== 2 ? y - 0.221 : y }
+  return { x, y, z, rest: cone && c.row !== 2 ? y - 0.306 : y }
 }
 // Conservative segment samples for a planar arm in a 3-D field. The wrist
 // spans 0.54 m. Tall obstacles only matter in lanes touched by that span.
@@ -159,8 +163,12 @@ export function blocked(
   if (min(wy, my) < 0.071) return 'Carpet'
   const cone = loaded && p === 'cone'
   const halfHeight = cone ? 0.105 * abs(cos((q[0] + q[1] + q[2]) * RAD)) : 0
-  const bottom = p === 'cube' ? y - cubeExtent(q[0] + q[1] + q[2]) : y - halfHeight
-  if (loaded && bottom < -0.0001) return 'Piece below floor'
+  // A held cube is drawn 5 cm deeper into the hand than `tool` puts it.
+  const tilt = q[0] + q[1] + q[2]
+  const bottom = p === 'cube' ? y + 0.05 * abs(cos(tilt * RAD)) - cubeExtent(tilt) : y - halfHeight
+  // The flange of a cone on its side stays on the carpet as the hand closes.
+  const sag = cone && tipped(c) ? 0.03 : 0
+  if (loaded && bottom < -0.0001 - sag) return 'Piece below floor'
   if (loaded && abs(x - base) < 0.584 && bottom < 0.225) return 'Piece near base'
   if (
     loaded &&
@@ -282,7 +290,8 @@ export function search(a: Pose, b: Pose, c: Config, loaded: boolean) {
           }
     },
     blocked: (q) => !!blocked(q, c, loaded),
-    clear: (p, q, edge) => clear(p, q, c, loaded, edge === 'step' ? 1.1 : edge === 'shortcut' ? 0.75 : 1.6),
+    clear: (p, q, edge) =>
+      clear(p, q, c, loaded, edge === 'step' ? 1.1 : edge === 'shortcut' ? 0.75 : 1.6),
   })
   if (!path) throw Error('No clear joint path with these limits.')
   return path
@@ -363,15 +372,17 @@ function fit(points: Pose[], c: Config, loaded: boolean, name: string) {
     // waiting cube. Carry the tool over the top before lowering it,
     // retaining its forward position and pitch. Check the resulting
     // path with the same joint, clearance and motor rules as every move.
-    const interpolate = !shelf ? raw : (s: number) => {
-      const q = raw(s)
-      if (s <= 0 || s >= 1) return q
-      const f = fk(q, c.piece)
-      const lift = grip('cube') * smooth(min(1, 2 * s)) * smooth(min(1, (1 - s) / 0.4))
-      const raised = ik(f.x, f.y + lift, f.pitch, -1, c.piece, q[3], q[4])
-      if (!raised) throw Error('Shelf reach leaves the workspace.')
-      return raised
-    }
+    const interpolate = !shelf
+      ? raw
+      : (s: number) => {
+          const q = raw(s)
+          if (s <= 0 || s >= 1) return q
+          const f = fk(q, c.piece)
+          const lift = 0.121 * smooth(min(1, 2 * s)) * smooth(min(1, (1 - s) / 0.4))
+          const raised = ik(f.x, f.y + lift, f.pitch, -1, c.piece, q[3], q[4])
+          if (!raised) throw Error('Shelf reach leaves the workspace.')
+          return raised
+        }
     let prev = interpolate(0),
       ok = true,
       minTime = 0
@@ -441,12 +452,13 @@ export type Phase = {
     duration: number
     span: number
     retryRate: number
-    pause?: { lead: number; descent: number }
   }
   name: string
   start: number
   end: number
   at: (t: number) => Pose
+  /** The same movement by the seconds left in it, whatever clock it is on. */
+  tail?: (left: number) => Pose
   yaw: (t: number) => number
   peak: number
   speed: (t: number) => number
@@ -460,16 +472,13 @@ export function plannedBumperClear(q: Pose, yaw: number, phase: Phase, margin = 
     (phase.measuredExit === true && clearExit({ x, z, yaw }, x, z, BUMPER))
   )
 }
-type Throw = ReturnType<typeof throwFor>
+type Throw = Flight
 function playerThrow(c: Config, seed = c.seed) {
   return throwFor(seed, c.pickupVariant === 'railPass')
 }
 
-// Only the original, unseeded overhead exercise cues off the robot's
-// approach. A real low-station player keeps time while 1414 is yielding.
-export function timedThrow(p: Plan) {
-  return !!p.incoming && thrown(p.c) && (!!p.c.seed || !!p.req.throwSeed || p.req.signal !== undefined)
-}
+/** A player keeps to the time of the call, while the robot may lose some. */
+export const timedThrow = (p: Plan) => !!p.incoming && thrown(p.c)
 export function sourcePoint(c: Config, incoming?: Throw) {
   if (incoming || thrown(c)) {
     const { x, z } = (incoming ?? playerThrow(c)).landing
@@ -478,32 +487,11 @@ export function sourcePoint(c: Config, incoming?: Throw) {
   if (c.source === 'floor' && c.loose) return [c.loose.x, c.loose.y, c.loose.z]
   if (c.source === 'high') {
     const inner = (c.piece === 'cone') !== (c.pickupVariant === 'otherShelf')
-    return [STATION_X - 1.095, 0.948, inner ? CONE_Z : CUBE_Z]
+    return [STATION_X - 1.095, tray.top, inner ? CONE_Z : CUBE_Z]
   }
-  if (tipFirst(c)) {
-    // The 106.4 mm beveled rim clears the rounded blue trim by 1.4 mm.
-    // The square base of a skewed cone needs up to another 12 mm of run
-    // past the polycarbonate panel before the rollers take its weight.
-    const rim = 0.096 + 0.012 * (sin(chuteSkew(c)) / sin(0.39)) ** 2
-    const inset = rim + CHUTE_OVERHANG * cos(rampAngle)
-    return [LOW_X, 0.85 - inset * Math.tan(rampAngle), LOW_Z - inset]
-  }
+  if (tipsIn(c)) return [LOW_X, chuteGrip.height, CONE_STOP_Z + chuteGrip.reach]
   return [FLOOR_X + c.side * 1.203, 0, 0]
 }
-function chutePoint(c: Config, distance: number) {
-  const [x, y, z] = sourcePoint(c)
-  return [x, y + distance * sin(rampAngle), z + distance * cos(rampAngle)]
-}
-export function feedPoint(c: Config, remaining: number) {
-  if (thrown(c)) {
-    const flight = playerThrow(c)
-    return flight.at(flight.duration - remaining).cargo
-  }
-  if (tipFirst(c)) return chutePoint(c, coneFeed(c.seed).left(remaining))
-  return sourcePoint(c)
-}
-export const waitingRoll = (c: Config) =>
-  c.loose?.roll ?? (tipFirst(c) ? objectRoll('cone', CHUTE_PITCH) : 0)
 export const startingYaw = (c: Config) =>
   c.loose?.yaw ??
   (thrown(c)
@@ -528,6 +516,8 @@ export function startingBase(c: Config) {
     ? { x: LOW_X, z: CONE_STOP_Z, yaw: Math.PI / 2 }
     : { x: c.piece === 'cube' ? CUBE_STOP_X : STATION_X, z: sourcePoint(c)[2], yaw: Math.PI }
 }
+/** Room that a cone standing on the carpet needs around it to be folded in. */
+const coneSwing = 0.31
 // Project the current center onto the circle of valid pickup poses. This is
 // the minimum-distance approach in open space. Its normal is the tool heading.
 export function floorApproach(c: Config, x: number, z: number, yaw: number) {
@@ -546,7 +536,7 @@ export function floorApproach(c: Config, x: number, z: number, yaw: number) {
       const yawAt = angle + (2 * Math.PI * i) / 180
       const bx = px - r * cos(yawAt),
         bz = pz - r * sin(yawAt)
-      if (!fieldClear(bx, bz, extent(yawAt) + 0.005)) continue
+      if (!fieldClear(bx, bz, extent(yawAt) + 0.005) || onStation(bx, bz, yawAt)) continue
       const rotation = abs(atan2(sin(yawAt - yaw), cos(yawAt - yaw)))
       const effort = hypot(bx - x, bz - z) + 0.36 * rotation
       if (effort < cost) {
@@ -568,12 +558,7 @@ export function floorClear(c: Config, x: number, z: number, yaw: number, incomin
   const gap = (x: number, z: number, r: number) => hypot(max(0, abs(x) - r), max(0, abs(z) - r))
   const d = gap(u, v, BUMPER)
   if (d >= (c.piece === 'cone' ? 0.148 : 0.172) - 1e-7) return true
-  const heading =
-    incoming && 'hits' in incoming
-      ? incoming.at(incoming.duration).cargoYaw
-      : c.piece === 'cube'
-        ? c.loose?.yaw
-        : undefined
+  const heading = incoming?.seen ? incoming.yaw : c.piece === 'cube' ? c.loose?.yaw : undefined
   if (heading === undefined || d < cubeCore + cubeRadius - 1e-7) return false
   const a = heading - yaw
   const s = sin(a),
@@ -615,90 +600,74 @@ function pickup(
         )
       : undefined
   const site = catchSite ?? (floor ? floorApproach(c, from[3], from[4], yaw) : startingBase(c))
-  const { x: bx, z } = site
-  const x = bx + (catchSite?.reach ?? hypot(fieldX - bx, fieldZ - z)),
-    h = y + grip(p)
+  const reach = catchSite?.reach ?? hypot(fieldX - site.x, fieldZ - site.z)
+  // A driver stops a little to one side. Thrown cubes allow for that above.
+  const { x: bx, z } = catchSite ?? aside(c, site)
+  if (floor && onStation(bx, z, site.yaw)) throw Error('No clear route to the piece.')
+  if (c.loose && !fieldClear(c.loose.x, c.loose.z, 0)) throw Error('The piece is off the field.')
+  const x = bx + reach
+  // How far to the side of the hand's middle the piece will be held.
+  const spot = supply(c)?.position ?? (tipsIn(c) ? [LOW_X, 0, 0] : [fieldX, 0, fieldZ])
+  const across = catchSite ? 0 : (spot[2] - z) * cos(site.yaw) - (spot[0] - bx) * sin(site.yaw)
   const initial = folded(bx, z)
-  if (tipFirst(c)) {
-    const pick = ik(x, y, CHUTE_PITCH, -1, p, bx, z)
+  const at = (height: number, { dx = 0, pitch = stroke[p].pitch as number } = {}) =>
+    ik(x + dx, y + height, pitch, -1, p, bx, z)
+  const poses = { initial, yaw: site.yaw, across, tests: 1, feasible: 1 }
+  if (tipsIn(c)) {
+    // The slide and the wheels do all the work. The hand only has to wait.
+    const pick = at(0, { pitch: chuteGrip.pitch })
     if (!pick || blocked(pick, c, true)) throw Error('Chute grip is obstructed.')
-    // Let the ramp and rollers do all of the feed. Tuck directly once seated.
-    return {
-      pick,
-      above: pick,
-      lift: pick,
-      tests: 1,
-      feasible: 1,
-      initial,
-      yaw: site.yaw,
-    }
+    return { ...poses, pick, above: pick, lift: pick }
   }
   if (tipped(c)) {
-    // The bottom roller brushes the tip just above the carpet. The pair
-    // lifts the tip while rolling toward the rim, then lifts the whole cone.
-    const pitch = -8
-    const lip = 0.074
-    const above = ik(
-      x - 0.326 - HAND * cos(pitch * RAD) + CONE_REACH * cos(pitch * RAD),
-      lip + (CONE_REACH - HAND) * sin(pitch * RAD),
-      pitch,
-      -1,
-      p,
-      bx,
-      z,
-    )
-    const pick = ik(x, 0.112, pitch, -1, p, bx, z)
-    const lift = ik(x, 0.31, pitch, -1, p, bx, z)
+    // Just above the carpet, the hand reaches forward over the tip until the wheels
+    // have the cone. Then straight up, or its base would drag on the carpet.
+    const { pitch, height, start } = fallenStroke
+    const level = (h: number, dx = 0) => at(h - y, { dx, pitch })
+    const above = level(height, start - reach),
+      pick = level(height),
+      lift = level(0.5)
     if (!above || !pick || !lift || !clear(above, pick, c, false) || !clear(pick, lift, c, true))
       throw Error('No clear pickup along the fallen cone axis.')
-    return { pick, above, lift, initial, yaw: site.yaw, tests: 1, feasible: 1 }
+    return { ...poses, pick, above, lift }
   }
-  if (p === 'cone') {
-    // Engage the taper. The rollers lift the remaining 96 mm, leaving
-    // the foot above its support without a second dip to the carpet.
-    const pitch = -90
-    const solve = (dy: number, angle = pitch, dx = 0) => ik(x + dx, y + dy, angle, -1, p, bx, z)
-    const pick = solve(0.096)
-    if (!pick || blocked(pick, c, true)) throw Error('No vertical approach for the cone.')
-    const rise = min(floor ? frontContact + 0.005 : FEED, c.limit - 0.062 - y - CONE_REACH)
-    const above = solve(rise)
-    const lift = solve(floor ? 0.155 : min(0.15, rise), pitch, floor ? 0 : -0.245)
-    if (!above || !lift || !clear(above, pick, c, false) || !clear(pick, lift, c, true))
-      throw Error('Cone approach is obstructed.')
-    return {
-      pick,
-      above,
-      lift,
-      tests: 1,
-      feasible: 1,
-      initial,
-      yaw: site.yaw,
-    }
+  // Straight down onto the piece with the wheels running. They draw it in from
+  // there, so a miss leaves it standing on its own support.
+  const { height, ahead: dx } = stroke[p]
+  const rise = min(hover[p], c.limit - 0.062 - y - height - (p === 'cone' ? CONE_REACH : 0.15))
+  const pick = at(height, { dx }),
+    above = at(height + min(rise, floor ? Infinity : 0.23), { dx }),
+    lift = floor
+      ? at(p === 'cone' ? 0.3 : 0.45, { dx })
+      : at(height + shelfLift.up, { dx: dx - shelfLift.back })
+  if (!pick || blocked(pick, c, false)) throw Error('No vertical approach for the ' + p + '.')
+  if (!above || !lift || !clear(above, pick, c, false)) throw Error('Pickup is obstructed.')
+  return { ...poses, pick, above, lift }
+}
+/** Under a cone that lies on its side. `height` is above the carpet, and `start`
+ *  is how far out the hand comes down, which is just clear of the bumper. */
+const fallenStroke = { pitch: -3, height: 0.08, start: 1.1 }
+/** Off a tray: up first, and only then back over its edge. */
+const shelfLift = { up: 0.15, back: 0.1 }
+/** Height of the hand above the bottom of its stroke. It clears a waiting piece
+ *  while the robot is still rolling up to it. */
+const hover = { cone: 0.27, cube: 0.128 }
+/** Where a robot really stops, given how well its driver lined up. */
+function aside(c: Config, { x, z, yaw }: { x: number; z: number; yaw: number }) {
+  const error = offset(c)
+  for (const side of [error, -error]) {
+    const at = { x: x + side * sin(yaw), z: z - side * cos(yaw) }
+    if (!error || fieldClear(at.x, at.z, extent(yaw))) return at
   }
-  // Stop short of the center of the pocket. Only the spinning tread can
-  // raise the cube into it, so a miss leaves it on its original support.
-  const solve = (dx: number, dy: number) => ik(x + dx, h + dy, 0, -1, p, bx, z)
-  // Reserve another 8 mm on the high shelf so the lower corner can
-  // rotate past the edge on a continuous fold.
-  const pick = solve(0, CUBE_STOP + (c.source === 'high' ? SHELF_CLEARANCE : 0)),
-    above = solve(0, CUBE_ENTRY),
-    lift = floor ? solve(0, 0.36) : solve(-0.24, 0.14)
-  if (!pick || !above || !lift || !clear(pick, above, c, true) || !clear(above, lift, c, true))
-    throw Error('No clear side grip for this cube.')
-  return {
-    pick,
-    above,
-    lift,
-    tests: 1,
-    feasible: 1,
-    initial,
-    yaw: site.yaw,
-  }
+  return { x, z }
 }
 function contactMoves(c: Config) {
+  const { piece } = c
+  // Time for the stroke, then for the wheels to take hold at the bottom of it.
   return {
     grip: 0.025,
-    intake: c.piece === 'cone' ? 0.3 : c.source === 'high' ? 0.26 : FLOOR_CUBE_INTAKE,
+    intake: tipped(c) ? 0.34 : 0.2,
+    seat: tipped(c) ? 0.2 : 0.07,
   }
 }
 function transfer(c: Config, name: string, points: Pose[], loaded: boolean, seconds?: number) {
@@ -725,6 +694,7 @@ function pickupCost(c: Config) {
   return (
     cost('Approach', [initial, above], false) +
     cost('Intake', [above, pick], false, moves.intake) +
+    moves.seat +
     moves.grip +
     cost('Tuck', search(pick, initial, c, true), true)
   )
@@ -755,85 +725,58 @@ export function optimizePickup(c: Config) {
   while (!state.done) state = search.next()
   return state.value ?? c.distance
 }
-// Predict the slowest simultaneous joint and add a smaller penalty for
-// angular travel. Evaluate the *whole* move, including the empty return.
-function jointCost(a: Pose, b: Pose) {
-  const travel = abs(a[0] - b[0]) + abs(a[1] - b[1]) + abs(a[2] - b[2])
-  return 1.41 * jointTime(a, b) + 0.0008 * travel
-}
 export { score as scoringMotion }
+const drawnBack = { cone: 0, cube: 0.1 } // m the hand draws back to be clear
 function score(
   c: Config,
   bx: number,
-  aimBack = 0,
-): {
-  place: Pose
-  withdraw: Pose
-  flight: ReturnType<typeof releaseMotion>
-  tests: number
-  feasible: number
-} {
-  const g = target(c),
-    p = c.piece
-  let place: Pose | undefined, withdraw: Pose | undefined
-  let feasible = 0,
-    tests = 0,
-    best = Infinity
-  const cone = p === 'cone'
-  // Aiming along a shallower diagonal shortens both directions of wrist
-  // travel. Keep enough projected cone opening for the cap, wall and
-  // slip allowance. The low node needs a steeper feed to limit rebound.
-  const ideal = cone ? [34, 38, 64][c.row] : [-20, -22, 0][c.row]
-  for (let tilt = cone ? 18 : -36; tilt <= (cone ? 90 : 36); tilt += 2) {
+  z = target(c).z,
+  speed?: number,
+): { place: Pose; withdraw: Pose; flight: Release; tests: number; feasible: number } {
+  const { piece: p, row } = c
+  const { x, y, pitch } = placing[p][row]
+  // Where the piece should go from the hand, seen at the measured pitch. A cone
+  // aims its tip at the post. A cube leaves through the underside of the hand.
+  const toward = p === 'cone' ? 0.3 : 0.25
+  const heading = (tilt: number) => (p === 'cone' ? tilt : tilt - 90) * RAD
+  const aim = { x: x + toward * cos(heading(pitch)), y: y + toward * sin(heading(pitch)) }
+  let tests = 0,
+    feasible = 0,
+    miss = false
+  // The measured pose always scores. A low ceiling or a long gap can put it out
+  // of reach, so then try the nearest pitch that lets go over the same spot.
+  for (const change of [0, -4, 4, -8, 8, -12, 12, -16, 16, -22, 22, -28, 28]) {
     tests++
-    const dx = cos(tilt * RAD),
-      dy = -sin(tilt * RAD)
-    const height =
-      g.y +
-      (cone
-        ? (c.row === 2 ? 0.125 : 0.045) + 0.108 * dx
-        : cubeExtent(-tilt) + [0.135, 0.16, 0.215][c.row])
-    // Aim at separation. The piece still has a powered stroke to go
-    // when the arm reaches its final pose. Allow horizontal drift on
-    // the short flight to the cap or shelf.
-    const outX = cone ? dx : dy,
-      outY = cone ? dy : -dx
-    // The cube continues sliding through the first shelf rebound.
-    // Its travel scales with the horizontal component of the outfeed.
-    const lead =
-      (cone ? (c.row === 2 ? 0.15 : 0.072) : [0.255, 0.268, 0.117][c.row]) * outX + aimBack
-    const solve = (out: number) =>
-      ik(g.x - lead - out * outX, height - out * outY, -tilt, -1, p, bx, g.z)
-    const q = solve(outfeed(p)),
-      v = solve(feedLength(p))
-    if (!q || !v || blocked(q, c, true, true, 0.003) || !clear(q, v, c, false, 0.7)) continue
+    const tilt = pitch + change,
+      way = heading(tilt)
+    const at = (back: number) =>
+      ik(
+        GRID + aim.x - (toward + back) * cos(way),
+        aim.y - (toward + back) * sin(way),
+        tilt,
+        -1,
+        p,
+        bx,
+        z,
+      )
+    const place = at(0),
+      withdraw = at(drawnBack[p])
+    if (!place || !withdraw || blocked(place, c, true, true, 0.003)) continue
+    if (!clear(place, withdraw, c, false, 0.7)) continue
     feasible++
-    const stow = folded(bx, g.z)
-    const cost =
-      jointCost(stow, q) +
-      jointCost(q, v) +
-      jointCost(v, stow) +
-      (cone ? 0.0014 : 0.001) * (tilt - ideal) ** 2 +
-      0.28 * cos(q[1] * RAD) ** 4 +
-      (clear(stow, q, c, true, 3) ? 0 : 0.12) +
-      (clear(v, stow, c, false, 3) ? 0 : 0.12)
-    if (cost < best) {
-      best = cost
-      place = q
-      withdraw = v
+    // Try the launch, not just the arm pose. A tilt can reach and still miss.
+    const flight = release(p, row, place, withdraw, speed)
+    if (!flight.scored && speed === undefined) {
+      miss = true
+      continue
     }
+    return { place, withdraw, flight, tests, feasible }
   }
-  if (!place || !withdraw)
-    throw Error('No scoring solution at this gap. Drive closer or raise the height limit.')
-  // Test the launch, not just the arm pose. For shallow high-node shots the
-  // leading edge can sail across the cap. Pull the aim back in 15 mm steps
-  // and solve IK again before asking the driver to change position.
-  const flight = releaseMotion(p, c.row, g, fk(place, p))
-  if (!flight.scored) {
-    if (cone && c.row === 0 && aimBack < 0.045) return score(c, bx, aimBack + 0.015)
-    throw Error('This release misses the selected node.')
-  }
-  return { place, withdraw, flight, tests, feasible }
+  throw Error(
+    miss
+      ? 'This release misses the selected node.'
+      : 'No scoring solution at this gap. Drive closer or raise the height limit.',
+  )
 }
 // A slow manual drive can hand its measured velocity directly to the
 // motion planner. Integrate a cubic speed ramp to predict the stopping pose.
@@ -895,7 +838,8 @@ export function brakeTail(
   }
 }
 export type Request = {
-  printFrame?: PrintFrame
+  /** Where the piece already in the hand sits, metres to its right. */
+  across?: number
   predict?: (t: number) => import('./physics').Base[]
   lanes?: Record<string, number>
   parked?: Parked[]
@@ -908,9 +852,11 @@ export type Request = {
   throwElapsed?: number
   // Earliest release relative to this command, including player reload.
   signal?: number
-  // A struck cube belongs to this delivery and its particular replay clock.
-  // Keep it out of Config so a later score cannot inherit the deflection.
-  deflection?: DeflectedThrow
+  /** The player has answered this call and is winding up. */
+  winding?: boolean
+  // Where a struck cube was last seen to be going. It belongs to this delivery
+  // and its replay clock. A later score must not inherit it from Config.
+  deflection?: Flight
   // Dynamics lab only. Change the launch without changing the IK solution.
   exitSpeed?: number
   yaw?: number
@@ -918,7 +864,14 @@ export type Request = {
 
 // A new traffic recording can introduce contact while the wrist is already
 // out. Withdraw from the measured joint angles before asking for a new lane.
-export function withdrawFrom(q: Pose, yaw: number, c: Config, loaded: boolean): Request['brake'] {
+export function withdrawFrom(
+  q: Pose,
+  yaw: number,
+  c: Config,
+  loaded: boolean,
+  // Fold straight in even with the hand out over a bumper that touches the wall.
+  force = false,
+): Request['brake'] {
   const final = folded(q[3], q[4])
   if (distance(q, final) < 1e-5) return
   const measuredExit = !fieldClear(q[3], q[4], extent(yaw))
@@ -928,12 +881,12 @@ export function withdrawFrom(q: Pose, yaw: number, c: Config, loaded: boolean): 
     // reserved corner allow only a direct fold entirely within the bumper.
     const x = q[3],
       z = q[4]
-    if (!clearExit({ x, z, yaw }, x, z, BUMPER)) throw Error('Blocked measured bumper.')
+    if (!force && !clearExit({ x, z, yaw }, x, z, BUMPER)) throw Error('Blocked measured bumper.')
     const interpolate = (s: number) => lerp(q, final, smooth(s))
     const samples = max(100, Math.ceil(4 * distance(q, final)))
     for (let i = 0; i <= samples; i++) {
       const p = interpolate(i / samples)
-      if (!inside(p, c.piece, loaded) || blocked(p, c, loaded, false))
+      if ((!force && !inside(p, c.piece, loaded)) || blocked(p, c, loaded, false))
         throw Error('No protected withdrawal at the measured pose.')
     }
     return { interpolate, seconds: max(0.16, 1.875 * jointTime(q, final)) }
@@ -983,10 +936,12 @@ export function plan(
     req.throwSeed,
     req.throwElapsed,
     req.signal,
+    req.winding,
     req.deflection?.landing,
     req.deflection?.duration,
-    req.deflection?.at(req.deflection.duration).cargoYaw,
+    req.deflection?.yaw,
     req.exitSpeed,
+    req.across,
     req.lanes,
     req.parked,
     req.brake?.phase.name,
@@ -998,8 +953,7 @@ export function plan(
   const drives: PreparedDrive[] = [],
     timings: Timing[] = []
   const p = c.piece,
-    goal = target(c),
-    h = grip(p)
+    goal = target(c)
   const auto = req.mode === 'cycle' && req.x === undefined
   const roundTrip = auto && req.roundTrip
   const start = folded(req.x ?? FLOOR_X, req.z ?? 0)
@@ -1024,27 +978,25 @@ export function plan(
         ? start
         : approach.initial
     : folded(req.x ?? 0, req.z ?? 0)
+  // A piece held off centre has to be let go off centre.
+  const seat = req.mode === 'score' ? (req.across ?? 0) : approach.across
+  const lane = square(goal.z - seat)
   let bearing = auto ? pickupYaw : (req.yaw ?? 0)
-  let bx = saved?.score.bx ?? GRID - BUMPER - c.gap
+  let bx = saved?.score.bx ?? GRID - BUMPER - c.gap - (placing[p][c.row].stand ?? 0)
   let result: ReturnType<typeof score> | PreparedMotion['score'] | undefined = saved?.score
   // Close excessive standoff in 1 cm steps only if the arm cannot solve at the actual stop.
   while (!result) {
     try {
-      result = score(c, bx)
+      result = score(c, bx, lane, req.exitSpeed)
     } catch (e) {
       if (bx >= GRID - BUMPER) throw e
       bx = min(GRID - BUMPER, bx + 0.01)
     }
   }
-  const dock = folded(bx, goal.z)
+  const dock = folded(bx, lane)
   const { place, withdraw, tests, feasible } = result
-  // Select the wrist pose at nominal roller speed. Only the physical
-  // release sees this particular pair of tread contacts. An explicit
-  // Dynamics experiment controls the speed and disables slip variation.
   const flight =
-    !c.seed && req.exitSpeed === undefined && 'flight' in result
-      ? result.flight
-      : releaseMotion(p, c.row, goal, fk(place, p), req.exitSpeed, c.seed)
+    'flight' in result ? result.flight : release(p, c.row, place, withdraw, req.exitSpeed)
   const phases: Phase[] = []
   let total = 0
   if (req.brake) {
@@ -1073,7 +1025,12 @@ export function plan(
     timings.push({ name, seconds, duration, peak })
     bearing += turn
     total += duration
+    const end = total
     const fraction = (t: number) => clamp((t - start) / duration, 0, 1)
+    // The next drive takes over in the middle of this one, and the worker rebuilds
+    // it on another clock. Both have to get the same bits.
+    const tail =
+      name === 'Stow' ? (left: number) => interpolate(clamp(1 - left / duration, 0, 1)) : undefined
     phases.push({
       name,
       start,
@@ -1081,7 +1038,8 @@ export function plan(
       loaded,
       peak,
       speed: (t) => (velocity ? velocity(fraction(t)) / duration : 0),
-      at: (t) => interpolate(fraction(t)),
+      at: (t) => (tail && t > start ? tail(end - t) : interpolate(fraction(t))),
+      tail,
       yaw: (t) => yawAt(fraction(t)),
     })
   }
@@ -1104,7 +1062,7 @@ export function plan(
     const known = saved?.drives[drives.length]
     const laneCurve = known
       ? known.line && restoreLine(from, known.line)
-      : lanePath(from, to, avoidPiece, lane, line, req.parked)
+      : lanePath(from, to, avoidPiece, lane, line, req.parked, loaded && p === 'cone')
     const path = laneCurve ?? fitDrive(from, to, c, loaded, avoidPiece)
     // A fast bumper can straddle a divider corner between two detour
     // samples even at constant heading. Reserve the travel to the nearest
@@ -1394,9 +1352,53 @@ export function plan(
       )
         throw Error('The bumper needs room to turn.')
     }
+    if (tipped(c)) goAround(name)
     face(pickupYaw, false)
     if (!travel(name, approach.initial, false, pickupYaw, floor))
       throw Error('No clear route to the piece.')
+  }
+  // A cone on its side can only be taken by its point. When the robot is behind
+  // it, drive past on the side that is nearer and has the room.
+  function goAround(name: string) {
+    const from = last()
+    const [x, , z] = sourcePoint(c)
+    const { initial } = approach
+    const r = hypot(initial[3] - x, initial[4] - z)
+    const sides = [-1, 1]
+      .map((side) => folded(x - side * r * sin(pickupYaw), z + side * r * cos(pickupYaw)))
+      .filter((q) => fieldClear(q[3], q[4], BUMPER * Math.SQRT2) && !onStation(q[3], q[4], bearing))
+      .sort((a, b) => distance(from, a) - distance(from, b))
+    for (const q of sides) if (travel(name, q, false, bearing, true)) return
+  }
+  // The base of a cone swings outward as the wrist folds, and a rail or divider
+  // beside it would knock it out of the wheels. Slide away with it first.
+  function clearRail() {
+    const from = last()
+    const [x, , z] = sourcePoint(c)
+    const room = { x, z }
+    if (fieldClear(x, z, coneSwing)) return
+    fitField(room, coneSwing)
+    const dx = room.x - x,
+      dz = room.z - z
+    const at = (s: number): Pose => {
+      const u = smooth(s)
+      return [from[0], from[1], from[2], from[3] + dx * u, from[4] + dz * u]
+    }
+    const radius = extent(bearing)
+    for (let i = 1; i <= 24; i++) {
+      const q = at(i / 24)
+      if (!fieldClear(q[3], q[4], radius) || onStation(q[3], q[4], bearing)) return
+      if (req.parked?.some((b) => max(abs(q[3] - b.x), abs(q[4] - b.z)) < b.radius + radius + 0.02))
+        return
+    }
+    const distance = hypot(dx, dz)
+    schedule(
+      'Back off',
+      true,
+      at,
+      max(0.18, (1.875 * distance) / DRIVE_SPEED, Math.sqrt((5.78 * distance) / DRIVE_ACCEL)),
+      (u) => 30 * distance * u * u * (1 - u) ** 2,
+    )
   }
   // Keep measured coordinates through a shove or a Live handoff. If the
   // bumper is clear but inside a reserved corner, leave it at fixed yaw
@@ -1440,27 +1442,14 @@ export function plan(
     )
     phases.at(-1)!.measuredExit = true
   }
-  const error = incoming ? 0 : offset(c)
-  // Square up the nearest flat face, including a cube pushed in Live.
-  // The matching print rotation keeps its world orientation unchanged.
-  const quarter = Math.PI / 2
-  const faceOffset = incoming
-    ? Math.round((pickupYaw - incoming.at(incoming.duration).cargoYaw) / quarter) * quarter
-    : req.mode !== 'score' && p === 'cube' && c.loose && !c.loose.roll
-      ? (Math.round((pickupYaw - c.loose.yaw) / quarter) % 4) * quarter
-      : 0
-  const printFrame =
-    incoming?.printFrame(faceOffset) ??
-    req.printFrame ??
-    (faceOffset ? turnPrintFrame(faceOffset, c.loose?.printFrame) : c.loose?.printFrame)
   let throwStart = 0
   let grab = 0,
     intakeStart = 0,
     drop = Infinity,
     free = Infinity
-  let capture: ReturnType<typeof createCapture> | undefined
-  const chute = tipFirst(c) ? coneFeed(c.seed) : undefined
-  const feedYaw = pickupYaw + chuteSkew(c)
+  let reachStart = Infinity
+  // From here the hand is as low as it goes, and only the wheels are at work.
+  let bottom = Infinity
   if (req.mode !== 'score') {
     if (!roundTrip) goToPickup('To pickup')
     if (incoming) {
@@ -1469,7 +1458,9 @@ export function plan(
       // Keep the fixed overhead experiment on its original release clock.
       const lead = incoming.duration + (c.seed ? 0.05 + 0.075 * draw(c.seed, 3) : 0.12)
       const calibration = !c.seed && !req.throwSeed ? total - lead : 0
-      throwStart = req.throwElapsed === undefined ? max(0, req.signal ?? calibration) : -req.throwElapsed
+      const soonest = req.winding ? 0 : windUp
+      throwStart =
+        req.throwElapsed === undefined ? max(soonest, req.signal ?? calibration) : -req.throwElapsed
       if (c.seed && !roundTrip) pickupReady = throwStart + lead
       else if (total < throwStart + lead) {
         const stop = last()
@@ -1477,94 +1468,50 @@ export function plan(
       }
     }
     if (!roundTrip) arm('Approach', above, false)
+    // The wheels are up to speed long before the hand gets there.
+    reachStart = phases.at(-1)?.name === 'Approach' ? phases.at(-1)!.start : 0
     const moves = contactMoves(c)
     intakeStart = total
-    // A prepositioned wrist still receives the entire feed from rest.
-    if (chute)
-      schedule(
-        'Intake',
-        false,
-        () => pick,
-        max(timeToSeat(chute, c.seed), chute.duration - intakeStart),
-      )
-    else append('Intake', [above, pick], false, moves.intake)
-    grab = total
-    capture = createCapture(
-      c,
-      commanded,
-      grab,
-      error,
-      incoming
-        ? {
-            settled: throwStart + incoming.duration,
-            at(t) {
-              const free = incoming.at(t - throwStart)
-              return { ...free, cargoYaw: free.cargoYaw + faceOffset, face: faceOffset }
-            },
-          }
-        : false,
-    )
-    if (capture.caught) {
-      append('Grip', [pick, pick], true, moves.grip)
-      try {
-        arm('Tuck', approach.initial, true)
-      } catch (e) {
-        if (tipFirst(c)) throw e
-        // Keep a verified clearance route when a shelf edge or a low
-        // height ceiling prevents folding in one pass.
-        arm('Lift', approach.lift, true)
-        arm('Tuck', approach.initial, true)
-      }
+    if (tipsIn(c)) {
+      // The cone is let go early enough to meet the hand as it comes to rest.
+      // Even a slow one is in by the end of this. The wrist feels it sooner.
+      bottom = total
+      schedule('Intake', false, () => pick, chuteSeat)
     } else {
-      // The intake sensor never closed. Retract empty, with the original
-      // chassis pose, while the independent body finishes its fall.
-      arm('Tuck', approach.initial, false)
-      if (total < capture.settled) {
-        const pose = last(),
-          yaw = bearing
-        phases.push({
-          name: 'Locate',
-          start: total,
-          end: capture.settled,
-          loaded: false,
-          peak: 0,
-          at: () => pose,
-          yaw: () => yaw,
-          speed: () => 0,
-        })
-        total = capture.settled
-      }
+      append('Intake', [above, pick], false, moves.intake)
+      bottom = total -= overlapStroke(phases)
+      phases.at(-1)!.end = total += moves.seat
+      intakeStart = phases.at(-1)!.start
+    }
+    grab = total
+    append('Grip', [pick, pick], true, moves.grip)
+    if (p === 'cone' && c.source === 'floor') clearRail()
+    const [, , , x, z] = last()
+    const home = folded(x, z)
+    try {
+      // Swinging the arm at once would drag the base over the carpet or tray.
+      if (tipped(c) || c.source === 'high') throw Error('Lift first.')
+      arm('Tuck', home, true)
+    } catch (e) {
+      if (tipsIn(c)) throw e
+      // Keep a verified clearance route when a shelf edge or a low
+      // height ceiling prevents folding in one pass.
+      arm('Lift', [approach.lift[0], approach.lift[1], approach.lift[2], x, z], true)
+      arm('Tuck', home, true)
     }
   }
-  // The chute is already in motion before the hand has finished aiming.
+  // When the player lets go. A piece on the floor or a tray is simply there.
   const feedStart = incoming
     ? throwStart
     : c.source === 'floor' && p === 'cube' && req.throwElapsed !== undefined
       ? -req.throwElapsed
-      : max(0, chute ? grab - chute.duration : intakeStart)
+      : max(0, tipsIn(c) ? intakeStart - chuteLead : intakeStart)
   const driveStart = total
-  // Construct the free fall only if an actual shove takes the rollers
-  // away. Its clock starts with the player's push, even on a field switch.
-  const unclaimed =
-    chute && capture?.caught
-      ? (release: number) => {
-          const body = createCapture(c, commanded, grab, error, false, false)
-          const shift = release - feedStart
-          return {
-            ...body,
-            drop: body.drop + shift,
-            impact: body.impact + shift,
-            settled: body.settled + shift,
-            at: (t: number) => body.at(t - shift),
-          }
-        }
-      : undefined
   let route: Pose[] = [dock, place],
     deploy = Infinity
-  const missed = capture?.caught === false
-  if (!missed && req.mode !== 'pickup') {
+  if (req.mode !== 'pickup') {
     const liveNear = req.mode === 'score' && abs(last()[3] - bx) < 0.005
-    const landing = folded(bx, liveNear ? last()[4] : goal.z + c.lateral)
+    const landing = folded(bx, liveNear ? last()[4] : lane + c.lateral)
     if (!travel('Drive', landing, true, 0)) {
       face(0, true)
       if (!travel('Drive', landing, true)) throw Error('No clear lane to the grid.')
@@ -1576,30 +1523,46 @@ export function plan(
     // already delivered the scoring pose on its checked approach.
     schedule('Place', true, () => place, 0.04)
     drop = total
-    append('Release', [place, withdraw], false, p === 'cone' ? 0.165 : 0.1)
+    // Let the wheels do it. Pulling away while the piece is still between them
+    // would drag it sideways. A cone is gone after that. A cube leaves through
+    // the underside, so lift the hand off it before the arm swings home.
+    const hold = releaseHold[p]
+    if (p === 'cone') schedule('Release', false, () => place, hold)
+    else {
+      const back = transfer(c, 'Release', [place, withdraw], false, retreat.cube)
+      const whole = hold + back.seconds
+      schedule(
+        'Release',
+        false,
+        (u) => back.interpolate(clamp((u * whole - hold) / back.seconds, 0, 1)),
+        whole,
+      )
+    }
     free = total
-    // Once the rollers clear, stow while the piece settles.
-    arm('Stow', dock, false)
+    // Once the rollers clear, stow while the piece settles. On the low row it can
+    // come to rest against the bumper, and counts once that has backed away.
+    arm('Stow', c.row === 2 ? folded(dock[3] - 0.08, dock[4]) : dock, false)
   }
   const stowed = total
   const settled = free + flight.duration
   if (Number.isFinite(settled) && settled > total) {
     // A dock can face the grid at ±2π. Preserve that continuous heading
     // through the stationary interval for the angular acceleration solve.
-    const stoppedYaw = bearing
+    const stoppedYaw = bearing,
+      stopped = last()
     phases.push({
       name: 'Settle',
       start: total,
       end: settled,
       loaded: false,
-      at: () => dock,
+      at: () => stopped,
       yaw: () => stoppedYaw,
       peak: 0,
       speed: () => 0,
     })
     total = settled
   }
-  if (roundTrip && !missed) {
+  if (roundTrip) {
     goToPickup('Return')
     arm('Approach', above, false)
   }
@@ -1626,99 +1589,71 @@ export function plan(
     const q = lerp(dock, place, i / 180)
     return { q, f: fk(q, p), reason: blocked(q, c, true) }
   })
-  function commanded(t: number) {
+  /** The robot alone, and whether it ought to have the piece. */
+  function robot(t: number) {
     t = clamp(t, 0, total)
     const phase = phases.find((s) => t < s.end) ?? phases.at(-1)!
-    const q = phase.at(t),
-      f = fk(q, p),
-      yaw = phase.yaw(t)
-    const held = t >= grab && t < drop
-    let cargo: number[], roll: number, insertion: number
-    const vertical = !chute && !tipped(c)
-    let rollerAngle =
-      (vertical ? rollerTravel(p, grab - intakeStart, t - intakeStart) : FEED) / ROLLER_RADIUS
-    const flightIn = t < grab ? incoming?.at(t - throwStart) : undefined
-    if (t < grab) {
-      const slide = chute?.left(grab - t)
-      cargo = flightIn
-        ? [...flightIn.cargo]
-        : slide !== undefined
-          ? chutePoint(c, slide)
-          : feedPoint(c, intakeStart - t)
-      roll = flightIn ? flightIn.roll : waitingRoll(c)
-      const remaining = slide ?? f.y - cargo[1] - h
-      insertion = phase.name === 'Intake' ? clamp(1 - remaining / feedLength(p), 0, 1) : 0
-      if (tipped(c) && phase.name === 'Intake')
-        insertion = smooth(clamp((t - intakeStart) / (grab - intakeStart), 0, 1))
-      if (!vertical) {
-        if (tipFirst(c) && remaining > frontContact) {
-          // Spin up from rest. The tread advances the lead distance and
-          // matches the incoming tip speed at the front roller plane.
-          const lead = FEED - frontContact
-          const u = clamp(1 - (remaining - frontContact) / (2 * lead), 0, 1)
-          rollerAngle = (lead * u * u) / ROLLER_RADIUS
-        } else rollerAngle = (FEED * insertion) / ROLLER_RADIUS
-      }
-    } else if (held) {
-      cargo = [q[3] + cos(yaw) * (f.x - q[3]), f.y - h, q[4] + sin(yaw) * (f.x - q[3])]
-      roll = objectRoll(p, f.pitch)
-      insertion = 1
-    } else {
-      const body = flight.eject(t - drop, free - drop)
-      cargo = [body.x, body.y - h, goal.z]
-      roll = body.roll
-      insertion = body.insertion
-      rollerAngle -= body.angle
-    }
-    let cargoYaw = t < grab ? feedYaw : t < drop ? yaw : 0
-    // Rotate the local cube frame by whole faces for the entire flight.
-    // The renderer composes this *after* spin so the tilt axis is unchanged.
-    if (flightIn) cargoYaw = flightIn.cargoYaw + faceOffset
-    if (t < grab && c.loose && !flightIn) cargoYaw = c.loose.yaw + faceOffset
-    const speed = phase.speed(t)
+    const q = phase.at(t)
     return {
       q,
-      f,
-      cargo,
-      cargoYaw,
-      bank: flightIn?.bank ?? (t < grab ? (c.loose?.bank ?? 0) : 0),
-      face: flightIn ? faceOffset : 0,
+      f: fk(q, p),
       phase,
-      speed,
-      yaw,
-      roll,
-      insertion,
-      rollerAngle,
-      held,
-      drawForce: 0,
+      speed: phase.speed(t),
+      yaw: phase.yaw(t),
+      held: t >= grab && t < drop,
     }
   }
+  let practice: Practice | undefined
+  /** The robot, and where its piece is if this command runs undisturbed. */
   function sample(t: number) {
-    const command = commanded(t)
-    if (!capture || (capture.caught && (t >= grab || (t < capture.contact && !error))))
-      return command
-    return { ...command, ...capture.at(t), held: false }
+    const { origin, tape, id, until } = (practice ??= practise(made))
+    const falling = t < until && t < grab ? flying(t) : undefined
+    const time = origin + clamp(t, 0, total)
+    const piece = pieceAt(tape, p, id, time, carrying({ req, drop, driveStart }, t))
+    const here = falling ?? piece ?? standing()
+    return {
+      ...robot(t),
+      ...here,
+      held: !!piece?.held,
+      insertion: piece?.insertion ?? 0,
+      grasp: piece?.grasp,
+      rollerAngle: turned(tape, time),
+      /** Nobody has brought the piece out yet. */
+      absent: !falling && !piece,
+    }
   }
+  const flying = (t: number) => incoming?.at(t - feedStart)
+  // Before a piece is there to be seen, it is in the player's hands.
+  const standing = (): Body => ({
+    cargo: sourcePoint(c, incoming),
+    roll: 0,
+    bank: 0,
+    cargoYaw: pickupYaw,
+    rotation: [0, -sin(pickupYaw / 2), 0, cos(pickupYaw / 2)],
+  })
   function forces(t: number) {
-    const { q, held, yaw, rollerAngle, drawForce } = sample(t),
-      dt = 0.01
-    const before = sample(t - dt),
-      after = sample(t + dt)
+    const dt = 0.01
+    const { q, held, yaw } = robot(t)
+    const before = robot(t - dt),
+      after = robot(t + dt)
     // A finite-difference acceleration at the Live → plan seam needs
     // the incoming velocity, otherwise the first frame looks impulsive.
     if (req.brake && t < dt) {
-      const start = sample(0),
-        probe = sample(0.001)
+      const start = robot(0),
+        probe = robot(0.001)
       before.q = lerp(start.q, probe.q, (t - dt) / 0.001)
       before.yaw = start.yaw + (t - dt) * req.brake.omega
     }
+    const { origin, tape } = (practice ??= practise(made))
+    // The wheels may already be turning as the command begins.
+    const angle = (at: number) => turned(tape, origin + at)
     const roller = rollerMotor(
-      before.rollerAngle,
-      rollerAngle,
-      after.rollerAngle,
+      angle(t - dt),
+      angle(t),
+      angle(t + dt),
       dt,
       c.piece,
-      t >= free ? 0 : !chute && !tipped(c) && t < grab ? drawForce : undefined,
+      t >= free || t < intakeStart ? 0 : undefined,
     )
     const forces = dynamics(
       c,
@@ -1733,7 +1668,7 @@ export function plan(
     )
     return { ...forces, roller, usage: max(forces.usage, roller.usage) }
   }
-  return {
+  const made = {
     c,
     prepared: {
       key,
@@ -1742,23 +1677,30 @@ export function plan(
       timings,
     } satisfies PreparedMotion,
     incoming,
-    printFrame,
-    capture,
-    unclaimed,
-    missed,
+    /** The run ended with nothing in the wheels. Only a solved run can say so. */
+    missed: false,
     phases,
     total,
     driveStart,
     stowed,
     deploy,
+    reachStart,
     grab,
     drop,
     free,
     settled,
-    flight: missed ? { ...flight, scored: false } : flight,
+    flight,
+    bottom,
+    expected: (t: number) => flying(t) ?? standing(),
     intakeStart,
     feedStart,
+    robot,
     sample,
+    /** The tape that shows this command at some time, and the time on it. */
+    recorded(t: number) {
+      const { origin, tape } = (practice ??= practise(made))
+      return { tape, time: origin + clamp(t, 0, total) }
+    },
     goal,
     tests: tests + approach.tests,
     feasible: feasible + approach.feasible,
@@ -1771,17 +1713,54 @@ export function plan(
     forces,
     req,
   }
+  return made
 }
+// The arm reaches its last pose above the piece a moment before the robot stops.
+// Start down then, over the last few centimetres of braking.
+function overlapStroke(phases: Phase[]) {
+  const stroke = phases.at(-1)!,
+    reach = phases.at(-2)
+  if (!reach?.approach || reach.name !== 'Approach') return 0
+  const lead = clamp(reach.end - (reach.start + reach.approach.span), 0, 0.15)
+  if (lead < 0.02) return 0
+  const { start, end, at } = stroke
+  const roll = reach.at,
+    turn = reach.yaw,
+    pace = reach.speed,
+    stop = reach.end
+  Object.assign(stroke, {
+    start: start - lead,
+    end: end - lead,
+    at: (t: number): Pose => {
+      const [a, b, w] = at(t + lead),
+        base = roll(Math.min(t, stop))
+      return [a, b, w, base[3], base[4]]
+    },
+    yaw: (t: number) => turn(Math.min(t, stop)),
+    speed: (t: number) => (t < stop ? pace(t) : 0),
+  })
+  phases[phases.length - 2] = { ...reach, end: stop - lead }
+  return lead
+}
+/** As near to a lane as the bumper can get beside the walls at either end. */
+const square = (z: number) => clamp(z, FIELD_MIN_Z + BUMPER + 0.004, 2.739 - BUMPER - 0.004)
+/** From asking for a cube until it leaves the player's hands. */
+export const windUp = 27 / 60
+/** The hand is ready this long before the wheels should have the cone. */
+const chuteSeat = 0.52
+/** How early the player lets go, so that the cone and the hand arrive together. */
+const chuteLead = 0.24
 export type Plan = ReturnType<typeof plan> & {
   agreement?: import('./agreement').GridAgreement
   teammateScores?: import('./match').TeammateScore[]
   alliesAt?: (t: number) => import('./alliance').AllyState[] | undefined
-  // A cut can put the measured wrist behind the already released cone.
-  // This is the nominal release on the remaining joint trajectory.
-  slideStart?: number
   estimateAt?: (t: number, smooth?: boolean) => import('./perception').Estimate | undefined
   historyAt?: (t: number) => import('./contacts').Continuation | undefined
-  observedAt?: (t: number, readTwist?: boolean, playback?: { start: number; time: number }) => {
+  observedAt?: (
+    t: number,
+    readTwist?: boolean,
+    playback?: { start: number; time: number },
+  ) => {
     twist?: import('./physics').Twist
     wheelRequest?: Pick<import('./physics').Twist, 'vx' | 'vz'>
     trackingError?: number
@@ -1789,15 +1768,22 @@ export type Plan = ReturnType<typeof plan> & {
     elapsed: number
     drive?: number
     arm?: number
-    printed?: PrintFrame
     intent?: import('./passing').Intent
     since?: number
   }
+  /** A called cube cannot be collected any more. The player owes another. */
   lostThrow?: boolean
-  // Last delivered pass image. Empty means absence at the expected spot.
-  passNotice?: { time: number; flight?: Request['deflection'] }
+  follow?: number
+  /** When a solved run asked for its cube, and first saw it. */
+  cue?: number
   sightedAt?: number
-  // Physical replay state. Steering only sees the issued cue.
-  queuedAt?: number
-  withheld?: { cue: number; time: number }
+  /** Node that a solved run's piece came to rest in, wanted or not. */
+  landed?: number
+  /** It was let go at the grid and came to rest somewhere else. */
+  fell?: boolean
+  /** The recorded world of a solved run, and this stage's part in it. */
+  pieces?: {
+    tape: import('./pieceField').Tape
+    piece: import('./handling').PieceRecord
+  }
 }

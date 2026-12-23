@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { lazy, Suspense } from 'react'
 import { Launch } from '../../../shared/ui/Launch'
 import { Runtime } from '../../../shared/ui/Runtime'
+import { loadPhysics } from '../../../shared/physics/rigid'
 
 import art from './carbon.webp?inline'
 
@@ -11,7 +12,11 @@ const Team = lazy(() => import('./team/Team'))
 const Simulator = lazy(() =>
   import('./Simulator').then((module) => ({ default: module.Simulator })),
 )
-const load = () => import('./runtime')
+// The pieces run on a compiled engine. Have it ready before anything plans.
+const load = async () => {
+  await loadPhysics()
+  return import('./runtime')
+}
 const demo = (host: HTMLElement) => import('./demo').then((m) => m.demo(host))
 function App() {
   if (

@@ -15,16 +15,20 @@ import { rankByRate, firstFeasible, shortestPath, expandBox, timedPath } from '.
 import * as carbon from '../src/2023/physics'
 
 // Check TS and TSX edges, including dynamic imports and inlined workers.
+// The bench mixes both seasons, so nothing else may lean on it.
 test('core, season logic, renderers and React surfaces stay independent', () => {
   const scan = new Bun.Transpiler({ loader: 'ts' })
   const jsx = new Bun.Transpiler({ loader: 'tsx' })
   const shared = resolve(import.meta.dir, '../shared') + sep
   const seasons = ['2023', '2024'].map((year) => resolve(import.meta.dir, '../src', year) + sep)
+  const bench = resolve(import.meta.dir, '../src/bench') + sep
   function layer(file: string, root: string) {
     const part = file.slice(root.length).split(sep)[0]
     return part === 'ui' ? 2 : part === 'view' || part === 'renderer' ? 1 : 0
   }
-  for (const root of [shared, ...seasons]) {
+  for (const root of [shared, ...seasons, bench]) {
+    const allowed = root === bench ? [shared, ...seasons, bench] : [shared, root]
+    let checked = 0
     for (const name of readdirSync(root, { recursive: true })
       .map(String)
       .filter((f) => /\.tsx?$/.test(f))) {
@@ -37,13 +41,15 @@ test('core, season logic, renderers and React surfaces stay independent', () => 
           continue
         }
         const target = resolve(dirname(file), path.split('?')[0])
-        const destination = target.startsWith(shared) ? shared : root
-        expect(target.startsWith(destination), name + ' imports ' + path).toBe(true)
+        const destination = allowed.find((folder) => target.startsWith(folder))!
+        expect(destination, root + name + ' imports ' + path).toBeDefined()
+        checked++
         expect(layer(target, destination), name + ' imports ' + path).toBeLessThanOrEqual(
           layer(file, root),
         )
       }
     }
+    expect(checked, root).toBeGreaterThan(5)
   }
 })
 
@@ -116,4 +122,27 @@ test('rate choice rejects an infeasible goal and routes a timed alternative arou
   const s = timedPath(points, blocks, { maxSpeed: 4, acceleration: 5 })
   expect(Number.isFinite(s.minTime)).toBeTrue()
   expect(s.at(1)[0]).toBeCloseTo(5, 5)
+})
+
+test('a path slows down where its place asks for it, and nowhere else', () => {
+  const line = [
+    [0, 0],
+    [9, 0],
+  ] as [number, number][]
+  const options = { maxSpeed: 4, acceleration: 5 }
+  const free = timedPath(line, [], options)
+  // A rough patch across the middle of the line.
+  const rough = (x: number) => x > 4 && x < 5.5
+  const slow = timedPath(line, [], { ...options, speedLimit: (x) => (rough(x) ? 1.5 : Infinity) })
+  const fastest = (path: typeof free, where: (x: number) => boolean) => {
+    let top = 0
+    for (let u = 0; u <= 1; u += 0.001)
+      if (where(path.at(u)[0])) top = Math.max(top, path.speed(u) / path.minTime)
+    return top
+  }
+  expect(fastest(free, rough)).toBeGreaterThan(3)
+  expect(fastest(slow, rough)).toBeLessThan(1.65)
+  expect(fastest(slow, (x) => x < 3)).toBeGreaterThan(2.8)
+  expect(slow.minTime).toBeGreaterThan(free.minTime)
+  expect(slow.at(1)[0]).toBeCloseTo(9, 5)
 })

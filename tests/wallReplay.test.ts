@@ -10,6 +10,7 @@ import { BUMPER, defaults, extent, folded, plan, type Plan } from '../src/2023/m
 import { replay } from '../src/2023/traffic'
 import { packContact, unpackContact } from '../src/2023/trafficWorker'
 import { zebraMatches } from '../src/2023/zebra'
+import { moved } from './moved'
 
 const step = 1 / 180
 const mirror = (x: number) => 2 * FIELD_CENTER_X - x
@@ -164,13 +165,10 @@ test('a moving retry retains the measured twist and a redirect can supply real h
     omega = -0.688172960021296
   const req = { mode: 'pickup' as const, x, z, yaw }
   function history(p: Plan): Plan {
-    return {
-      ...p,
-      sample(t) {
-        const s = p.sample(t)
-        return t < 0 ? { ...s, q: folded(x + vx * t, z + vz * t), yaw: yaw + omega * t } : s
-      },
-    }
+    return moved(p, (t) => {
+      const s = p.sample(t)
+      return t < 0 ? { ...s, q: folded(x + vx * t, z + vz * t), yaw: yaw + omega * t } : s
+    })
   }
   const brake = measuredBrake(history(plan(defaults, req)), 0, false)
   const retry = plan(defaults, { ...req, brake })

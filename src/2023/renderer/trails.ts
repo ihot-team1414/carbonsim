@@ -27,13 +27,29 @@ type Frame = {
 }
 const V = T.Vector3
 
-import {DriveRibbon as Ribbon, Trail as Tube, speedColor as colorFor, spacing,samePoint,maxRings,lifetime,type DrivePoint,type Bookmark,type Projection,type Knot} from '../../../shared/view/trails'
-export const speedColor=(speed:number,result?:T.Color)=>colorFor(speed,result,DRIVE_SPEED)
-export class DriveRibbon extends Ribbon{
-  constructor(parent:T.Scene){super(parent,DRIVE_SPEED,terrainHeight,stations)}
+import {
+  DriveRibbon as Ribbon,
+  Trail as Tube,
+  speedColor as colorFor,
+  spacing,
+  samePoint,
+  maxRings,
+  lifetime,
+  type DrivePoint,
+  type Bookmark,
+  type Projection,
+  type Knot,
+} from '../../../shared/view/trails'
+export const speedColor = (speed: number, result?: T.Color) => colorFor(speed, result, DRIVE_SPEED)
+export class DriveRibbon extends Ribbon {
+  constructor(parent: T.Scene) {
+    super(parent, DRIVE_SPEED, terrainHeight, stations)
+  }
 }
-class Trail extends Tube{
-  constructor(parent:T.Scene){super(parent,DRIVE_SPEED)}
+class Trail extends Tube {
+  constructor(parent: T.Scene) {
+    super(parent, DRIVE_SPEED)
+  }
 }
 const samplePeriod = 0.012
 // Four steering decisions ahead, a single change in acceleration can
@@ -43,21 +59,6 @@ const dissolve = 0.28
 const correctionTime = 0.32
 export function objectCenter(f: Frame, p: Piece) {
   const [x, y, z] = f.cargo
-  if (f.held) {
-    const g = terrainPose(f.q[3], f.q[4], f.yaw)
-    if (g.height > 0) {
-      const along = (x - f.q[3]) * Math.cos(f.yaw) + (z - f.q[4]) * Math.sin(f.yaw)
-      const offset = p === 'cone' ? CONE_HEIGHT * 0.5 : 0
-      const v = new V(
-        along - offset * Math.sin(f.roll),
-        y + (p === 'cube' ? 0.121 : offset * Math.cos(f.roll)),
-        0,
-      )
-      return v
-        .applyEuler(new T.Euler(g.roll, -f.yaw, g.pitch, 'YZX'))
-        .add(new V(f.q[3], g.height, f.q[4]))
-    }
-  }
   if (p === 'cube') return new V(x, y + 0.121, z)
   const d = CONE_HEIGHT * 0.5
   const a = f.cargoYaw
@@ -99,11 +100,13 @@ function localPreview(
   const n = Math.ceil(previewTime / samplePeriod)
   const dt = previewTime / n
   let p = { ...twist, x: s.q[3], z: s.q[4], yaw: s.yaw, half: BUMPER }
-  let x = p.x, z = p.z, r = extent(s.yaw)
+  let x = p.x,
+    z = p.z,
+    r = extent(s.yaw)
   for (let i = 0; i < n; i++) {
     const dx = target.vx - p.vx,
       dz = target.vz - p.vz
-    const u = Math.min(1, PATH_ACCEL * dt / Math.max(1e-8, Math.hypot(dx, dz)))
+    const u = Math.min(1, (PATH_ACCEL * dt) / Math.max(1e-8, Math.hypot(dx, dz)))
     const vx = p.vx + u * dx,
       vz = p.vz + u * dz
     const next = {
@@ -132,11 +135,7 @@ function localPreview(
   }
 }
 
-function steeringPreview(
-  track: DriveRibbon,
-  view: View,
-  s: ReturnType<Plan['sample']>,
-) {
+function steeringPreview(track: DriveRibbon, view: View, s: ReturnType<Plan['sample']>) {
   const { plan, intent, since = 0, drive = view.elapsed } = view
   const knots = intent?.knots
   const stop =
@@ -181,7 +180,8 @@ function steeringPreview(
       localPreview(track, s, twist, request)
       return true
     }
-    const a = at(first), b = at(first + 1)
+    const a = at(first),
+      b = at(first + 1)
     const gap = Math.hypot(
       T.MathUtils.lerp(a.x, b.x, offset - first) - s.q[3],
       T.MathUtils.lerp(a.z, b.z, offset - first) - s.q[4],
@@ -239,11 +239,17 @@ function steeringPreview(
       // guard tip while the rotated bumper still clears it. Only retry
       // issued, folded pickup chords, never a reach or a wheel correction.
       if (
-        intent?.passage === undefined || request || i > last || s.held ||
-        next.phase !== prev.phase || next.phase.name !== 'To pickup' || next.phase.loaded ||
+        intent?.passage === undefined ||
+        request ||
+        i > last ||
+        s.held ||
+        next.phase !== prev.phase ||
+        next.phase.name !== 'To pickup' ||
+        next.phase.loaded ||
         !inside(s.q, plan.c.piece, false) ||
         s.q.slice(0, 3).some((joint, j) => joint !== prev.q[j] || joint !== next.q[j])
-      ) return true
+      )
+        return true
       const yaw = i === first + 1 ? s.yaw : prev.yaw
       // Keep the minimum chassis width plus one row for resampling.
       const half = BUMPER + spacing

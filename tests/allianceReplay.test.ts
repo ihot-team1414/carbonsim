@@ -3,14 +3,14 @@ import { Alliance, type AllianceWorld } from '../src/2023/alliance'
 import { LiveContact } from '../src/2023/contacts'
 import { Driver } from '../src/2023/drive'
 import { Match, departure, endBase, idOf, launchTime, nodeInfo, redirect } from '../src/2023/match'
-import { BUMPER, GRID, LOW_X, defaults, laneZ, plan, startingBase, type Plan } from '../src/2023/motion'
+import { BUMPER, GRID, defaults, laneZ, plan, startingBase } from '../src/2023/motion'
 import { Perception } from '../src/2023/perception'
 import { checkRoute, restoreRun, type Recording } from '../src/2023/rejoin'
 import { switchField } from '../src/2023/switching'
 import { Traffic } from '../src/2023/traffic'
 import { packContact, unpackContact } from '../src/2023/trafficWorker'
 import { zebraMatches } from '../src/2023/zebra'
-import { sf8, witness, witnesses } from './throwFixtures'
+import { sf8 } from './throwFixtures'
 
 const sf12 = zebraMatches.find((m) => m.match.endsWith('sf12m1'))!
 
@@ -172,7 +172,9 @@ test('a reserved rebound adds link value only after it settles, across a handoff
     { ...defaults, ...nodeInfo(15) },
     { mode: 'score', x: GRID - BUMPER, z: laneZ(1, 0), yaw: 0 },
   )
-  for (const dwell of [0.35, 0.05]) {
+  // The cone takes about 0.8 s to come to rest on the post. In the second
+  // case team 973 is still a quarter second from stopping as it is let go.
+  for (const dwell of [0.35, -0.25]) {
     // Team 973 can earn 5 at node 4 or 3 at node 13. The middle row
     // becomes worth 8 only once 1414's node 15 joins the seated node 14.
     const epoch = 4.5 + dwell - launchTime(raw)
@@ -183,7 +185,11 @@ test('a reserved rebound adds link value only after it settles, across a handoff
     const prev = checkRoute(raw, before, 0, false, undefined, initial).plan
     const h = launchTime(prev)
     const projected = board.projected(prev, h)
-    const remaining = prev.settled - h
+    // The robot goes by the usual flight, because nobody can know yet when
+    // this piece will come to rest. The real one is within a few frames.
+    const { rebound, elapsed } = prev.historyAt!(h)!.allies!
+    const remaining = rebound!.settles - elapsed
+    expect(Math.abs(remaining - (prev.settled - h))).toBeLessThan(0.1)
     expect(prev.historyAt!(prev.free - 1e-6)!.allies!.rebound).toBeUndefined()
     expect(prev.historyAt!(prev.settled)!.allies!.rebound).toBeUndefined()
     const next = projected.auto(defaults, endBase(prev, h), departure(prev, h))!
@@ -208,7 +214,7 @@ test('a reserved rebound adds link value only after it settles, across a handoff
     const driver = new Driver()
     driver.reset(defaults)
     const liveBoard = projected.copy()
-    for (let i = 1; i <= 120; i++) {
+    for (let i = 1; i <= 240; i++) {
       live.advance(driver, defaults, world, i / 180, 1 / 180)
       live.observeTeammates(traffic, i / 180, liveBoard)
     }
@@ -261,21 +267,46 @@ test('a parked robot can force a diversion only within the frozen agreement, eve
   expect(() => restoreRun(first, data)).toThrow('assignment')
 }, 15000)
 
-function replayThrow(p: Plan) {
-  const traffic = new Traffic(true, sf8, undefined, true)
-  traffic.now = witnesses[1].epoch - p.feedStart
+// A cube called from in front of a grid lane, thrown into this moment of SF8.
+function pass({ seed, team, now, lane }: (typeof passes)[keyof typeof passes]) {
+  const traffic = new Traffic(true, sf8, team, true)
+  traffic.now = now
   traffic.startPrepared()
   const board = new Match(traffic.agreement)
+  const c = { ...defaults, seed, toss: true }
+  const from = { x: GRID - BUMPER, z: laneZ(...lane), yaw: 0 }
+  const p = traffic.start(board.auto(c, from)!, 0, board)
+  expect(p.c).toMatchObject({ piece: 'cube', toss: true })
   let data!: Recording[]
-  const run = checkRoute(p, traffic.world(board), 0, true, (r) => (data = transfer(r)))
+  const run = checkRoute(
+    p,
+    traffic.world(board),
+    0,
+    true,
+    (r) => (data = transfer(r)),
+    undefined,
+    board,
+  )
   return { traffic, board, data, run, restored: restoreRun(p, data) }
 }
+const passes = {
+  // Another robot bats the cube away before 1414's camera has it.
+  hidden: { seed: 1730, team: 870, now: 56.98, lane: [1, 2] },
+  // The cube is hidden, seen again, chased and at last pinned in a corner.
+  chased: { seed: 366, team: 818, now: 65.28, lane: [1, 1] },
+} satisfies Record<string, { seed: number; team: number; now: number; lane: [number, number] }>
 
 test('a hidden throw ends before either later SF8 delivery can reach the board', () => {
-  const { p } = witness(witnesses[1])
-  const { traffic, board, run, restored, data } = replayThrow(p)
-  expect(data[0].reaction!.missing).toBeTrue()
-  expect(data[0].reaction!.observed).toBeEmpty()
+  const { traffic, board, run, restored, data } = pass(passes.hidden)
+  expect(data[0].missing).toBeTrue()
+  expect(data[0].seen).toBeUndefined()
+  // Both partners do deliver, after the attempt is over.
+  const { total } = run.plan
+  const later = new Alliance(traffic.roster!, run.plan.historyAt!(total)!.allies)
+  const world = traffic.world(board)
+  const watched = board.copy()
+  for (let t = 0; t < 20; t += 0.05) later.observe(t, world(total + t), watched)
+  expect(new Set([...watched.scores.values()].map((s) => s.teammate!.team)).size).toBe(2)
   for (const { plan, stages } of [run, restored]) {
     expect(plan.lostThrow).toBeTrue()
     expect(plan.teammateScores).toBeEmpty()
@@ -285,7 +316,7 @@ test('a hidden throw ends before either later SF8 delivery can reach the board',
       expect(Object.isFrozen(s.command.agreement)).toBeTrue()
       expect(s.plan.teammateScores).toBeEmpty()
     }
-    for (const t of [plan.total, 0, data[0].reaction!.time, plan.total]) {
+    for (const t of [plan.total, 0, stages[1].start, plan.total]) {
       expect(plan.alliesAt!(t)).toEqual(run.plan.alliesAt!(t))
       expect(board.withTeammates(plan, t).scores.size).toBe(0)
     }
@@ -294,12 +325,8 @@ test('a hidden throw ends before either later SF8 delivery can reach the board',
 }, 20000)
 
 test('throw interruptions keep only played partner deliveries, including when seeking backwards', () => {
-  // Keep the same SF8 field and throw. From beside the low station the
-  // successive hits are in view, so the pickup and both deliveries play.
-  const { p: grid } = witness(witnesses[1])
-  const p = plan(grid.c, { ...grid.req, x: LOW_X, z: 2.1 })
-  const { traffic, board, run, restored } = replayThrow(p)
-  expect(run.stages.length).toBeGreaterThan(3)
+  const { traffic, board, run, restored } = pass(passes.chased)
+  expect(run.stages.length).toBeGreaterThan(2)
   expect(restored.plan.teammateScores).toEqual(run.plan.teammateScores)
   expect(board.scores.size).toBe(0)
   for (const { plan, stages } of [run, restored]) {
@@ -310,7 +337,7 @@ test('throw interruptions keep only played partner deliveries, including when se
         expect(event.time).toBeLessThanOrEqual(s.plan.total)
     }
     const events = plan.teammateScores!
-    expect(events.map((e) => e.placement.teammate!.team)).toEqual([870, 125])
+    expect(events.map((e) => e.placement.teammate!.team)).toEqual([6329, 148])
     for (const { time, placement } of events.toReversed()) {
       const team = placement.teammate!.team
       expect(board.canScore(idOf(placement), team)).toBeTrue()
@@ -326,7 +353,14 @@ test('throw interruptions keep only played partner deliveries, including when se
   // import the second delivery from the discarded recording.
   const [first] = restored.plan.teammateScores!
   for (const cut of [first.time - 1e-6, first.time]) {
-    const { plan: edited } = switchField(restored.plan, cut, () => [], false, false, restored.impacts)
+    const { plan: edited } = switchField(
+      restored.plan,
+      cut,
+      () => [],
+      false,
+      false,
+      restored.impacts,
+    )
     expect(edited.teammateScores).toEqual(cut < first.time ? [] : [first])
     expect(edited.alliesAt!(cut)).toBeUndefined()
     expect(edited.alliesAt!(cut - 1e-6)).toEqual(run.plan.alliesAt!(cut - 1e-6))

@@ -1,74 +1,69 @@
 import { test, expect } from 'bun:test'
-import { TeamGame, names, reflect } from '../src/2023/team/game'
-import { chute } from '../src/2023/team/alignment'
-import { bit, idle } from '../src/2023/team/controls'
-import { defaults, feedPoint } from '../src/2023/motion'
+import { reflect } from '../src/2023/team/game'
+import { chuteGoal } from '../src/2023/team/alignment'
+import { bit } from '../src/2023/team/controls'
+import { carbon } from '../src/2023/pieces/carbon'
+import { LOW_X } from '../src/2023/fieldLayout'
 import { ArmFlex } from '../src/2023/renderer/team/armFlex'
+import { carbonGame, clearFloor, crewed, short } from './teamSetup'
 
 function setup(...indices: number[]) {
-  const game = new TeamGame()
-  const seats = names.map(() => ({ driver: idle().drive, operator: 0 }))
+  const { game, seats, tick } = crewed()
+  clearFloor(game)
   for (const i of indices) {
-    Object.assign(game.robots[i], chute, { x: reflect(chute.x, i), held: null })
+    game.place(i, short(chuteGoal(i, carbon)!, 0.3))
+    game.robots[i].mode = 'cone'
     seats[i].operator = bit('ground')
+    seats[i].driver!.align = true
   }
-  const tick = () => game.step(1 / 60, seats)
-  const sliding = () =>
-    game
-      .frame(false)
-      .pieces.slice(game.floor.length)
-      .filter((p) => p.piece === 'cone')
-  return { game, seats, tick, sliding }
+  const cones = () => game.frame(false).pieces.filter((p) => p.piece === 'cone' && p.at[2] > 4.5)
+  return { game, seats, tick, cones }
 }
 
-test('both stations slide from the top through roller contact, then transfer exactly once', () => {
-  const { game, tick, sliding } = setup(0, 3)
-  const [x, y, z] = feedPoint(defaults, 1)
-  let previousY = y,
-    previousZ = z,
-    moving = 0,
-    roller = 0
-  for (let i = 0; i < 100 && !game.robots[0].held; i++) {
-    tick()
-    const pieces = sliding()
-    expect(sliding()).toEqual(pieces)
-    if (!pieces.length) continue
-    expect(pieces.length).toBe(2)
-    const [blue, red] = pieces
-    expect(blue.x).toBeCloseTo(x)
-    expect(red.x).toBeCloseTo(reflect(x, 3))
-    expect(red.z).toBeCloseTo(blue.z)
-    expect(red.y).toBeCloseTo(blue.y)
-    expect(blue.y).toBeLessThanOrEqual(previousY)
-    expect(blue.z).toBeLessThanOrEqual(previousZ)
-    if (blue.y < previousY) moving++
-    previousY = blue.y
-    previousZ = blue.z
-    roller = Math.max(roller, game.robots[0].rollerAngle ?? 0)
+test('both stations bring one cone each, which slides into the wheels by itself', () => {
+  const { game, tick, cones } = setup(0, 3)
+  const heights = new Map<number, number>()
+  let sliding = 0
+  for (let k = 0; k < 330 && !(game.robots[0].held && game.robots[3].held); k++) {
+    tick(1)
+    for (const p of cones()) {
+      if (p.by !== undefined) continue
+      const last = heights.get(p.id)
+      if (last !== undefined && p.at[1] < last - 1e-4) sliding++
+      heights.set(p.id, p.at[1])
+      expect(
+        Math.min(Math.abs(p.at[0] - LOW_X), Math.abs(p.at[0] - reflect(LOW_X, 3))),
+      ).toBeLessThan(0.2)
+    }
   }
-  expect(moving).toBeGreaterThan(30)
-  expect(roller).toBeGreaterThan(6)
-  expect(previousY).toBeCloseTo(feedPoint(defaults, 0)[1], 2)
-  expect(game.robots[0].held).toBe('cone')
-  expect(game.robots[3].held).toBe('cone')
-  expect(sliding()).toHaveLength(0)
-  expect(game.floor).toHaveLength(8)
-})
+  for (const i of [0, 3]) {
+    expect(game.robots[i].held).toBe('cone')
+    expect(heights.has(game.world.robots[i].held[0].id)).toBe(true)
+  }
+  expect(sliding).toBeGreaterThan(20)
+}, 20000)
 
-test('a stowed receiver misses the released cone and it lands on the carpet', () => {
-  const { game, seats, tick, sliding } = setup(0)
-  for (let i = 0; i < 90 && !game.robots[0].rollerAngle; i++) tick()
-  expect(game.robots[0].rollerAngle).toBeGreaterThan(0)
-  seats[0].operator = bit('stow')
-  for (let i = 0; i < 105; i++) tick()
-  expect(game.robots[0].held).toBeNull()
-  expect(game.floor.filter((p) => p.piece === 'cone')).toHaveLength(5)
-  expect(sliding()).toHaveLength(0)
-})
+test('if the hand is taken away the cone comes down to the carpet', () => {
+  const { game, seats, tick, cones } = setup(0)
+  let released: number | undefined
+  for (let k = 0; k < 330 && released === undefined; k++) {
+    tick(1)
+    released = cones().find((p) => game.world.get(p.id)!.gate === undefined)?.id
+  }
+  expect(released).toBeDefined()
+  // Stow and drive off as the player lets go.
+  seats[0] = { driver: { ...seats[0].driver!, align: false, right: 1 }, operator: bit('stow') }
+  tick(220)
+  // An open hand can still catch something else, so ask about this cone.
+  expect(game.world.get(released!)!.holder).toBeUndefined()
+  expect(game.world.get(released!)!.position[1]).toBeLessThan(0.3)
+  expect(game.floor.map((p) => p.id)).toContain(released!)
+}, 20000)
 
 test('arm compliance responds to acceleration, freezes on pause, resets on seeks and leaves commands untouched', () => {
-  const b = new TeamGame().robots[1]
-  const q = b.q.slice()
+  const b = carbonGame().robots[1]
+  const joints = b.joints.slice()
+  const q = joints.map((v) => (v * 180) / Math.PI)
   const arm = new ArmFlex()
   const data = Array.from({ length: 48 }, (_, i) => {
     b.x -= i < 15 ? 0.003 * i : 0
@@ -78,6 +73,9 @@ test('arm compliance responds to acceleration, freezes on pause, resets on seeks
   expect(data.some((sample) => Math.abs(sample.sway) > 0.001)).toBe(true)
   expect(data.some((sample) => Math.abs(sample.q[0] - q[0]) > 0.05)).toBe(true)
   expect(arm.update(47 / 30, b)).toEqual(data.at(-1)!)
-  expect(arm.update(0, b).q.slice(0, 3)).toEqual(q.slice(0, 3))
-  expect(b.q).toEqual(q)
+  arm
+    .update(0, b)
+    .q.slice(0, 3)
+    .forEach((v, k) => expect(v).toBeCloseTo(q[k], 9))
+  expect(b.joints).toEqual(joints)
 })

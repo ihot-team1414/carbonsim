@@ -7,7 +7,8 @@ test('the game benchmark enables teammates by default and retains cases in solo 
   expect(coordinated.teammateScoring).toBe(true)
   expect(gameOptions(['--allies=1', '--pickup=shelf', '1414:6:0'])).toEqual(coordinated)
   expect(gameOptions(['--pickup=shelf', '--allies=0', '1414:6:0'])).toEqual({
-    ...coordinated, teammateScoring: false,
+    ...coordinated,
+    teammateScoring: false,
   })
   expect(() => gameOptions(['--allies=2'])).toThrow('Choose --allies=0 or --allies=1')
 })
@@ -51,11 +52,11 @@ test('seeking through overlapping handoffs shows exactly the seated pieces', () 
   expect(clock.read(0.5).pieces).toBe(1)
   expect(clock.read(0).pieces).toBe(0)
   clock.advance(8) // missed pickup
-  expect(clock.read(4.74, 6, 4.75).pieces).toBe(1)
-  expect(clock.read(4.75, 6, 4.75)).toMatchObject({ pieces: 2, average: 12.25, last: 12.25 })
+  expect(clock.read(4.74, [6, 4.75]).pieces).toBe(1)
+  expect(clock.read(4.75, [6, 4.75])).toMatchObject({ pieces: 2, average: 12.25, last: 12.25 })
   clock.record(6, 4.75)
   clock.record(6, 6)
-  expect(clock.read(6, 6, 4.75)).toMatchObject({ pieces: 2, average: 12.25, remaining: 113.75 })
+  expect(clock.read(6, [6, 4.75])).toMatchObject({ pieces: 2, average: 12.25, remaining: 113.75 })
   clock.reset(6)
   clock.advance(6)
   expect(clock.read(0)).toEqual(periodStats([], 0))
@@ -83,16 +84,16 @@ test('a full alliance grid clears node reservations, keeping only 1414 on the ma
     clock.nextGrid()
     expect(clock.read(0)).toEqual(periodStats([8, 22], 23))
     clock.advance(9) // a retry before a new score on the same node
-    expect(clock.read(4.9, 2, 5)).toMatchObject({ pieces: 2, last: 14 })
+    expect(clock.read(4.9, [2, 5])).toMatchObject({ pieces: 2, last: 14 })
     clock.record(2, 5)
     clock.record(2, 7)
-    expect(clock.read(6, 2, 5)).toEqual(periodStats([8, 22, 37], 38))
+    expect(clock.read(6, [2, 5])).toEqual(periodStats([8, 22, 37], 38))
     clock.advance(103)
     clock.nextGrid()
     expect(clock.read(0)).toMatchObject({ period: 1, pieces: 3, last: 15, average: 14.5 })
-    expect(clock.read(1, 2, 1)).toMatchObject({ period: 2, pieces: 1, previous: 3 })
+    expect(clock.read(1, [2, 1])).toMatchObject({ period: 2, pieces: 1, previous: 3 })
     restore()
-    expect(clock.read(2, 2, 1)).toEqual(periodStats([8, 22], 25))
+    expect(clock.read(2, [2, 1])).toEqual(periodStats([8, 22], 25))
   }
   clock.reset(17)
   clock.advance(17)
@@ -138,7 +139,7 @@ test('replaying a previous cycle restores the period, including a still bouncing
   clock.advance(134)
   clock.record(3, 1.2)
   const previous = clock.bookmark()
-  const before = [0, 1, 1.25, 13].map((t) => clock.read(t, 4, 12))
+  const before = [0, 1, 1.25, 13].map((t) => clock.read(t, [4, 12]))
   expect(before[1]).toMatchObject({ period: 1, pieces: 2, remaining: 0 })
   expect(before[2]).toMatchObject({ period: 2, pieces: 1, previous: 2 })
   expect(before[3].average).toBeCloseTo(10.8)
@@ -150,7 +151,7 @@ test('replaying a previous cycle restores the period, including a still bouncing
     expect(clock.read(10).pieces).toBe(3)
     clock.reset()
     previous()
-    expect([0, 1, 1.25, 13].map((t) => clock.read(t, 4, 12))).toEqual(before)
+    expect([0, 1, 1.25, 13].map((t) => clock.read(t, [4, 12]))).toEqual(before)
     expect(clock.read(30).pieces).toBe(1)
   }
 })

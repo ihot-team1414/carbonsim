@@ -10,8 +10,9 @@ import {
   extent,
   RAD,
 } from './kinematics'
-import { throwFor } from './cubeThrow'
+import { throwFor, type Flight } from './rollouts'
 import type { Base } from './physics'
+import { onStation } from './terrain'
 
 const { cos, sin, atan2, hypot, abs, PI, round } = Math
 const turn = (angle: number) => atan2(sin(angle), cos(angle))
@@ -25,15 +26,15 @@ export function intercept(
   seed: number | undefined,
   from: Base,
   error = 0,
-  flight = throwFor(seed),
+  flight: Flight = throwFor(seed),
   parked?: Parked[],
 ) {
   const { x, z } = flight.landing
-  const rest = flight.at(flight.duration).cargoYaw
+  const rest = flight.yaw
   const preferred = from.x < x ? 0 : PI
   // Meet an incoming cube with an extended intake. An already deflected
   // cube can be pinned against a rail, so retain the tighter rescue reach.
-  const distance = 'hits' in flight ? 0.85 : 1.03
+  const distance = flight.seen ? 0.85 : 1.03
   let best: (Base & { face: number; reach: number }) | undefined
   let cost = Infinity
   for (let i = -2; i <= 2; i++) {
@@ -54,7 +55,7 @@ export function intercept(
         // A second robot can pin a face right against the rail. With
         // little lateral room, let the pocket draw it the last few mm.
         // Reserve the part of its compression already used by the skew.
-        if ('hits' in flight && v > 0 && (abs(u) < 1e-6 || abs(slip + over / u) > 0.144)) {
+        if (flight.seen && v > 0 && (abs(u) < 1e-6 || abs(slip + over / u) > 0.144)) {
           // The 8 mm planning margin can narrow to 1.5 mm when pinned.
           over = Math.max(0, over - 0.0065)
           const available = grip('cube') * (1 - abs(sin(yaw - heading))) - CUBE_GAP / 2 - 0.00025
@@ -70,6 +71,7 @@ export function intercept(
       const bx = x - (distance + setback) * u + slip * v
       const bz = z - (distance + setback) * v - slip * u
       if (!fieldClear(bx, bz, extent(yaw) + 0.016)) continue
+      if (flight.seen && onStation(bx, bz, yaw)) continue
       // A different face of the same cube can leave us room to turn
       // away from a robot that has closed the loading lane.
       if (

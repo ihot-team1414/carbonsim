@@ -1,38 +1,46 @@
 import { test, expect } from 'bun:test'
-import { TeamGame, names, side, dock, reflect, type Crew } from '../src/2023/team/game'
 import { bit, idle } from '../src/2023/team/controls'
-import { chute, shelves, shelfReach, gridGoal, settled } from '../src/2023/team/alignment'
-import { HIGH_X, fk } from '../src/2023/motion'
+import {
+  chuteGoal,
+  floorGoal,
+  gridGoal,
+  settled,
+  shelfGoal,
+  type Goal,
+} from '../src/2023/team/alignment'
+import { carbon } from '../src/2023/pieces/carbon'
+import type { Piece } from '../src/2023/kinematics'
+import { robots } from '../src/2023/robots'
+import { names, TeamGame } from '../src/2023/team/game'
 import { Session } from '../src/2023/team/session'
+import { clearFloor, crewed, short } from './teamSetup'
 
+/** One driver with an AI operator. Everybody else has their hands off. */
 function practice(index: number) {
-  const game = new TeamGame()
-  const seats: Crew[] = names.map(() => ({ driver: idle().drive, operator: 0 }))
+  const { game, seats, tick } = crewed()
   seats[index].operator = undefined
-  const b = game.robots[index]
-  const drive = seats[index].driver!
-  function tick(n: number) {
-    for (let j = 0; j < n; j++) game.step(1 / 60, seats)
-  }
-  return { game, b, seats, drive, tick }
+  return { game, b: game.robots[index], seats, drive: seats[index].driver!, tick }
 }
+const home = (i: number, piece: Piece) =>
+  gridGoal(i, { 0: 8, 1: 4, 3: 0, 4: 4 }[i]!, piece, carbon)!
 
 test('RB closes a small grid offset under power, releasing it or braking gives control back', () => {
   const { game, b, drive, tick } = practice(1)
-  b.x -= 0.36
-  b.z += 0.14
+  const goal = home(1, 'cube')
+  game.place(1, short(goal, 0.36, 0.14), 'cube')
+  const start = b.x
   tick(90)
   expect(b.held).toBe('cube')
-  expect(b.x).toBeCloseTo(dock - 0.36)
+  expect(b.x).toBeCloseTo(start)
   drive.align = true
   tick(1)
   expect(b.alignment).toContain('Aligning')
-  expect(b.vx).toBeGreaterThan(0)
-  expect(b.vx).toBeLessThan(0.2)
+  expect(Math.hypot(b.vx, b.vz)).toBeGreaterThan(0)
+  expect(Math.hypot(b.vx, b.vz)).toBeLessThan(0.25)
   drive.align = false
   tick(14)
   expect(b.vx).toBeCloseTo(0)
-  expect(b.x).toBeLessThan(dock - 0.32)
+  expect(Math.abs(b.x - start)).toBeLessThan(0.05)
   drive.align = true
   drive.lock = true
   tick(12)
@@ -42,142 +50,154 @@ test('RB closes a small grid offset under power, releasing it or braking gives c
   tick(8)
   expect(b.vx).toBeLessThan(-0.6)
   drive.forward = 0
-  tick(155)
-  expect(game.grids[0].scores.get(4)?.piece).toBe('cube')
+  tick(330)
+  expect(game.grids[0].scores.get(4)).toBe('cube')
 })
 
 test('the AI closes offset floor approaches with both pieces and mirrored headings', () => {
   for (const i of [0, 1, 3, 4])
-    for (const lateral of [-0.26, 0.26]) {
+    for (const lateral of [-0.2, 0.2]) {
       const { game, b, drive, tick } = practice(i)
-      const piece = b.held!
-      b.held = null
-      b.x = -5
-      b.z = lateral
-      b.yaw = (i < 3 ? Math.PI : 0) + 0.25
-      game.floor = [{ x: b.x - side(i) * 1.1, z: 0, piece }]
+      const piece = i % 3 ? 'cube' : 'cone'
+      clearFloor(game)
+      const spot = { x: -5.2, z: 2.6 }
+      const id = game.world.add(piece, {
+        position: [spot.x, piece === 'cube' ? 0.121 : 0, spot.z],
+      })
+      const goal = floorGoal({ id, piece, ...spot }, i < 3 ? Math.PI : 0, carbon)!
+      game.place(i, short(goal, 0.35, lateral, 0.2))
       drive.align = true
-      tick(105)
-      expect(b.held).toBe(piece)
-      expect(game.floor.length).toBe(0)
+      tick(230)
+      expect(b.held, `${piece} by ${i}`).toBe(piece)
+      expect(game.world.robots[i].held[0].id).toBe(id)
+      expect(game.floor.map((p) => p.id)).not.toContain(id)
     }
-})
+}, 30000)
 
 test('both loading stations accept a coarse approach, never an intake pointed away', () => {
   for (const i of [1, 4])
-    for (const bay of [0, 1, 2]) {
+    for (const [goal, piece] of [
+      [shelfGoal(i, 'cone', carbon), 'cone'],
+      [shelfGoal(i, 'cube', carbon), 'cube'],
+      [chuteGoal(i, carbon), 'cone'],
+    ] as [Goal | undefined, Piece][]) {
       const { game, b, drive, tick } = practice(i)
-      const single = bay === 2
-      b.held = null
-      b.x = reflect((single ? chute.x : HIGH_X - 0.133 + shelfReach) + 0.22, i)
-      b.z = (single ? chute.z : shelves[bay]) + (bay === 0 ? 0.21 : -0.21)
-      b.yaw = (single ? Math.PI / 2 : i === 1 ? Math.PI : 0) + 0.18
-      game.floor = []
+      clearFloor(game)
+      game.place(i, short(goal!, 0.35, 0.18, 0.18))
       drive.align = true
-      tick(98)
-      expect(b.held).toBe(bay === 1 ? 'cube' : 'cone')
+      tick(300)
+      expect(b.held, `${goal!.task} ${piece} by ${i}`).toBe(piece)
     }
-  const { b, tick, drive, game } = practice(1)
-  b.held = null
-  b.x = -5
-  b.z = 0
-  b.yaw = 0
-  game.floor = [{ piece: 'cube', x: -5.8, z: 0 }]
+  const { game, b, tick, drive } = practice(1)
+  clearFloor(game)
+  game.world.add('cube', { position: [-5.8, 0.121, 2.6] })
+  game.place(1, { x: -5, z: 2.6, yaw: 0 })
   drive.align = true
   tick(90)
   expect(b.held).toBeNull()
   expect(b.x).toBe(-5)
-})
+}, 30000)
 
-test('the projected tip, chassis speed, yaw and range must all settle to place', () => {
+test('distance, chassis speed, yaw and the place of the piece must all settle to release', () => {
   for (const i of [0, 1, 3, 4]) {
     const { game, b, drive, tick } = practice(i)
-    const id = i === 0 ? 8 : i === 3 ? 0 : 4
-    const piece = b.held!
-    const goal = gridGoal(i, id, piece)
-    b.z += i % 3 === 1 ? 0.11 : 0.055
+    const piece: Piece = i % 3 ? 'cube' : 'cone'
+    const goal = home(i, piece)
+    game.place(i, short(goal, 0, i % 3 ? 0.11 : 0.055), piece)
     tick(110)
     expect(b.held).toBe(piece)
-    const reach = fk(b.q, piece).x
-    expect(settled(b, goal, reach)).toBe(false)
-    const ready = { ...b, ...goal }
-    expect(settled(ready, goal, reach)).toBe(true)
-    expect(settled({ ...ready, omega: 0.18 }, goal, reach)).toBe(false)
-    expect(settled({ ...ready, vz: 0.2 }, goal, reach)).toBe(false)
-    expect(settled({ ...ready, x: b.x - 0.04 }, goal, reach)).toBe(false)
-    expect(settled({ ...ready, yaw: b.yaw + 0.05 }, goal, reach)).toBe(false)
+    expect(settled(b, goal)).toBe(false)
+    const ready = { ...b, x: goal.x, z: goal.z, yaw: goal.yaw }
+    expect(settled(ready, goal)).toBe(true)
+    // A piece that sits off centre in the hand moves the place to stop.
+    expect(settled(ready, goal, 0.07)).toBe(false)
+    expect(settled({ ...ready, omega: 0.18 }, goal)).toBe(false)
+    expect(settled({ ...ready, vz: 0.2 }, goal)).toBe(false)
+    expect(settled({ ...ready, x: ready.x - 0.04 }, goal)).toBe(false)
+    expect(settled({ ...ready, yaw: ready.yaw + 0.05 }, goal)).toBe(false)
     drive.align = true
-    tick(145)
-    expect(game.grids[Math.floor(i / 3)].scores.get(id)?.piece).toBe(piece)
+    tick(330)
+    expect(game.grids[Math.floor(i / 3)].scores.get(goal.id!)).toBe(piece)
   }
-})
+}, 30000)
 
 test('a human operator keeps release authority and the requested height through alignment', () => {
   const { game, b, drive, seats, tick } = practice(1)
-  b.x -= 0.28
-  b.z += 0.19
+  const goal = gridGoal(1, 13, 'cube', carbon)!
+  game.place(1, short(goal, 0.28, 0.19), 'cube')
   seats[1].operator = bit('mid')
   drive.align = true
-  tick(125)
+  tick(150)
   expect(b.held).toBe('cube')
-  expect(b.x).toBeCloseTo(dock)
-  expect(b.z).toBeCloseTo(0)
+  expect(Math.abs(b.x - goal.x)).toBeLessThan(0.06)
+  expect(Math.abs(b.z - goal.z)).toBeLessThan(0.08)
   expect(game.frame().coach[0].calls[1]?.id).toBe(13)
   seats[1].operator = bit('place')
-  tick(75)
-  expect(game.grids[0].scores.get(13)?.piece).toBe('cube')
+  tick(200)
+  expect(game.grids[0].scores.get(13)).toBe('cube')
 })
 
 test('a driver can drop a moving piece anywhere without scoring or instantly recapturing it', () => {
   for (const i of [0, 1, 3, 4]) {
     const { game, b, drive, tick } = practice(i)
-    const piece = b.held
-    game.floor = []
-    Object.assign(b, { x: -5, z: 0, yaw: 0, vx: 0.8, vz: 0.7 })
+    const piece: Piece = i % 3 ? 'cube' : 'cone'
+    clearFloor(game)
+    game.place(i, { x: -5.6, z: 2.3, yaw: 0 }, piece)
+    const { id } = game.world.robots[i].held[0]
+    // One press is enough. The arm swings out over the bumper and lets go.
     drive.drop = true
-    tick(1)
-    expect(b.held).toBeNull()
-    expect(game.floor).toHaveLength(0)
-    const airborne = game.frame().pieces[0]
-    expect(airborne.y).toBeGreaterThan(0.5)
+    drive.forward = 0.2
+    tick(2)
     drive.drop = false
-    tick(100)
-    expect(game.floor).toHaveLength(1)
-    expect(game.floor[0].piece).toBe(piece)
-    expect(game.floor[0].x).toBeGreaterThan(airborne.x)
-    expect(game.floor[0].z).toBeGreaterThan(0.1)
+    tick(70)
+    expect(b.held).toBeNull()
+    expect(b.status).toBe('Dropped')
+    drive.forward = 0
+    tick(200)
+    const landed = game.world.get(id)!
+    expect(landed.position[1]).toBeLessThan(0.3)
+    expect(landed.kind).toBe(piece)
     expect(b.held).toBeNull()
     expect(game.frame().scores).toEqual([0, 0])
   }
-})
+}, 30000)
 
 test('the driver drop wins over operator release even at a perfectly aligned high node', () => {
   const { game, seats, b, drive, tick } = practice(1)
+  game.place(1, short(home(1, 'cube'), 0.45), 'cube')
   seats[1].operator = bit('high')
-  tick(85)
+  tick(60)
+  expect(b.held).toBe('cube')
   seats[1].operator = bit('place')
   drive.drop = true
-  tick(100)
+  tick(3)
+  // Out of the wheels at once, lined up or not, and nobody waits for a score.
   expect(b.held).toBeNull()
-  expect(game.grids[0].scores.size).toBe(0)
-  expect(game.floor.filter((p) => p.source === undefined)).toHaveLength(9)
+  expect(b.status).toBe('Dropped')
+  expect(game.frame().coach[0].calls[1]?.pending).toBeFalsy()
 })
+
 test('a fresh align request can recover a deliberate outtake', () => {
   const { game, b, drive, tick } = practice(1)
-  game.floor = []
-  Object.assign(b, { x: -5, z: 0, yaw: 0 })
+  clearFloor(game)
+  game.place(1, { x: -6.4, z: 2.6, yaw: 0 }, 'cube')
+  const { id } = game.world.robots[1].held[0]
   drive.drop = true
   tick(2)
   drive.drop = false
-  tick(90)
+  tick(260)
   expect(b.held).toBeNull()
-  const item = game.floor[0]
+  const item = game.floor.find((p) => p.id === id)!
   expect(item.piece).toBe('cube')
+  // Turn to it, then ask.
+  const goal = floorGoal(item, 0, carbon)!
+  game.place(1, short(goal, 0.35))
   drive.align = true
-  tick(100)
+  tick(230)
   expect(b.held).toBe('cube')
-  expect(game.floor.includes(item)).toBe(false)
+  expect(game.world.robots[1].held[0].id).toBe(id)
 })
+
 test('a remote operator cannot drop for the driver', () => {
   const s = new Session()
   s.receive(1, { seat: 2 }, 0)
@@ -188,7 +208,43 @@ test('a remote operator cannot drop for the driver', () => {
   s.receive(2, drop, 0)
   s.advance(100, 0.1)
   expect(s.game.robots[1].held).toBe('cube')
-  s.receive(1, drop, 100)
-  s.advance(200, 0.1)
+  for (let t = 100; t < 1300; t += 100) {
+    s.receive(1, drop, t)
+    s.advance(t + 100, 0.1)
+  }
   expect(s.game.robots[1].held).toBeNull()
 })
+
+test('Align sees a floor pickup through, and does not chase a piece it already has', () => {
+  const lean = -(Math.PI / 2 + 0.25) / 2
+  for (const spec of [carbon, robots[2910]])
+    for (const [kind, lying] of [
+      ['cube', false],
+      ['cone', false],
+      ['cone', true],
+    ] as const)
+      for (const operator of spec === carbon && kind === 'cone'
+        ? [undefined, bit('cone')]
+        : [undefined]) {
+        const { game, seats, tick } = crewed(
+          new TeamGame(names.map((_, i) => (i === 1 ? spec : carbon))),
+        )
+        clearFloor(game)
+        const item = game.world.add(kind, {
+          position: [-5.3, kind === 'cube' ? 0.121 : lying ? 0.112 : 0, 2.6],
+          rotation: lying ? [0, 0, Math.sin(lean), Math.cos(lean)] : undefined,
+        })
+        const spot = { id: item, piece: kind, x: -5.3, z: 2.6, point: lying ? 0 : undefined }
+        const goal = floorGoal(spot, Math.PI, game.world.robots[1].spec)!
+        game.place(1, short(goal, 0.7, 0.05, 0.03))
+        const b = game.robots[1]
+        b.mode = kind
+        seats[1] = { driver: { ...seats[1].driver!, align: true }, operator }
+        tick(200)
+        const name = `${spec.id}, ${lying ? 'lying ' : ''}${kind}, ${operator ? 'operator' : 'AI'}`
+        expect(game.world.robots[1].held[0]?.id, name).toBe(item)
+        // It stops where the run ends, with the piece in hand.
+        expect(Math.hypot(b.x - goal.x, b.z - goal.z), name).toBeLessThan(0.45)
+        game.world.free()
+      }
+}, 30000)

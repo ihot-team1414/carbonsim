@@ -183,3 +183,7 @@ export function terrainPose(x: number, z: number, yaw: number, shared?: number[]
   }
   return { height, pitch, roll, tilts, surface }
 }
+
+/** Whether a wheel would stand on a charge station. No hand goes out from there. */
+export const onStation = (x: number, z: number, yaw: number) =>
+  terrainPose(x, z, yaw).surface === 'charge station'

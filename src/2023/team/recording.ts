@@ -1,16 +1,73 @@
-import type { Frame, ScoredPiece } from './game'
+import type { Frame, LostPiece, Robot, ScoredPiece } from './game'
 import type { Snapshot } from './session'
 import { cleanName } from '../../../shared/multiplayer/name.js'
+import { decodeFrames, encodeFrames, pack, unpack } from './wire.js'
 
 export type Person = { id: number; name: string }
 export type Roster = { time: number; teams: number[]; seats: (Person | null)[] }
+/** Version 1 came before the shared physics engine. Its pieces have no IDs, and
+ *  every robot is described by Carbon's arm. */
 export type Tape = {
-  version: 1
+  version: 1 | 2
   id: string
   started: number
   rosters: Roster[]
   frames: Frame[]
   plays: ScoredPiece[]
+  losses: LostPiece[]
+}
+/** A piece in a version 1 frame. */
+export type OldPiece = {
+  piece: 'cone' | 'cube'
+  x: number
+  y: number
+  z: number
+  roll: number
+  yaw?: number
+  orientation?: [number, number, number, number]
+}
+type OldFrame = Omit<Frame, 'pieces' | 'robots'> & {
+  pieces: OldPiece[]
+  robots: (Omit<Robot, 'design' | 'joints'> & { q: [number, number, number, number, number] })[]
+}
+/** Read any stored recording. Throws if it is not one. */
+export function openTape(data: unknown): Tape {
+  const tape = data as Tape
+  if (!tape || !Array.isArray(tape.frames) || !Array.isArray(tape.plays))
+    throw Error('Unsupported replay')
+  if (tape.version === 2)
+    return {
+      ...tape,
+      losses: tape.losses ?? [],
+      frames: decodeFrames(tape.frames, 256).map(unpack),
+    }
+  if (tape.version !== 1) throw Error('Unsupported replay')
+  const frames = (tape.frames as unknown as OldFrame[]).map(
+    ({ pieces, robots, ...frame }): Frame => ({
+      ...frame,
+      pieces: [],
+      old: pieces,
+      robots: robots.map((b) => ({
+        ...b,
+        design: '',
+        joints: b.q.slice(0, 3).map((v) => (v * Math.PI) / 180),
+      })),
+    }),
+  )
+  return { ...tape, frames, losses: [] }
+}
+/** What to store or send. Pass it to JSON.stringify. */
+export function storedTape({ frames, ...tape }: Tape) {
+  return { ...tape, frames: [...encodeFrames(frames)] }
+}
+/** Plays whose piece was still in its node at the end. */
+export function standing({ plays, losses }: Pick<Tape, 'plays' | 'losses'>) {
+  return plays.filter(
+    (p) =>
+      !losses.some(
+        (l) => l.time >= p.time && l.side === p.side && l.node === p.node && l.item === p.item,
+      ),
+  )
 }
 
 export function playerLabel(snapshot: Snapshot, id: number) {
@@ -23,12 +80,13 @@ export class Recorder {
   readonly tape: Tape
   constructor(s: Snapshot) {
     this.tape = {
-      version: 1,
+      version: 2,
       id: s.matchId!,
       started: Date.now(),
       frames: [],
       rosters: [],
       plays: [],
+      losses: [],
     }
     this.roster(s)
     this.capture(s.frame)
@@ -54,11 +112,19 @@ export class Recorder {
     this.tape.rosters.push(next)
   }
   capture = (frame: Frame) => {
-    this.tape.frames.push(structuredClone(frame))
+    // Keep what a replay will show, rounded the same way.
+    this.tape.frames.push(unpack(pack(frame)))
   }
-  finish(frame: Frame, plays: ScoredPiece[]) {
+  finish(frame: Frame, plays: readonly ScoredPiece[], losses: readonly LostPiece[]) {
     this.capture(frame)
-    this.tape.plays = plays.slice()
+    // Rounded like the frames, so a play and the frame it shows in still agree.
+    const tidy = (time: number) => Math.round(time * 1e5) / 1e5
+    this.tape.plays = plays.map((p) => ({
+      ...p,
+      time: tidy(p.time),
+      release: tidy(p.release),
+    }))
+    this.tape.losses = losses.map((l) => ({ ...l, time: tidy(l.time) }))
     return this.tape
   }
 }
@@ -101,6 +167,7 @@ export type Stint = {
 
 export function summarize(tape: Tape) {
   const last = tape.frames.at(-1)!
+  const plays = standing(tape)
   const stints: Stint[] = []
   // Continue a stint through changes to *other* seats. Equal usernames are
   // never an identity key. Driver and operator share credit for a single play.
@@ -141,7 +208,9 @@ export function summarize(tape: Tape) {
   for (const stint of stints) {
     const index = stint.seat >> 1
     // A seat change at the same tick as a release occurs after that step.
-    for (const play of tape.plays) {
+    for (const play of plays) {
+      // Pushing a piece onto the other grid earns nobody a point here.
+      if (play.side !== undefined && play.side !== Math.floor(index / 3)) continue
       if (play.robot !== index || play.release <= stint.start || play.release > stint.end) continue
       stint.pieces++
       stint.points += play.points

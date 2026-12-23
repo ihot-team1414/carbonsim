@@ -153,8 +153,7 @@ export function recoveryPath(
   const blocks: Box[] = []
   for (const obstacle of fixed) {
     const box = expandBox(obstacle, r + 0.13)
-    if (intersects(a, a, box) || intersects(b, b, box))
-      blocks.push(expandBox(obstacle, r - 1e-6))
+    if (intersects(a, a, box) || intersects(b, b, box)) blocks.push(expandBox(obstacle, r - 1e-6))
     else blocks.push(box)
   }
   let blocked = false
@@ -190,6 +189,14 @@ export function restoreLine(a: Pose, data: DriveSpline) {
   return { interpolate, speed, minTime: data.minTime, data }
 }
 
+// A ramp taken fast heaves the chassis at up to 10 g, more than the wheels can
+// hold a cone against. The cable bump is over too soon to matter.
+export const rampSpeed = 1.45
+const rampLimit = (x: number, z: number) =>
+  stations.some((s) => Math.abs(x - s.x) < s.halfLength + 0.5 && Math.abs(z - s.z) < s.halfWidth)
+    ? rampSpeed
+    : Infinity
+
 // A traffic search can time the same drive repeatedly with different
 // forecasts and arm moves. Reuse only the static field spline. The caller
 // still solves the heading, avoidance and motor loads on every attempt.
@@ -201,13 +208,15 @@ export function lanePath(
   choice = 0,
   seed = 0,
   parked?: Parked[],
+  /** Carrying something that a ramp taken at speed would throw out. */
+  gentle = false,
 ) {
   const from: Point = [a[3], a[4]],
     to: Point = [b[3], b[4]]
-  const key = seed && !parked ? [...from, ...to, straight, choice, seed].join('/') : ''
+  const key = seed && !parked ? [...from, ...to, straight, choice, seed, gentle].join('/') : ''
   let line = key ? recentLines.get(key) : undefined
   if (!line) {
-    line = selectLine(from, to, straight, choice, seed, parked)
+    line = selectLine(from, to, straight, choice, seed, parked, gentle)
     if (!line) return
     if (key) {
       if (recentLines.size >= 32) recentLines.delete(recentLines.keys().next().value!)
@@ -226,7 +235,9 @@ function selectLine(
   choice: number,
   seed: number,
   parked?: Parked[],
+  gentle = false,
 ) {
+  const limit = gentle ? rampLimit : undefined
   const blocks: Box[] = []
   // The measured start can lie inside the extra turning allowance.
   // Leave an exit face there and check the actual rotated bumpers
@@ -244,7 +255,7 @@ function selectLine(
   // tight bend around two bumper corners. Dense controls keep the
   // rounded spline on its side of both corners. Time it at full load.
   const tight = parked?.some((b) => b.x > entranceX)
-  const reference = timeLine(pts, blocks, 0, 1, 100, tight ? 0.08 : 0.32)
+  const reference = timeLine(pts, blocks, 0, 1, 100, tight ? 0.08 : 0.32, limit)
   if (parked || !seed || distance < 3) return reference
 
   // Compare the actual curvature-limited times. The shortest polyline can
@@ -253,18 +264,19 @@ function selectLine(
   const budget = reference.minTime * 1.045
   const atPace = (p: typeof reference) => p.crossing >= 2.8
   function consider(guide: Point[], obstacles: Box[], scale = 1) {
-    let path = timeLine(guide, obstacles, seed, scale)
+    let path = timeLine(guide, obstacles, seed, scale, 100, 0.32, limit)
     // Give a close alternative a second pass if every crossing so far
     // requires heavy braking. Admit it only if it then meets both targets.
     const over = path.minTime > budget
     if (over && (choice || path.minTime > budget * 1.05 || candidates.some(atPace))) return
     if (over || !atPace(path)) {
-      const wider = timeLine(guide, obstacles, seed, scale, 500)
+      const wider = timeLine(guide, obstacles, seed, scale, 500, 0.32, limit)
       if (wider.minTime <= path.minTime && wider.crossing > path.crossing) path = wider
     }
     if (path.minTime <= budget && (!over || atPace(path))) candidates.push(path)
   }
-  const lanes = !choice && canChooseLane(from[0], to[0]) ? [2, 3, 4] : [choice]
+  const open = gentle ? [2, 3] : [2, 3, 4]
+  const lanes = !choice && canChooseLane(from[0], to[0]) ? open : [choice]
   for (const lane of lanes) {
     // When cutting diagonally onto a ramp, allow for the rotating corner
     // of the bumper as the time spline rounds the end of a guard.
@@ -289,7 +301,15 @@ function selectLine(
 
 // The 2023 Einstein uninterrupted crossings peak at 4.33 m/s (median)
 // and 4.78 m/s (90th percentile). Leave module speed for steering.
-function timeLine(pts: Point[], blocks: Box[], seed: number, scale = 1, passes = 100, spacing = 0.32) {
+function timeLine(
+  pts: Point[],
+  blocks: Box[],
+  seed: number,
+  scale = 1,
+  passes = 100,
+  spacing = 0.32,
+  speedLimit?: (x: number, z: number) => number,
+) {
   const corner = BUMPER * (Math.SQRT2 - 1)
   // Leave 1–9 cm inside the cable-side wall even at maximum yaw.
   const cableMargin = seed ? corner + 0.01 + 0.08 * draw(seed, 84) : 0
@@ -298,6 +318,7 @@ function timeLine(pts: Point[], blocks: Box[], seed: number, scale = 1, passes =
   const radius = BUMPER - 1e-6
   return timedPath(pts, blocks, {
     maxSpeed: 4.62,
+    speedLimit,
     acceleration: PATH_ACCEL,
     forwardAcceleration: (speed) => (4.86 - speed) * 3.85,
     splineAcceleration: DRIVE_ACCEL - 0.02,

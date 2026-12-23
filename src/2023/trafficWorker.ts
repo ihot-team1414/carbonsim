@@ -1,3 +1,5 @@
+import { loadPhysics } from '../../shared/physics/rigid'
+import { packTape, unpackTape, type PackedTape, type Tape } from './pieceField'
 import { nextDelivery } from './variation'
 import { brakeFrom, type brakeReading } from './braking'
 import { planReplacement, type replacementCue } from './recovery'
@@ -23,6 +25,8 @@ export type Job = {
   retract?: number
   retractFinal?: Pose
   scores: Map<number, Placement>
+  /** False on an empty field. */
+  traffic: boolean
   recording: string
   replace: number
   teammateScoring?: boolean
@@ -45,7 +49,8 @@ export type Result = {
 export type Reply = { id: number; result?: Result }
 
 type Frame = ContactData['frames'][number]
-type PackedContact = Omit<ContactData, 'times' | 'frames' | 'intents'> & {
+type PackedContact = Omit<ContactData, 'times' | 'frames' | 'intents' | 'tape'> & {
+  tape: PackedTape
   splitReach?: boolean
   steering?: Float64Array<ArrayBuffer>
   peers: number
@@ -55,7 +60,18 @@ type PackedContact = Omit<ContactData, 'times' | 'frames' | 'intents'> & {
 
 // Transfer the 180 Hz clock and all six rigid bodies in one buffer. Only
 // new impulses and split corner contacts need structured-cloned objects.
-export function packContact({ frames, times, intents, ...data }: ContactData): PackedContact {
+// Every stage of a run shares one tape. Pack it once, so that a structured
+// clone carries it once and all of them still share it on the other side.
+const packed = new WeakMap<Tape, PackedTape>()
+const unpacked = new WeakMap<PackedTape, Tape>()
+function once<A extends object, B>(cache: WeakMap<A, B>, key: A, make: (key: A) => B) {
+  let value = cache.get(key)
+  if (value === undefined) cache.set(key, (value = make(key)))
+  return value
+}
+
+export function packContact({ frames, times, intents, ...rest }: ContactData): PackedContact {
+  const data = { ...rest, tape: once(packed, rest.tape, packTape) }
   const peers = frames[0].peers.length
   const splitReach = frames.some((f) => f.reach)
   const samples = new Float64Array(frames.length * ((splitReach ? 4 : 2) + 8 * (1 + peers)))
@@ -113,8 +129,9 @@ export function unpackContact({
   events,
   steering,
   splitReach,
-  ...data
+  ...rest
 }: PackedContact): ContactData {
+  const data = { ...rest, tape: once(unpacked, rest.tape, unpackTape) }
   let offset = 0,
     event = 0,
     last: Frame['last']
@@ -173,7 +190,7 @@ export function unpackContact({
 export function solve(job: Job): Result | undefined {
   const recording = zebraMatches.find((m) => m.match === job.recording)
   if (!recording) return
-  const traffic = new Traffic(true, recording, job.replace, job.teammateScoring)
+  const traffic = new Traffic(job.traffic, recording, job.replace, job.teammateScoring)
   traffic.now = job.epoch
   if (job.agreement && !sameAgreement(job.agreement, traffic.agreement)) return
   const match = new Match(traffic.agreement)
@@ -182,16 +199,25 @@ export function solve(job: Job): Result | undefined {
   // movement from the scoring pose, without planning the previous drive.
   let brake
   if (job.retract !== undefined) {
-    const previous = plan(job.config, { mode: 'score', ...job.base })
-    brake = departure(previous, Math.max(previous.free, previous.stowed - job.retract))
-    if (!brake || Math.abs(brake.phase.end - job.retract) > 1e-8) return
-    brake.phase.end = job.retract
+    const { retract, base } = job
+    const previous = plan(job.config, { mode: 'score', ...base })
+    brake = departure(previous, Math.max(previous.free, previous.stowed - retract))
+    const tail = previous.phases.find((phase) => phase.name === 'Stow')?.tail
+    if (!brake || !tail || Math.abs(brake.phase.end - retract) > 1e-8) return
+    brake.phase.end = retract
+    // That plan stops in the middle of the lane. The robot stopped where its
+    // piece lined up, so carry the movement over to there.
+    const at = (t: number): Pose => {
+      const q = tail(retract - t)
+      return [q[0], q[1], q[2], base.x, base.z]
+    }
+    brake.phase.at = at
+    brake.final = at(retract)
     // Contact interpolation can move the final dock by one ulp. Keep
     // the measured endpoint for the spline and the exact preparation key.
     if (job.retractFinal) {
-      const { at, end } = brake.phase
       const final = (brake.final = job.retractFinal)
-      brake.phase.at = (t) => (t >= end ? final : at(t))
+      brake.phase.at = (t) => (t >= retract ? final : at(t))
     }
   }
   // A replacement uses the failed delivery's seed and the same freedom
@@ -216,7 +242,7 @@ export function solve(job: Job): Result | undefined {
     true,
     (data) => {
       for (const { contact, ...rest } of data)
-        attempts.push({ ...rest, contact: contact && packContact(contact) })
+        attempts.push({ ...rest, contact: packContact(contact) })
     },
     job.initial,
     targets,
@@ -238,7 +264,8 @@ if (
   'WorkerGlobalScope' in globalThis ||
   (globalThis as { Bun?: { isMainThread: boolean } }).Bun?.isMainThread === false
 ) {
-  self.onmessage = ({ data }: MessageEvent<Job>) => {
+  self.onmessage = async ({ data }: MessageEvent<Job>) => {
+    await loadPhysics()
     let result
     try {
       result = solve(data)
@@ -246,13 +273,11 @@ if (
       /* Auto will fall back to synchronous planning. */
     }
     const transfer: ArrayBuffer[] = []
-    for (const { contact, reaction } of result?.recording ?? []) {
-      if (contact) transfer.push(contact.samples.buffer)
-      if (contact?.steering) transfer.push(contact.steering.buffer)
-      if (contact?.wheelRequests) transfer.push(contact.wheelRequests.buffer)
-      if (contact?.trackingErrors) transfer.push(contact.trackingErrors.buffer)
-      if (reaction) transfer.push(reaction.observed.buffer)
-      if (reaction?.physical) transfer.push(reaction.physical.buffer)
+    for (const { contact } of result?.recording ?? []) {
+      transfer.push(contact.samples.buffer)
+      if (contact.steering) transfer.push(contact.steering.buffer)
+      if (contact.wheelRequests) transfer.push(contact.wheelRequests.buffer)
+      if (contact.trackingErrors) transfer.push(contact.trackingErrors.buffer)
     }
     self.postMessage({ id: data.id, result } satisfies Reply, { transfer })
   }

@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { layerShader } from './cloth'
+import { underLamps } from './ground'
 
 // Capture the real rails, carpet, grids and walls in the HDR lighting rig.
 // The fixed probe is prefiltered once. Projecting rays onto the arena box
@@ -66,7 +67,7 @@ export function arenaProbe(
       return
     seen.add(m)
     // Retain the difference between machined edges and the dull cast faces.
-    if (m.metalness >= 0.45) m.roughness = T.MathUtils.clamp(m.roughness * 0.87, 0.21, 0.36)
+    if (m.metalness >= 0.45) m.roughness = T.MathUtils.clamp(m.roughness, 0.22, 0.42)
     layerShader(m, 'arena', (shader) => {
       shader.uniforms.arenaMap = probe
       shader.uniforms.probeCenter = { value: origin }
@@ -148,6 +149,7 @@ export function createReflections(
   // program, since the probe's key would match the other clear-coated parts.
   surface.customProgramCacheKey = () => 'deck-mirror'
   surface.onBeforeCompile = (shader) => {
+    underLamps(shader)
     shader.vertexShader =
       'varying vec2 mirrorUv;\n' +
       shader.vertexShader.replace(
@@ -176,7 +178,12 @@ export function createReflections(
   }
   const frustum = new T.Frustum()
   const matrix = new T.Matrix4()
-  return function render(cameraEye: T.PerspectiveCamera, beauty: () => void) {
+  return function render(cameraEye: T.PerspectiveCamera, beauty: () => void, live = true) {
+    if (!live) {
+      weight.value = 0
+      beauty()
+      return
+    }
     cameraEye.updateMatrixWorld()
     deck.updateWorldMatrix(true, false)
     frustum.setFromProjectionMatrix(

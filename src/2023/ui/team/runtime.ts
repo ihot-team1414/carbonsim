@@ -1,6 +1,6 @@
 import { driveController } from '../../../../shared/ui/controller'
 import { readControls, idle } from '../../team/controls'
-import { Session, type Snapshot } from '../../team/session'
+import { beforeMatch, type Snapshot } from '../../team/session'
 import { preferences } from './controllerSettings'
 import { devices } from './devices'
 import { displayState, owned, type Room } from './room'
@@ -90,7 +90,7 @@ export async function runTeam(room: Room, host: HTMLElement) {
     if (!snapshot) {
       // A guest can see the field before the first host packet. Keep this
       // render-only lineup out of the room's seat and scoring state.
-      waiting ??= new Session().snapshot()
+      waiting ??= beforeMatch()
       view(waiting.frame, waiting.teams, 'field', followed, false)
       audio(undefined, false, followed, null, false, 'keys')
     } else {
@@ -112,8 +112,10 @@ export async function runTeam(room: Room, host: HTMLElement) {
               room.lastFrame,
               room.arena.stats.rtt ?? 50,
             )
-          : frame
-      view(visual, teams, camera, followed, running, call, frame)
+          : review
+            ? frame
+            : room.live(frame)
+      view(visual, teams, camera, followed, running, call, room.arena && !review ? frame : visual)
     }
     requestAnimationFrame(draw)
   }

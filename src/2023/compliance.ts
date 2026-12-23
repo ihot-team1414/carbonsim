@@ -117,12 +117,12 @@ export class Compliance {
   // Save the response, not the command, at each physics tick. Sampling a
   // paused or reversed timeline is exact. An updated driving line keeps the
   // same history because corrections start after the last observation.
-  at(plan: Plan, t: number, frame: Frame = plan.sample(t), base = plan) {
+  at(plan: Plan, t: number, frame: Frame = plan.robot(t), base = plan) {
     if (this.playing !== base) {
       // A Live command can begin at the exact measured pose. Preserve the
       // springs through the change of clocks, but do not differentiate
       // across it. An unrelated plan starts unloaded and at rest.
-      const start = plan.sample(0)
+      const start = plan.robot(0)
       if (
         !this.playing &&
         this.last &&
@@ -137,7 +137,7 @@ export class Compliance {
     const tick = clamp(t, 0, plan.total) * hz
     const index = Math.floor(tick)
     while (this.history.length <= index) {
-      const { q, yaw, held } = plan.sample(this.history.length / hz)
+      const { q, yaw, held } = plan.robot(this.history.length / hz)
       this.integrate(q, yaw, held, plan.c, 1 / hz)
       this.history.push({
         angles: this.state.map((s) => s.displayed),
@@ -158,8 +158,8 @@ export class Compliance {
   // sample so the next turn can load the arm on its very first step.
   handoff(previous: Plan, t: number, next: Plan, base = previous) {
     if (this.playing !== base || t <= 0 || next === base) return
-    const frame = previous.sample(t),
-      start = next.sample(0)
+    const frame = previous.robot(t),
+      start = next.robot(0)
     if (
       frame.held !== start.held ||
       !frame.q.every((v, i) => Math.abs(v - start.q[i]) < 1e-7) ||
@@ -172,7 +172,7 @@ export class Compliance {
     this.playing = next
     this.sinceContact = gap
     this.interval = Math.min(t, 1 / hz)
-    const before = previous.sample(t - this.interval)
+    const before = previous.robot(t - this.interval)
     this.prior = sample(before.q, before.yaw, this.seed)
   }
 

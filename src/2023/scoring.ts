@@ -17,6 +17,7 @@ import {
   type Request,
 } from './motion'
 import type { Estimate } from './perception'
+import { acrossAt } from './practice'
 import { terrainPose } from './terrain'
 
 const { abs, hypot, max, min } = Math
@@ -24,13 +25,13 @@ const { abs, hypot, max, min } = Math
 // A score redirect starts with the piece that is already in the rollers.
 // Reuse the last encoder readings on the worker and during reconstruction.
 export function scoreRequest(p: Plan): Request {
-  const { q, yaw } = p.sample(p.total)
+  const { q, yaw } = p.robot(p.total)
   return {
     mode: 'score',
     x: q[3],
     z: q[4],
     yaw,
-    printFrame: p.printFrame,
+    across: acrossAt(p.recorded(p.total)),
     brake: measuredBrake(p, p.total, true),
   }
 }
@@ -83,16 +84,21 @@ export class Scoring {
     const station = stations[0]
     const id = idOf(p.c)
     const rail = station.x - station.guardHalfLength - BUMPER
-    if (p.req.lanes?.Drive !== undefined || own.x > rail + 0.05 ||
-        !this.board.canScore(id) || this.board.scores.has(id)) return false
+    if (
+      p.req.lanes?.Drive !== undefined ||
+      own.x > rail + 0.05 ||
+      !this.board.canScore(id) ||
+      this.board.scores.has(id)
+    )
+      return false
     const prefix = measured()
-    const state = prefix.sample(prefix.total)
+    const state = prefix.robot(prefix.total)
     if (!state.held || !inside(state.q, p.c.piece, true)) return false
     try {
       const request = scoreRequest(prefix)
       if (request.brake!.final[3] > rail - 0.04) return false
-      const candidate = plan(p.c,{...request, lanes: {Drive:4}})
-      if (!candidate.flight.scored || !Number.isFinite(pathCost(candidate,view))) return false
+      const candidate = plan(p.c, { ...request, lanes: { Drive: 4 } })
+      if (!candidate.flight.scored || !Number.isFinite(pathCost(candidate, view))) return false
       this.chosen = candidate
       return true
     } catch {
@@ -102,7 +108,14 @@ export class Scoring {
     }
   }
 
-  observe(p: Plan, own: Robot, view: Estimate, diverted: boolean, measured: () => Plan, escape?: 'ramp' | 'slide') {
+  observe(
+    p: Plan,
+    own: Robot,
+    view: Estimate,
+    diverted: boolean,
+    measured: () => Plan,
+    escape?: 'ramp' | 'slide',
+  ) {
     if (escape === 'ramp') return this.crossStation(p, own, view, measured)
     if (escape === 'slide' && own.vx < -0.35) return false
     const now = view.time
@@ -186,11 +199,13 @@ export class Scoring {
       distance > 1.25 &&
       obstruction >= 1.25 &&
       view.tracks.some(
-        (b) => b.stationary && clearance({ x: p.dock[3], z: p.dock[4], yaw: 0 }, b.stationary) < 0.04,
+        (b) =>
+          b.stationary && clearance({ x: p.dock[3], z: p.dock[4], yaw: 0 }, b.stationary) < 0.04,
       )
     const lanes = new Set<number>()
     const alternatives = choices.filter((v) => {
-      if (escape === 'slide' && (abs(v.lane - own.z) > STEP || (v.lane - own.z) * own.vz < -0.05)) return false
+      if (escape === 'slide' && (abs(v.lane - own.z) > STEP || (v.lane - own.z) * own.vz < -0.05))
+        return false
       if (v.lane === current.lane || v.gap < open || v.cost >= current.cost + savings) return false
       // Prefer the opening beside the robot or the original target.
       // Only widen the search after a full second of obstruction.
@@ -223,7 +238,7 @@ export class Scoring {
     const bypass = alongside && waiting > 1.5 && distance > 1.25 && this.changes < 2
     if (!alternatives.length && !bypass) return false
     const prefix = measured()
-    const state = prefix.sample(prefix.total)
+    const state = prefix.robot(prefix.total)
     if (!state.held || !inside(state.q, p.c.piece, true)) return false
     this.next = now + (inLane ? 0.12 : 0.4)
     let request: Request
@@ -233,7 +248,7 @@ export class Scoring {
       // The measured position may leave no room to brake and fold.
       return false
     }
-    if (p.req.lanes?.Drive !== undefined) request.lanes = {Drive:p.req.lanes.Drive}
+    if (p.req.lanes?.Drive !== undefined) request.lanes = { Drive: p.req.lanes.Drive }
     const parked = view.tracks.flatMap((b) => {
       if (!b.stationary) return []
       const { x, z, yaw } = b.stationary
@@ -264,7 +279,13 @@ export class Scoring {
             // The measured stop may be inside the inflated parking margin.
           }
         }
-        if (consider(request) || request.lanes || own.x >= stations[0].x - 1.25 || c.passage !== 'auto') continue
+        if (
+          consider(request) ||
+          request.lanes ||
+          own.x >= stations[0].x - 1.25 ||
+          c.passage !== 'auto'
+        )
+          continue
         // A bay beyond the blocker may only be approachable from the
         // other side of the station. Check that passage as a pair.
         const lane = laneZ(c.section, c.col) > 0 ? 3 : 2

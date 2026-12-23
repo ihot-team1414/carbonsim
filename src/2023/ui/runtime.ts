@@ -23,21 +23,32 @@ import {
   installChrome,
 } from '../../../shared/ui/chrome'
 import { runSeed, playbackRates, showStat, seasonLink } from '../../../shared/ui'
-import { type Continuation, type observedDrive, LiveContact } from '../contacts'
-import { checkRoute, rejoin, retryThrow } from '../rejoin'
+import { type Continuation, LiveContact } from '../contacts'
+import { checkRoute, rejoin, retryThrow, type Run } from '../rejoin'
 import { switchField } from '../switching'
-import { pendingThrow, trackCube } from '../throwTraffic'
+import { trackCube } from '../search'
 import { measuredBrake } from '../braking'
-import { FloorCubes } from '../cubeFloor'
-import { alternateAim, draw, nextDelivery, offset, preferredPickup } from '../variation'
-import { MAX_FEED_ERROR } from '../capture'
-import { nominalExit } from '../pieceMotion'
-import { recoverPiece, resumeSource, retryMiss } from '../recovery'
+import {
+  alternateAim,
+  draw,
+  MAX_FEED_ERROR,
+  nextDelivery,
+  offset,
+  preferredPickup,
+} from '../variation'
+import { landings, passAt } from '../handling'
+import { pieceAt, turned } from '../practice'
+import type { DriverInput } from '../team/controls'
+import { nominalExit } from '../rollouts'
+import { Solo } from '../solo'
+import { onCarpet } from '../team/alignment'
+import { fieldView, viewAt } from '../pieceView'
+import { slice } from '../pieceField'
+import { lying, recoverPiece, resumeSource, retryMiss } from '../recovery'
 import { FrameRate } from '../renderer/camera'
-import { droppedFeed, ReplayFields } from '../renderer/replayView'
+import { missedFeed, ReplayFields } from '../renderer/replayView'
 import { GameClock } from '../game'
 import { Lookahead } from '../lookahead'
-import { RollingPlan } from '../rolling'
 import { Traffic } from '../traffic'
 import { openingTime } from '../opening'
 import { clearance } from '../avoidance'
@@ -94,6 +105,7 @@ import {
   setTimeline,
 } from './Instruments'
 import {
+  bodyOf,
   plan,
   defaults,
   clamp,
@@ -107,7 +119,7 @@ import {
   type Config,
   type Plan,
 } from '../motion'
-import { createScene, colors, type View } from '../renderer/scene'
+import { createScene, colors, type LiveSample, type View } from '../renderer/scene'
 
 const $ = <E extends HTMLElement = HTMLElement>(s: string) => document.querySelector<E>(s)!
 const all = (s: string) => [...document.querySelectorAll<HTMLElement>(s)]
@@ -144,9 +156,10 @@ $<HTMLAnchorElement>('#shuffleRun').href = runLink.href
 let assist = query.get('assist') !== '0'
 input('predictionsOn').checked = query.get('predictions') !== '0'
 let bumpers = new LiveContact()
+/** The field and the arm while somebody drives. */
+let solo: Solo | undefined
 let liveStartedAt = 0
-let liveReadyAt = 0
-let impacts: ReturnType<typeof observedDrive>
+let impacts: Run['impacts'] | undefined
 let queuedFeed: number | undefined
 let config: Config = {
     ...defaults,
@@ -193,14 +206,18 @@ const match = new Match()
 const game = new GameClock()
 let gridNumber = 1
 let completedGrid = ''
-// Keep each inferred drop on the same simulation clock across handoffs.
-// A seek can recover the original pose without a second score or animation.
-const dropTimes = new WeakMap<Placement, number>()
 const previousCycle = $<HTMLButtonElement>('#previousCycle')
 const recentCycles: Array<() => void> = []
 
+/** Pieces that came to rest in the current command, up to the cursor. */
+function fresh() {
+  if (tab !== 'sim' || manual()) return []
+  const board = match.copy()
+  return board.recordLandings(cycle, t).credited
+}
 function updateGame() {
-  const stats = game.read(t, landed(), cycle.settled)
+  const credited = fresh().map(({ time, placement }) => [idOf(placement), time] as const)
+  const stats = game.read(t, ...credited)
   score({
     ...stats,
     label: 'Match ' + stats.period,
@@ -209,16 +226,28 @@ function updateGame() {
   })
 }
 const ahead = new Lookahead()
-// An outgoing score and a new drive can coexist for part of a second.
-// Keep the current grid authoritative and only reserve the node for Auto.
-let outgoing: { plan: Plan; start: number; placement: Placement; finishing?: boolean } | undefined
-const landingPending = () => outgoing && game.timeAt(t) < outgoing.start + outgoing.plan.settled
+// `match` holds what the field had counted when this command began. A piece that
+// was let go just before may still be on its way to rest, so `reserved` also has
+// its node. Auto plans with that one. Everything on screen counts from the first.
+let reserved: Match | undefined
+/** The release that the current command set off from, while it was still falling. */
+let release: { plan: Plan; start: number; finishing?: boolean } | undefined
+const landingPending = () =>
+  !!reserved && reserved.at(cycle, t).scores.size > match.at(cycle, t).scores.size
 function nextBoard() {
-  if (!outgoing || match.scores.has(idOf(outgoing.placement))) return match
-  const board = match.copy()
-  board.scores.set(idOf(outgoing.placement), outgoing.placement)
-  return board
+  const board = reserved ?? match
+  return !manual() && t ? board.at(cycle, t) : board
 }
+/** Move the score up to the cursor before leaving this command. */
+function commit(reserve = false) {
+  const board = nextBoard()
+  reserved = reserve ? board.projected(cycle, t) : board
+  match.recordTeammates(cycle, t)
+  const { credited, lost } = match.recordLandings(cycle, t)
+  for (const { time, placement } of credited) game.record(idOf(placement), time)
+  for (const placement of lost) game.forget(idOf(placement))
+}
+
 // Keep each recording on its measured clock. Vary which match we drive
 // against between runs unless the instructor picked a specific replay.
 const race =
@@ -230,7 +259,7 @@ let traffic = new Traffic(
   race.teams.find((t) => String(t.team) === query.get('replace'))?.team,
   query.get('allies') !== '0',
 )
-match.agreement = traffic.agreement
+adopt(traffic.agreement)
 const pendingAgreement = () => !sameAgreement(match.agreement, traffic.agreement)
 const replayFields = new ReplayFields()
 let shownField: Traffic
@@ -284,23 +313,37 @@ showTraffic()
 let takeOverWhenFolded = false
 let pending: Config | null = null
 let pendingAutoScore = false
-// Live operators may leave a miss, take a different source and return.
-// The landing object is also its identity across plan changes.
-const floorCubes = new FloorCubes()
-const { dropped } = floorCubes
+/** The six pieces that start on the carpet are always there to take. Point out only
+ *  what was thrown in or lost during the run. */
+const staged = 8
+/** A loose piece as something to plan a pickup for. */
+function looseConfig(id: number): Config | undefined {
+  const state = solo?.field.world.get(id)
+  if (!state) return
+  const piece = state.kind as Piece
+  return lying({ ...resumeSource(config), piece }, bodyOf(piece, state), id)
+}
 function nearestDrop() {
+  if (!solo) return
   const { x, z } = driver.pose
-  let nearest: Config | undefined,
+  let nearest: number | undefined,
     distance = Infinity
-  for (const [pose, c] of dropped) {
-    if (floorCubes.lost(pose)) continue
-    const d = Math.hypot(x - pose.x, z - pose.z)
+  for (const item of onCarpet(solo.field.world.pieces)) {
+    if (item.id <= staged || x < -13.4) continue
+    const d = Math.hypot(x - item.x, z - item.z)
     if (d < distance) {
       distance = d
-      nearest = c
+      nearest = item.id
     }
   }
-  return nearest
+  return nearest === undefined ? undefined : looseConfig(nearest)
+}
+/** Whether a piece that a plan is meant to fetch has gone, or still rolls. */
+const taken = (c: Config) => c.loose?.id !== undefined && !stateOf(c)
+const rolling = (c: Config) => Math.hypot(...(stateOf(c)?.velocity ?? [0])) > 0.05
+function stateOf({ loose }: Config) {
+  const state = loose?.id === undefined ? undefined : solo?.field.world.get(loose.id)
+  return state?.holder === undefined ? state : undefined
 }
 $('#findPiece').onclick = () => {
   const fallen = nearestDrop()
@@ -374,16 +417,12 @@ const lastTeammate = () =>
     : undefined
 let displayedTeammate: ReturnType<typeof lastTeammate>
 let displayedBoard = match
-const landed = () =>
-  tab === 'sim' &&
-  !manual() &&
-  cycle.flight.scored &&
-  t >= cycle.settled &&
-  displayedBoard.canScore(idOf(cycle.c)) &&
-  !displayedBoard.scores.has(idOf(cycle.c))
-    ? idOf(cycle.c)
-    : -1
-let displayedLanding = -1
+// The board changes only when a piece comes to rest or falls off.
+const boardKey = () =>
+  tab === 'sim' && !manual()
+    ? landings(cycle, t).length + ':' + (lastTeammate()?.time ?? '')
+    : 'live'
+let displayedKey = ''
 function showAgreement() {
   const owners = match.agreement
   const note = $('#agreementNote')
@@ -423,7 +462,7 @@ function rerouted(command: Plan) {
 function updateTarget() {
   const idle = manual()
   const command = cycle.observedAt?.(t).plan ?? cycle
-  displayedMiss = !idle && !!droppedFeed(cycle, t)
+  displayedMiss = !idle && !!missedFeed(cycle, t)
   awaitingGrip = !idle && t < cycle.grab
   const n = idle
     ? selected()
@@ -469,19 +508,19 @@ function updateTarget() {
   $('#simNote').textContent = idle
     ? autoSnap
       ? !driver.held && config.source === 'floor'
-        ? 'Drive around the ' +
+        ? 'Press Space and drive the hand onto a ' +
           config.piece +
-          ' and press Space. The robot takes the nearest clear approach.'
-        : 'Choose a row with 1–3. Space ' +
-          (driver.held
-            ? 'scores on the nearest matching node.'
-            : 'runs the intake. Enter picks up and scores.')
+          '. Hold Shift near it to line up.'
+        : driver.held
+          ? 'Choose a row with 1–3. Space raises the arm, then lets go. Hold Shift at the grid to line up. Enter drives there and scores.'
+          : 'Space reaches for a piece. Hold Shift near it to line up. Enter picks up and scores.'
       : 'Aim with the arrow keys. Press Enter to run the selected target, or G to restore auto snap.'
     : !live && tab === 'sim'
       ? `Pick a source to redirect. The robot keeps scoring on open nodes. Space pauses. L toggles the loop.`
       : 'The arm stays tucked through turns and starts reaching as the drivetrain slows.'
   if (n && !live && tab === 'sim') {
-    const gain = displayedBoard.gain(n)
+    // Once it has landed, keep showing what this delivery was worth.
+    const gain = (displayedBoard.scores.has(id) ? match : displayedBoard).gain(n)
     const planned = command.total.toFixed(1)
     $('#simNote').textContent = gain.bonus
       ? `+${gain.total} pts · ${gain.place} for placement and 5 for a new link. ${planned} s planned.`
@@ -497,11 +536,13 @@ function updateTarget() {
   )
     $('#simNote').textContent =
       'The player throws as soon as the pass is called. The cube can reach the carpet before 1414 arrives.'
-  if (idle && floorCubes.lost(config.loose)) {
-    $('#simNote').textContent = 'The cube was pinned. Press Space for another feed.'
+  if (idle && !driver.held && taken(config)) {
+    $('#simNote').textContent = 'That piece is gone. Press Space for another feed.'
   } else if (tab === 'sim' && config.loose && !driver.held) {
     $('#simNote').textContent = idle
-      ? 'Loose ' + config.piece + ' located. Press Space to collect it from the carpet.'
+      ? 'Loose ' +
+        config.piece +
+        ' located. Press Intake and the robot collects it, or drive onto it.'
       : 'Recovering the fallen ' + config.piece + ' from its landing position.'
   } else if (tab === 'sim' && displayedMiss) {
     $('#simNote').textContent = thrown(command.c)
@@ -531,7 +572,7 @@ function updateTarget() {
     $('#simNote').textContent = driver.held
       ? 'No open target fits this piece. Press P to unload and choose another piece.'
       : 'No open target fits this piece. Choose another piece.'
-  if (displayedBoard.remaining === Number(displayedLanding >= 0) && !(idle && driver.held))
+  if (displayedBoard.full && !(idle && driver.held))
     $('#simNote').textContent =
       (match.agreement ? '1414’s columns are full.' : 'Grid complete.') +
       (live
@@ -544,7 +585,8 @@ function updateTarget() {
 function showGrid() {
   showAgreement()
   displayedTeammate = lastTeammate()
-  displayedBoard = displayedTeammate ? match.withTeammates(cycle, t) : match
+  displayedKey = boardKey()
+  displayedBoard = displayedKey === 'live' ? match : match.at(cycle, t)
   const placements = [...displayedBoard.scores.values()]
   showTeammateTotals(placements)
   const label =
@@ -561,11 +603,8 @@ function showGrid() {
     'After ' +
     reset +
     ', Auto starts a new practice grid and keeps the 135-second clock and personal totals.'
-  displayedLanding = landed()
-  const gained = displayedLanding >= 0 ? displayedBoard.gain(cycle.c) : undefined
-  const placed = displayedBoard.scores.size + Number(!!gained)
-  const links = displayedBoard.links + (gained?.bonus ?? 0) / 5
-  const total = gridScore(displayedBoard.points + (gained?.total ?? 0), links)
+  const placed = displayedBoard.scores.size
+  const total = gridScore(displayedBoard.points, displayedBoard.links)
   const count = $('#scoreCount')
   count.hidden = false
   showStat(count, total)
@@ -592,10 +631,14 @@ function sourceTitle(c: Config) {
         ? 'Front floor'
         : 'Rear floor'
 }
+/** A volunteer has emptied the grid. Tell the field with the next command. */
+let emptied = false
 function clearGrid(resetClock = false) {
-  if (!resetClock && (!match.full || landingPending())) return false
+  if (!resetClock && !match.full) return false
   ahead.clear()
-  outgoing = undefined
+  reserved = release = undefined
+  emptied = !resetClock
+  solo?.pieces.clearGrid()
   completedGrid = resetClock
     ? ''
     : 'Grid ' + gridNumber + ' complete · ' + gridScore(match.points, match.links)
@@ -604,24 +647,6 @@ function clearGrid(resetClock = false) {
   if (resetClock) game.reset(t)
   else game.nextGrid()
   return true
-}
-function updateLanding() {
-  if (!outgoing || tab !== 'sim') {
-    scene?.landing()
-    return
-  }
-  const { plan: prior, start, placement } = outgoing
-  const time = game.timeAt(t) - start
-  const id = idOf(placement)
-  const seated = !landingPending()
-  if (seated ? !match.scores.has(id) : match.scores.get(id) === placement) {
-    // Seeking backwards through a rebound also unwinds the score and link.
-    if (seated) match.scores.set(id, placement)
-    else match.scores.delete(id)
-    controls()
-  }
-  // During a postponed departure the active plan already draws this piece.
-  scene?.landing(outgoing.finishing ? undefined : prior, time)
 }
 function aimAt(row: number, dir = 0) {
   if (!manual()) return
@@ -656,7 +681,7 @@ function snapToggle() {
 }
 function refreshPreview() {
   const target = selected()
-  if (target && !driver.moved && !driver.held && !driver.placed) change(target)
+  if (target && !driver.moved && !driver.held && solo?.tucked) change(target)
 }
 function action() {
   if (!manual()) return
@@ -664,6 +689,14 @@ function action() {
   if (!target) return
   if (driver.held) command('score', target, true)
   else command('pickup', target)
+}
+/** Work the arm yourself, as in a match: reach, raise and let go. */
+function press() {
+  const target = selected()
+  if (!manual() || !solo || !target || onStop) return
+  solo.press(config, target.row)
+  scored = false
+  dirty = true
 }
 $('#snap').onclick = snapToggle
 all('[data-row]').forEach(
@@ -721,8 +754,7 @@ function controls() {
     const id = Number(el.dataset.id)
     const node = nodeInfo(id)
     const { row, col } = node
-    const placement: Placement | undefined =
-      displayedBoard.scores.get(id) ?? (id === displayedLanding ? cycle.c : undefined)
+    const placement: Placement | undefined = displayedBoard.scores.get(id)
     const occupied = !!placement
     const owner = match.agreement?.[id % 9]
     const partner = !match.canScore(id)
@@ -757,34 +789,26 @@ function controls() {
 // frame rate, and the Zebra measurements remain the bodies' reference path.
 let checked: typeof cycle | undefined
 let continuation: Continuation | undefined
-let steering: RollingPlan | undefined
-// Local changes always rejoin the checked route before docking. The
-// worker's job still belongs to that lap, even while its drive line moves.
-const workerPlan = () => (steering?.current.plan === cycle ? steering.base : cycle)
 function resolveBumpers() {
   if (tab !== 'sim' || manual() || checked === cycle) return
   impacts = undefined
   bumpers = new LiveContact()
-  // Carry the player clock even through a shelf pickup or an empty field.
-  // Selecting a solver by the private deadline would also change steering.
-  if (traffic.enabled || continuation) {
-    const auto = autoMode()
-    const checkedRoute =
-      (assist && t <= 0.1 ? ahead.checked(cycle, traffic) : undefined) ??
-      checkRoute(
-        cycle,
-        traffic.enabled ? traffic.world(nextBoard()) : () => [],
-        t > 0.1 ? t : 0,
-        assist,
-        undefined,
-        continuation,
-        targets(auto),
-      )
-    impacts = checkedRoute.impacts
-    cycle = checkedRoute.plan
-    if (auto) assign(auto)
-    config = cycle.observedAt?.(t).plan.c ?? cycle.c
-  }
+  const auto = autoMode()
+  const route =
+    (assist && t <= 0.1 ? ahead.checked(cycle, traffic) : undefined) ??
+    checkRoute(
+      cycle,
+      traffic.world(nextBoard()),
+      t > 0.1 ? t : 0,
+      assist,
+      undefined,
+      continuation,
+      targets(auto),
+    )
+  impacts = route.impacts
+  cycle = route.plan
+  if (auto) assign(auto)
+  config = cycle.observedAt?.(t).plan.c ?? cycle.c
   continuation = undefined
   checked = cycle
 }
@@ -792,8 +816,8 @@ const handoffTime = () => launchTime(cycle)
 function canPrefetch() {
   return (
     assist &&
-    !outgoing?.finishing &&
-    (Number.isFinite(cycle.settled) ||
+    !release?.finishing &&
+    (Number.isFinite(cycle.free) ||
       (cycle.lostThrow === true && thrown(cycle.c) && !replayFields.at(cycle, cycle.total))) &&
     (!impacts || impacts.aligned) &&
     queuedFeed === undefined &&
@@ -805,29 +829,7 @@ function canPrefetch() {
   )
 }
 function setup() {
-  const changed = checked !== cycle
   resolveBumpers()
-  if (tab === 'sim' && !manual())
-    for (const { time, placement } of cycle.teammateScores ?? [])
-      dropTimes.set(placement, game.timeAt(time))
-  if (changed && tab === 'sim') {
-    // The traffic controller already follows the cube as observations
-    // arrive. When traffic is off, run the lightweight tracker on its own.
-    steering =
-      manual() || traffic.enabled || cycle.observedAt || !cycle.c.seed
-        ? undefined
-        : new RollingPlan(cycle, t > 0.1 ? t : 0)
-    if (!manual()) {
-      // The empty-field tracker can revise the approach as the cube rolls.
-      // Use its executed path for contact with other pieces on the carpet.
-      const route = steering
-      const physical =
-        route && dropped.size
-          ? { ...cycle, sample: (t: number) => route.current.plan.sample(t) }
-          : cycle
-      floorCubes.start(physical, impacts, traffic.enabled ? traffic.world() : undefined)
-    }
-  }
   controls()
   const markers = cycle.phases.filter(
     (s) =>
@@ -871,7 +873,7 @@ function pause() {
 function toggle() {
   if (!scene) return
   if (manual()) {
-    action()
+    press()
     return
   }
   if (playing) {
@@ -879,7 +881,7 @@ function toggle() {
     return
   }
   if (t >= cycle.total) {
-    if (tab === 'sim' && (takeOverWhenFolded || withdrawing(cycle) || droppedFeed(cycle, t))) {
+    if (tab === 'sim' && (takeOverWhenFolded || withdrawing(cycle) || missedFeed(cycle, t))) {
       finish(0)
       return
     }
@@ -900,6 +902,7 @@ function seek(sec: number) {
 }
 function change(partial: Partial<Config>, reset = false, exitSpeed = cycle.req.exitSpeed) {
   onStop = undefined
+  scored = false
   const next = { ...config, ...partial }
   if (reset && manual() && autoSnap)
     Object.assign(next, openNode(next.piece, next.row, sourcePoint(next)[2]))
@@ -908,12 +911,10 @@ function change(partial: Partial<Config>, reset = false, exitSpeed = cycle.req.e
     const autoCycle = tab === 'sim' && !live
     const resume = autoCycle && playing
     const result = autoCycle
-      ? fromBase(next, driver.pose, driver.held, driver.printFrame)
+      ? fromBase(next, driver.pose, driver.held, driver.across)
       : plan(next, { mode: 'cycle', exitSpeed: tab === 'power' ? exitSpeed : undefined })
-    if (config.piece !== next.piece || config.source !== next.source || config.side !== next.side) {
-      driver.placed = null
+    if (config.piece !== next.piece || config.source !== next.source || config.side !== next.side)
       scene?.resetPiece()
-    }
     config = next
     const auto = autoCycle && reset ? 'both' : undefined
     cycle = autoCycle ? traffic.start(result, 0, targets(auto), assist) : result
@@ -921,6 +922,7 @@ function change(partial: Partial<Config>, reset = false, exitSpeed = cycle.req.e
     if (tab === 'sim') game.advance(t)
     if (reset) {
       driver.reset(config)
+      if (live) startLive()
       scene?.resetFlex()
       scene?.resetTracks()
       aim = { row: config.row, section: config.section, col: config.col }
@@ -978,18 +980,17 @@ function command(
       : config),
     ...partial,
   }
-  if (kind !== 'score' && floorCubes.lost(next.loose)) next = resumeSource(next)
-  // Keep integrating a struck cube through runout before starting a
-  // stationary pickup. Its measured resting face is the new target.
-  if (kind !== 'score' && floorCubes.moving(next.loose)) {
-    controller.clear()
-    onStop = { run: () => command(kind, partial, snapAfterStop) }
-    return
-  }
+  if (kind !== 'score' && taken(next)) next = resumeSource(next)
+  if (kind !== 'score' && next.loose?.id !== undefined)
+    next = { ...next, ...looseConfig(next.loose.id) }
   if (kind !== 'score' && !next.loose && queuedFeed !== undefined) next.feedError = queuedFeed
   if (next.piece !== config.piece && !next.loose) next.distance = minReach(next.piece)
   const brake = !omega ? brakeTail(next, x, z, yaw, vx, vz, driver.held) : undefined
-  if ((vx || vz || omega) && !brake) {
+  // A planned run sets off with the arm folded, and to a piece that lies still.
+  // Its resting face is the new target.
+  const settling = !solo?.tucked || (kind !== 'score' && rolling(next))
+  if (settling || ((vx || vz || omega) && !brake)) {
+    solo?.fold()
     controller.clear()
     if (kind !== 'score' && !next.loose) {
       // Keep the driver's choice through braking. Feed, route and node
@@ -1020,7 +1021,7 @@ function command(
         z,
         yaw,
         brake,
-        printFrame: kind === 'score' ? driver.printFrame : undefined,
+        across: kind === 'score' ? driver.across : undefined,
       },
     )
     if (kind !== 'score') {
@@ -1033,6 +1034,7 @@ function command(
     aim = { row: next.row, section: next.section, col: next.col }
     config = next
     continuation = liveHistory()
+    takeField()
     cycle = traffic.start(result)
     game.advance(t)
     seek(0)
@@ -1043,14 +1045,11 @@ function command(
   }
 }
 function rememberRobot(rolling = false) {
-  floorCubes.seek(t)
   const s = cycle.sample(t)
   driver.moved = true
   driver.pose = { x: s.q[3], z: s.q[4], yaw: s.yaw }
   driver.held = s.held
-  driver.printFrame = s.held ? cycle.printFrame : undefined
-  if (cycle.c.loose && (s.held || t >= cycle.drop)) dropped.delete(cycle.c.loose)
-  driver.placed = null
+  driver.across = s.grasp?.position[2] ?? 0
   driver.halt()
   if (!rolling) return
   // An abandoned approach can end at speed, including just after a hit.
@@ -1069,68 +1068,58 @@ function rememberRobot(rolling = false) {
   }
   driver.wheels = swerve(driver.twist, s.yaw)
 }
-// A new lineup starts with no peer readings. The physical player's
-// reload continues independently of the recording and the camera.
+// A new lineup starts with no peer readings. The field, its pieces and the player
+// carry on whatever recording the other robots come from.
 function fieldHistory(
   memory: Continuation | undefined,
   field: Traffic,
   same: boolean,
 ): Continuation | undefined {
   if (!memory) return
-  if (same) return field.roster ? memory : { ...memory, allies: undefined }
-  const ready = memory.cube?.ready
-  return {
-    camera: { ...memory.camera, frames: [] },
-    peers: [],
-    cube: ready && ready > 0 ? { knownHits: 0, pending: false, ready } : undefined,
-  }
+  if (same && field.roster) return memory
+  if (same) return { ...memory, allies: undefined }
+  return { camera: { ...memory.camera, frames: [] }, peers: [], field: memory.field }
 }
 function withdrawing(p: Plan) {
   return p.req.mode === 'pickup' && !p.lostThrow && !!p.incoming && p.feedStart === Infinity
 }
 function callTime(p: Plan) {
   // A delayed or missing pass is still committed once the call is issued.
-  return p.queuedAt ?? p.withheld?.cue ?? p.feedStart
+  return p.cue ?? p.feedStart
 }
 function historyAtCursor(field = traffic, measured = withdrawing(cycle)) {
   const recorded = replayFields.at(cycle, t)
   const same = sameRecording(recorded?.field ?? traffic, field)
   const memory = fieldHistory(cycle.historyAt?.(t), field, same)
   if (!memory) return
-  // A zero-time edit replays that launch. Its own reload belongs to the next pass.
-  if (!t && cycle.feedStart === 0 && cycle.incoming && thrown(cycle.c))
-    return { ...memory, cube: undefined }
   // A cut can coincide with a bumper impulse. Start the withdrawal at
   // the measured pose and twist even if the driver changes the lineup.
   return measured ? { ...memory, own: impacts?.sample(t)?.own } : memory
 }
-function startLiveContact(memory?: Continuation) {
+/** Put the robot on the field under the driver's hands, where it now stands. */
+function startLive(memory?: Continuation) {
   liveStartedAt = game.timeAt(0)
-  liveReadyAt = liveStartedAt + (memory?.cube?.ready ?? 0)
   bumpers = new LiveContact(memory)
+  solo?.free()
+  const { robots } = traffic
+  const peers = traffic.poses ?? []
+  solo = new Solo(config, driver.pose, memory?.field, traffic.enabled ? robots : undefined, peers)
+  if (emptied) solo.pieces.clearGrid()
+  emptied = false
+  driver.held = !!solo.held
 }
 function liveHistory(): Continuation | undefined {
+  if (!solo) return
   const memory = bumpers.historyAt(traffic.now)
-  if (!memory) return
-  const now = game.timeAt(0)
-  const ready = liveReadyAt - now
   // No contact steps run with traffic off. Keep the camera's phase on
   // simulation time without manufacturing observations during the gap.
-  const camera = traffic.enabled
-    ? memory.camera
-    : { ...memory.camera, elapsed: memory.camera.elapsed + (now - liveStartedAt), frames: [] }
-  return {
-    ...memory,
-    camera,
-    cube: ready > 0 ? { knownHits: 0, pending: false, ready } : undefined,
-  }
+  const elapsed = (memory?.camera.elapsed ?? 0) + (game.timeAt(0) - liveStartedAt)
+  const camera = traffic.enabled && memory ? memory.camera : { seed: 0, frames: [], elapsed }
+  return { peers: [], ...memory, camera, field: solo.memory() }
 }
 function driverHistory(next: Plan) {
   if (manual()) return
-  const memory = historyAtCursor(traffic, withdrawing(cycle) || withdrawing(next))
-  return memory && next.req.throwElapsed !== undefined
-    ? { ...memory, cube: pendingThrow(cycle, t) }
-    : memory
+  return historyAtCursor(traffic, withdrawing(cycle) || withdrawing(next))
 }
 function run(
   result: typeof cycle,
@@ -1140,7 +1129,6 @@ function run(
   origin: 'cycle' | 'worker' | 'live' = 'cycle',
 ) {
   const previous = cycle,
-    base = workerPlan(),
     from = t
   if (origin !== 'worker' && result.req.mode !== 'pickup') {
     const board = nextBoard()
@@ -1153,6 +1141,7 @@ function run(
   pending = null
   continuation =
     origin === 'live' ? liveHistory() : origin === 'worker' ? undefined : driverHistory(result)
+  takeField()
   cycle =
     origin === 'worker'
       ? result
@@ -1174,7 +1163,7 @@ function run(
   seek(0)
   setup()
   if (elapsed) seek(elapsed)
-  scene?.handoff(previous, from, cycle, base)
+  scene?.handoff(previous, from, cycle)
   if (play) toggle()
 }
 // A fresh solve could pick another route after a deflection. Keep the
@@ -1182,7 +1171,6 @@ function run(
 function rememberCycle() {
   const plan = cycle,
     contacts = impacts,
-    route = steering,
     mode = autoMode()
   const { enabled, replay, teammateScoring } = traffic
   const epoch = traffic.timeAt(0)
@@ -1191,15 +1179,14 @@ function rememberCycle() {
   const agreement = match.agreement
   const grid = gridNumber
   const previousGrid = completedGrid
-  const landing = outgoing && { ...outgoing }
+  const landing = release && { ...release }
+  const ahead_ = reserved
   const clock = game.bookmark()
-  const floor = floorCubes.bookmark()
   recentCycles.push(() => {
     ahead.clear()
     pending = null
     queuedFeed = continuation = undefined
     checked = cycle = plan
-    steering = route
     impacts = contacts
     assign(mode)
     config = cycle.observedAt?.(0).plan.c ?? cycle.c
@@ -1214,9 +1201,9 @@ function rememberCycle() {
     gridNumber = grid
     completedGrid = previousGrid
     showTraffic()
-    outgoing = landing
+    release = landing
+    reserved = ahead_
     clock()
-    floor()
     seek(0)
     rememberRobot()
     scene?.resetFlex()
@@ -1228,37 +1215,39 @@ function rememberCycle() {
   if (recentCycles.length > 6) recentCycles.shift()
 }
 function commitDelivery() {
-  // A seek and a handoff can both happen before the next rendered frame.
-  // Finish a previous rebound on its original clock, even after a redirect.
-  if (outgoing && !landingPending()) {
-    updateLanding()
-    outgoing = undefined
-  }
-  match.recordTeammates(cycle, t)
-  if (!Number.isFinite(cycle.settled)) return
-  if (cycle.flight.scored && match.canScore(idOf(cycle.c)) && !match.scores.has(idOf(cycle.c))) {
-    game.record(idOf(cycle.c), cycle.settled)
-    if (t < cycle.settled) {
-      // Validate at release. A deliberate recording change during the
-      // rebound must neither revoke this score nor let us reuse the node.
-      const placement = match.projected(cycle).scores.get(idOf(cycle.c))!
-      outgoing = { plan: cycle, start: game.timeAt(0), placement }
-    } else match.record(cycle)
-  }
-  const placed = cycle.sample(cycle.settled)
-  driver.placed = placed.cargo
-  driver.placedRoll = placed.roll
+  const failed = cycle.lostThrow || cycle.missed || impacts?.aligned === false
+  // Whatever was just let go has its node to itself until it settles.
+  commit(!failed)
+  release = undefined
+  if (failed || !(t >= cycle.free)) return
+  if (landingPending()) release = { plan: cycle, start: game.timeAt(0) }
   config = nextDelivery(resumeSource(config))
   if (pending) pending = { ...pending, seed: config.seed }
 }
 function returnToDriver() {
   takeOverWhenFolded = false
-  match.agreement = traffic.agreement
+  adopt(traffic.agreement)
+  scored = t >= cycle.free && !cycle.fell
   const memory = historyAtCursor(traffic, false)
   game.advance(t)
   t = 0
-  startLiveContact(memory)
+  startLive(memory)
   busy = false
+}
+function leaveField() {
+  solo?.free()
+  solo = undefined
+}
+/** A planned run takes the field over from the driver's hands. */
+function takeField() {
+  if (emptied) continuation = continuation && { ...continuation, clearGrid: true }
+  emptied = false
+  leaveField()
+}
+/** The next command starts under the new pre-match agreement. */
+function adopt(agreement: Traffic['agreement']) {
+  match.agreement = agreement
+  if (reserved) reserved.agreement = agreement
 }
 function holdForDriver() {
   pause()
@@ -1277,19 +1266,19 @@ function canTakeOver() {
 function takeOver() {
   traffic.sample(t)
   rememberRobot(true)
-  match.recordTeammates(cycle, t)
+  commit()
   returnToDriver()
   pause()
   scene?.resetTracks()
 }
 function finish(overshoot: number) {
   traffic.sample(t)
-  if (!live && (loop || pending) && !outgoing?.finishing) rememberCycle()
+  if (!live && (loop || pending) && !release?.finishing) rememberCycle()
   if (busy) scene?.finishTracks(cycle)
   rememberRobot(takeOverWhenFolded || withdrawing(cycle))
   // With looping off the completed delivery is still on the slider.
   // Leave every score reversible until the driver leaves this command.
-  if (!live && !loop && !pending && Number.isFinite(cycle.settled) && cycle.flight.scored) {
+  if (!live && !loop && !pending && t >= cycle.free) {
     controls()
     dirty = true
     return
@@ -1297,7 +1286,7 @@ function finish(overshoot: number) {
   commitDelivery()
   // A field change cannot invalidate a release already in progress.
   // The next command starts under the new pre-match agreement.
-  match.agreement = traffic.agreement
+  adopt(traffic.agreement)
   try {
     if (!cycle.lostThrow && impacts?.plan === cycle && !impacts.aligned) {
       if (driver.held && !nextBoard().next(cycle.c)) return holdForDriver()
@@ -1311,26 +1300,18 @@ function finish(overshoot: number) {
     if (cycle.lostThrow) {
       const queued = pending
       const auto = autoMode()
-      // Keep the outgoing piece and all cues on the original clock.
       // A late worker must never hold the handoff or replace a live retry.
       const ready =
         canPrefetch() && t === cycle.total
           ? ahead.take(cycle, traffic, nextBoard(), auto)
           : undefined
       const next = takeOverWhenFolded ? undefined : (ready ?? retryThrow(cycle))
-      // Only a continued floor pickup still owns the outgoing body.
-      if (next?.req.throwElapsed === undefined) {
-        const loose = floorCubes.leaveThrow(cycle)
-        if (!next && loose && !thrown(cycle.c)) config = dropped.get(loose)!
-      }
       if (!next) {
-        // A contact can cut a reach short. Finish only the empty withdrawal,
-        // with the old cube already moving independently on the carpet.
+        // A contact can cut a reach short. Finish only the empty withdrawal.
         const { q } = cycle.sample(t)
         if (folded(q[3], q[4]).every((v, i) => Math.abs(v - q[i]) < 1e-7)) return holdForDriver()
-        const brake = measuredBrake(cycle, t, false)
-        const stop = trackCube(cycle, { mode: 'pickup', ...driver.pose, brake })
-        return run({ ...stop, lostThrow: false }, overshoot)
+        const stop = trackCube(cycle)
+        return run({ ...stop, req: { ...stop.req, mode: 'pickup' }, lostThrow: false }, overshoot)
       }
       run(next, overshoot, true, auto, ready ? 'worker' : 'cycle')
       pending = queued
@@ -1342,8 +1323,6 @@ function finish(overshoot: number) {
       // roll, in the same field frame for the next approach.
       const fallen = recoverPiece(cycle)
       config = { ...fallen, passage: config.passage }
-      if (cycle.c.loose) dropped.delete(cycle.c.loose)
-      if (fallen.loose) dropped.set(fallen.loose, config)
       if (takeOverWhenFolded) return holdForDriver()
       // A failed floor pickup keeps its identity on the carpet. Auto can
       // call for another piece without moving or crediting the first one.
@@ -1372,7 +1351,7 @@ function finish(overshoot: number) {
       const queued = pending
       const target = nextBoard().next(config)
       if (!target) return holdForDriver()
-      run(fromBase(target, driver.pose, true, driver.printFrame), overshoot)
+      run(fromBase(target, driver.pose, true, driver.across), overshoot)
       pending = queued
       controls()
       return
@@ -1388,7 +1367,7 @@ function finish(overshoot: number) {
     if (pending || (!live && loop)) {
       const board = nextBoard()
       if (canPrefetch() && t === handoffTime()) {
-        const ready = ahead.take(workerPlan(), traffic, board)
+        const ready = ahead.take(cycle, traffic, board)
         if (ready) {
           scene?.resetTracks()
           run(ready, overshoot, true, 'both', 'worker')
@@ -1403,10 +1382,13 @@ function finish(overshoot: number) {
       let result = next
         ? requestedPlan(next, { mode: live ? 'pickup' : 'cycle', ...base, brake })
         : board.auto(upcoming, base, brake)
-      if (!result) {
-        if (!clearGrid()) return holdForDriver()
-        result = match.auto(upcoming, base)!
+      if (!result && match.full) {
+        clearGrid()
+        result = match.auto(upcoming, base)
       }
+      // With every node taken but the last not counted yet, aim for that one again.
+      result ??= match.auto(upcoming, base, brake)
+      if (!result) return holdForDriver()
       scene?.resetTracks()
       queuedFeed = undefined
       run(result, overshoot, true, live ? undefined : next ? 'pickup' : 'both')
@@ -1491,7 +1473,7 @@ function requestChange(patch: Partial<Config>, pickup = false) {
     if (
       withdrawing(cycle) ||
       pendingAgreement() ||
-      droppedFeed(cycle, t) ||
+      missedFeed(cycle, t) ||
       (issued.c.loose && fresh)
     ) {
       pendingAutoScore = autoScore
@@ -1528,7 +1510,7 @@ function requestChange(patch: Partial<Config>, pickup = false) {
             !live,
           )
     if (result) {
-      match.recordTeammates(cycle, t)
+      commit()
       run(result, 0, resume, auto)
     } else {
       pendingAutoScore = autoScore
@@ -1599,13 +1581,15 @@ function useLive(value: boolean) {
       const { vx, vz, omega } = driver.twist
       const { x, z, yaw } = driver.pose
       const brake = !busy && !omega ? brakeTail(config, x, z, yaw, vx, vz, driver.held) : undefined
-      if (!busy && (((vx || vz || omega) && !brake) || floorCubes.moving(config.loose))) {
+      const waiting = ((vx || vz || omega) && !brake) || !solo?.tucked || rolling(config)
+      if (!busy && waiting) {
+        solo?.fold()
         onStop = { run: () => useLive(false) }
         dirty = true
         return
       }
       if (!busy && !driver.held && match.full && !clearGrid()) return
-      if (!busy && floorCubes.lost(config.loose)) config = resumeSource(config)
+      if (!busy && taken(config)) config = resumeSource(config)
       const board = nextBoard()
       const n = board.next({ ...config, ...selected() })
       if (!busy && driver.held && !n) {
@@ -1616,7 +1600,7 @@ function useLive(value: boolean) {
       let next = busy
         ? null
         : driver.held && n
-          ? fromBase(n, base, true, driver.printFrame)
+          ? fromBase(n, base, true, driver.across)
           : config.loose && n
             ? fromBase(n, base)
             : board.auto(
@@ -1645,16 +1629,14 @@ function useLive(value: boolean) {
 // Replacing a command before the next maneuver must keep the measured
 // prefix, camera queue and odometry just like a change of traffic.
 function replaceRemaining(field: Traffic, same: boolean, command?: Plan) {
-  const world = field.enabled ? field.world(nextBoard()) : () => []
+  const world = field.world(nextBoard())
   const auto = autoMode()
   const changed = switchField(cycle, t, world, assist, same, impacts, command, targets(auto))
   replayFields.preserve(cycle, changed.plan, traffic, t)
-  scene?.handoff(cycle, 0, changed.plan, workerPlan())
-  steering = undefined
+  scene?.handoff(cycle, 0, changed.plan)
   checked = cycle = changed.plan
   if (auto) assign(auto)
   impacts = changed.impacts
-  floorCubes.start(cycle, impacts, field.enabled ? world : undefined, t)
   continuation = undefined
 }
 function editCommand(command: Plan) {
@@ -1671,7 +1653,6 @@ function editCommand(command: Plan) {
 // Keep a committed pickup intact when the next drive can be changed in place.
 routeSelect.onchange = () => {
   const previous = cycle,
-    base = workerPlan(),
     from = t
   const passage = routeSelect.value as Config['passage']
   const next = { ...config, passage }
@@ -1708,7 +1689,7 @@ routeSelect.onchange = () => {
           ahead.clear()
           continuation = driverHistory(result)
           traffic.sample(t)
-          match.recordTeammates(cycle, t)
+          commit()
           const auto = autoMode()
           cycle = traffic.start(result, 0, targets(auto), assist, continuation?.camera)
           if (auto) assign(auto)
@@ -1722,7 +1703,7 @@ routeSelect.onchange = () => {
     config = next
   }
   setup()
-  if (t === 0 && cycle !== previous) scene?.handoff(previous, from, cycle, base)
+  if (t === 0 && cycle !== previous) scene?.handoff(previous, from, cycle)
 }
 $('#liveMode').onclick = () => useLive(true)
 $('#auto').onclick = () => useLive(false)
@@ -1734,33 +1715,34 @@ $('#defaults').onclick = () => {
   pending = null
   queuedFeed = undefined
   config = preferredPickup(resumeSource(config))
-  floorCubes.reset()
   clearGrid(true)
-  startLiveContact()
   traffic = new Traffic(
     traffic.enabled,
     traffic.replay.match,
     traffic.replay.replace,
     traffic.teammateScoring,
   )
-  match.agreement = traffic.agreement
+  adopt(traffic.agreement)
   driver.reset(defaults)
   openField()
+  leaveField()
   change({ ...defaults, seed, moveArmWhileDriving, ...openNode('cone', 0, driver.pose.z) }, true)
 }
 $('#preload').onclick = () => {
+  if (!solo) return
   onStop = undefined
-  driver.placed = null
   scene?.resetPiece()
   if (config.loose) config = resumeSource(config)
+  solo.load(config.piece)
+  scored = false
   driver.held = !driver.held
-  driver.printFrame = undefined
   refreshPreview()
   controls()
   dirty = true
 }
 $('#pickup').onclick = action
-$('#soloAction').onclick = action
+// Without a keyboard or a pad there is no way to drive there, so the robot does.
+$('#soloAction').onclick = () => (matchMedia('(pointer: coarse)').matches ? action() : press())
 $('#soloInput').onclick = () => {
   panel(true)
   const controller = $<HTMLDetailsElement>('#soloController')
@@ -2141,26 +2123,19 @@ $('#predictions').onclick = () => input('predictionsOn').click()
 // A new assignment can leave the previous release as our last open node.
 // Cancel the unplayed departure, then finish the original stow and rebound
 // on the new field. No second pickup, release or score is needed.
-function finishLanding(field: Traffic, same: boolean, release: NonNullable<typeof outgoing>) {
-  const { plan: prior, start } = release
+function finishLanding(field: Traffic, same: boolean, last: NonNullable<typeof release>) {
+  const { plan: prior, start } = last
   const from = game.timeAt(0) - start
-  match.agreement = prior.agreement
+  adopt(prior.agreement)
   field.start(prior, from)
-  const world = field.enabled ? field.world(nextBoard()) : () => []
-  const tail = switchField(prior, from, world, assist, same).stages[1]
+  const tail = switchField(prior, from, field.world(nextBoard()), assist, same).stages[1]
   field.startPrepared()
-  release.finishing = true
-  const remaining = start + prior.settled - game.timeAt(0)
-  checked = cycle = {
-    ...tail.plan,
-    settled: remaining,
-    total: Math.max(remaining, tail.plan.total),
-  }
+  release = { ...last, finishing: true }
+  checked = cycle = tail.plan
   impacts = tail.response
-  steering = continuation = undefined
+  continuation = undefined
   config = cycle.c
   assign()
-  floorCubes.start(cycle, impacts, field.enabled ? field.world() : undefined)
 }
 function setTraffic(enabled: boolean, scoring = traffic.teammateScoring) {
   const recording = zebraMatches.find((m) => m.match === matchSelect.value)!
@@ -2176,9 +2151,11 @@ function setTraffic(enabled: boolean, scoring = traffic.teammateScoring) {
     next.now = played ? played.epoch + t : manual() ? traffic.now : traffic.timeAt(t)
   else if (!manual()) next.now += t
   if (manual()) {
-    match.agreement = next.agreement
+    adopt(next.agreement)
     next.advance(0)
-    startLiveContact(fieldHistory(liveHistory(), next, same))
+    const memory = fieldHistory(liveHistory(), next, same)
+    traffic = next
+    startLive(memory)
   } else if (ended) {
     // All events have played. A change here applies to the next delivery.
     replayFields.preserve(cycle, cycle, traffic, Infinity)
@@ -2190,9 +2167,9 @@ function setTraffic(enabled: boolean, scoring = traffic.teammateScoring) {
     next.start(cycle, t)
     replaceRemaining(next, same)
   } else if (tab === 'sim') {
-    match.agreement = next.agreement
-    if (outgoing && landingPending() && (outgoing.finishing || nextBoard().full)) {
-      finishLanding(next, same, outgoing)
+    adopt(next.agreement)
+    if (release && landingPending() && (release.finishing || nextBoard().full)) {
+      finishLanding(next, same, release)
       traffic = next
       showTraffic()
       setup()
@@ -2434,30 +2411,16 @@ document.onkeydown = (e) => {
   e.preventDefault()
 }
 function update() {
-  const followRoute =
-    tab === 'sim' && !manual() && steering?.current.plan === cycle ? steering : undefined
-  if (followRoute) {
-    const auto = autoMode()
-    checked = cycle = followRoute.at(t).plan
-    if (auto) assign(auto)
-  }
-  updateLanding()
-  if (tab === 'sim' && (displayedLanding !== landed() || displayedTeammate !== lastTeammate()))
-    controls()
+  if (tab === 'sim' && !manual() && displayedKey !== boardKey()) controls()
   // The teaching tabs pause the game and leave its last readings in view.
   if (tab === 'sim') updateGame()
   const kin = tab === 'kin',
     sample = cycle.sample(t),
     q = kin ? lab : sample.q
-  const idle = manual() ? driver.sample(config, floorCubes.lost(config.loose)) : undefined
-  if (tab === 'sim' && !idle) floorCubes.seek(t)
-  const active = idle ? (driver.held ? undefined : config.loose) : cycle.c.loose
-  scene?.dropped(
-    [...dropped.values()].filter((c) => c.loose !== active && !floorCubes.lost(c.loose)),
-  )
+  const idle = manual() ? liveSample() : undefined
   const observed = idle ? undefined : cycle.observedAt?.(t)
   const command = observed?.plan ?? cycle
-  const miss = droppedFeed(cycle, t)
+  const miss = missedFeed(cycle, t)
   if (
     tab === 'sim' &&
     !idle &&
@@ -2482,13 +2445,13 @@ function update() {
   } else if (intake && !idle && miss) {
     feedDisplay.publish({
       title: 'Missed feed',
-      value: t >= miss.settled ? 'Located' : t >= miss.impact ? 'Impact' : 'Falling',
+      value: t >= miss.settled ? 'Located' : 'Impact',
       detail: Math.round((t - miss.drop) * 1000) + ' ms since drop',
     })
   } else if (intake && !idle && t >= cycle.free) {
     const state = cycle.flight.at(t - cycle.free)
     feedDisplay.publish({
-      title: t >= cycle.settled ? (cycle.flight.scored ? 'Scored' : 'Missed') : 'Released',
+      title: t >= cycle.settled ? 'Scored' : cycle.fell && t >= cycle.total ? 'Missed' : 'Released',
       value: Math.round(1000 * Math.min(t - cycle.free, cycle.flight.duration)) + ' ms',
       detail: 'Vertical speed · ' + num(state.vy) + ' m/s',
     })
@@ -2562,10 +2525,10 @@ function update() {
     id,
     tab === 'sim' && !idle && !reducedMotion.matches,
     others,
-    followRoute,
     estimate,
+    idle && solo ? viewAt(solo.field.tape, liveTime()) : fieldView(cycle, t),
   )
-  if (tab === 'sim') scene?.teammates(allies, game.timeAt(t), dropTimes)
+  if (tab === 'sim') scene?.teammates(allies)
   if (idle) {
     const pos = driver.pose
     metrics.forEach((m, i) => (m.textContent = degrees(actual?.[i] ?? idle.q[i])))
@@ -2573,9 +2536,15 @@ function update() {
       ? 'Braking…'
       : driver.held
         ? 'Holding ' + config.piece
-        : driver.placed
-          ? 'Scored · Stowed'
-          : 'Ready to intake'
+        : solo && !solo.tucked
+          ? solo.hand.exit
+            ? 'Letting go'
+            : solo.hand.task === 'stow'
+              ? 'Folding'
+              : 'Reaching for ' + config.piece
+          : scored
+            ? 'Scored · Stowed'
+            : 'Ready to intake'
     const ground = terrainPose(pos.x, pos.z, pos.yaw)
     if (ground.surface !== 'carpet')
       $('#driving').textContent =
@@ -2586,7 +2555,7 @@ function update() {
     const dist = Math.max(0, GRID - pos.x - extent(pos.yaw))
     const [px, , pz] = sourcePoint(config)
     $('#gap').textContent =
-      (!driver.held && config.source === 'floor' && !driver.placed
+      (!driver.held && config.source === 'floor'
         ? Math.hypot(pos.x - px, pos.z - pz).toFixed(2) + ' m to ' + config.piece
         : dist > 2
           ? dist.toFixed(2) + ' m to grid'
@@ -2605,9 +2574,9 @@ function update() {
     const pickup = t < cycle.driveStart || (!!cycle.req.roundTrip && t >= cycle.stowed)
     const toss = command.incoming
     const age = t - cycle.feedStart
-    const deflection =
-      t < cycle.grab &&
-      command.req.deflection?.hits.findLast((hit) => hit.time <= age && age - hit.time < 0.85)
+    // Something has moved the cube off its line, as the camera has just shown.
+    const seen = toss && t < cycle.grab ? passAt(cycle, t)?.seen : undefined
+    const deflection = seen && t - seen.time < 0.85
     const status =
       toss && age >= 0 && age < toss.duration
         ? age < toss.impact
@@ -2635,7 +2604,6 @@ function update() {
           : pickup
             ? Math.hypot(q[3] - command.pick[3], q[4] - command.pick[4]).toFixed(2) + ' m to pickup'
             : (gap * INCH).toFixed(2) + ' m to grid'
-    const adjustment = followRoute?.current.change
     const pass = observed?.intent
     const guarding =
       observed?.arm !== undefined &&
@@ -2653,7 +2621,7 @@ function update() {
               (pass.goal < 0.96 ||
                 pass.knots.slice(0, 17).some((k) => Math.hypot(k.x, k.z) > 0.045))
             ? 'Adjusting pass'
-            : deflection || (adjustment && t - adjustment.from < 0.66)
+            : deflection
               ? 'Tracking throw'
               : location
     const event = deflection
@@ -2693,6 +2661,65 @@ function update() {
   }
   dirty = false
 }
+const ownBody = () => ({ ...driver.pose, ...driver.twist, mass: 0, half: BUMPER })
+/** What multiplayer's alignment looks at. Shift asks for it, and slows down. */
+function driverInput(pad: ReturnType<SoloPad['poll']>): DriverInput {
+  const key = (on: string, off: string) => Number(keys.has(on)) - Number(keys.has(off))
+  return {
+    forward: key('KeyW', 'KeyS') || pad?.forward || 0,
+    right: key('KeyD', 'KeyA') || pad?.right || 0,
+    turn: key('KeyE', 'KeyQ') || pad?.turn || 0,
+    align:
+      !onStop && (keys.has('ShiftLeft') || keys.has('ShiftRight') || (!!pad && gamepad.down(6))),
+    lock: !!pad && gamepad.down(4),
+    zero: false,
+    balance: false,
+    drop: false,
+  }
+}
+/** Drawn a slice late, so that every frame lies between two that were solved. */
+const liveTime = () => (solo ? solo.field.time - slice + solo.pieces.behind : 0)
+function liveSample(): LiveSample {
+  const { x, z } = driver.pose
+  const sample = driver.sample(solo?.joints(x, z))
+  const held = solo?.hand.held
+  const piece = held && pieceAt(solo!.field.tape, held.kind as Piece, held.id, liveTime())
+  return {
+    ...sample,
+    cargo: piece?.cargo ?? [x, 0, z],
+    roll: piece?.roll ?? 0,
+    cargoYaw: piece?.cargoYaw ?? 0,
+    insertion: piece?.insertion ?? 0,
+    rollerAngle: solo ? turned(solo.field.tape, liveTime()) : 0,
+  }
+}
+let stirred = false
+/** The last thing the robot did was to score. */
+let scored = false
+/** Credit what the field has counted. Says whether anything on it still moves. */
+function fieldNews() {
+  if (!solo) return false
+  emptied = false
+  for (const { type, node, kind } of solo.news()) {
+    if (type === 'held') config = { ...resumeSource(config), piece: kind }
+    if (node === undefined) continue
+    const mine = match.scores.get(node)
+    if (type === 'lost' && mine && !mine.teammate) {
+      match.scores.delete(node)
+      game.forget(node)
+    }
+    if (type !== 'scored' || mine || !match.canScore(node)) continue
+    match.scores.set(node, { ...config, piece: kind, ...nodeInfo(node) })
+    game.record(node, 0)
+    scored = true
+    config = nextDelivery(resumeSource(config))
+  }
+  const moves = solo.field.world.pieces.some(
+    (p) => !p.asleep && p.holder === undefined && p.gate === undefined,
+  )
+  if (!moves) reserved = undefined
+  return moves || !solo.tucked
+}
 let last = 0
 function frame(now: number) {
   const pad = gamepad.poll(manual() && !dialog.open && !onStop)
@@ -2708,61 +2735,63 @@ function frame(now: number) {
       const other = config.piece === 'cone' ? 'cube' : 'cone'
       document.querySelector<HTMLButtonElement>('[data-piece="' + other + '"]')?.click()
     }
-    if (gamepad.pressed(0) || gamepad.pressed(5)) action()
+    if (gamepad.pressed(0) || gamepad.pressed(5)) press()
   }
   if (manual() && !dialog.open) {
     if (onStop) controller.clear()
     const dt = last ? Math.min(0.06, (now - last) / 1000) : 0
-    const { vx, vz, omega } = driver.twist
     // Keep the arm ringing after the last wheel stops, even on an empty
     // field. A settled Live scene returns to idle rendering.
     const settling = scene?.settling
-    const rolling = floorCubes.rolling
     const previous = config
     const occupied = match.scores.size
+    const { held } = driver
     const prediction = traffic.enabled ? bumpers.prediction(traffic.now) : undefined
+    const drive = driverInput(pad)
+    const target = drive.align ? selected() : undefined
+    const aid = drive.align && solo?.assist(ownBody(), drive, target && idOf(target))
     const moving = driver.step(
       config,
       keys,
       dt,
       assist ? prediction : undefined,
-      traffic.enabled ||
-        settling ||
-        rolling ||
-        keys.size ||
-        pad?.forward ||
-        pad?.right ||
-        pad?.turn ||
-        vx ||
-        vz ||
-        omega
-        ? (elapsed, h) => {
-            if (traffic.enabled) {
-              bumpers.advance(driver, config, traffic.replay.at, traffic.now + elapsed, h)
-              const placed = bumpers.observeTeammates(
-                traffic,
-                traffic.now + elapsed,
-                match,
-                idOf(config),
-              )
-              for (const c of placed) dropTimes.set(c, game.timeAt(elapsed))
-            }
-            config = floorCubes.live(driver, config, h, traffic.enabled ? bumpers.peers : undefined)
-            scene?.driveArm(driver, config, h)
-          }
-        : undefined,
+      (elapsed, h) => {
+        if (!solo) return
+        if (traffic.enabled) {
+          bumpers.advance(driver, config, traffic.replay.at, traffic.now + elapsed, h)
+          const now = traffic.now + elapsed
+          for (const c of bumpers.observeTeammates(traffic, now, match, idOf(config)))
+            solo.pieces.deliver(idOf(c), c.piece)
+        }
+        solo.advance(h, ownBody(), (traffic.enabled && bumpers.peers) || [])
+        driver.held = !!solo.held
+        driver.across = solo.across
+        const { x, z } = driver.pose
+        scene?.driveArm(solo.joints(x, z), driver, config, h)
+      },
       pad && !onStop ? { ...pad, lock: gamepad.down(4), fine: gamepad.down(6) } : undefined,
+      aid || undefined,
     )
-    if (config !== previous || occupied !== match.scores.size || (rolling && !floorCubes.rolling))
+    const stirring = fieldNews()
+    if (
+      config !== previous ||
+      held !== driver.held ||
+      occupied !== match.scores.size ||
+      stirred !== stirring
+    )
       controls()
-    if (moving || settling || rolling || scene?.settling) dirty = true
-    if (traffic.advance(dt)) dirty = true
+    stirred = stirring
+    if (moving || settling || stirring || scene?.settling) dirty = true
+    if (traffic.enabled) dirty = true
+    traffic.advance(dt)
     if (driver.moved || traffic.enabled) {
       game.advance(dt)
       if (!dirty) updateGame()
     }
     if (
       onStop &&
+      solo?.tucked &&
+      !rolling(config) &&
       !driver.twist.omega &&
       Math.hypot(driver.twist.vx, driver.twist.vz) <= BUMPER_EXIT_SPEED
     ) {
@@ -2773,8 +2802,8 @@ function frame(now: number) {
   } else if (playing) {
     // A Live brake can start the next command above. Its first frame is
     // at zero because Live already integrated this interval.
-    if (tab === 'sim' && canPrefetch() && traffic.enabled && t < cycle.settled)
-      ahead.prefetch(workerPlan(), traffic, nextBoard(), handoffTime(), autoMode())
+    if (tab === 'sim' && t < handoffTime() && canPrefetch())
+      ahead.prefetch(cycle, traffic, nextBoard(), handoffTime(), autoMode())
     const dt = last ? Math.min(0.1, (now - last) / 1000) : 0
     if (tab === 'sim' && !live && !reducedMotion.matches) scene?.advanceOrbit(dt)
     const prev = t
@@ -2835,6 +2864,7 @@ if (live) {
     cycle = plan(config)
   }
   openField()
+  startLive()
   setup()
 } else {
   loop = true

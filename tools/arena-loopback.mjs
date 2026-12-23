@@ -5,10 +5,14 @@ import { WebSocket } from 'ws'
 // Exercise the actual release bundle without a public URL, TLS certificate
 // or Vercel credentials. Playwright supplies only the WebSocket bridge.
 export async function loopbackServer() {
-  const child = fork('server/build/arena.cjs', [], { env: { PORT: '0' } })
+  const child = fork('server/build/arena.cjs', [], {
+    // The stress test decides how many rooms to open, past the hosted limit.
+    env: { PORT: '0', MAX_ROOMS: process.env.MAX_ROOMS ?? '10' },
+  })
   const local = 'ws://127.0.0.1:' + (await once(child, 'message'))[0].port
   return {
     local,
+    pid: child.pid,
     directory: {
       region: 'sfo1',
       url: 'wss://sb-test.vercel.run',

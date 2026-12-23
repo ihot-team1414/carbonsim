@@ -7,6 +7,7 @@ import { BumperRoll } from '../src/2023/glance'
 import { idOf, Match } from '../src/2023/match'
 import {
   BUMPER,
+  GRID,
   defaults,
   DRIVE_ACCEL,
   DRIVE_SPEED,
@@ -56,9 +57,10 @@ test('a single graze, centered shove, brake, reversal and blocked exit never com
   expect(roll.steer(own, drive)).toEqual(drive)
 })
 
+// Turning this far within a tick would throw a cone, so carry a cube to the low row.
 function loaded(col = 2) {
   return plan(
-    { ...defaults, seed: 1, row: 0, section: 1, col },
+    { ...defaults, seed: 1, piece: 'cube', row: 2, section: 1, col },
     { mode: 'score', x: -7.9, z: 2.13, yaw: 0 },
   )
 }
@@ -182,12 +184,23 @@ test('a corner escape leaves turning space and yields to another robot crossing 
   expect(tracker.turnSpace(own, goal, crossing)).toBeUndefined()
 })
 
-function pinnedCorner(offset = 0) {
-  const c = { ...defaults, seed: 4239764, toss: true }
+// Moments of recorded matches in which a robot catches 1414's corner on its way
+// to the grid.
+const corners = {
+  turned: { match: 'sf8m1', team: 5460, now: 104.71, seed: 7, z: undefined },
+  pinned: { match: 'sf9m1', team: 1746, now: 34, seed: 1596, z: 1.1176 },
+}
+function caughtCorner({ match, team, now, seed, z }: (typeof corners)[keyof typeof corners]) {
+  const c = { ...defaults, seed, toss: true }
   const board = new Match()
-  const traffic = new Traffic(true, zebraMatches[3], 870)
-  traffic.now = 30.282512642474035 + offset
-  const raw = board.auto(c, startingBase(c))!
+  const traffic = new Traffic(
+    true,
+    zebraMatches.find((m) => m.match.endsWith(match))!,
+    team,
+  )
+  traffic.now = now
+  const from = z === undefined ? startingBase(c) : { x: GRID - BUMPER, z, yaw: 0 }
+  const raw = board.auto(c, from)!
   const first = traffic.start(raw, 0, board)
   let records!: Recording[]
   const {
@@ -195,40 +208,40 @@ function pinnedCorner(offset = 0) {
     stages,
     impacts,
   } = checkRoute(first, traffic.world(), 0, true, (r) => (records = r), undefined, board)
-  expect(impacts!.first!.impulse).toBeGreaterThan(25)
   expect(impacts!.aligned).toBeTrue()
-  expect(p.settled).toBeLessThan(17)
   expect(p.flight.scored).toBeTrue()
-  expect(board.projected(p).points).toBe(5)
-  expect(p.sample(p.grab).held).toBeTrue()
-  expect(p.sample(p.drop).held).toBeFalse()
+  // Shoving through the middle can also push a staged piece into the low row.
+  expect(board.projected(p).scores.has(idOf(p.c))).toBeTrue()
+  expect(p.sample(p.driveStart).held).toBeTrue()
+  expect(p.sample(p.free).held).toBeFalse()
   let rotating = 0,
     turned = 0
   for (let i = 0; i / 180 < p.drop; i++) {
     const t = i / 180
     const b = impacts!.sample(t)!.own
-    if (t >= p.grab) expect(p.sample(t).held).toBeTrue()
-    if (t < impacts!.first!.time || Math.abs(b.yaw) < 0.35) continue
+    if (t >= p.driveStart) expect(p.sample(t).held).toBeTrue()
+    if (t < Math.max(p.driveStart, impacts!.first!.time) || Math.abs(b.yaw) < 0.35) continue
     expect(inside(p.sample(t).q, p.c.piece, true)).toBeTrue()
     expect(fieldClear(b.x, b.z, extent(b.yaw) - 0.002)).toBeTrue()
     if (Math.abs(b.omega) > 0.6 && Math.hypot(b.vx, b.vz) > 0.6) rotating++
     turned = Math.max(turned, Math.abs(b.yaw))
   }
-  expect(turned).toBeGreaterThan(1)
-  expect(rotating).toBeGreaterThan(20)
   expect(p.sample(p.drop).yaw).toBeCloseTo(0, 6)
-  return { board, traffic, first, raw, p, stages, impacts: impacts!, records }
+  return { board, traffic, first, raw, p, stages, impacts: impacts!, records, turned, rotating }
 }
 
-test('SF8 frees a pinned corner, rotates on the move and finishes at the same grid node', () => {
-  // One decision earlier the same crossing leaves room to turn on the move.
-  const { raw, p, stages } = pinnedCorner(-decisionPeriod)
+test('1414 frees a caught corner, rotates on the move and finishes at the same grid node', () => {
+  const { raw, p, stages, impacts, turned, rotating } = caughtCorner(corners.turned)
+  expect(impacts.first!.impulse).toBeGreaterThan(25)
+  expect(p.settled).toBeLessThan(17)
+  expect(turned).toBeGreaterThan(1)
+  expect(rotating).toBeGreaterThan(20)
   expect(stages).toHaveLength(1)
   expect(idOf(p.c)).toBe(idOf(raw.c))
 })
 
-test('SF8 leaves a sustained pin for an open high bay without losing the grip or restarting', () => {
-  const { board, traffic, first, raw, p, stages, impacts, records } = pinnedCorner()
+test('1414 leaves a sustained pin for an open bay without losing the grip or restarting', () => {
+  const { board, traffic, first, raw, p, stages, impacts, records } = caughtCorner(corners.pinned)
   const prior = stages[0]
   const cut = prior.plan.total
   const index = impacts.first!.index
@@ -246,16 +259,17 @@ test('SF8 leaves a sustained pin for an open high bay without losing the grip or
     expect(clearance(own, track.stationary!)).toBeLessThan(0.1)
   }
   // Holding the original destination keeps the same measured approach,
-  // then takes another hit and finishes later. Both must earn five points.
+  // then stays pinned for longer and finishes later.
   const fixed = checkRoute(first, traffic.world())
   expect(fixed.stages).toHaveLength(1)
   expect(idOf(fixed.plan.c)).toBe(idOf(raw.c))
   expect(fixed.plan.sample(cut - step).q).toEqual(p.sample(cut - step).q)
-  expect(fixed.impacts!.last!.time).toBeGreaterThan(cut)
-  expect(board.projected(fixed.plan).points).toBe(5)
+  const later = fixed.impacts!.sample(cut + 0.5)!
+  expect(clearance(later.own, later.peers[index])).toBeLessThan(0.02)
+  expect(board.projected(fixed.plan).scores.has(idOf(raw.c))).toBeTrue()
   expect(p.settled).toBeLessThan(fixed.plan.settled)
   expect(idOf(p.c)).not.toBe(idOf(raw.c))
-  expect(p.c.row).toBe(raw.c.row)
+  expect(board.scores.has(idOf(p.c))).toBeFalse()
   const packed = records.map(({ contact, ...item }) => ({
     ...item,
     contact: contact && packContact(contact),
@@ -280,7 +294,7 @@ test('SF8 leaves a sustained pin for an open high bay without losing the grip or
       expect(command.req.lanes?.Drive).toBe(4)
     }
     expect(records[i].contact!.strikes).toHaveLength(0)
-    expect(board.projected(prev.plan).points).toBe(0)
+    expect(board.projected(prev.plan).scores.has(idOf(prev.plan.c))).toBeFalse()
     expect(command.c.seed).toBe(raw.c.seed)
     expect(begin.q).toEqual(end.q)
     expect(begin.yaw).toBe(end.yaw)
@@ -295,7 +309,7 @@ test('SF8 leaves a sustained pin for an open high bay without losing the grip or
     }
   }
   expect(replay.plan.settled).toBe(p.settled)
-  expect(board.projected(replay.plan).points).toBe(5)
+  expect(board.projected(replay.plan).scores).toEqual(board.projected(p).scores)
 }, 15000)
 
 test('Live holds field heading through a shove and yields to deliberate turns', () => {

@@ -1,29 +1,18 @@
 import { defaultLimits } from '../../shared/physics/drive'
 import { BumperRoll } from './glance'
-import { chuteSkew, offset } from './variation'
 import { steer, type Forecast } from './avoidance'
 import { constrainField } from './fieldContact'
 import {
   DRIVE_SPEED,
   DRIVE_ACCEL,
   extent,
-  floorClear,
-  waitingRoll,
-  startingYaw,
   startingBase,
-  feedLength,
-  objectRoll,
-  ROLLER_RADIUS,
   BUMPER,
   GRID,
   clamp,
   folded,
-  grip,
-  feedPoint,
-  fk,
   type Config,
-  type PrintFrame,
-  thrown,
+  type Pose,
 } from './motion'
 import { swerve, driveDemand, chassis, stop, origin, weights, type Twist } from './physics'
 const { abs, sin, cos, min, max, hypot } = Math
@@ -36,16 +25,14 @@ export class Driver {
   private heading?: number
   moved = false
   held = false
-  printFrame?: PrintFrame
-  placed: number[] | null = null
-  placedRoll = 0
+  /** How far to its right the hand holds the piece, metres. */
+  across = 0
   wheels = swerve(stop, 0)
   reset(c: Config) {
     this.moved = false
     this.pose = startingBase(c)
     this.held = false
-    this.printFrame = undefined
-    this.placed = null
+    this.across = 0
     this.halt()
   }
   halt() {
@@ -64,6 +51,8 @@ export class Driver {
     traffic?: Forecast,
     contact?: (elapsed: number, dt: number) => void,
     pad?: { forward: number; right: number; turn: number; lock: boolean; fine: boolean },
+    /** Steering that lines the robot up, in place of the driver's own. */
+    aid?: Twist,
   ) {
     const value = (k: string) => Number(keys.has(k))
     const fine = pad?.fine || keys.has('ShiftLeft') || keys.has('ShiftRight')
@@ -71,11 +60,7 @@ export class Driver {
       z = pad?.lock ? 0 : value('KeyS') - value('KeyW') || -(pad?.forward ?? 0),
       turn = pad?.lock ? 0 : value('KeyE') - value('KeyQ') || pad?.turn || 0
     const v = (fine ? 0.4 : DRIVE_SPEED) / max(1, hypot(x, z))
-    const goal = {
-      vx: x * v,
-      vz: z * v,
-      omega: (fine ? 0.45 : 3.3) * turn,
-    }
+    const goal = aid ? { ...aid } : { vx: x * v, vz: z * v, omega: (fine ? 0.45 : 3.3) * turn }
     // Live keeps the arm folded. Releasing the keys, selecting fine
     // control or disabling assist cancels any pending bumper response.
     this.roll =
@@ -128,13 +113,7 @@ export class Driver {
       constrainField(b, this.pose, false, 'own')
       return b
     }
-    let b = move(actual.vx, actual.vz)
-    if (!this.held && !this.placed && c.source === 'floor' && c.piece === 'cone') {
-      const clear = () => floorClear(c, b.x, b.z, b.yaw)
-      if (!clear()) b = move(0, actual.vz)
-      if (!clear()) b = move(actual.vx, 0)
-      if (!clear()) b = { x, z, yaw, ...stop, half: BUMPER }
-    }
+    const b = move(actual.vx, actual.vz)
     const clean = (d: number) => (abs(d) < 1e-6 ? 0 : d)
     this.twist = { vx: clean(b.vx), vz: clean(b.vz), omega: clean(b.omega) }
     // A field impulse is independent of motor torque, as in LiveContact.
@@ -145,39 +124,16 @@ export class Driver {
     this.moved = true
     this.pose = { x: b.x, z: b.z, yaw: Math.atan2(sin(b.yaw), cos(b.yaw)) }
   }
-  sample(c: Config, lost = false) {
+  /** The robot as it stands, folded unless the operator has it reaching. */
+  sample(joints: readonly number[] = folded()) {
     const { x, z, yaw } = this.pose
-    const q = folded(x, z),
-      f = fk(q, c.piece)
-    const cargo = this.held
-      ? [x + (f.x - x) * cos(yaw), f.y - grip(c.piece), z + (f.x - x) * sin(yaw)]
-      : (this.placed ?? feedPoint(c, thrown(c) ? Infinity : 1))
-    const error = offset(c)
-    if (!this.held && !this.placed && error) {
-      cargo[0] -= sin(startingYaw(c)) * error
-      cargo[2] += cos(startingYaw(c)) * error
-    }
     return {
-      q,
+      q: [joints[0], joints[1], joints[2], x, z] as Pose,
       yaw,
       speed: hypot(this.twist.vx, this.twist.vz),
       moved: this.moved,
-      placed: !!this.placed,
-      awaitingThrow: thrown(c) && !this.held,
-      lost: lost && !this.held,
-      cargo,
-      cargoYaw: this.held ? yaw : this.placed ? 0 : startingYaw(c) + chuteSkew(c),
-      bank: !this.held && !this.placed ? (c.loose?.bank ?? 0) : 0,
-      rollerAngle: this.held ? feedLength(c.piece) / ROLLER_RADIUS : 0,
-      roll: this.held
-        ? objectRoll(c.piece, f.pitch)
-        : this.placed
-          ? this.placedRoll
-          : waitingRoll(c),
-      insertion: this.held ? 1 : 0,
       wheels: this.wheels,
       held: this.held,
-      printFrame: this.held ? this.printFrame : c.loose?.printFrame,
     }
   }
 }

@@ -4,6 +4,8 @@ export type PathOptions = {
   /** Cruising speed (m/s) and total acceleration budget (m/s²). */
   maxSpeed: number
   acceleration: number
+  /** Lower speed limit at some places, m/s. */
+  speedLimit?: (x: number, z: number) => number
   /** Optional drive torque limit as a function of speed in m/s. */
   forwardAcceleration?: (speed: number) => number
   /** Ceiling for the final time spline. Defaults to acceleration at each knot. */
@@ -211,12 +213,16 @@ export function driveSpline(controls: readonly Point[]) {
 // curvature budget and forward/backward acceleration pass.
 function profile(
   nodes: ReturnType<typeof fairRoute>,
-  { maxSpeed, acceleration: acc, forwardAcceleration }: PathOptions,
+  { maxSpeed, speedLimit, acceleration: acc, forwardAcceleration }: PathOptions,
   entry: number,
   exit: number,
 ) {
   for (const k of nodes)
-    k.v = Math.min(maxSpeed, Math.sqrt((0.94 * acc) / Math.max(1e-7, k.curvature)))
+    k.v = Math.min(
+      maxSpeed,
+      speedLimit?.(k.x, k.z) ?? Infinity,
+      Math.sqrt((0.94 * acc) / Math.max(1e-7, k.curvature)),
+    )
   nodes[0].v = Math.min(nodes[0].v, entry)
   nodes.at(-1)!.v = Math.min(nodes.at(-1)!.v, exit)
   function advance(i: number, j: number) {

@@ -9,14 +9,21 @@ import { Session } from '../src/2023/team/session'
 import { Recorder } from '../src/2023/team/recording'
 import { duration } from '../src/2023/team/game'
 import { idle, parseInput } from '../src/2023/team/controls'
+import { diff, pack } from '../src/2023/team/wire'
+import { loadPhysics } from '../shared/physics/rigid'
 
 type Player = {
   id: number
   socket?: WebSocket
   left: number
   ack: number
+  /** Has seen the last update, so the next one can say what changed. */
+  current?: boolean
 }
 const expires = Number(process.env.EXPIRES) || Infinity
+// Ten rooms need most of a core on an M2 Max, and a room that falls behind real
+// time is worse than a full server. Measure on the hosted VM before raising it.
+const maxRooms = Number(process.env.MAX_ROOMS) || 6
 const rooms = new Map<string, GameRoom>()
 const now = () => performance.now()
 const send = (ws: WebSocket | undefined, data: unknown) => {
@@ -36,6 +43,9 @@ class GameRoom {
   result?: Buffer
   delivered?: WebSocket
   saved = false
+  /** The last update sent, to work out the next. */
+  last?: unknown
+  updates = 0
 
   enter(socket: WebSocket, token: string, name: unknown, seats: unknown) {
     let player = this.players.get(token)
@@ -54,6 +64,7 @@ class GameRoom {
       prior.close(4009, 'Replaced')
     }
     player.socket = socket
+    player.current = false
     player.ack = 0
     this.session.receive(player.id, { name }, now())
     if (fresh && player.id === 0 && Array.isArray(seats))
@@ -72,6 +83,11 @@ class GameRoom {
   }
   receive(p: Player, data: any) {
     if (typeof data.ping === 'number') return send(p.socket, { pong: data.ping })
+    if (data.resync) {
+      p.current = false
+      this.dirty = true
+      return
+    }
     if (data.control) {
       if (!this.session.running) return
       const input = parseInput(data.control)
@@ -150,7 +166,7 @@ class GameRoom {
     const s = this.session.snapshot()
     this.recorder?.roster(s)
     if (ended && this.recorder) {
-      const tape = this.recorder.finish(s.frame, this.session.game.plays)
+      const tape = this.recorder.finish(s.frame, this.session.game.plays, this.session.game.losses)
       this.session.record = undefined
       this.recorder = undefined
       // The connected captain publishes via the existing IndexedDB retry
@@ -170,105 +186,133 @@ class GameRoom {
     if (!connected) return true
     const ack: Record<number, number> = {}
     for (const p of this.players.values()) ack[p.id] = p.ack
-    const update = JSON.stringify({
-      snapshot: s,
+    const update = {
+      snapshot: { ...s, frame: pack(s.frame) },
       leader: this.leader,
       ack,
       headings: s.frame.robots.map((_, i) => this.session.game.driverHeading(i)),
       saved: this.saved,
-    })
+    }
+    // Everyone who has kept up gets the changes. A newcomer, or a slow link
+    // that missed one, gets everything.
+    const n = ++this.updates
+    let changes: string | undefined, whole: string | undefined
     for (const p of this.players.values()) {
       const socket = p.socket
-      if (!socket || socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 65536) continue
-      socket.send(update)
+      if (!socket || socket.readyState !== WebSocket.OPEN) continue
+      if (socket.bufferedAmount > 65536) {
+        p.current = false
+        continue
+      }
+      if (p.current && this.last)
+        socket.send((changes ??= JSON.stringify({ n, changes: diff(this.last, update) ?? {} })))
+      else socket.send((whole ??= JSON.stringify({ n, full: update })))
+      p.current = true
       if (p.id === this.leader && this.result && this.delivered !== socket) {
         this.delivered = socket
         socket.send(this.result)
       }
     }
+    this.last = update
     return true
   }
 }
 
+// Compile the engine before the port opens, so no room can start without it. If
+// that fails, stay up to say so. A page would retry a dead server for nothing.
+let engineFailed = false
+const engine = loadPhysics().catch((error) => {
+  engineFailed = true
+  console.error('The physics engine failed to load. No rooms can open here.', error)
+})
 const port = Number(process.env.PORT ?? 3000)
-const wss = new WebSocketServer({
-  port,
-  host: port ? '0.0.0.0' : '127.0.0.1',
-  maxPayload: 2048,
-  perMessageDeflate: false,
-})
-wss.on('listening', () => {
-  const address = wss.address()
-  if (address && typeof address === 'object') process.send?.({ port: address.port })
-})
-wss.on('connection', (ws, req) => {
-  if (
-    !req.headers.origin ||
-    !/^https:\/\/(carbon\.ihot1414\.com|carbonsim(?:-[a-z0-9-]+)?\.vercel\.app)$/.test(
-      req.headers.origin,
-    )
-  ) {
-    ws.close(4003, 'Open Carbon to play')
-    return
-  }
-  if (wss.clients.size > 180) return ws.close(4003, 'Server full')
-  let alive = true
-  const heartbeat = setInterval(() => {
-    if (!alive) return ws.terminate()
-    alive = false
-    ws.ping()
-  }, 5000)
-  ws.on('pong', () => {
-    alive = true
+function open() {
+  const wss = new WebSocketServer({
+    port,
+    host: port ? '0.0.0.0' : '127.0.0.1',
+    maxPayload: 2048,
+    perMessageDeflate: false,
   })
-  let game: GameRoom | undefined
-  let player: Player | undefined
-  let joining = false
-  let budget = 100
-  let last = now()
-  const timer = setTimeout(() => ws.terminate(), 5000)
-  ws.on('error', () => ws.terminate())
-  ws.on('close', () => {
-    clearInterval(heartbeat)
-    clearTimeout(timer)
-    if (player?.socket === ws) game?.leave(player)
+  wss.on('listening', () => {
+    const address = wss.address()
+    if (address && typeof address === 'object') process.send?.({ port: address.port })
   })
-  ws.on('message', async (raw, binary) => {
-    const t = now()
-    budget = Math.min(100, budget + (t - last) * 0.075) - 1
-    last = t
-    if (budget < 0 || binary || joining) return ws.close(1008)
-    let data
-    try {
-      data = JSON.parse(raw.toString())
-    } catch {
-      return ws.close(1008)
-    }
-    if (!data || typeof data !== 'object' || Array.isArray(data)) return ws.close(1008)
-    if (game && player) {
-      if (player.socket === ws) game.receive(player, data)
+  wss.on('connection', (ws, req) => {
+    if (
+      !req.headers.origin ||
+      !/^https:\/\/(carbon\.ihot1414\.com|carbonsim(?:-[a-z0-9-]+)?\.vercel\.app)$/.test(
+        req.headers.origin,
+      )
+    ) {
+      ws.close(4003, 'Open Carbon to play')
       return
     }
-    if (!validRoom(data.join)) return ws.close(1008)
-    const room = data.join
-    if (data.create) {
-      joining = true
-      if (!validRoom(data.create) || (await inviteFor(data.create)) !== room) return ws.close(1008)
-      if (ws.readyState !== WebSocket.OPEN) return
-      joining = false
-      if (!rooms.has(room)) {
-        if (rooms.size >= 10) return ws.close(4003, 'Server full')
-        rooms.set(room, new GameRoom())
+    if (engineFailed) return ws.close(4005, 'Engine failed')
+    if (wss.clients.size > 180) return ws.close(4003, 'Server full')
+    let alive = true
+    const heartbeat = setInterval(() => {
+      if (!alive) return ws.terminate()
+      alive = false
+      ws.ping()
+    }, 5000)
+    ws.on('pong', () => {
+      alive = true
+    })
+    let game: GameRoom | undefined
+    let player: Player | undefined
+    let joining = false
+    let budget = 100
+    let last = now()
+    const timer = setTimeout(() => ws.terminate(), 5000)
+    ws.on('error', () => ws.terminate())
+    ws.on('close', () => {
+      clearInterval(heartbeat)
+      clearTimeout(timer)
+      if (player?.socket === ws) game?.leave(player)
+    })
+    ws.on('message', async (raw, binary) => {
+      const t = now()
+      budget = Math.min(100, budget + (t - last) * 0.075) - 1
+      last = t
+      if (budget < 0 || binary || joining) return ws.close(1008)
+      let data
+      try {
+        data = JSON.parse(raw.toString())
+      } catch {
+        return ws.close(1008)
       }
-    }
-    game = rooms.get(room)
-    if (!game) return ws.close(4004, 'Room expired')
-    player = game.enter(ws, data.token, data.name, data.create ? data.seats : null)
-    if (!player) return ws.close(4003, 'Room full')
-    clearTimeout(timer)
+      if (!data || typeof data !== 'object' || Array.isArray(data)) return ws.close(1008)
+      if (game && player) {
+        if (player.socket === ws) game.receive(player, data)
+        return
+      }
+      if (!validRoom(data.join)) return ws.close(1008)
+      const room = data.join
+      if (data.create) {
+        joining = true
+        if (!validRoom(data.create) || (await inviteFor(data.create)) !== room)
+          return ws.close(1008)
+        if (ws.readyState !== WebSocket.OPEN) return
+        joining = false
+        if (!rooms.has(room)) {
+          if (rooms.size >= maxRooms) return ws.close(4003, 'Server full')
+          rooms.set(room, new GameRoom())
+        }
+      }
+      game = rooms.get(room)
+      if (!game) return ws.close(4004, 'Room expired')
+      player = game.enter(ws, data.token, data.name, data.create ? data.seats : null)
+      if (!player) return ws.close(4003, 'Room full')
+      clearTimeout(timer)
+    })
   })
-})
+}
+void engine.then(open)
 setInterval(() => {
   const t = now()
-  for (const [id, room] of rooms) if (!room.tick(t)) rooms.delete(id)
+  for (const [id, room] of rooms)
+    if (!room.tick(t)) {
+      room.session.dispose()
+      rooms.delete(id)
+    }
 }, 1000 / 60)

@@ -166,7 +166,12 @@ test('a seated floor piece keeps its ground clearance even with residual motion'
     // carpet. Check actual clearance with the residual flex still present.
     const actual = s.step(q, yaw, true, c, 1 / 60)
     const f = fk(actual, piece)
-    const bottom = f.y - (piece === 'cube' ? cubeExtent(f.pitch) : 0.105 * Math.abs(Math.cos(f.pitch * RAD)))
+    const upright = Math.abs(Math.cos(f.pitch * RAD))
+    // The wheels draw a cube 5 cm deeper into the hand than its tool point.
+    const bottom =
+      piece === 'cube' ? f.y + 0.05 * upright - cubeExtent(f.pitch) : f.y - 0.105 * upright
+    // The real piece has left the carpet too.
+    expect(p.sample(p.grab).cargo[1]).toBeGreaterThan(0.03)
     expect(bottom).toBeGreaterThan(0)
     expect(blocked(actual, c, true)).toBe('')
   }

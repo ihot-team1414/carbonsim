@@ -110,7 +110,7 @@ function noteGlow() {
   const color = new T.BufferAttribute(new Float32Array(geometry.attributes.position.count * 4), 4)
   for (let i = 0; i < color.count; i++) {
     const strength = profile[i % profile.length][2]
-    color.setXYZW(i, 1, 0.27 + 0.49 * strength, 0.04 + 0.34 * strength, strength)
+    color.setXYZW(i, 1, 0.2 + 0.3 * strength, 0.02 + 0.1 * strength, strength)
   }
   geometry.setAttribute('color', color)
   const mesh = new T.InstancedMesh(
@@ -155,7 +155,7 @@ export class FieldInk {
       for (const p of g.sightings)
         this.glow.setMatrixAt(this.glow.count++, matrix.makeTranslation(p.x, 0, p.z))
       this.glow.instanceMatrix.needsUpdate = true
-      this.glow.material.opacity = 0.89 + 0.1 * sin(g.time * 3.6)
+      this.glow.material.opacity = 0.26 + 0.05 * sin(g.time * 3.6)
     }
     const active = g.match.phase !== 'done'
     this.paths.show({

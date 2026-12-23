@@ -369,7 +369,7 @@ function robotDetails(base: T.Group, upper: T.Group, lower: T.Group, hand: T.Gro
           cylinder(parts, black, 0, 0, 0.021 * sign, 0.016, 0.006)
         }
       })
-      const patch = shadow(base, 0.26, 0.17, 0.56)
+      const patch = shadow(base, 0.2, 0.12, 0.35)
       patch.position.x = x
       patch.position.z = z
     }
@@ -416,8 +416,6 @@ function robotDetails(base: T.Group, upper: T.Group, lower: T.Group, hand: T.Gro
     })
   }
   for (const side of [-1, 1]) box(hand, black, 0.275, 0, side * 0.255, 0.218, 0.037, 0.006, 0.003)
-  shadow(base, 1.6, 1.57, 0.29)
-  shadow(base, 1.21, 1.16, 0.37)
   return { rollers, wheels, deckReady }
 }
 

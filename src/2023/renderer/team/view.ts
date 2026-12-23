@@ -4,8 +4,8 @@ import { swerve } from '../../../../shared/physics'
 import { ChassisSway } from '../../../../shared/view/sway'
 import { carbonRig, finishField, gridDetails, shelfStock } from '../carbon'
 import { carbonCloth, robotDetails } from '../model'
-import { floorIrradiance } from '../fieldMaterials'
-import { FIELD_CENTER_X as cx, FIELD_CENTER_Z as cz, FIELD_MAX_X } from '../../fieldLayout'
+import { photos } from '../photos'
+import { FIELD_CENTER_X as cx, FIELD_CENTER_Z as cz, FIELD_MAX_X, GRID } from '../../fieldLayout'
 import { stations } from '../stations'
 import { terrainPose } from '../../terrain'
 import { createTerrain } from '../terrainModel'
@@ -13,44 +13,36 @@ import { gamePiece } from '../gamePiece'
 import { grip, RAD, tool } from '../../kinematics'
 import { names, reflect, side, type Frame } from '../../team/game'
 import { column, type Call } from '../../team/coach'
-import { nodeInfo } from '../../match'
-import { defaults, target as nodeTarget } from '../../motion'
+import { nodeTop } from '../../team/grid'
 import { npcTeams } from '../../team/session'
 import { ArmFlex } from './armFlex'
 import { practiceModels } from './fleet'
+import { Handoff, type Spot } from './handoff'
+import { carried, linksOf, MatchPieces } from './pieces'
+import { robots as designs } from '../../robots'
 
 export async function teamView(host: HTMLElement) {
-  const { scene, controls, camera, renderer, station, render } = createStage(
-    host,
-    cx,
-    cz,
-    floorIrradiance,
-    {
+  const { scene, controls, camera, renderer, station, render, refine, ready, prepare } =
+    createStage(host, cx, cz, {
       near: 0.035,
       far: 160,
       minDistance: 1.5,
       maxDistance: 68,
       maxPolarAngle: Math.PI * 0.49,
       enablePan: true,
-      hall: { desk: true },
-    },
-  )
+      hall: { photos },
+    })
   // OrbitControls applies drag input synchronously. Damping otherwise
   // advances a leftover turn or pan on every idle network heartbeat.
   controls.enableDamping = false
-  // Both loading bays sit in the darker edge of the arena lighting rig.
-  // Keep fill local to the shelves, human player chute and approach carpet.
-  for (const end of [-1, 1]) {
-    const fill = new T.PointLight(0xfff4de, 32, 5.8, 2)
-    fill.position.set(cx + end * 6.65, 2.95, cz + 2.65)
-    scene.add(fill)
-  }
   const terrain = createTerrain(scene)
   const rig = carbonRig(scene)
   const details = robotDetails(rig.base, rig.upper, rig.lower, rig.hand)
   gridDetails(rig.field)
-  shelfStock(rig.high)
-  await Promise.all([rig.robot, details.deckReady])
+  // Old recordings do not say what lay on the trays. Newer ones do.
+  const oldStock = Object.values(shelfStock(rig.high))
+  oldStock.forEach((piece) => (piece.visible = false))
+  await Promise.all([rig.robot, details.deckReady, ready])
   finishField(scene, rig.field, rig.high, rig.low)
   const npcs = practiceModels(scene)
   const original = (
@@ -74,12 +66,16 @@ export async function teamView(host: HTMLElement) {
     cargo.cone.userData.compress(1)
     const npc = npcs[i]
     let number = 0
-    function identify(team: number) {
-      if (team === number) return
+    let drawn = ''
+    function identify(team: number, design: string) {
+      if (team === number && design === drawn) return
       number = team
+      drawn = design
       badge.textContent = String(team)
-      npc.base.visible = team === npcTeams[i].team
+      // The match says which robot plays. Old recordings only have the number.
+      npc.base.visible = design ? design !== 'carbon' : !!designs[team] || team === npcTeams[i].team
       carbon.visible = !npc.base.visible
+      if (npc.base.visible) npc.name(team)
       if (bumper.material !== original) {
         bumper.material.map?.dispose()
         bumper.material.dispose()
@@ -98,18 +94,27 @@ export async function teamView(host: HTMLElement) {
       identify,
       sway: new ChassisSway(),
       arm: new ArmFlex(),
+      handoff: new Handoff(),
+      /** Fetch the CAD once there is a frame on screen to improve. */
+      load() {
+        const alliance = i < 3 ? 'blue' : 'red'
+        if (npc.base.visible) npc.cad.show(designs[drawn || number], { team: number, alliance })
+      },
     }
   })
   const stock = { cone: gamePiece(scene, 'cone'), cube: gamePiece(scene, 'cube') }
   stock.cube.userData.grip(0, 0)
   stock.cube.visible = stock.cone.visible = false
   const pool: { cone: T.Group[]; cube: T.Group[] } = { cone: [], cube: [] }
+  const matchPieces = new MatchPieces(scene)
   let mode = '',
     index = -1
   let reset = true
   let moved = true
   let lastTime = -1
   let lastPin: string
+  let drawn = false
+  let before: Spot[] = []
   const prev = new T.Vector3()
   const tag = new T.Vector3()
   const pickupPin = host.querySelector<HTMLElement>('#pickupPin')
@@ -126,7 +131,8 @@ export async function teamView(host: HTMLElement) {
   new ResizeObserver(resize).observe(host)
   resize()
   controls.addEventListener('change', () => (moved = true))
-  return (
+  await prepare()
+  const draw = (
     frame: Frame,
     teams: number[],
     view: string,
@@ -136,16 +142,22 @@ export async function teamView(host: HTMLElement) {
     measured = frame,
   ) => {
     const marker = JSON.stringify([teams, call?.id, call?.pending, call?.pickup])
+    // Ask here, since a paused lobby never gets past the shortcut below.
+    if (drawn) for (const { load } of bots) load()
+    const loading = bots.some(({ npc }) => npc.cad.arriving)
     if (
       !running &&
+      !loading &&
       lastTime === frame.time &&
       lastPin === marker &&
       !reset &&
       !moved &&
       mode === view &&
       follow === index
-    )
+    ) {
+      refine()
       return
+    }
     lastTime = running ? -1 : frame.time
     lastPin = marker
     const robot = frame.robots[follow]
@@ -186,7 +198,7 @@ export async function teamView(host: HTMLElement) {
       } else if (view === 'follow') {
         controls.target.copy(target)
         camera.position.copy(target).add(new T.Vector3(5.4 * side(index), 3.9, 0.35))
-      } else {
+      } else if (view !== 'free') {
         controls.target.set(cx, 0, cz)
         const d = Math.max(18, 35 / camera.aspect)
         camera.position.set(
@@ -211,28 +223,44 @@ export async function teamView(host: HTMLElement) {
     }
     prev.copy(target)
     const tilts = frame.tilts ?? [0, 0]
+    const shifts = new Map<number, T.Vector3>()
     frame.robots.forEach((b, i) => {
-      const { carbon, npc, parts, cargo, identify, sway, arm } = bots[i]
-      identify(teams[i])
+      const { carbon, npc, parts, cargo, identify, sway, arm, handoff } = bots[i]
+      identify(teams[i], b.design)
       const base = carbon.visible ? carbon : npc.base
       const ground = terrainPose(b.x, b.z, b.yaw, frame.tilts)
       if (!frame.tilts) ground.tilts.forEach((angle, j) => (tilts[j] += angle))
       base.position.set(b.x, ground.height, b.z)
       const { pitch, roll } = sway.update(frame.time, b)
       base.rotation.set(ground.roll + roll, -b.yaw, ground.pitch + pitch, 'YZX')
-      cargo.cube.visible = b.held === 'cube'
-      cargo.cone.visible = b.held === 'cone'
+      // Pieces have poses of their own now. Only an old recording puts one in
+      // the hand by name.
+      cargo.cube.visible = !!frame.old && b.held === 'cube'
+      cargo.cone.visible = !!frame.old && b.held === 'cone'
       if (npc.base.visible) {
-        const { x, y, roll } = npc.reach(b.q, b.held ?? b.mode)
-        if (b.held) {
-          const piece = cargo[b.held]
-          piece.position
-            .set(x, y - grip(b.held), 0)
-            .applyQuaternion(base.quaternion)
-            .add(base.position)
-          piece.quaternion.copy(base.quaternion)
-          if (b.held === 'cube') piece.userData.grip(1, roll)
-          else piece.rotateZ(roll)
+        const at = npc.show(b, frame.time)
+        const piece = frame.old && b.held ? cargo[b.held] : undefined
+        if (at && piece) {
+          piece.quaternion.copy(base.quaternion).multiply(at.rotation)
+          piece.position.copy(at.position)
+          // A cube model stands on its base but is held by its middle.
+          if (b.held === 'cube') {
+            if (at.roll === undefined)
+              piece.position.sub(tag.set(0, grip('cube'), 0).applyQuaternion(at.rotation))
+            piece.userData.grip(at.roll === undefined ? 0 : 1, at.roll ?? 0)
+          }
+          piece.position.applyQuaternion(base.quaternion).add(base.position)
+        }
+        if (npc.cad.model && frame.old) {
+          const shift = handoff.update(
+            b.held,
+            piece ? piece.position : undefined,
+            frame.old,
+            before,
+            frame.time,
+          )
+          if (shift?.index !== undefined) shifts.set(shift.index, shift.offset)
+          else if (shift && piece) piece.position.add(shift.offset)
         }
         return
       }
@@ -242,11 +270,14 @@ export async function teamView(host: HTMLElement) {
       swerve(b, b.yaw).forEach((wheel, j) => {
         if (wheel.speed > 0.01) parts[j + 3].rotation.y = -wheel.angle
       })
-      if (b.rollerAngle !== undefined || b.task === 'ground' || b.task === 'shelf')
+      if (!frame.old) {
+        for (let j = 7; j < parts.length; j++)
+          parts[j].rotation.z = -(b.rollerAngle ?? 0) * (j % 2 ? 1 : -1)
+      } else if (b.rollerAngle !== undefined || b.task === 'ground' || b.task === 'shelf')
         for (let j = 7; j < parts.length; j++)
           parts[j].rotation.z =
             (b.rollerAngle === undefined ? frame.time * 20 : -b.rollerAngle) * (j % 2 ? 1 : -1)
-      if (b.held) {
+      if (frame.old && b.held) {
         const piece = cargo[b.held]
         const [reach, normal] = tool(b.held)
         parts[2].localToWorld(piece.position.set(reach, normal, 0))
@@ -262,7 +293,19 @@ export async function teamView(host: HTMLElement) {
     })
     terrain.update(tilts)
     const count = { cube: 0, cone: 0 }
-    for (const p of frame.pieces) {
+    for (const piece of oldStock) if (piece.visible !== !!frame.old) piece.visible = !!frame.old
+    if (frame.old) matchPieces.hide()
+    else {
+      const links = measured.robots.map((b) => linksOf(b, measured.tilts))
+      matchPieces.show(frame, links, (i) => {
+        const { carbon, npc, parts } = bots[i]
+        // Follow the hand as drawn, with its lean, flex and prediction.
+        const link = carbon.visible ? parts[2] : npc.base
+        link.updateWorldMatrix(true, false)
+        return carried(links[i].links[carbon.visible ? 'wrist' : 'base'], link.matrixWorld)
+      })
+    }
+    for (const [i, p] of (frame.old ?? []).entries()) {
       const list = pool[p.piece],
         slot = count[p.piece]++
       if (!list[slot]) {
@@ -273,6 +316,8 @@ export async function teamView(host: HTMLElement) {
       const obj = list[slot]
       obj.visible = true
       obj.position.set(p.x, p.y, p.z)
+      const shift = shifts.get(i)
+      if (shift) obj.position.add(shift)
       obj.rotation.set(0, -(p.yaw ?? 0), p.piece === 'cone' ? p.roll : 0, 'YXZ')
       if (p.piece === 'cube') {
         if (p.orientation) obj.children[0].quaternion.fromArray(p.orientation)
@@ -281,7 +326,9 @@ export async function teamView(host: HTMLElement) {
     }
     for (const p of ['cone', 'cube'] as const)
       for (let i = count[p]; i < pool[p].length; i++) pool[p][i].visible = false
+    before = (frame.old ?? []).map(({ piece, x, y, z }) => ({ piece, x, y, z }))
     render()
+    drawn = true
     if (!pin || !pickupPin) return
     const w = host.clientWidth,
       h = host.clientHeight
@@ -289,8 +336,8 @@ export async function teamView(host: HTMLElement) {
       pinY = Infinity
     pin.hidden = true
     if (call && !call.pending) {
-      const node = nodeTarget({ ...defaults, ...nodeInfo(call.id), piece: call.piece })
-      tag.set(reflect(node.x, index), node.y, node.z).project(camera)
+      const node = nodeTop(call.id)
+      tag.set(reflect(GRID + node.depth, index), node.y, node.z).project(camera)
       const x = ((1 + tag.x) * w) / 2,
         y = ((1 - tag.y) * h) / 2
       if (Math.abs(tag.z) < 1 && x >= 16 && x <= w - 16 && y >= 44 && y <= h - 4) {
@@ -321,7 +368,7 @@ export async function teamView(host: HTMLElement) {
     bots.forEach(({ badge, carbon, npc }, i) => {
       const base = carbon.visible ? carbon : npc.base
       tag.copy(base.position)
-      tag.y += carbon.visible ? 1.52 : 1.08
+      tag.y += carbon.visible ? 1.52 : npc.cad.model ? npc.cad.height : 1.08
       tag.project(camera)
       badge.hidden = tag.z > 1 || tag.z < -1 || Math.abs(tag.x) > 1 || Math.abs(tag.y) > 1
       badge.style.left = ((1 + tag.x) * w) / 2 + 'px'
@@ -330,4 +377,14 @@ export async function teamView(host: HTMLElement) {
     })
     moved = false
   }
+  /** Put the camera anywhere, with `free` as the view. For close-up captures. */
+  draw.look = (from: readonly number[], at: readonly number[], fov = 34) => {
+    camera.position.set(from[0], from[1], from[2])
+    controls.target.set(at[0], at[1], at[2])
+    camera.fov = fov
+    camera.updateProjectionMatrix()
+    controls.update()
+    moved = true
+  }
+  return draw
 }

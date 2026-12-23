@@ -3,6 +3,7 @@
 // directory and socket. Neither path can upload a public match.
 import assert from 'node:assert/strict'
 import { loopbackServer } from './arena-loopback.mjs'
+import { wireReader } from './wire-reader.mjs'
 import { once } from 'node:events'
 import { resolve } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
@@ -19,6 +20,7 @@ const browser = await chromium.launch({
   channel: 'chrome',
   args: ['--disable-background-networking', '--enable-unsafe-swiftshader'],
 })
+const reader = await wireReader()
 const errors = []
 const additional = []
 let recorded
@@ -49,6 +51,7 @@ async function tab(url) {
     return r.fulfill({ path: resolve('dist' + (u.pathname === '/' ? '/index.html' : u.pathname)) })
   })
   if (server) await server.route(page)
+  await page.addInitScript(reader)
   await page.addInitScript(() => {
     // This suite exercises keyboard input even when a physical pad is active.
     Object.defineProperty(navigator, 'getGamepads', { value: () => [] })
@@ -59,10 +62,11 @@ async function tab(url) {
         super(...args)
         window.connection = this
         window.connections++
+        const read = window.carbonWire.reader()
         this.addEventListener('message', ({ data }) => {
           if (typeof data !== 'string') return
           const packet = JSON.parse(data)
-          if (packet.snapshot) window.update = packet
+          window.update = read(packet) ?? window.update
           if (packet.welcome !== undefined) window.player = packet.welcome
         })
       }

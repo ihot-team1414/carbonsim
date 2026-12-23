@@ -17,7 +17,7 @@ def _scenes(batches):
     for (body, surface), parts in batches.items():
         if surface == "glass":
             continue
-        for vertices, faces in parts:
+        for vertices, faces, _ in parts:
             TriangleMesh(
                 scenes[body],
                 np.ascontiguousarray(vertices, dtype="f"),
@@ -45,11 +45,12 @@ def _occlusion(scene, vn):
 
 
 def _indexed(parts):
-    vertices, faces = [], []
+    vertices, faces, normals = [], [], []
     offset = 0
-    for v, f in parts:
+    for v, f, n in parts:
         vertices.append(v)
         faces.append(f + offset)
+        normals.append(n)
         offset += len(v)
     v, f = np.vstack(vertices), np.vstack(faces)
     u = v[f[:, 1]] - v[f[:, 0]]
@@ -58,10 +59,13 @@ def _indexed(parts):
     norms = np.linalg.norm(fn, axis=1)
     good = norms > 0.0001
     f, fn = f[good], fn[good] / norms[good, None]
-    n = np.zeros_like(v)
-    for i in range(3):
-        np.add.at(n, f[:, i], fn)
-    n /= np.maximum(0.0001, np.linalg.norm(n, axis=1))[:, None]
+    if normals[0] is None:
+        n = np.zeros_like(v)
+        for i in range(3):
+            np.add.at(n, f[:, i], fn)
+        n /= np.maximum(0.0001, np.linalg.norm(n, axis=1))[:, None]
+    else:
+        n = np.vstack(normals)
     if not np.abs(v).max() < 3276:
         raise ValueError("Use a body-local origin for coordinates beyond 3276 mm")
     vn = np.c_[np.rint(v * 10), np.rint(n * 1000)].astype("<i2")
@@ -75,8 +79,10 @@ class Assembly:
     def __init__(self):
         self.batches = defaultdict(list)
 
-    def add(self, body, surface, vertices, faces):
-        self.batches[body, surface].append((vertices, faces))
+    def add(self, body, surface, vertices, faces, normals=None):
+        """Pass normals for a simplified mesh. Otherwise faces that share a
+        vertex index are shaded smoothly. Do not mix the two in one batch."""
+        self.batches[body, surface].append((vertices, faces, normals))
 
     def save(self, path):
         # gzip: u32 JSON size, JSON table, then [i16 xyz+normal, u32 indices,

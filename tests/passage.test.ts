@@ -10,7 +10,8 @@ import { interval } from '../src/2023/passing'
 import { Perception, framePeriod, latency } from '../src/2023/perception'
 import { packContact, unpackContact } from '../src/2023/trafficWorker'
 
-const c = { ...defaults, seed: 1414, row: 0, section: 1, col: 2 }
+// Only a cube goes over the deck. It would throw a cone out of the hand.
+const c = { ...defaults, seed: 1414, piece: 'cube' as const, row: 0, section: 1, col: 1 }
 const start = { mode: 'score', x: -8.4, z: 2.13, yaw: 0 } as const
 const p = plan(c, start)
 const station = stations[0]

@@ -4,6 +4,7 @@ import {
   BUMPER,
   inside,
   extent,
+  smooth,
   withdrawFrom,
   type Phase,
   type Plan,
@@ -24,9 +25,9 @@ const turn = (a: number) => atan2(sin(a), cos(a))
 // can include bumps and corrections the driver could not know about yet.
 export function brakeReading(p: Plan, time: number) {
   const h = 0.0001
-  const s = p.sample(time),
-    a = p.sample(time - h),
-    b = p.sample(time - 2 * h)
+  const s = p.robot(time),
+    a = p.robot(time - h),
+    b = p.robot(time - 2 * h)
   const { q, yaw } = s
   const rate = q.map((x, i) => (3 * (x - a.q[i]) - (a.q[i] - b.q[i])) / (2 * h))
   const measured = !fieldClear(q[3], q[4], extent(yaw))
@@ -75,12 +76,12 @@ export function brakeFrom(
   )
   const stop = path(drive / 2)
   const stretch = 1.65
-  function withdrawal(seconds: number) {
+  function withdrawal(seconds: number, force = false) {
     const joints = (t: number) => q.map((x, i) => x + rate[i] * coast(t, seconds))
     const stopped = joints(seconds) as Pose
     stopped[3] = stop.x
     stopped[4] = stop.z
-    const retreat = withdrawFrom(stopped, stop.yaw, c, loaded)
+    const retreat = withdrawFrom(stopped, stop.yaw, c, loaded, force)
     return {
       duration: seconds + stretch * (retreat?.phase.end ?? 0),
       peak: retreat?.phase.peak ?? 0,
@@ -88,7 +89,35 @@ export function brakeFrom(
         t < seconds ? joints(t) : (retreat?.phase.at((t - seconds) / stretch) ?? stopped),
     }
   }
-  function brakeArm() {
+  // A shove can put the hand where it cannot fold, such as in under a shelf.
+  // Hold it, back straight out the way the robot came, and fold there.
+  function reverse() {
+    for (const back of [0.15, 0.3, 0.45, 0.6, 0.8, 1]) {
+      const x = -back * cos(stop.yaw),
+        z = -back * sin(stop.yaw)
+      const [a, b, w] = q
+      const pose: Pose = [a, b, w, stop.x + x, stop.z + z]
+      if (!fieldClear(pose[3], pose[4], extent(stop.yaw))) continue
+      try {
+        const retreat = withdrawFrom(pose, stop.yaw, c, loaded)
+        // The peak acceleration of the quintic is 10 / sqrt(3).
+        const seconds = Math.sqrt((5.78 * back) / (0.8 * DRIVE_ACCEL))
+        const clear = drive + seconds
+        const shift = (t: number) => smooth(clamp((t - drive) / seconds, 0, 1))
+        return {
+          duration: clear + stretch * (retreat?.phase.end ?? 0),
+          peak: retreat?.phase.peak ?? 0,
+          at: (t: number) =>
+            t < clear ? pose : (retreat?.phase.at((t - clear) / stretch) ?? pose),
+          shift: (t: number) => ({ x: x * shift(t), z: z * shift(t) }),
+        }
+      } catch {
+        /* Still under it. */
+      }
+    }
+  }
+  type Arm = ReturnType<typeof withdrawal> & { shift?(t: number): { x: number; z: number } }
+  function brakeArm(): Arm {
     if (folding)
       return {
         duration: remaining,
@@ -104,13 +133,24 @@ export function brakeFrom(
         }
       }
     }
-    return withdrawal(0)
+    try {
+      return withdrawal(0)
+    } catch (error) {
+      const out = reverse()
+      if (out) return out
+      try {
+        return withdrawal(0, true)
+      } catch {
+        throw error
+      }
+    }
   }
   const arm = brakeArm()
   const at = (t: number): Pose => {
     const pose = arm.at(t)
     const base = path(coast(t, drive))
-    return [pose[0], pose[1], pose[2], base.x, base.z]
+    const { x, z } = arm.shift?.(t) ?? { x: 0, z: 0 }
+    return [pose[0], pose[1], pose[2], base.x + x, base.z + z]
   }
   const end = max(drive, arm.duration)
   const phase: Phase = {
@@ -122,7 +162,14 @@ export function brakeFrom(
     at,
     peak: arm.peak,
     yaw: (t) => path(coast(t, drive)).yaw,
-    speed: (t) => t <= 0 ? speed : path(coast(t, drive)).speed * (1 - clamp(t / drive, 0, 1)),
+    speed(t) {
+      if (t <= 0) return speed
+      if (!arm.shift || t < drive) return path(coast(t, drive)).speed * (1 - clamp(t / drive, 0, 1))
+      const h = 1e-3
+      const a = arm.shift(t - h),
+        b = arm.shift(t + h)
+      return hypot(b.x - a.x, b.z - a.z) / (2 * h)
+    },
   }
   return { phase, final: at(end), vx, vz, omega }
 }

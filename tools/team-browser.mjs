@@ -3,6 +3,7 @@ import { loopbackServer } from './arena-loopback.mjs'
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { build } from 'esbuild'
 import { chromium } from 'playwright'
 const browser = await chromium.launch({
   channel: 'chrome',
@@ -151,13 +152,32 @@ async function cornered(page) {
         a + ' overlaps ' + b,
       )
 }
-async function lineup(page, numbers) {
-  await page.waitForFunction(
-    (teams) =>
-      [...document.querySelectorAll('.crewTag')].map((tag) => tag.textContent).join() ===
-      teams.join(),
-    numbers,
-  )
+// The match ID alone casts the robots in the empty seats. Work the cast out here
+// too, so that every page is held to the same six numbers.
+const { outputFiles } = await build({
+  entryPoints: ['src/2023/robots/lineup.ts'],
+  bundle: true,
+  write: false,
+  format: 'esm',
+})
+const { lineup: cast } = await import(
+  'data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64')
+)
+/** `players` gives the number of each crewed robot, by its place in the lineup. */
+async function lineup(page, players) {
+  const expected = (match) => cast(match).map(({ team }, i) => players[i] ?? team)
+  let match, tags
+  for (const end = Date.now() + 25000; Date.now() < end; await page.waitForTimeout(50)) {
+    ;[match, tags] = await page.evaluate(() => [
+      document.querySelector('#crewWorld').dataset.match,
+      [...document.querySelectorAll('.crewTag')].map((tag) => tag.textContent),
+    ])
+    if (match && tags.join() === expected(match).join()) break
+  }
+  assert.ok(match, 'The page has no match')
+  const numbers = expected(match)
+  assert.deepEqual(tags, numbers.map(String))
+  assert.equal(new Set(numbers).size, 6)
   assert.deepEqual(await page.locator('#seats strong small').allTextContents(), numbers.map(String))
   await page.click('#closeSeats')
   await page.click('#crewFollow')
@@ -167,6 +187,7 @@ async function lineup(page, numbers) {
   )
   await page.keyboard.press('Escape')
   await page.click('#showSeats')
+  return match
 }
 async function scoreFeedback(page, pad) {
   await page.waitForFunction(() => window.impacts.some((h) => h.strongMagnitude === 0.8))
@@ -198,7 +219,14 @@ async function stationary(page) {
   )
   // Locator screenshots include overlays. RTT keeps changing when play is paused.
   const capture = () => view.screenshot({ style: '.connection { visibility:hidden !important }' })
-  const first = await capture()
+  // A still picture first collects samples for cleaner edges, then stops.
+  let first = await capture()
+  for (let i = 0; i < 20; i++) {
+    await page.waitForTimeout(250)
+    const next = await capture()
+    if (first.equals(next)) break
+    first = next
+  }
   // Cross two 500 ms roster broadcasts while the clock is stopped.
   await page.waitForTimeout(1150)
   assert.ok(first.equals(await capture()), 'Field or labels moved while paused')
@@ -250,7 +278,7 @@ try {
   await local.fill('[aria-label="Username"]', 'Driver 14')
   await local.locator('[aria-label="Username"]').blur()
   await cornered(local)
-  await lineup(local, [2075, 973, 4607, 5419, 3655, 6672])
+  await lineup(local, {})
   assert.equal(await local.locator('#invite').isVisible(), false)
   await local.evaluate(() => {
     window.paired = window.testPads
@@ -291,7 +319,7 @@ try {
   await local.click('#showSeats')
   await local.click(seat(3))
   await coachCall(local, 'Column 5 · High · Cube')
-  await lineup(local, [2075, 1414, 4607, 5419, 3655, 6672])
+  await lineup(local, { 1: 1414 })
   assert.equal(await local.innerText('#crewCamera'), 'Station · track')
   await local.click('#closeSeats')
   // Closing the roster leaves the pointer on the camera picker. Finish
@@ -398,7 +426,8 @@ try {
   await status(local, 'Mid node')
   await coachCall(local, 'Column 5 · Mid · Cube')
   await press(local, 2, false)
-  await steer(local, [0, 0, 1, 0])
+  // Straight back. Sideways, a post can knock the cube out of the raised hand.
+  await steer(local, [0, 0, 0, -1])
   await status(local, '70% drive')
   assert.deepEqual(await impacts(local), [])
   await steer(local, [0, 0, 0, 0])
@@ -411,24 +440,18 @@ try {
   await local.click('#controllerSetup')
   await local.check('#rumble')
   await local.click('#backToSeats')
-  // A drop by itself is silent. Align again once the cube lands to
-  // recover it using the AI operator, then wait for a settled score.
+  // Dropped right at the grid, the cube falls into the bottom row, and counts once
+  // the robot is off it. The drop is silent, and the score is felt like any other.
   await press(local, 7, true, 0)
   await local.click('#crewStart')
   await status(local, 'Dropped')
-  await press(local, 7, false, 0)
-  await local.waitForFunction(() => document.querySelector('#crewClock').textContent === '2:14')
   assert.deepEqual(await impacts(local), [])
-  await press(local, 5, true, 0)
-  await local.waitForFunction(() => window.impacts.length > 0)
-  assert.deepEqual(
-    (await impacts(local)).map((h) => [h.index, h.strongMagnitude]),
-    [[0, 0.38]],
-  )
-  await local.evaluate(() => (window.impacts = []))
+  await press(local, 7, false, 0)
+  await steer(local, [0, 0, 0, -0.6])
+  await local.waitForTimeout(500)
+  await steer(local, [0, 0, 0, 0])
   await status(local, 'Scored')
   await scoreFeedback(local, 0)
-  await press(local, 5, false, 0)
   await local.click('#crewReset:visible, .matchHud:not([inert]) #matchReset')
   await press(local, 5, true, 0)
   await local.click('#crewStart')
@@ -454,7 +477,7 @@ try {
   await local.click('#showSeats')
   await local.setViewportSize({ width: 360, height: 720 })
   await local.click(seat(6))
-  await lineup(local, [2075, 1414, 4607, 9414, 3655, 6672])
+  await lineup(local, { 1: 1414, 3: 9414 })
   await local.click('#closeSeats')
   await cornered(local)
   assert.ok(await local.locator('#coach').isVisible())
@@ -534,10 +557,12 @@ try {
     assert.equal(await host.innerText('#crewCamera'), 'Field')
     await guest.click(seat(8))
     await host.waitForSelector(seat(8) + ':disabled')
-    for (const p of [host, guest]) await lineup(p, [2075, 1414, 4607, 5419, 9414, 6672])
+    const matches = []
+    for (const p of [host, guest]) matches.push(await lineup(p, { 1: 1414, 4: 9414 }))
+    assert.equal(matches[0], matches[1])
     await guest.close()
     await host.waitForSelector(seat(8) + ':enabled')
-    await lineup(host, [2075, 1414, 4607, 5419, 3655, 6672])
+    assert.equal(await lineup(host, { 1: 1414 }), matches[0])
   }
   assert.deepEqual(errors, [])
   console.log(

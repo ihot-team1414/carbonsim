@@ -1,21 +1,40 @@
-import { FIELD_CENTER_X, HIGH_X } from '../fieldLayout'
-import { nodeInfo, type Match } from '../match'
-import { defaults, matches, sourcePoint, type Piece } from '../motion'
-import { chute, dock, floorGoal, reflect, shelfReach, shelves, side, type Goal } from './alignment'
+import type { RobotSpec } from '../../../shared/robot'
+import { FIELD_CENTER_X, FIELD_CENTER_Z, LOW_X } from '../fieldLayout'
+import type { Piece } from '../kinematics'
+import { matches, nodeInfo, type Grid } from './grid'
+import { technique } from '../pieces/technique'
+import {
+  chute,
+  dock,
+  floorGoal,
+  headings,
+  levels,
+  reflect,
+  shelfReach,
+  shelves,
+  side,
+  trayX,
+  type Goal,
+  type Loose,
+} from './alignment'
 import { endgame, returnTime } from './balance'
 import { nodeZ, type Call } from './coach'
-import type { Cargo } from './feeds'
 import { samePickup, type DrivePlan } from './strategy'
 import type { Robot } from './game'
 
-type Control = { goal?: Goal; assist?: Goal; dropped?: Cargo; practice: boolean; plan: DrivePlan }
+type Control = { goal?: Goal; assist?: Goal; dropped?: number; practice: boolean; plan: DrivePlan }
 export type Pickup = {
   piece: Piece
   source: 'floor' | 'single' | 'double'
   x: number
   z: number
+  /** ID of a piece on the carpet. */
+  item?: number
 }
-const [singleX, , singleZ] = sourcePoint(defaults)
+// The lip of the chute, a little inside the opening.
+const singleX = LOW_X,
+  singleZ = FIELD_CENTER_Z + 4
+
 const { abs, hypot } = Math
 const kind = (piece: Piece) => (piece === 'cone' ? 'Cone' : 'Cube')
 
@@ -45,28 +64,36 @@ function stationPickup(i: number, piece: Piece, single: boolean): Pickup {
     : {
         piece,
         source: 'double',
-        x: reflect(HIGH_X - 0.133, i),
+        x: trayX(i),
         z: shelves[piece === 'cone' ? 0 : 1],
       }
 }
-const onFloor = ({ x, z, piece }: Cargo): Pickup => ({ x, z, piece, source: 'floor' })
+const onFloor = ({ id, x, z, piece }: Loose): Pickup => ({
+  x,
+  z,
+  piece,
+  source: 'floor',
+  item: id,
+})
 
 // Plan on the host, without reserving anything in the simulation. Honor the
 // live intake first. Empty robots get first pick over next-cycle forecasts.
 export function planPickups(
   robots: Robot[],
   controls: Control[],
-  floor: Cargo[],
-  grids: Match[],
+  specs: readonly RobotSpec[],
+  floor: Loose[],
+  grids: Grid[],
   coach: { calls: (Call | null)[] }[],
   seconds: number,
+  mayTake: (i: number, item: Loose) => boolean,
 ) {
   if (seconds <= 0) return
-  const claimed = new Set<Cargo>()
+  const claimed = new Set<number>()
   const goals = controls.map((c) => c.assist ?? c.goal)
   const calls = coach.flatMap((side) => side.calls)
   const busy = grids.map((_, team) => new Set(coach[team].calls.flatMap((c) => (c ? [c.id] : []))))
-  for (const g of goals) if (g?.item) claimed.add(g.item)
+  for (const g of goals) if (g?.item !== undefined) claimed.add(g.item)
   // AI drivers take the nearest compatible loose piece when they finish.
   // Anticipate those claims before sending a driver across the field.
   const priority = (i: number) =>
@@ -80,8 +107,9 @@ export function planPickups(
     const forecasting = !!b.held || call.pending
     const wanted = controls[i].practice ? undefined : controls[i].plan.request
     if (!b.held) {
-      if (goal?.item && floor.includes(goal.item)) {
-        call.pickup = onFloor(goal.item)
+      const item = goal?.item !== undefined && floor.find((f) => f.id === goal.item)
+      if (item) {
+        call.pickup = onFloor(item)
         continue
       }
       const task = goal?.task ?? b.task
@@ -101,18 +129,19 @@ export function planPickups(
         (c === call && forecasting) ||
         (ally.held && abs(dock - reflect(ally.x, i)) < 0.55 && abs(nodeZ(c.id) - ally.z) < 0.4)
       )
-        grid.scores.set(c.id, { ...defaults, ...nodeInfo(c.id), piece: c.piece })
+        grid.scores.set(c.id, c.piece)
     }
     const x = forecasting ? reflect(dock, i) : b.x,
       z = forecasting ? nodeZ(call.id) : b.z
     let best = -Infinity
-    let choice: { pickup: Pickup; item?: Cargo; id: number } | undefined
+    let choice: { pickup: Pickup; item?: Loose; id: number } | undefined
     const blocked = (x: number, z: number) =>
       robots.some(
         (other) =>
           other !== b && hypot(other.x - x, other.z - z) < 0.91 && hypot(other.vx, other.vz) < 0.4,
       )
     for (const piece of ['cube', 'cone'] as const) {
+      if (!levels.some((row) => technique(specs[i], row, piece))) continue
       if (!forecasting && (goal || b.task === 'ground') && call.piece !== piece) continue
       let value = -Infinity,
         id = -1
@@ -120,7 +149,8 @@ export function planPickups(
         if (grid.scores.has(n) || (busy[team].has(n) && n !== call.id)) continue
         const node = nodeInfo(n)
         if (!matches(piece, node.row, node.col)) continue
-        const gain = grid.gain(node)
+        if (!technique(specs[i], levels[node.row], piece)) continue
+        const gain = grid.gain(n)
         const merit =
           gain.total -
           0.45 * abs(nodeZ(n) - z) +
@@ -132,7 +162,7 @@ export function planPickups(
         }
       }
       if (id === -1) continue
-      function consider(p: Pickup, penalty: number, item?: Cargo) {
+      function consider(p: Pickup, penalty: number, item?: Loose) {
         const distance = hypot(p.x - x, p.z - z)
         const back = hypot(reflect(p.x, i) - dock, p.z - nodeZ(id))
         // Leave room to stop, grip, return and release before the climb.
@@ -149,28 +179,23 @@ export function planPickups(
       for (const item of floor) {
         if (
           item.piece !== piece ||
-          claimed.has(item) ||
+          claimed.has(item.id) ||
           (!controls[i].practice && blocked(item.x, item.z)) ||
-          controls[i].dropped === item ||
-          (item.source !== undefined && item.source !== team)
+          controls[i].dropped === item.id ||
+          !mayTake(i, item)
         )
           continue
-        const reachable = [
-          Math.atan2(item.z - z, item.x - x),
-          0,
-          Math.PI,
-          Math.PI / 2,
-          -Math.PI / 2,
-        ].some((yaw) => {
-          const pose = floorGoal(item, yaw)
+        const reachable = headings(item, Math.atan2(item.z - z, item.x - x)).some((heading) => {
+          const pose = floorGoal(item, heading, specs[i])
           return pose && !blocked(pose.x, pose.z)
         })
         if (reachable) consider(onFloor(item), 0, item)
       }
       if (!forecasting && b.task === 'ground') continue
       const shelf = stationPickup(i, piece, false)
-      consider(shelf, blocked(shelf.x + side(i) * shelfReach, shelf.z) ? 6 : 0.5)
-      if (piece === 'cone')
+      if (technique(specs[i], 'shelf', piece))
+        consider(shelf, blocked(shelf.x + side(i) * shelfReach, shelf.z) ? 6 : 0.5)
+      if (technique(specs[i], 'single', piece))
         consider(stationPickup(i, piece, true), blocked(reflect(chute.x, i), chute.z) ? 6 : 0.7)
     }
     if (!choice) {
@@ -182,12 +207,12 @@ export function planPickups(
       continue
     }
     const { pickup, item, id } = choice
-    if (item) claimed.add(item)
+    if (item) claimed.add(item.id)
     call.pickup = pickup
     call.pickupId = id
     if (!forecasting && (id !== call.id || pickup.piece !== call.piece)) {
       busy[team].delete(call.id)
-      const gain = grids[team].gain(nodeInfo(id))
+      const gain = grids[team].gain(id)
       Object.assign(call, { id, piece: pickup.piece, points: gain.total, link: gain.bonus > 0 })
     }
     if (!forecasting) busy[team].add(id)

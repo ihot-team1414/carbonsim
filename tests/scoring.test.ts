@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { clearance, type Forecast } from '../src/2023/avoidance'
-import { departure, idOf, Match, nodeInfo } from '../src/2023/match'
+import { idOf, Match, nodeInfo } from '../src/2023/match'
 import {
   BUMPER,
   clamp,
@@ -17,8 +17,8 @@ import { checkRoute, restoreRun, type Recording } from '../src/2023/rejoin'
 import { Scoring } from '../src/2023/scoring'
 import { switchField } from '../src/2023/switching'
 import { Traffic } from '../src/2023/traffic'
-import { packContact, unpackContact } from '../src/2023/trafficWorker'
 import { zebraMatches } from '../src/2023/zebra'
+import { posted } from './recordings'
 
 function boardWith(...nodes: number[]) {
   const board = new Match()
@@ -60,12 +60,12 @@ test('a blocked scoring lane changes to the open link from the current drive', (
   expect(next.scores.has(0)).toBeTrue()
   expect(next.scores.has(3)).toBeFalse()
   expect(next.links).toBe(1)
-  expect(idOf(restoreRun(first, structuredClone(record)).plan.c)).toBe(0)
+  expect(idOf(restoreRun(first, posted(record)).plan.c)).toBe(0)
 })
 
-test('an automatic detour keeps the real throw, grip, print frame and worker history', () => {
+test('an automatic detour keeps the real throw, grip and worker history', () => {
   const raw = plan(
-    { ...defaults, piece: 'cube', ...nodeInfo(4), seed: 1414, toss: true },
+    { ...defaults, piece: 'cube', ...nodeInfo(4), seed: 7, toss: true },
     { mode: 'cycle', x: GRID - BUMPER, z: laneZ(-1, 0), yaw: 0, signal: 0.9987317919317453 },
   )
   const board = boardWith(6, 8)
@@ -78,27 +78,16 @@ test('an automatic detour keeps the real throw, grip, print frame and worker his
   expect(p.grab).toBeGreaterThan(p.feedStart)
   expect(p.incoming).toBeDefined()
   expect(p.pick).toEqual(run.stages[0].plan.pick)
-  expect(p.sample(p.grab - 1e-6).held).toBeFalse()
-  expect(p.sample(p.grab).held).toBeTrue()
+  expect(p.sample(p.intakeStart).held).toBeFalse()
+  expect(p.sample(p.driveStart).held).toBeTrue()
   expect(p.sample(cut).held).toBeTrue()
   expect(p.sample(cut).cargo).toEqual(run.stages[0].plan.sample(cut).cargo)
-  expect(p.printFrame).toEqual(run.stages[0].plan.printFrame)
-  expect(p.sample(p.drop).held).toBeFalse()
+  expect(p.sample(p.free).held).toBeFalse()
   expect(p.flight.scored).toBeTrue()
   expect(p.settled).toBeGreaterThan(p.free)
   expect(p.settled).toBeLessThanOrEqual(p.total)
   expect(board.gain(p.c).bonus).toBe(5)
-  const packed = records.map(({ contact, ...item }) => ({
-    ...item,
-    contact: contact && packContact(contact),
-  }))
-  const restored = restoreRun(
-    raw,
-    structuredClone(packed).map(({ contact, ...item }) => ({
-      ...item,
-      contact: contact && unpackContact(contact),
-    })),
-  )
+  const restored = restoreRun(raw, posted(records))
   let minGap = Infinity
   for (let t = p.total; t >= 0; t -= 0.037) {
     const a = p.sample(t),
@@ -195,13 +184,15 @@ test('at the grid a blocked link takes one short step to the nearest compatible 
 test('a shove toward a partner’s open column cannot transfer its scoring rights', () => {
   const board = new Match([1414, 4607, 1414, 1414, 973, 4607, 973, 4607, 973])
   const raw = plan(first.c, { mode: 'score', x: 0.94, z: laneZ(0, 2), yaw: 0 })
-  const crossing: Forecast = (t) => [{
-    x: raw.dock[3],
-    z: raw.dock[4] + 1.5 * clamp(t - 0.22, 0, 0.66) - 2.2 * clamp(t - 1.8, 0, 1),
-    vx: 0,
-    vz: t > 0.22 && t < 0.88 ? 1.5 : t > 1.8 && t < 2.8 ? -2.2 : 0,
-    yaw: 0,
-  }]
+  const crossing: Forecast = (t) => [
+    {
+      x: raw.dock[3],
+      z: raw.dock[4] + 1.5 * clamp(t - 0.22, 0, 0.66) - 2.2 * clamp(t - 1.8, 0, 1),
+      vx: 0,
+      vz: t > 0.22 && t < 0.88 ? 1.5 : t > 1.8 && t < 2.8 ? -2.2 : 0,
+      yaw: 0,
+    },
+  ]
   // Keep the identical blocker and camera seed. Without an agreement
   // the close, open column is a legal correction on this same shove.
   const solo = checkRoute(raw, crossing, 0, true, undefined, undefined, new Match())
@@ -251,33 +242,25 @@ test('a parked bumper across the second bay permits a checked route out of the c
 
 test('a shove and a blocked second approach finish at the adjacent opening without backing out', () => {
   const board = new Match()
-  const c = { ...defaults, seed: 37, toss: true }
-  const field = new Traffic(true, zebraMatches[7], 870)
-  field.now = 79.484
+  const c = { ...defaults, seed: 1627, toss: true }
+  const field = new Traffic(true, zebraMatches[5], 5460)
+  field.now = 134.5
   const first = field.start(board.auto(c, startingBase(c))!, 0, board)
   let records!: Recording[]
-  const { plan: p, stages, impacts } = checkRoute(
-    first,
-    field.world(),
-    0,
-    true,
-    (r) => (records = r),
-    undefined,
-    board,
-  )
-  // In SF13 a hit on the second approach closes the carpet lane.
-  // After a first target change, the shove forces a new passage
-  // to that same bay. The new drive needs a clear exit from the deck
-  // before a different high cone column becomes reachable at the grid.
-  expect(stages.length).toBe(4)
+  const {
+    plan: p,
+    stages,
+    impacts,
+  } = checkRoute(first, field.world(), 0, true, (r) => (records = r), undefined, board)
+  // In SF10 the first bay closes on the way across. A hit on the way to the
+  // second one leaves the robot in front of a third, which is open.
+  expect(stages.map((s) => idOf(s.command.c))).toEqual([8, 6, 2])
   expect(impacts!.last!.time).toBeGreaterThan(stages[1].start)
   expect(impacts!.last!.time).toBeLessThan(stages[2].start)
-  expect(idOf(stages[2].command.c)).toBe(idOf(stages[1].command.c))
-  expect(stages[2].command.req.lanes?.Drive).toBe(4)
   expect(records[1].contact!.strikes!.some((h) => h.impulse > 25)).toBeTrue()
   // A HUD peak can hide a later, smaller strike. Check the physical
-  // record on both legs after the passage change as well.
-  for (const item of records.slice(2)) expect(item.contact!.strikes).toHaveLength(0)
+  // record after the last change as well.
+  expect(records[2].contact!.strikes).toHaveLength(0)
   const last = stages.at(-1)!,
     prior = stages.at(-2)!
   const z = last.command.req.z!
@@ -290,12 +273,11 @@ test('a shove and a blocked second approach finish at the adjacent opening witho
   expect(Math.abs(z - prior.command.dock[4])).toBeGreaterThan(STEP)
   expect(Math.abs(z - last.command.dock[4])).toBeLessThan(STEP)
   expect(p.sample(last.start).held).toBeTrue()
-  for (let t = last.start; t < p.drop; t += 0.01)
-    expect(p.sample(t).q[3]).toBeGreaterThan(0)
+  for (let t = last.start; t < p.drop; t += 0.01) expect(p.robot(t).q[3]).toBeGreaterThan(0)
   expect(p.settled).toBeLessThan(17)
   expect(p.flight.scored).toBeTrue()
   expect(board.projected(p).scores.size).toBe(1)
-  const replay = restoreRun(first, structuredClone(records))
+  const replay = restoreRun(first, posted(records))
   expect(replay.plan.sample(last.start).q).toEqual(p.sample(last.start).q)
   expect(replay.plan.settled).toBe(p.settled)
 })
@@ -322,40 +304,26 @@ test('a manually selected node stays pinned while the blocker clears', () => {
 
 test('a second blockage at the grid makes one local correction without backing out', () => {
   const board = new Match()
-  for (let id = 0; id < 27; id++) {
-    if (![18, 20, 21, 22, 23].includes(id)) board.scores.set(id, { ...defaults, ...nodeInfo(id) })
-  }
-  const traffic = new Traffic(true, zebraMatches[5], 1678)
-  // Advance the recording by three camera frames. Both columns
-  // become unavailable on consecutive approaches at this throw cue.
-  traffic.now = 407.70085142102465
-  const initial = { camera: { seed: 8, elapsed: 389.77253408516617, frames: [] }, peers: [] }
-  const c = { ...defaults, piece: 'cube' as const, distance: 0.8, toss: true }
-  const base = { x: 1.113248861964651, z: -1.6764, yaw: 0 }
-  const prior = plan(
-    { ...c, ...nodeInfo(19), seed: 1652186263, gap: 0.005901138035349005 },
-    { ...base, mode: 'score' },
-  )
-  const brake = departure(prior, prior.stowed - 0.2690226384772103)
-  const raw = plan(
-    { ...c, ...nodeInfo(23), seed: 352166915, gap: 0.012573172000740934 },
-    { ...base, mode: 'cycle', brake, signal: 1.0188194224856773 },
-  )
-  // Freeze the original release so we encounter both blocked columns.
-  const first = traffic.start(raw)
+  const traffic = new Traffic(true, zebraMatches[0], 2075)
+  // Both columns become unavailable on consecutive approaches. By then the
+  // first one is open again.
+  traffic.now = 13.15
+  const c = { ...defaults, seed: 1935, toss: true }
+  const first = traffic.start(board.auto(c, startingBase(c))!, 0, board)
   let records!: Recording[]
-  const run = checkRoute(first, traffic.world(), 0, true, (r) => (records = r), initial, board)
+  const run = checkRoute(first, traffic.world(), 0, true, (r) => (records = r), undefined, board)
   const p = run.plan
-  expect(run.stages.map((s) => idOf(s.plan.c))).toEqual([23, 21, 23])
+  expect(run.stages.map((s) => idOf(s.plan.c))).toEqual([8, 5, 8])
   const cut = run.stages[2].start
   const s = p.sample(cut)
   expect(s.held).toBeTrue()
+  expect(s.q[3]).toBeGreaterThan(0)
   expect(Math.abs(s.q[4] - p.dock[4])).toBeLessThanOrEqual(STEP)
   expect(p.free - cut).toBeLessThan(2.5)
   expect(run.impacts?.last).toBeUndefined()
   expect(p.flight.scored).toBeTrue()
   expect(board.projected(p).scores.size).toBe(board.scores.size + 1)
-  const restored = restoreRun(first, structuredClone(records)).plan
+  const restored = restoreRun(first, posted(records)).plan
   for (const stage of run.stages.slice(1).reverse()) {
     for (const time of [stage.start + 0.01, stage.start, stage.start - 0.01]) {
       expect(restored.sample(time).q).toEqual(p.sample(time).q)

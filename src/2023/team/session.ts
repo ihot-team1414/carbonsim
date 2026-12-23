@@ -1,7 +1,12 @@
 import { cleanName } from '../../../shared/multiplayer/name'
 import { Seats } from '../../../shared/multiplayer/room'
-import { TeamGame, duration, names, type Frame } from './game'
+import { stop } from '../../../shared/physics'
+import { dock, reflect } from './alignment'
+import { nodeZ } from './grid'
+import { TeamGame, duration, names, type Frame, type Robot } from './game'
 import { idle, parseInput } from './controls'
+import { carbon } from '../pieces/carbon'
+import { lineup as cast } from '../robots/lineup'
 import { zebraMatches } from '../zebra'
 
 export const npcTeams = zebraMatches[0].teams
@@ -19,9 +24,9 @@ export type Snapshot = {
 // Allocate once per robot, including operator-only crews. Reserve all existing
 // numbers first so a new arrival never renumbers a teammate. Also handles an
 // older host with no numbers, or an invalid/duplicated number on the wire.
-export function lineup(owners: Owners, prior?: number[]) {
+export function lineup(owners: Owners, prior?: number[], matchId?: string) {
   const available = new Set(carbonTeams)
-  const teams = npcTeams.map(({ team }, i) => {
+  const teams = cast(matchId).map(({ team }, i) => {
     if (owners[2 * i] == null && owners[2 * i + 1] == null) return team
     const number = prior?.[i]
     if (number && available.delete(number)) return number
@@ -44,9 +49,43 @@ function newMatchId() {
   ).join('')
 }
 
+/** What a page shows before the first packet, without a world to simulate. */
+export function beforeMatch(): Snapshot {
+  const designs = cast()
+  return {
+    running: false,
+    owners: Array(2 * names.length).fill(null),
+    teams: lineup([]),
+    frame: {
+      time: 0,
+      scores: [0, 0],
+      tilts: [0, 0],
+      pieces: [],
+      robots: designs.map((spec, i): Robot => ({
+        ...stop,
+        design: spec.id,
+        x: reflect(dock - 0.3, i),
+        z: nodeZ([8, 4, 0, 0, 4, 8][i]),
+        yaw: i < 3 ? 0 : Math.PI,
+        half: spec.half,
+        mass: spec.mass,
+        joints: [...spec.poses.stow],
+        task: 'stow',
+        mode: 'cone',
+        held: null,
+        status: 'Stowed',
+        placed: [],
+        limited: false,
+      })),
+      coach: [0, 1].map(() => ({ board: Array(27).fill(null), calls: [null, null, null] })),
+    },
+  }
+}
+
+/** Needs the physics engine. Await `loadPhysics()` first. */
 export class Session {
-  game = new TeamGame()
   matchId = newMatchId()
+  game = new TeamGame(cast(this.matchId))
   // Sample on physics ticks so frame drops cannot skip a section of the replay.
   record?: (frame: Frame) => void
   private tick = 0
@@ -58,16 +97,22 @@ export class Session {
     this.seats.leave(player)
   }
   private remainder = 0
-  private teams = lineup([])
+  private teams = lineup([], undefined, this.matchId)
   seats = new Seats(names.length, idle, (seat) => {
     const i = Math.floor(seat / 2)
     this.game.changeOwner(i, !!(seat % 2))
-    const teams = lineup(this.seats.owners, this.teams)
+    const teams = lineup(this.seats.owners, this.teams, this.matchId)
     // A new crew starts at zero. A partner joining or leaving keeps the tally.
     // Flights keep their release-time tally until they settle.
-    if (teams[i] !== this.teams[i]) this.game.robots[i].placed = []
+    if (teams[i] !== this.teams[i]) this.game.newCrew(i)
     this.teams = teams
+    this.game.recast(i, this.design(i))
   })
+  /** Players drive Carbon. An empty seat gets the robot this match cast in it. */
+  private design(i: number) {
+    const crewed = this.seats.owners[2 * i] !== null || this.seats.owners[2 * i + 1] !== null
+    return crewed ? carbon : cast(this.matchId)[i]
+  }
   // The authority assigns player IDs. Never read an ID from a control packet.
   receive(player: number, data: unknown, now: number) {
     if (!data || typeof data !== 'object') return
@@ -91,7 +136,9 @@ export class Session {
     this.final = undefined
     this.matchId = newMatchId()
     this.tick = 0
-    this.game = new TeamGame()
+    this.teams = lineup(this.seats.owners, this.teams, this.matchId)
+    this.game.dispose()
+    this.game = new TeamGame(names.map((_, i) => this.design(i)))
     this.remainder = 0
     this.running = false
   }
@@ -113,6 +160,10 @@ export class Session {
       // A departure during results must not erase who scored.
       this.final = structuredClone(this.snapshot())
     }
+  }
+  /** The physics engine keeps its memory until told. */
+  dispose() {
+    this.game.dispose()
   }
   snapshot(): Snapshot {
     return (

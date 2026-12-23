@@ -23,8 +23,7 @@ export function alternatePickups(c: Config): Config[] {
   const other = { ...c, preferredPickup }
   // The low cube player can vary the pass but cannot teleport an
   // assignment to the double substation. Shelf and floor choices stay open.
-  if (c.source === 'low' && c.piece === 'cube')
-    return [{ ...other, pickupVariant: 'railPass' }]
+  if (c.source === 'low' && c.piece === 'cube') return [{ ...other, pickupVariant: 'railPass' }]
   const options: Config[] = []
   if (c.source !== 'low') options.push({ ...other, source: 'low' })
   if (c.source !== 'high') options.push({ ...other, source: 'high' })
@@ -40,23 +39,15 @@ export function nextDelivery(c: Config): Config {
   return { ...c, seed: nextSeed(c.seed), feedError: undefined }
 }
 
+/** The furthest off centre a driver may be told to stop, metres. */
+export const MAX_FEED_ERROR = 0.35
+/** How far to one side of a pickup the robot stops, metres. */
 export function offset(c: Config) {
   if (c.feedError !== undefined) return c.feedError
   if (!c.seed || c.loose || c.source === 'floor') return 0
-  // A cone rim can start anywhere across the clear part of the chute.
-  // Leave room for the full 106 mm radius between its blue side strips.
-  if (c.piece === 'cone' && c.source === 'low') return 0.155 * (2 * draw(c.seed, 47) - 1)
-  // Random aim at release is already in the throw. This much smaller error
-  // is the remaining mismatch after lining up the intake with the piece.
-  const width = c.piece === 'cube' && c.source === 'low' ? 0.032 : 0.072
+  // A driver lines up on the chute by eye. A player's aim is already in the
+  // throw, so only the mismatch after lining up with the cube is left there.
+  if (c.piece === 'cone' && c.source === 'low') return 0.04 * (2 * draw(c.seed, 47) - 1)
+  const width = c.piece === 'cube' && c.source === 'low' ? 0.032 : 0.036
   return width * (draw(c.seed, 1) - draw(c.seed, 2))
-}
-
-// Near a side strip, guiding the wide rim by hand can leave the narrow
-// tip pointing farther out. Whether it reaches a wheel is a geometry
-// test. An explicit feed error isolates the lateral alignment exercise.
-export function chuteSkew(c: Config) {
-  if (c.piece !== 'cone' || c.source !== 'low' || !c.seed || c.feedError !== undefined) return 0
-  const side = 2 * draw(c.seed, 47) - 1
-  return -0.296 * side ** 3 + 0.09 * (2 * draw(c.seed, 48) - 1)
 }

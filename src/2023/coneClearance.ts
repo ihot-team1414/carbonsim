@@ -1,5 +1,5 @@
 import { BUMPER, CONE_HEIGHT, DRIVE_ACCEL, clamp, folded, smooth, type Config } from './kinematics'
-import type { Request } from './motion'
+import type { Phase, Request } from './motion'
 import { fieldClear } from './navigation'
 import { retime } from './physics'
 
@@ -88,29 +88,42 @@ export function turnSpace(c: Config, loose: Loose, req: Request): Request | unde
   const room = BUMPER * Math.SQRT2 + radius + 0.08
   const scale = room / Math.max(abs(dx), abs(dz)) - 1
   if (scale <= 0 || !Number.isFinite(scale)) return
-  const length = hypot(dx, dz) * scale
-  const at = (u: number) => folded(x + dx * scale * smooth(u), z + dz * scale * smooth(u))
+  const phase = slide(c, x, z, yaw, dx * scale, dz * scale)
+  if (!phase) return
+  return {
+    ...req,
+    brake: { phase, final: phase.at(phase.end), vx: 0, vz: 0, omega: 0 },
+    parked: [...(req.parked ?? []), { x: loose.x, z: loose.z, radius }],
+  }
+}
+
+/** Move over with the arm folded, at one heading and from rest to rest. */
+export function slide(
+  c: Config,
+  x: number,
+  z: number,
+  yaw: number,
+  dx: number,
+  dz: number,
+): Phase | undefined {
+  const length = hypot(dx, dz)
+  const at = (u: number) => folded(x + dx * smooth(u), z + dz * smooth(u))
   // The peak acceleration of the quintic is 10 / sqrt(3).
   const seconds = Math.sqrt((5.78 * length) / DRIVE_ACCEL)
   const { duration, peak } = retime(c, false, at, seconds, () => yaw)
   if (peak > 1) return
   const unit = (t: number) => clamp(t / duration, 0, 1)
-  const phase = {
+  return {
     name: 'Turn space',
     start: 0,
     end: duration,
     loaded: false,
     peak,
-    at: (t: number) => at(unit(t)),
+    at: (t) => at(unit(t)),
     yaw: () => yaw,
-    speed(t: number) {
+    speed(t) {
       const u = unit(t)
       return (30 * length * u * u * (1 - u) ** 2) / duration
     },
-  }
-  return {
-    ...req,
-    brake: { phase, final: at(1), vx: 0, vz: 0, omega: 0 },
-    parked: [...(req.parked ?? []), { x: loose.x, z: loose.z, radius }],
   }
 }

@@ -73,7 +73,15 @@ function cone(g: T.Group) {
   shell.setIndex(indices)
   shell.setAttribute('position', pos)
   shell.setAttribute('color', color)
-  mesh(g, shell, physical(0xffc509, 0, 0.54, { vertexColors: true }))
+  mesh(
+    g,
+    shell,
+    physical(0xffc509, 0, 0.54, {
+      vertexColors: true,
+      emissive: 0xffa800,
+      emissiveIntensity: 0.12,
+    }),
+  )
 
   let previous = -1
   g.userData.compress = (insertion: number) => {
@@ -102,7 +110,7 @@ function cone(g: T.Group) {
   }
   g.userData.compress(0)
 
-  const yellow = physical(0xffc20b, 0, 0.57),
+  const yellow = physical(0xffc20b, 0, 0.57, { emissive: 0xffa800, emissiveIntensity: 0.12 }),
     rim = physical(0xe89b09, 0, 0.54)
   const shape = new T.Shape()
   shape.moveTo(-0.099, -0.104)
@@ -135,7 +143,7 @@ function cone(g: T.Group) {
 }
 
 const half = 0.121
-export const vinylColor = 0x5140bd
+export const vinylColor = 0x5f2cc4
 
 // Across a weld the two panels turn down into a narrow trough. The vinyl
 // puckers where the long edge is drawn tight toward the corners.
@@ -170,8 +178,11 @@ function vinylMaps() {
       // light banks even when a whole panel is only a few dozen pixels wide.
       height[i] =
         (0.169 + 0.017 * u - 0.022 * v) * (1 - u * u) * (1 - v * v) +
-        0.0049 * ripple - 0.0038 * crease + 0.00023 * grain +
-        weld(1 - Math.abs(u), v) + weld(1 - Math.abs(v), -u)
+        0.0049 * ripple -
+        0.0038 * crease +
+        0.00023 * grain +
+        weld(1 - Math.abs(u), v) +
+        weld(1 - Math.abs(v), -u)
       const rub = bell((u - 0.56) / 0.24) * bell((v + 0.41 + u * 0.4) / 0.21)
       finish[2 * i + 1] = 147 + 12 * ripple + 34 * grain + 51 * rub + 23 * bell(edge / 0.15)
     }
@@ -234,7 +245,14 @@ function vinylMaps() {
 let maps: ReturnType<typeof vinylMaps> | undefined
 function vinyl() {
   if (typeof document === 'undefined') return physical(vinylColor, 0, 0.52)
-  return physical(0xffffff, 0, 0.52, (maps ??= vinylMaps()))
+  // Light passes through thin vinyl and comes back out coloured.
+  const skin = (maps ??= vinylMaps())
+  return physical(0xffffff, 0, 0.52, {
+    ...skin,
+    emissive: 0xffffff,
+    emissiveMap: skin.map,
+    emissiveIntensity: 0.16,
+  })
 }
 
 // Project the original flat panels into the print frame before any rounding
@@ -258,7 +276,8 @@ function panelUV(frame: PrintFrame = identity) {
   if (cached) return cached
   const { position, normal } = flat.attributes
   const uv = new T.BufferAttribute(new Float32Array(2 * position.count), 2)
-  const p = new T.Vector3(), n = new T.Vector3()
+  const p = new T.Vector3(),
+    n = new T.Vector3()
   for (let i = 0; i < position.count; i++) {
     p.fromBufferAttribute(position, i).applyMatrix4(inverse).divideScalar(half)
     n.fromBufferAttribute(normal, i).applyMatrix4(inverse)
@@ -328,29 +347,34 @@ export function cubeSkin() {
   const geometry = flat.clone()
   const pos = geometry.attributes.position
   const updateNormals = panelNormals(geometry)
-  const point = new T.Vector3(),
-    core = new T.Vector3()
+  const point = new T.Vector3()
   for (let i = 0; i < pos.count; i++) {
     point.fromBufferAttribute(pos, i)
-    core.copy(point).clampScalar(-0.082, 0.082)
-    // The centers crown slightly above the welded edges. Use object space
-    // for the wrinkles so adjacent UV islands meet at identical positions.
-    const [a, b] = [Math.abs(point.x), Math.abs(point.y), Math.abs(point.z)].sort((u, v) => u - v)
-    const crown = (0.004 * (a * a + b * b)) / (2 * half * half)
-    const fold = bell((b - 0.092) / 0.009) * (0.0009 + 0.0006 * Math.sin(135 * a))
-    point
-      .sub(core)
-      .normalize()
-      .multiplyScalar(0.039 - crown - fold)
-      .add(core)
+    // Six flat sheets welded together and pumped up. The faces belly out, the
+    // welds pull in along their middles and the corners stay sharp. Work in
+    // object space so adjacent UV islands meet at identical positions.
+    const [a, b] = [Math.abs(point.x), Math.abs(point.y), Math.abs(point.z)]
+      .map((v) => v / half)
+      .sort((u, v) => u - v)
+    const edge = Math.max(0, (b - 0.52) / 0.48) ** 2.6
+    const draw = edge * (0.098 - 0.01 * a * a)
+    const pucker = edge * (1 - a * a) * 0.004 * Math.sin(46 * a)
+    const belly = 1 - 0.03 * b * b * (1 - edge)
+    point.set(
+      point.x * (Math.abs(point.x) === half ? belly : 1),
+      point.y * (Math.abs(point.y) === half ? belly : 1),
+      point.z * (Math.abs(point.z) === half ? belly : 1),
+    )
+    // Adding zero turns -0 into 0, so both copies of a weld compare equal.
+    point.multiplyScalar(1 - draw + pucker).addScalar(0)
     pos.setXYZ(i, point.x, point.y, point.z)
   }
   const rest = pos.array.slice()
   // Find the smallest indentation that clears the actual rounded shoulder.
-  // At z = 0 the panel is widest. Both sides share this rest silhouette.
+  // The corners stand proud of the welds between them, so test every row.
   const shoulder: T.Vector2[] = []
   for (let i = 0; i < pos.count; i++) {
-    if (pos.getZ(i) === 0 && pos.getX(i) > 0.08 && pos.getY(i) > 0.04)
+    if (pos.getX(i) > 0.07 && pos.getY(i) > 0.04)
       shoulder.push(new T.Vector2(pos.getX(i), pos.getY(i)))
   }
   function load(height: number, r: number, width: number) {

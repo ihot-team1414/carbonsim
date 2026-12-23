@@ -8,7 +8,7 @@ export const GAME_SECONDS = 135
 // Keep 1414's settlement times on a continuous clock. A handoff can
 // precede the last rebound and a match can span more than one grid.
 export class GameClock extends SimClock {
-  private landings: number[] = []
+  private landings: { node: number; time: number }[] = []
   private nodes = new Set<number>()
 
   override reset(t = 0) {
@@ -22,13 +22,21 @@ export class GameClock extends SimClock {
     // period, including a score exactly on the horn. Earlier playback is
     // restored from its own bookmark.
     this.nodes.clear()
-    this.landings = this.landings.filter(time => time >= this.timeAt() - 2 * GAME_SECONDS)
+    this.landings = this.landings.filter(({ time }) => time >= this.timeAt() - 2 * GAME_SECONDS)
   }
 
   record(node: number, settled: number) {
     if (this.nodes.has(node) || !Number.isFinite(settled)) return
     this.nodes.add(node)
-    this.landings.push(this.timeAt(settled))
+    this.landings.push({ node, time: this.timeAt(settled) })
+  }
+  /** A piece fell off its node, or a robot took it back. */
+  forget(node: number) {
+    if (!this.nodes.delete(node)) return
+    this.landings.splice(
+      this.landings.findLastIndex((landing) => landing.node === node),
+      1,
+    )
   }
 
   override bookmark() {
@@ -42,10 +50,11 @@ export class GameClock extends SimClock {
     }
   }
 
-  read(t: number, node = -1, settled = Infinity) {
-    const times = node >= 0 && !this.nodes.has(node) && settled <= t
-      ? [...this.landings, this.timeAt(settled)]
-      : this.landings
+  /** `landed` lists nodes and times that the current command adds, on its clock. */
+  read(t: number, ...landed: (readonly [node: number, settled: number])[]) {
+    const times = this.landings.map(({ time }) => time)
+    for (const [node, settled] of landed)
+      if (!this.nodes.has(node) && settled <= t) times.push(this.timeAt(settled))
     return periodStats(times, this.timeAt(t))
   }
 }
@@ -60,10 +69,11 @@ export function periodStats(landings: readonly number[], elapsed: number) {
   // settlement using measured complete cycles. A late return should lower
   // the projection even before the next successful delivery.
   const { pieces, average, remaining } = current
-  const pace = !remaining ? pieces : average && average > 0
-    ? 1 + (GAME_SECONDS - times[0]) /
-        Math.max(average, (local - times[0]) / pieces)
-    : undefined
+  const pace = !remaining
+    ? pieces
+    : average && average > 0
+      ? 1 + (GAME_SECONDS - times[0]) / Math.max(average, (local - times[0]) / pieces)
+      : undefined
   return { ...current, period, previous, pace }
 }
 

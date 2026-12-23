@@ -14,11 +14,11 @@ const shortcuts: [string, [string, string][]][] = [
     [
       ['Drive relative to the field', 'W A S D'],
       ['Rotate', 'Q E'],
-      ['Hold for precision', 'Shift'],
+      ['Hold to slow down and line up', 'Shift'],
       ['Preload or unload', 'P'],
       ['Change game piece', 'C'],
       ['Change pickup source', 'X'],
-      ['Intake or score', 'Space'],
+      ['Reach, raise, let go', 'Space'],
       ['Hybrid, middle or high', '1 2 3'],
       ['Toggle auto snap', 'G'],
       ['Cycle preferred routes', '4'],
@@ -99,16 +99,17 @@ function Teaching() {
         paused and the camera stays steady.
       </p>
       <p>
-        Drive with <b>WASD</b>, turn with <b>Q/E</b>, and hold Shift for fine adjustments. Choose
-        Intake for a guided pickup, then drive with the piece folded inside the bumpers. Select a
-        scoring location in the scene or the sidebar. If empty, selecting a node runs pickup and
-        scoring together. Auto cycle starts from the current pose and works through the nodes
-        available to 1414, choosing a new target after each score. Choose a preferred pickup with{' '}
-        <b>X</b> or the source buttons. Auto ranks open nodes by points per estimated second,
-        including travel, pickup and placement. Using TELEOP values, high, middle and hybrid score
-        5, 3 and 2 points. Three consecutive nodes on a row make a 5-point link. Each piece can
-        count once. A piece in the rollers is scored before changing sources. Press L to stop
-        repeating after a lap.
+        Drive with <b>WASD</b> and turn with <b>Q/E</b>. <b>Space</b> works the arm as in a match:
+        it reaches for a piece, raises it at the grid, and lets go. The wheels take whatever they
+        touch, and the arm folds by itself once they hold it. Hold Shift near a piece or a node and
+        the robot lines up. Choose Intake for a guided pickup instead. Select a scoring location in
+        the scene or the sidebar and the robot drives there. If empty, it fetches a piece first.
+        Auto cycle starts from the current pose and works through the nodes available to 1414,
+        choosing a new target after each score. Choose a preferred pickup with <b>X</b> or the
+        source buttons. Auto ranks open nodes by points per estimated second, including travel,
+        pickup and placement. Using TELEOP values, high, middle and hybrid score 5, 3 and 2 points.
+        Three consecutive nodes on a row make a 5-point link. Each piece can count once. A piece in
+        the rollers is scored before changing sources. Press L to stop repeating after a lap.
       </p>
       <p>
         Auto tries your preferred pickup first. Passing assist can choose another approach to a
@@ -228,11 +229,11 @@ function Teaching() {
         corners with cubic splines. Direct arm moves use smooth acceleration and braking ramps with
         a steady speed in between. It compares the time and joint travel needed to reach, place,
         release and fold. Once the rollers clear, the base can leave while the arm finishes folding.
-        Points count when the piece settles. For floor pickups, drive around the piece and press
-        Space. The closest point on the pickup circle gives the approach heading. Swerve turns on
-        the way and makes space if a corner would hit the piece. Find best pickup distance compares
-        reaches at 1 cm intervals. It estimates arm time under load and adds a small penalty for
-        total joint travel. This is a local search over candidate poses.
+        Points count when the piece settles. For guided floor pickups, drive around the piece and
+        choose Intake. The closest point on the pickup circle gives the approach heading. Swerve
+        turns on the way and makes space if a corner would hit the piece. Find best pickup distance
+        compares reaches at 1 cm intervals. It estimates arm time under load and adds a small
+        penalty for total joint travel. This is a local search over candidate poses.
       </p>
       <h3>4. Follow the throw</h3>
       <p>
@@ -241,14 +242,15 @@ function Teaching() {
         robot adjusts its approach as it observes the landing. If a pass is blocked or missed and
         cannot be recovered, the player throws a fresh cube. Earlier cubes that stayed in bounds
         remain on the carpet. Any robot can knock them away, even after they stop. In Live, nudge a
-        floor cube with the bumper. Let it settle and press Space to collect it. Open Feed alignment
-        and use Replay seed to repeat the run or Shuffle run to start a new one.
+        floor cube with the bumper. Drive onto it with the intake down, or let it settle and choose
+        Find piece. Open Feed alignment and use Replay seed to repeat the run or Shuffle run to
+        start a new one.
       </p>
       <p>
         Press 7 to offset a feed by 32 cm. Once contact begins, this applies to the next piece. Use
         Feed alignment for smaller offsets. The roller model checks overlap, compression and
         traction. If a cone falls to the carpet, Auto can replan from its resting position. In Live,
-        press Space to retrieve it.
+        choose Find piece to retrieve it.
       </p>
       <p>
         Try a loaded reversal in Live drive. Press <b>P</b> to preload, drive sideways, then brake.

@@ -8,15 +8,19 @@ Use Bun at the repository root. Start with [the app map](docs/architecture/app.m
 | --- | --- |
 | Physics, clocks, estimation, reusable path search | `shared/physics`, `shared/sim`, `shared/planning` |
 | Field measurements, rules, robot behavior | `src/2023` or `src/2024` top-level TypeScript |
-| Carbon multiplayer simulation and seat authority | `server/arena.ts`, `api/rooms.ts`, `src/2023/team/game.ts`, `session.ts`, `controls.ts` |
+| Carbon multiplayer simulation and seat authority | `server/arena.ts`, `api/rooms.ts`, `src/2023/team/game.ts`, `hand.ts`, `session.ts`, `controls.ts` |
+| Match setup, human players and scoring for every 2023 mode | `src/2023/pieces/play.ts` |
+| How each robot collects and places | `src/2023/pieces/technique.ts`, `tools/robots/practice.ts` |
+| Test bench for any robot, piece and field | [Bench guide](docs/architecture/bench.md), `src/bench`, `bench/index.html` |
 | Shared Three.js code, season models and cameras | `shared/view`, then `src/<year>/renderer` |
+| Opponent robots, their joints, CAD and lineup | [New robot guide](docs/architecture/new-robot.md), `src/<year>/robots`, `shared/robot`, `tools/robots` |
 | Launch, menus, score, playback | `shared/ui`, then `src/<year>/ui/entry.tsx` and `Simulator.tsx` |
 | Lobby, HUD, results, gamepad and audio | `src/2023/ui/team` |
 | shadcn/ui components and theme | `shared/ui/components`, `shared/ui/theme.css`, `components.json` |
 | Carbon multiplayer archive | `src/2023/team/recording.ts`, `src/2023/ui/team/matchStore.ts`, `api/matches.ts`, `server/validate.ts` |
 | Encore replays and strategy display | `src/2024/replay.ts`, `src/2024/ui/Dashboard.tsx` |
 
-Shared modules stay season independent. A game can import its own code and the library. Domain code stays usable from Bun without React or WebGL. A renderer consumes simulation data. The UI connects inputs and subscribes to display values. Check these edges with `bun test tests/shared.test.ts`.
+Shared modules stay season independent. A game can import its own code and the library. Only the bench may import both seasons, and nothing imports the bench. Domain code stays usable from Bun without React or WebGL. A renderer consumes simulation data. The UI connects inputs and subscribes to display values. Check these edges with `bun test tests/shared.test.ts`.
 
 ## Run and verify
 
@@ -34,6 +38,7 @@ Shared modules stay season independent. A game can import its own code and the l
 | Carbon solo, lab views, grid, offline and subdirectory hosting | `node tools/browser.mjs --full --grid` |
 | Encore match loop, scouting, controls and replay | `node tools/2024/browser.mjs` |
 | Encore guide and exported data | `node tools/2024/details.mjs` |
+| Bench: driving, replay, new pieces, robots from files, links, phone | `node tools/bench-browser.mjs` |
 
 ## Preserve these contracts
 

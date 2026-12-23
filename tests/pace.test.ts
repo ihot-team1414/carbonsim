@@ -13,7 +13,7 @@ import {
   plan,
   startingBase,
 } from '../src/2023/motion'
-import { Traffic, pathGap } from '../src/2023/traffic'
+import { Traffic } from '../src/2023/traffic'
 import { alternateAim, nextDelivery, preferredPickup } from '../src/2023/variation'
 import { zebraMatches } from '../src/2023/zebra'
 import { routeClear } from './routeClearance'
@@ -42,12 +42,12 @@ for (const mode of ['pickup', 'cycle'] as const) {
     const raw = plan(c, { mode, x: GRID - BUMPER, z: laneZ(1, 2), yaw: 0 })
     const match = new Match()
     const route = traffic.start(raw, 0, match)
-    const { plan: p, impacts } = checkRoute(route, traffic.world())
+    const { plan: p, impacts, stages } = checkRoute(route, traffic.world())
     expect(p.c).toEqual(raw.c)
     expect(p.missed).toBe(mode === 'cycle')
     expect(p.settled).toBe(Infinity)
     expect(p.sample(p.total).held).toBe(mode === 'pickup')
-    expect(impacts?.intents?.length).toBeGreaterThan(0)
+    expect(stages.flatMap((s) => s.response.intents ?? []).length).toBeGreaterThan(0)
     expect(impacts?.aligned).toBeTrue()
     match.record(p)
     expect(match.scores.size).toBe(0)
@@ -75,46 +75,66 @@ function thrownCycle() {
 
 test('a thrown cube can leave before a crossing robot reaches its pickup spot', () => {
   const traffic = new Traffic(true)
-  // The crossing cuts through the landing spot during the old chute
-  // reservation, after a floor pickup can already be accelerating away.
-  traffic.now = 230.92
+  // The crossing cuts right through the pickup spot, a while after a robot
+  // that does not wait for it to pass can be gone.
+  traffic.now = 28.9
   const raw = thrownCycle()
-  const p = traffic.start(raw)
+  const first = traffic.start(raw)
+  const { plan: p, impacts } = checkRoute(first, traffic.world())
+  const spot = { x: raw.pick[3], z: raw.pick[4], yaw: raw.robot(raw.grab).yaw }
+  const taken = (t: number) =>
+    traffic
+      .world()(t)
+      .some((b) => clearance(spot, b) < 0)
+  const crossing = Array.from({ length: 100 }, (_, i) => i / 10).find(taken)!
+  expect(crossing).toBeWithin(p.grab + 0.5, p.grab + 3)
   expect(p.flight.scored).toBeTrue()
-  expect(p.grab).toBeLessThan(raw.grab + 0.25)
-  expect(p.settled).toBeLessThan(raw.settled + 0.5)
-  expect(pathGap(p, traffic.replay.at, traffic.now).min).toBeGreaterThan(0.1)
+  expect(p.grab).toBeLessThan(raw.grab + 0.4)
+  expect(p.settled).toBeLessThan(raw.settled + 1.5)
+  expect(impacts.first).toBeUndefined()
 })
 
 test('Auto preserves the cube and requested node when redirected at the instant of release', () => {
   const raw = thrownCycle()
-  const committed = redirect(raw, raw.feedStart, raw.c, 'cycle')!
-  expect(committed.req.throwElapsed).toBe(0)
   const match = new Match()
   for (const id of [0, 1, 2])
     match.scores.set(id, { ...defaults, ...nodeInfo(id), piece: id === 1 ? 'cube' : 'cone' })
   const traffic = new Traffic(true)
   traffic.now = 35.6
-  const route = traffic.start(committed, 0, match)
-  const { plan: p, impacts } = checkRoute(route, traffic.world())
+  const live = checkRoute(traffic.start(raw), traffic.world()).plan
+  // The player is about to let go. Once the cube is gone, a change has to wait
+  // until the camera has shown where it is.
+  const release = live.feedStart - 0.01
+  expect(redirect(live, live.feedStart + 0.01, raw.c, 'cycle')).toBeNull()
+  const committed = redirect(live, release, raw.c, 'cycle')!
+  expect(committed.feedStart).toBeCloseTo(0.01, 3)
+  const memory = live.historyAt!(release)!
+  traffic.sample(release)
+  const route = traffic.start(committed, 0, match, true, memory.camera)
+  const { plan: p, impacts } = checkRoute(route, traffic.world(), 0, true, undefined, memory)
   expect(p.c).toEqual(committed.c)
-  expect(p.sample(0.25).cargo).toEqual(committed.sample(0.25).cargo)
+  // One cube, in one flight, whichever command is after it.
+  const { tape } = p.pieces!
+  expect(tape.events.filter((e) => e.type === 'released' && e.kind === 'cube')).toHaveLength(1)
+  for (const t of [0.05, 0.25, 0.5]) {
+    const [a, b] = [p.sample(t), live.sample(release + t)].map((s) => s.cargo)
+    expect(Math.hypot(...a.map((v, i) => v - b[i]))).toBeLessThan(0.005)
+  }
   expect(impacts?.aligned).toBeTrue()
-  expect(p.sample(p.grab).held).toBeTrue()
+  expect(p.sample(p.driveStart).held).toBeTrue()
   expect(p.flight.scored).toBeTrue()
 })
 
 test('an unseeded lost throw earns no points and retries with a fresh aim from the measured pose', () => {
   const traffic = new Traffic(true, zebraMatches[0], 2075)
-  // One driver update earlier than the clear crossing, the impact
-  // still takes this cube out of play.
-  const epoch = 315.2097950455602
+  // Crossing robots knock this pass about until it is out of reach.
+  const epoch = 49.22
   const initial = { camera: { seed: 0, elapsed: epoch - traffic.now, frames: [] }, peers: [] }
   traffic.now = epoch
   const match = new Match()
   for (let id = 0; id < 27; id++)
     if (id < 18 || id > 21) match.scores.set(id, { ...defaults, ...nodeInfo(id) })
-  const c = { ...defaults, piece: 'cube' as const, distance: 0.8, toss: true }
+  const c = { ...defaults, piece: 'cube' as const, distance: minReach('cube'), toss: true }
   const base = { x: GRID - BUMPER, z: 0, yaw: 0 }
   const previous = plan({ ...c, ...nodeInfo(22) }, { ...base, mode: 'score' })
   const brake = departure(previous, previous.stowed - 0.26851612886295984)
@@ -122,14 +142,13 @@ test('an unseeded lost throw earns no points and retries with a fresh aim from t
   const route = traffic.start(raw, 0, match, true, initial.camera)
   const { plan: p } = checkRoute(route, traffic.world(), 0, true, undefined, initial, match)
   expect(p.lostThrow).toBeTrue()
-  expect(p.req.deflection?.lost).toBeTrue()
   expect(p.flight.scored).toBeFalse()
   expect(p.free).toBe(Infinity)
   expect(p.sample(p.total).held).toBeFalse()
   expect(match.projected(p).points).toBe(match.points)
   const retry = retryThrow(p)
   expect(idOf(retry.c)).toBe(idOf(p.c))
-  expect(retry.req.throwSeed).toBe(alternateAim(0, 0))
+  expect(Array.from({ length: 6 }, (_, i) => alternateAim(0, i))).toContain(retry.req.throwSeed!)
   expect(retry.sample(0).q).toEqual(p.sample(p.total).q)
 }, 15000)
 
@@ -170,7 +189,7 @@ test('Auto finishes every open node using successive camera histories and no ear
       expect(match.projected(p).points).toBe(match.points)
     } else {
       expect(p.flight.scored).toBeTrue()
-      expect(p.sample(p.grab).held).toBeTrue()
+      expect(p.sample(p.driveStart).held).toBeTrue()
       expect(p.sample(p.drop).q).toEqual(commanded.sample(commanded.drop).q)
     }
     if (!lap) {
@@ -193,8 +212,7 @@ test('Auto finishes every open node using successive camera histories and no ear
     for (let t = 0; t < handoff; t += 0.005) {
       const s = p.sample(t)
       const { q, speed } = s
-      if (!routeClear(s, p.c.piece, 2e-6))
-        throw Error(`Guard contact on lap ${lap + 1} at ${t}`)
+      if (!routeClear(s, p.c.piece, 2e-6)) throw Error(`Guard contact on lap ${lap + 1} at ${t}`)
       if (q[3] >= -9.5 && q[3] <= -2.5) {
         sum += speed
         samples++

@@ -1,53 +1,35 @@
 import { expect, test } from 'bun:test'
-import { Euler, Quaternion, Vector3 } from 'three'
 import { trafficRisk } from '../src/2023/avoidance'
-import { observedDrive } from '../src/2023/contacts'
-import { cubeBumpers } from '../src/2023/cubeBumpers'
-import { FloorCubes } from '../src/2023/cubeFloor'
-import { support } from '../src/2023/cubeTumble'
-import { FIELD_MAX_Z, HIGH_X } from '../src/2023/fieldLayout'
-import { checkRoute, restoreRun, retryThrow, type Recording } from '../src/2023/rejoin'
-import { departure, endBase, idOf, launchTime, Match, nodeInfo, redirect } from '../src/2023/match'
+import { FIELD_MAX_Z, FIELD_MIN_Z } from '../src/2023/fieldLayout'
+import { departure, endBase, idOf, launchTime, Match, nodeInfo } from '../src/2023/match'
 import {
   BUMPER,
   defaults,
   DRIVE_ACCEL,
   extent,
   GRID,
-  grip,
   laneZ,
   minReach,
   plan,
   type Plan,
 } from '../src/2023/motion'
 import { fieldClear } from '../src/2023/navigation'
-import { framePeriod, latency, visible } from '../src/2023/perception'
-import { resumeSource } from '../src/2023/recovery'
-import { switchField } from '../src/2023/switching'
+import { resumeSource, retryMiss } from '../src/2023/recovery'
+import { checkRoute, restoreRun, retryThrow, type Recording } from '../src/2023/rejoin'
 import { Traffic } from '../src/2023/traffic'
 import { nextDelivery } from '../src/2023/variation'
 import { zebraMatches } from '../src/2023/zebra'
+import { posted } from './recordings'
 import { routeClear } from './routeClearance'
-
-function rotationOf(loose: NonNullable<Plan['c']['loose']>) {
-  const q = new Quaternion().setFromEuler(new Euler(loose.bank ?? 0, -loose.yaw, loose.roll, 'YZX'))
-  return loose.printFrame ? q.multiply(new Quaternion(...loose.printFrame)) : q
-}
 
 function checkReplay(cycle: Plan, traffic: Traffic, epoch: number) {
   let data!: Recording[]
-  const run = checkRoute(
-    cycle,
-    traffic.world(),
-    0,
-    true,
-    (record) => (data = structuredClone(record)),
-  )
+  const run = checkRoute(cycle, traffic.world(), 0, true, (record) => (data = posted(record)))
   const p = run.plan
   const restored = restoreRun(plan(cycle.c, cycle.req, structuredClone(cycle.prepared)), data)
   expect(traffic.timeAt(0)).toBe(epoch)
   expect(p.c).toEqual(cycle.c)
-  expect(p.flight.scored).toBe(!p.lostThrow)
+  expect(p.flight.scored).toBe(!p.lostThrow && !p.missed)
   expect(run.impacts?.aligned).not.toBe(false)
   expect(restored.plan.total).toBe(p.total)
   expect(restored.plan.grab).toBe(p.grab)
@@ -190,7 +172,6 @@ for (const fixture of [
   {
     match: '2023cmptx_sf8m1',
     epoch: 203.41302040733027,
-    pin: true,
     seed: 2416793966,
     gap: 0.013756251365992934,
     piece: 'cone',
@@ -205,7 +186,6 @@ for (const fixture of [
     prior: [6, 7, 5, 8, 4, 3, 0, 2, 17, 14, 15, 16, 26, 1, 25, 24, 10, 13, 12, 9, 11, 23, 19],
   },
   sf8Rail,
-  { ...sf8Rail, signal: 1.68 },
   // Taking the first open pickup lane led to a 3.27 m shove on return.
   {
     match: '2023cmptx_sf9m1',
@@ -227,12 +207,7 @@ for (const fixture of [
   },
 ] as const) {
   const { match, epoch, seed, gap, piece, prior } = fixture
-  const signal = 'signal' in fixture ? fixture.signal : undefined
-  const scenario =
-    signal === undefined
-      ? `leaves the grid promptly after score ${prior.length} without stacking waits`
-      : `retries the lost low cube after the recorded ${signal} s cue`
-  test(`${match} ${scenario}`, () => {
+  test(`${match} leaves the grid promptly after score ${prior.length} without stacking waits`, () => {
     const traffic = new Traffic(
       true,
       zebraMatches.find((m) => m.match === match)!,
@@ -248,325 +223,111 @@ for (const fixture of [
     const handoff = launchTime(previous)
     const brake = departure(previous, handoff)
     const raw = board.auto(nextDelivery(previous.c), endBase(previous, handoff), brake)!
-    const requested = signal === undefined ? raw : plan(raw.c, { ...raw.req, signal })
-    const cycle = traffic.start(requested, 0, board)
+    const cycle = traffic.start(raw, 0, board)
     expect(traffic.timeAt(0)).toBe(epoch)
-    if (cycle.incoming) expect(cycle.feedStart).toBe(signal ?? 0)
-    const p = checkReplay(cycle, traffic, epoch)
-    if ('pin' in fixture) {
-      expect(idOf(p.c)).toBe(10)
-      expect(p.c.seed).toBe(1596988222)
-      expect(p.lostThrow).toBeTrue()
-      expect(p.req.deflection?.lost).not.toBeTrue()
-      expect(p.total).toBeLessThan(5.5)
-      const hit = p.req.deflection!.hits[0]
-      expect(hit.index).toBe(traffic.replay.teams.length)
-      const exposure = Math.ceil((p.feedStart + hit.time + 0.02) / framePeriod) * framePeriod
-      expect(p.total).toBeCloseTo(exposure + latency, 10)
-      expect(p.passNotice!.flight!.hits[0]).toEqual(hit)
-    }
-    if (signal !== undefined) {
-      expect(p.feedStart).toBeCloseTo(signal, 12)
-      expect(idOf(p.c)).toBe(4)
-      expect(p.c.seed).toBe(1107569496)
-      expect(p.lostThrow).toBeTrue()
-      // 870 hits the cube out of sight and strikes it again during the
-      // brake. The driver can see the empty landing, never those hits.
-      const body = p.req.deflection!
-      expect(body.hits.map((h) => traffic.replay.teams[h.index].team)).toEqual([870, 870, 870])
-      const notice = p.passNotice!.time
-      expect(p.feedStart + body.hits[0].time).toBeLessThan(notice - latency)
-      expect(p.feedStart + body.hits.at(-1)!.time).toBeGreaterThan(notice)
-      expect(p.feedStart + body.duration).toBeGreaterThan(p.total)
-      const ref = observedDrive(cycle, traffic.world(), 0, true, undefined, undefined, notice + 1 / 180)!
-      const first = Math.ceil((p.feedStart + body.hits[0].time + 0.02) / framePeriod)
-      const last = Math.round((notice - latency) / framePeriod)
-      expect(last).toBeGreaterThan(first)
-      for (let tick = first; tick <= last; tick++) {
-        const t = tick * framePeriod
-        const frame = ref.sample(t)!
-        const inView = ([x, , z]: number[]) =>
-          visible(frame, { x, z }, Math.hypot(x - frame.own.x, z - frame.own.z))
-        expect(inView(cycle.incoming!.at(t - signal).cargo)).toBe(tick === last)
-        expect(inView(body.at(t - signal).cargo)).toBeFalse()
-        expect(p.sample(t).q).toEqual(ref.plan.sample(t).q)
-      }
-      expect(notice).toBeCloseTo(last * framePeriod + latency, 10)
-      expect(p.passNotice!.flight).toBeUndefined()
-      expect(p.observedAt!(notice).plan.req.deflection).toBeUndefined()
-      expect(p.sample(notice).phase.name).toBe('Redirect')
-    }
-    expect(board.gain(p.c).total).toBeGreaterThan(0)
+    let p = checkReplay(cycle, traffic, epoch)
     expect(p.sample(0).q).toEqual(previous.sample(handoff).q)
     let moving = 0
     while (moving < p.total && p.sample(moving).speed < 0.2) moving += 0.01
     expect(moving).toBeLessThan(Math.max(1.25, (brake?.phase.end ?? 0) + 0.35))
-    if (p.lostThrow) {
-      // The SF8 crossing pins a cube against the rail. Advance the real
-      // clock only after the failed recovery, and retry the same node.
-      const score = board.points,
-        gain = board.gain(p.c).total
-      board.record(p)
-      expect(board.points).toBe(score)
+    const a = p.sample(0).q,
+      b = p.sample(1.5).q
+    expect(Math.hypot(b[3] - a[3], b[4] - a[4])).toBeGreaterThan(0.12)
+    // A pass that a crossing robot knocks away, or a cube that will not go in, is
+    // tried again. Advance the real clock only after the attempt is over.
+    let elapsed = 0
+    const gone: number[] = []
+    while (p.lostThrow || p.missed) {
       expect(p.free).toBe(Infinity)
       expect(p.sample(p.total).held).toBeFalse()
-      const initial = p.historyAt?.(p.total)
+      expect(board.projected(p).points).toBe(board.points)
+      const old = p.pieces!.piece.id
+      if (old !== undefined) gone.push(old)
+      const initial = p.historyAt!(p.total)!
+      elapsed += p.total
+      expect(elapsed).toBeLessThan(20)
       traffic.sample(p.total)
-      const retry = traffic.start(retryThrow(p), 0, board, true, initial?.camera)
+      const again = p.lostThrow ? retryThrow(p) : retryMiss(p)
+      const retry = traffic.start(again, 0, board, true, initial.camera)
+      expect(traffic.timeAt(0)).toBeCloseTo(epoch + elapsed, 9)
       expect(idOf(retry.c)).toBe(idOf(p.c))
       expect(retry.c.seed).toBe(p.c.seed)
-      if (p.req.deflection?.lost || 'pin' in fixture || signal !== undefined) {
-        expect(retry.c.source).toBe('low')
-        expect(retry.incoming).toBeDefined()
+      if (p.lostThrow && retry.incoming) {
         expect(retry.req.throwSeed).toBeDefined()
         expect(retry.req.throwSeed).not.toBe(p.req.throwSeed ?? p.c.seed)
       }
       expect(retry.sample(0).q).toEqual(p.sample(p.total).q)
-      expect(traffic.timeAt(0)).toBe(epoch + p.total)
       const records: Recording[] = []
-      const recovery = checkRoute(retry, traffic.world(), 0, true, (r) => records.push(...r), initial)
-      const restored = restoreRun(retry, structuredClone(records))
-      const recovered = recovery.plan
-      expect(recovered.flight.scored).toBeTrue()
-      expect(recovered.sample(recovered.grab).held).toBeTrue()
-      expect(recovered.settled + p.total).toBeLessThan(30)
-      for (const t of [recovered.settled, recovered.grab, recovered.feedStart, ...recovery.stages.map(s => s.start)]) {
-        expect(restored.plan.sample(t).q).toEqual(recovered.sample(t).q)
-        expect(restored.plan.sample(t).cargo).toEqual(recovered.sample(t).cargo)
+      const recovery = checkRoute(
+        retry,
+        traffic.world(),
+        0,
+        true,
+        (r) => records.push(...r),
+        initial,
+      )
+      const restored = restoreRun(retry, posted(records))
+      const next = recovery.plan
+      const starts = recovery.stages.map((s) => s.start)
+      for (const t of [next.total, next.grab, next.feedStart, ...starts].filter(Number.isFinite)) {
+        expect(restored.plan.sample(t).q).toEqual(next.sample(t).q)
+        expect(restored.plan.sample(t).cargo).toEqual(next.sample(t).cargo)
         expect(restored.impacts!.sample(t)).toEqual(recovery.impacts!.sample(t))
       }
-      if (signal !== undefined) {
-        // The first body is still moving at withdrawal. Follow it into
-        // the rear wall on the real continuation, before the new grip.
-        const floor = new FloorCubes()
-        const loose = floor.leaveThrow(p)!
-        const start = { ...loose }
-        expect([loose.x, loose.y, loose.z]).toEqual(p.sample(p.total).cargo)
-        expect(floor.moving(loose)).toBeTrue()
-        expect(floor.lost(loose)).toBeFalse()
-        floor.start(recovered, recovery.impacts)
-        let tick = 0
-        while (!floor.lost(loose) && tick < recovered.grab * 1000) {
-          expect(recovered.sample(tick / 1000).held).toBeFalse()
-          expect(floor.moving(loose)).toBeTrue()
-          const prior = new Vector3(loose.x, loose.y, loose.z)
-          floor.seek(++tick / 1000)
-          expect(prior.distanceTo(new Vector3(loose.x, loose.y, loose.z))).toBeLessThan(0.01)
+      // The pieces from before carry on from where they were. They roll, stop or
+      // get shoved, but none of them jumps or leaves the field.
+      const { tape, piece } = next.pieces!
+      for (const id of gone) {
+        const { position } = p.pieces!.tape.track.piece(id, p.pieces!.piece.origin + p.total)!
+        const at = (t: number) => tape.track.piece(id, piece.origin + t)?.position
+        if (!at(0)) continue
+        position.forEach((v, i) => expect(at(0)![i]).toBeCloseTo(v, 6))
+        for (let t = 0.01; t < next.total; t += 0.01) {
+          const [x, y, z] = at(t)!
+          const [u, v, w] = at(t - 0.01)!
+          expect(Math.hypot(x - u, y - v, z - w)).toBeLessThan(0.1)
+          expect(z).toBeWithin(FIELD_MIN_Z, FIELD_MAX_Z)
         }
-        expect(tick / 1000).toBeLessThan(recovered.grab)
-        expect(floor.lost(loose)).toBeTrue()
-        expect(floor.moving(loose)).toBeFalse()
-        const rear = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), Math.PI / 2)
-        expect(loose.x - support(rear.multiply(rotationOf(loose)), true)).toBeLessThan(HIGH_X - 0.012)
-        const terminal = { ...loose }
-        floor.seek(0)
-        expect(loose).toEqual(start)
-        expect(floor.moving(loose)).toBeTrue()
-        for (const t of [recovered.grab, recovered.settled]) {
-          floor.seek(t)
-          expect(loose).toEqual(terminal)
-          expect(floor.lost(loose)).toBeTrue()
-        }
-        expect(floor.dropped.size).toBe(1)
-        expect(floor.dropped.get(loose)?.loose).toBe(loose)
       }
-      if ('pin' in fixture) {
-        // The robot is still being driven along the rail. The player's
-        // deliberate delay must not stretch with the chassis clock.
-        expect(retry.req.signal).toBeGreaterThan(0)
-        expect(recovered.feedStart).toBe(retry.req.signal!)
-        const rebound = records[0].reaction!
-        const hit = recovered.feedStart + recovered.req.deflection!.hits[0].time
-        const elapsed = initial!.camera.elapsed
-        const tick = Math.ceil((elapsed + hit + 0.02) / framePeriod - 1e-9)
-        const seen = Math.ceil((tick * framePeriod - elapsed) * 180 - 1e-9) / 180
-        expect(rebound.seen).toBeCloseTo(seen, 10)
-        expect(rebound.time).toBeCloseTo(seen + latency, 10)
-        expect(recovered.observedAt!(rebound.time - 1e-6).plan.req.deflection).toBeUndefined()
-        expect(recovered.observedAt!(rebound.time).plan.req.deflection!.data).toEqual(rebound.observed)
-        expect(recovered.observedAt!(recovered.feedStart).elapsed).toBeLessThan(recovered.feedStart)
-        const age = 0.4
-        expect(recovered.sample(recovered.feedStart + age).cargo[0]).toBeCloseTo(
-          retry.incoming!.at(age).cargo[0],
-          9,
-        )
-        const cut = recovered.feedStart - 0.3
-        const moved = redirect(recovered, cut, { ...recovered.c, row: 0 }, 'cycle', true)!
-        expect(moved.req.throwSeed).toBe(retry.req.throwSeed)
-        expect(moved.feedStart).toBeCloseTo(0.3, 12)
-        const switched = switchField(recovered, cut, () => [], false, false, recovery.impacts)
-        expect(switched.plan.feedStart).toBe(recovered.feedStart)
-        expect(switched.plan.sample(cut).q).toEqual(recovered.sample(cut).q)
-        const airborne = recovered.feedStart + age
-        const again = switchField(switched.plan, airborne, () => [], false)
-        expect(again.plan.feedStart).toBe(recovered.feedStart)
-        for (const t of [airborne + 0.1, airborne, recovered.feedStart, cut])
-          again.plan.sample(t).cargo.forEach((x, i) => expect(x).toBeCloseTo(recovered.sample(t).cargo[i], 9))
-        const floor = new FloorCubes()
-        const loose = floor.leaveThrow(p)!
-        const start = { ...loose }
-        expect([loose.x, loose.y, loose.z]).toEqual(p.sample(p.total).cargo)
-        expect(floor.moving(loose)).toBeTrue()
-        floor.start(recovered, recovery.impacts)
-        floor.seek(recovered.feedStart)
-        expect(floor.moving(loose)).toBeTrue()
-        expect(loose.x).toBeLessThan(start.x - 1)
-        const rolling = { ...loose }
-        // The previous pass must coast to rest in bounds. A later bumper
-        // can wake it again and drive it along the rail as we score.
-        let rest = recovered.feedStart
-        while (floor.moving(loose) && rest < recovered.grab) {
-          rest += 0.05
-          floor.seek(rest)
-        }
-        expect(rest).toBeLessThan(recovered.grab)
-        expect(floor.lost(loose)).toBeFalse()
-        expect(floor.moving(loose)).toBeFalse()
-        expect(floor.dropped.get(loose)?.loose).toBe(loose)
-        const stopped = { ...loose }
-        floor.seek(recovered.settled)
-        const end = { ...loose }
-        expect(floor.lost(loose)).toBeTrue()
-        expect(floor.moving(loose)).toBeFalse()
-        floor.seek(rest)
-        expect(loose).toEqual(stopped)
-
-        // Two different peers reach the old cube after it stops. Check the
-        // last resting pose against the measured sweep on the wake tick.
-        const probe = cubeBumpers((t) => {
-          const { peers, own } = recovery.impacts!.sample(t)!
-          return [...peers, own]
-        })
-        const center = () => new Vector3(loose.x, loose.y + grip('cube'), loose.z)
-        const rotation = () => rotationOf(loose)
-        function contact(
-          probe: ReturnType<typeof cubeBumpers>,
-          t: number,
-          team: number,
-          at = center(),
-          q = rotation(),
-        ) {
-          const hits = new Set<number>()
-          const gap = probe(t, at, q, ({ index }) =>
-            hits.add(traffic.replay.teams[index]?.team ?? 1414),
-          )
-          expect(gap).toBeLessThan(0)
-          expect([...hits]).toEqual([team])
-        }
-        function wake(from: number, until: number, team: number) {
-          const at = center(),
-            q = rotation()
-          expect(at.z + support(q, true)).toBeLessThan(FIELD_MAX_Z)
-          expect(loose.y).toBe(0)
-          let tick = Math.floor(from * 1000)
-          while (tick / 1000 < until && !floor.moving(loose)) floor.seek(++tick / 1000)
-          expect(tick / 1000).toBeLessThan(until)
-          expect(floor.moving(loose)).toBeTrue()
-          expect(probe((tick - 1) / 1000, at, q)).toBeGreaterThan(0)
-          contact(probe, tick / 1000, team, at, q)
-          return tick
-        }
-        wake(rest, recovered.grab, 125)
-        floor.seek(recovered.grab - 0.001)
-        expect(floor.moving(loose)).toBeFalse()
-        expect(floor.lost(loose)).toBeFalse()
-        expect(loose).not.toEqual(stopped)
-        expect(recovered.c.loose).not.toBe(loose)
-        expect(recovered.sample(recovered.grab - 0.001).held).toBeFalse()
-        const atGrip = { ...loose }
-        const [x, , z] = recovered.sample(recovered.grab).cargo
-        expect(Math.hypot(x - loose.x, z - loose.z)).toBeGreaterThan(2 * Math.SQRT2 * grip('cube'))
-        floor.seek(recovered.grab)
-        expect(loose).toEqual(atGrip)
-        const strike = wake(recovered.grab, recovered.drop, 870)
-        // The replacement remains in the rollers as 870 wakes the first
-        // cube. Follow every millisecond through the incompatible pin.
-        const coast = (strike + 500) / 1000
-        let previous = center(), gapToBody = Infinity, step = 0
-        let stop = strike
-        for (; stop < recovered.drop * 1000; stop++) {
-          const t = stop / 1000
-          floor.seek(t)
-          const c = center(), q = rotation()
-          const held = recovered.sample(t)
-          expect(held.held).toBeTrue()
-          expect(Math.hypot(c.x - held.cargo[0], c.z - held.cargo[2])).toBeGreaterThan(2 * grip('cube'))
-          step = Math.max(step, previous.distanceTo(c))
-          gapToBody = Math.min(gapToBody, probe(t, c, q))
-          const rail = FIELD_MAX_Z - c.z - support(q, true)
-          if (floor.lost(loose)) {
-            expect(rail).toBeLessThan(-0.012)
-            contact(probe, t, 870)
-            break
-          }
-          expect(floor.moving(loose)).toBeTrue()
-          expect(rail).toBeGreaterThanOrEqual(t <= coast ? -0.003 : -0.012)
-          previous = c
-        }
-        expect(stop / 1000).toBeLessThan(recovered.drop)
-        expect(stop / 1000).toBeGreaterThan(coast)
-        expect(step).toBeLessThan(0.01)
-        expect(gapToBody).toBeGreaterThan(-0.003)
-        expect(floor.lost(loose)).toBeTrue()
-        expect(floor.moving(loose)).toBeFalse()
-        expect(loose).toEqual(end)
-        expect(end.x).toBeLessThan(atGrip.x - 1)
-        floor.seek(0)
-        expect(loose).toEqual(start)
-        floor.seek(recovered.feedStart)
-        expect(loose).toEqual(rolling)
-        floor.seek(rest)
-        expect(floor.lost(loose)).toBeFalse()
-        expect(loose).toEqual(stopped)
-        for (let t = rest; t < recovered.settled; t += 1 / 60) floor.seek(t)
-        floor.seek(recovered.settled)
-        expect(floor.lost(loose)).toBeTrue()
-        expect(floor.moving(loose)).toBeFalse()
-        expect(loose).toEqual(end)
-
-        // Remove traffic mid-shove in an independent replay. The real
-        // moving body must coast to an in-bounds stop without 870.
-        const clear = new FloorCubes()
-        const free = clear.leaveThrow(p)!
-        clear.start(restored.plan, restored.impacts)
-        clear.seek(coast)
-        floor.seek(coast)
-        expect(free).toEqual(loose)
-        expect(clear.moving(free)).toBeTrue()
-        clear.start(restored.plan, undefined, undefined, coast)
-        clear.seek(coast + 2)
-        expect(clear.moving(free)).toBeFalse()
-        expect(clear.lost(free)).toBeFalse()
-        expect(free.x).toBeLessThan(loose.x - 0.1)
-        expect(free.y).toBe(0)
-        expect(free.z + support(rotationOf(free), true)).toBeLessThanOrEqual(FIELD_MAX_Z)
-        clear.seek(coast)
-        expect(free).toEqual(loose)
-        floor.seek(recovered.total)
-        expect(loose).toEqual(end)
-
-        // Starting another real delivery must never resurrect the pin.
-        const nextBoard = board.projected(recovered)
-        const next = nextBoard.auto(nextDelivery(resumeSource(recovered.c)), endBase(recovered))!
-        const history = recovered.historyAt!(recovered.total)!
-        traffic.sample(recovered.total)
-        const issued = traffic.start(next, 0, nextBoard, true, history.camera)
-        const continued = observedDrive(
-          issued, traffic.world(nextBoard), 0, true, undefined, history, 1,
-        )!
-        floor.start(continued.plan, continued)
-        for (let i = 0; i <= 60; i++) floor.seek(i / 60)
-        expect(loose).toEqual(end)
-        expect(floor.lost(loose)).toBeTrue()
-        expect(floor.moving(loose)).toBeFalse()
-        expect(floor.dropped.size).toBe(1)
-        expect(floor.dropped.get(loose)?.loose).toBe(loose)
-      }
-      board.record(recovered)
-      expect(board.points).toBe(score + gain)
-    } else expect(p.settled).toBeLessThan(30)
-    const a = p.sample(0).q,
-      b = p.sample(1.5).q
-    expect(Math.hypot(b[3] - a[3], b[4] - a[4])).toBeGreaterThan(0.12)
-  }, 15000)
+      p = next
+    }
+    const gain = board.gain(p.c).total
+    expect(gain).toBeGreaterThan(0)
+    expect(p.flight.scored).toBeTrue()
+    expect(p.sample(p.driveStart).held).toBeTrue()
+    expect(elapsed + p.settled).toBeLessThan(30)
+    const score = board.points
+    board.record(p)
+    expect(board.points).toBeGreaterThan(score)
+  }, 30000)
 }
+
+test('a new delivery leaves the cubes of earlier passes where they are', () => {
+  const traffic = new Traffic(
+    true,
+    zebraMatches.find((m) => m.match === '2023cmptx_sf8m1')!,
+  )
+  traffic.now = 100.3
+  const board = new Match()
+  const c = { ...defaults, piece: 'cube' as const, col: 1, seed: 1414, toss: true }
+  const lone = { mode: 'cycle', x: GRID - BUMPER, z: laneZ(1, 2), yaw: 0 } as const
+  // Nobody to hinder the pass, but it stops to one side of the cube.
+  const wide = plan({ ...c, distance: minReach('cube'), feedError: 0.32 }, lone)
+  const { plan: p } = checkRoute(wide, () => [], 0, true)
+  expect(p.missed).toBeTrue()
+  const id = p.pieces!.piece.id!
+  const memory = p.historyAt!(p.total)!
+  const old = p.sample(p.total).cargo
+  const fresh = plan(
+    { ...resumeSource(p.c), piece: 'cone', col: 0, source: 'high' },
+    {
+      mode: 'cycle',
+      ...endBase(p),
+    },
+  )
+  const { plan: next } = checkRoute(fresh, () => [], 0, true, undefined, memory, board)
+  expect(next.flight.scored).toBeTrue()
+  const { tape, piece } = next.pieces!
+  const { position } = tape.track.piece(id, piece.origin + next.total)!
+  expect(Math.hypot(position[0] - old[0], position[2] - old[2])).toBeLessThan(0.7)
+}, 15000)

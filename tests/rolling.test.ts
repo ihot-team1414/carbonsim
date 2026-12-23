@@ -13,7 +13,7 @@ import {
   laneZ,
   minReach,
   plan,
-  grip,
+  windUp,
   type Plan,
 } from '../src/2023/motion'
 import { fieldClear } from '../src/2023/navigation'
@@ -139,14 +139,15 @@ test('a rolling pass responds to traffic and keeps the held piece in the gripper
     return d
   }
   let moved = false
-  for (let t = 0; t < run.plan.drop; t += 1 / 47) {
+  const seat = run.plan.sample(0).grasp!.position
+  for (let t = 0; t < run.plan.drop - 1 / 60; t += 1 / 47) {
     const b = run.plan.sample(t)
     const elapsed = run.clock(t)
     const a = original.sample(elapsed)
     expect(b.held).toBeTrue()
-    expect(b.cargo[0]).toBeCloseTo(b.q[3] + Math.cos(b.yaw) * (b.f.x - b.q[3]), 8)
-    expect(b.cargo[1]).toBeCloseTo(b.f.y - grip(original.c.piece), 8)
-    expect(b.cargo[2]).toBeCloseTo(b.q[4] + Math.sin(b.yaw) * (b.f.x - b.q[3]), 8)
+    // The cone rides where the wheels took it, however hard the drive swerves.
+    const at = b.grasp!.position
+    expect(Math.hypot(...at.map((v, i) => v - seat[i]))).toBeLessThan(0.01)
     if (!moved && Math.hypot(b.q[3] - a.q[3], b.q[4] - a.q[4]) > 0.25) {
       moved = true
       expect(run.plan.forces(t).wheels).not.toEqual(original.forces(elapsed).wheels)
@@ -192,11 +193,12 @@ test('a late SF9 interception leaves the deck guard clear between steering sampl
   const raw = board.auto(nextDelivery(prev.c), endBase(prev), departure(prev, launchTime(prev)))!
   // This correction follows the early throw, while the cube is rolling.
   const base = traffic.start(raw)
-  expect(base.feedStart).toBe(0)
-  const { plan: corrected, change } = new RollingPlan(base).at(1.695)
+  expect(base.feedStart).toBeCloseTo(windUp, 9)
+  const seen = 1.695 + windUp
+  const { plan: corrected, change } = new RollingPlan(base).at(seen)
   expect(change?.reason).toBe('throw')
-  expect(difference(base, corrected, 1.695)).toBeGreaterThan(0.03)
-  for (let i = 16000; i <= 18000; i++) {
+  expect(difference(base, corrected, seen)).toBeGreaterThan(0.03)
+  for (let i = Math.floor(10000 * (seen - 0.1)); i <= 10000 * (seen + 0.1); i++) {
     const { q, yaw } = corrected.sample(i / 10000)
     if (!fieldClear(q[3], q[4], extent(yaw))) throw Error('Guard contact at ' + i / 10000)
   }

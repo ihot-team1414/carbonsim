@@ -1,12 +1,33 @@
 import { expect, test } from 'bun:test'
-import { BUMPER, defaults, GRID, laneZ, minReach, plan, type Plan } from '../src/2023/motion'
-import { cameraSpeed, columnGroups, droppedFeed, ReplayFields, ThrowCamera } from '../src/2023/renderer/replayView'
+import {
+  BUMPER,
+  defaults,
+  GRID,
+  laneZ,
+  minReach,
+  plan,
+  startingBase,
+  windUp,
+  type Config,
+  type Plan,
+} from '../src/2023/motion'
+import {
+  cameraSpeed,
+  columnGroups,
+  missedFeed,
+  ReplayFields,
+  ThrowCamera,
+} from '../src/2023/renderer/replayView'
+import { checkRoute } from '../src/2023/rejoin'
 import { Traffic } from '../src/2023/traffic'
 
 test('replay labels follow the recorded prefix through switches, scrubbing and edits', () => {
   const fields = new ReplayFields()
-  const initial = plan(defaults), changed = { ...initial }, switched = { ...initial }
-  const first = new Traffic(true), disabled = new Traffic(false)
+  const initial = plan(defaults),
+    changed = { ...initial },
+    switched = { ...initial }
+  const first = new Traffic(true),
+    disabled = new Traffic(false)
   const epoch = first.timeAt(0)
   fields.preserve(initial, changed, first, 2.1)
   fields.preserve(changed, switched, disabled, 4)
@@ -44,7 +65,8 @@ test('camera pullback cannot anticipate an impact or read before the opening', (
       return { speed: t > cut ? future : 2 + Math.sin(t) }
     },
   })
-  const stop = observed(0), accelerate = observed(5)
+  const stop = observed(0),
+    accelerate = observed(5)
   for (const t of [0, 0.03, 11.511111, cut]) {
     const current = stop.sample(t).speed
     expect(cameraSpeed(stop, t, current)).toBe(cameraSpeed(accelerate, t, current))
@@ -59,8 +81,10 @@ test('the throw camera follows only the played prefix through release, loss, ret
     { mode: 'cycle', x: GRID - BUMPER, z: laneZ(1, 2), yaw: 0 },
   )
   const cone = plan(defaults)
-  expect(cube.feedStart).toBe(0)
-  const lost = 0.481
+  // The player winds up first. Then the cube is in the air.
+  expect(cube.feedStart).toBeCloseTo(windUp, 10)
+  const flown = 0.481
+  const lost = cube.feedStart + flown
   let cursor = 0
   const guard = (t: number) => {
     if (t < 0 || t > cursor) throw Error('Read outside the played prefix')
@@ -79,13 +103,13 @@ test('the throw camera follows only the played prefix through release, loss, ret
       },
     }
   }
-  const miss = attempt(lost)
+  const miss = attempt(flown)
   const pass = attempt(cube.incoming!.duration)
   const center = { x: 0, y: 0, z: 0 }
   const distance = (a: typeof center, b = center) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
   camera.handoff(cone, cone.total, miss)
   expect(camera.at(miss, 0)).toEqual(center)
-  for (const t of [0.001, 0.039, 0.17, lost]) {
+  for (const t of [0.001, 0.039, 0.17, lost - 0.2, lost]) {
     cursor = t
     expect(camera.at(miss, t)).toEqual(camera.at(pass, t))
   }
@@ -99,7 +123,7 @@ test('the throw camera follows only the played prefix through release, loss, ret
   expect(camera.at(retry, 0)).toEqual(previous)
   const frames = []
   const dt = 1 / 73
-  for (let i = 1; i * dt < cube.incoming!.duration + 3; i++) {
+  for (let i = 1; i * dt < cube.feedStart + cube.incoming!.duration + 3; i++) {
     cursor = i * dt
     const next = camera.at(retry, cursor)
     expect(distance(previous, next)).toBeLessThanOrEqual(8 * dt + 1e-9)
@@ -122,13 +146,21 @@ test('the throw camera follows only the played prefix through release, loss, ret
 })
 
 test('a missed feed becomes visible at the physical drop and disappears on rewind', () => {
-  const p = plan({ ...defaults, feedError: 0.32 }, { mode: 'cycle' })
-  const loss = p.capture!.drop
+  const solve = (c: Config) =>
+    checkRoute(plan(c, { mode: 'cycle', ...startingBase(c) }), () => [], 0, true).plan
+  const p = solve({ ...defaults, seed: 0, feedError: 0.32 })
   expect(p.missed).toBe(true)
-  expect(droppedFeed(p, p.feedStart)).toBeUndefined()
-  expect(droppedFeed(p, loss)).toBe(p.capture)
-  expect(droppedFeed(p, p.total)).toBe(p.capture)
-  expect(droppedFeed(p, loss - 1e-6)).toBeUndefined()
-  const success = plan(defaults, { mode: 'cycle' })
-  expect(droppedFeed(success, success.total)).toBeUndefined()
+  const { tape, piece } = p.pieces!
+  const gone = tape.events.find((e) => e.type === 'released')!.time - piece.origin
+  expect(missedFeed(p, gone)).toBeUndefined()
+  const miss = missedFeed(p, p.total)!
+  expect(miss.drop).toBeGreaterThanOrEqual(p.feedStart)
+  expect(miss.impact).toBeWithin(miss.drop, miss.settled + 1e-9)
+  expect(miss.settled).toBeLessThanOrEqual(p.total)
+  // Nothing says so before it is plainly past the hand.
+  expect(missedFeed(p, miss.impact)).toBe(miss)
+  expect(missedFeed(p, miss.drop - 1e-6)).toBeUndefined()
+  expect(p.sample(miss.impact).cargo[1]).toBeLessThan(0.25)
+  const success = solve({ ...defaults, seed: 0 })
+  expect(missedFeed(success, success.total)).toBeUndefined()
 })

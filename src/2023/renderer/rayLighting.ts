@@ -49,14 +49,10 @@ function capsules({ upper, lower, hand }: RobotLights) {
   return parts
 }
 
-export function bindRayLighting(
-  robot: RobotLights,
-  carpet: T.MeshStandardMaterial,
-  stableShadows: string,
-) {
+export function bindRayLighting(robot: RobotLights) {
   const { cube, cone } = robot.cargo
   const parts = capsules(robot).map((p) => ({ ...p, axis: p.body === robot.hand ? 2 : 0 }))
-  return bindLocalLighting(robot.base, [cone, cube], parts, BUMPER, carpet, stableShadows, () => {
+  return bindLocalLighting(robot.base, [cone, cube], parts, BUMPER, () => {
     if (cube.visible) return { kind: 1, object: cube.children[0] ?? cube }
     if (cone.visible) return { kind: 2, object: cone }
   })

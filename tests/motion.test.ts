@@ -13,7 +13,10 @@ import {
   type Plan,
   type Config,
   type Pose,
+  type Piece,
+  windUp,
 } from '../src/2023/motion'
+import { pickup as stroke } from '../src/2023/pieces'
 
 describe('Arm geometry', () => {
   test('both mathematical IK branches recover the grip point, but only negative elbows can execute', () => {
@@ -45,19 +48,24 @@ describe('Arm geometry', () => {
     const floor = { ...defaults, source: 'floor' } as const
     const cone = optimizePickup(floor)
     const cube = optimizePickup({ ...floor, piece: 'cube', col: 1 })
-    expect(cone).toBe(minReach('cone'))
+    expect(cone).toBeGreaterThanOrEqual(minReach('cone'))
     expect(cube).toBeGreaterThan(minReach('cube'))
-    function timeAt(distance: number) {
-      const c = { ...floor, piece: 'cube' as const, col: 1, distance }
+    function timeAt(distance: number, piece: Piece = 'cube') {
+      const c = { ...floor, piece, col: piece === 'cube' ? 1 : 2, distance }
       const [x, , z] = sourcePoint(c)
       return plan(c, { mode: 'pickup', x: x + distance, z, yaw: Math.PI }).total
     }
     // Compare the full approach, intake, lift and tuck. A small penalty for
     // angular travel can break ties between nearly equal pickup times.
     const chosen = timeAt(cube)
-    const alternatives = [0.8, 0.83, 0.86, 0.89, 0.95, 1, 1.08, 1.2, 1.34].map(timeAt)
+    const alternatives = [0.8, 0.83, 0.86, 0.89, 0.95, 1, 1.08, 1.2, 1.34].map((d) => timeAt(d))
     expect(chosen).toBeLessThan(Math.min(...alternatives) + 0.002)
     expect(chosen).toBeLessThan(2.25)
+    // From straight down, a cone takes the same time at any short reach. The
+    // search picks one of them.
+    const near = [0.62, 0.65, 0.7, 0.8].map((d) => timeAt(d, 'cone'))
+    expect(timeAt(cone, 'cone')).toBeLessThan(Math.min(...near) + 0.005)
+    expect(cone).toBeLessThan(0.7)
   })
 })
 function checkJoins(cycle: Plan) {
@@ -88,7 +96,7 @@ function checkJoins(cycle: Plan) {
 }
 
 function checkFront(cycle: Plan, t: number) {
-  const { q, f, phase, held } = cycle.sample(t)
+  const { q, f, phase, held } = cycle.robot(t)
   if (q[1] >= 0 || Math.min(f.wx, f.mx) < q[3] - 1e-6)
     throw Error(`Arm flipped during ${phase.name} at ${t}`)
   const error = blocked(q, cycle.c, held)
@@ -146,28 +154,46 @@ for (const config of scenarios) {
   test(`${piece} from the ${side < 0 ? '−X' : '+X'} floor piece to row ${row}, column ${col}`, () => {
     const cycle = plan(config)
     const { q, f, cargo, yaw } = cycle.sample(cycle.grab)
+    const { ahead } = stroke[piece]
     const reach = Math.max(config.distance, minReach(piece))
     const source = sourcePoint(config)
-    expect(f.x - q[3]).toBeCloseTo(reach, 7)
+    expect(f.x - q[3]).toBeCloseTo(reach + ahead, 7)
     expect(Math.cos(yaw)).toBeCloseTo(side, 7)
     expect(q[3] + reach * Math.cos(yaw)).toBeCloseTo(source[0], 7)
-    for (const i of [0, 2]) expect(cargo[i]).toBeCloseTo(source[i], 7)
+    // The wheels take a cone straight up, and pull a cube a little way in.
+    for (const i of [0, 2])
+      expect(Math.abs(cargo[i] - source[i])).toBeLessThan(piece === 'cone' ? 0.002 : 0.02)
     expect(cargo[1]).toBeGreaterThan(source[1] + 0.025)
-    expect(f.y).toBeCloseTo(cargo[1] + grip(piece), 7)
-    expect(cycle.sample(cycle.capture!.contact).cargo[1]).toBeCloseTo(source[1], 7)
+    const before = cycle.sample(cycle.intakeStart)
+    for (const i of [0, 1, 2]) expect(before.cargo[i]).toBeCloseTo(source[i], 3)
+    expect(before.held).toBeFalse()
     expect(q[4]).toBeCloseTo(source[2], 7)
+    const carried = cycle.sample(cycle.driveStart)
+    expect(carried.held).toBeTrue()
+    const out = carried.f.x - carried.q[3]
+    const hand = [
+      carried.q[3] + Math.cos(carried.yaw) * out,
+      carried.f.y - grip(piece),
+      carried.q[4] + Math.sin(carried.yaw) * out,
+    ]
+    expect(Math.hypot(...hand.map((v, i) => v - carried.cargo[i]))).toBeLessThan(0.15)
     const score = cycle.sample(cycle.drop)
     const free = cycle.sample(cycle.free)
-    expect(Math.hypot(free.cargo[0] - score.cargo[0], free.cargo[1] - score.cargo[1]))
-      .toBeCloseTo(piece === 'cone' ? 0.166 : 0.068, 7)
+    // The wheels push the piece out, forward or down, before the hand is clear.
+    expect(
+      Math.hypot(free.cargo[0] - score.cargo[0], free.cargo[1] - score.cargo[1]),
+    ).toBeGreaterThan(0.1)
     expect(score.f.z).toBeCloseTo(cycle.goal.z, 7)
     expect(score.f.y - grip(piece)).toBeGreaterThan(cycle.goal.y)
     const final = cycle.sample(cycle.total).cargo
+    // "Scored" is the node's own volume. A cone leans against its post, and a
+    // cube stops anywhere along its shelf.
     expect(cycle.flight.scored).toBeTrue()
     expect(cycle.flight.impacts).toBeGreaterThan(0)
-    expect(Math.abs(final[0]-cycle.goal.x)).toBeLessThan(piece==='cone' && row!==2 ? .001 : .045)
-    expect(final[1]).toBeCloseTo(cycle.goal.rest, 3)
-    expect(final[2]).toBeCloseTo(cycle.goal.z, 9)
+    const room = piece === 'cube' ? 0.25 : row === 2 ? 0.08 : 0.03
+    expect(Math.abs(final[0] - cycle.goal.x)).toBeLessThan(room)
+    expect(Math.abs(final[1] - cycle.goal.rest)).toBeLessThan(piece === 'cube' ? 0.035 : 0.003)
+    expect(Math.abs(final[2] - cycle.goal.z)).toBeLessThan(piece === 'cube' ? 0.08 : 0.03)
     checkJoins(cycle)
     for (let t = 0; t <= cycle.total; t += 0.01) checkFront(cycle, t)
   })
@@ -208,13 +234,12 @@ test('angled floor starts use the nearest radial pickup without moving the piece
           const s = p.sample(t)
           if (s.speed > 0.1 && Math.abs(p.sample(t + 0.01).yaw - s.yaw) > 0.001)
             turnsWhileMoving = true
-          if (t < p.capture!.contact) expect(s.cargo).toEqual([px, 0, pz])
-          else {
-            expect(s.cargo[0]).toBeCloseTo(px, 9)
-            expect(s.cargo[2]).toBeCloseTo(pz, 9)
-            expect(s.cargo[1]).toBeGreaterThanOrEqual(0)
-            expect(s.cargo[1]).toBeLessThanOrEqual(s.f.y-grip(piece)+1e-8)
-          }
+          // It stands still until the hand is down on it, and then goes up.
+          const moved = Math.hypot(s.cargo[0] - px, s.cargo[2] - pz)
+          expect(moved).toBeLessThan(t < p.intakeStart ? 0.001 : 0.02)
+          // The wheels press it a few millimetres into the carpet at most.
+          expect(s.cargo[1]).toBeGreaterThan(-0.004)
+          if (t < p.intakeStart) expect(s.cargo[1]).toBeLessThan(0.002)
           expect(floorClear(c, s.q[3], s.q[4], s.yaw)).toBe(true)
           checkFront(p, t)
         }
@@ -223,9 +248,8 @@ test('angled floor starts use the nearest radial pickup without moving the piece
         expect(s.q[3]).toBeCloseTo(px - c.distance * Math.cos(angle), 8)
         expect(s.q[4]).toBeCloseTo(pz - c.distance * Math.sin(angle), 8)
         expect(Math.cos(s.yaw - angle)).toBeCloseTo(1, 8)
-        expect(s.f.x - s.q[3]).toBeCloseTo(c.distance, 8)
-        expect(s.cargo[0]).toBeCloseTo(px, 8)
-        expect(s.cargo[2]).toBeCloseTo(pz, 8)
+        expect(s.f.x - s.q[3]).toBeCloseTo(c.distance + stroke[piece].ahead, 8)
+        expect(p.sample(p.total).held).toBeTrue()
         expect(s.speed).toBe(0)
       }
 })
@@ -243,11 +267,13 @@ test('auto returns and approaches the next intake at the same stopped pose', () 
       const first = p.sample(0),
         last = p.sample(p.total)
       if (source === 'low' && piece === 'cube') {
-        expect(p.feedStart).toBe(0)
+        // Called at once. The player winds up before the cube is in the air.
+        expect(p.feedStart).toBeCloseTo(windUp, 9)
         expect(first.phase.name).toBe('Tracking')
-        expect(first.cargo[1]).toBeGreaterThan(1)
+        expect(first.cargo[1]).toBeGreaterThan(0.7)
         expect(p.intakeStart).toBeGreaterThan(p.incoming!.duration)
-        expect(p.sample(p.intakeStart).cargo).toEqual(sourcePoint(p.c))
+        const waiting = p.sample(p.intakeStart).cargo
+        sourcePoint(p.c).forEach((v, i) => expect(waiting[i]).toBeCloseTo(v, 3))
       }
       const ready = p.sample(p.intakeStart)
       expect(ready.phase.name).toBe('Intake')

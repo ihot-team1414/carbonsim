@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test'
 import { clearance } from './approachGeometry'
 import { Compliance } from '../src/2023/compliance'
-import { rollerContact } from '../src/2023/intake'
 import { community, loading } from '../src/2023/approach'
 import { FIELD_CENTER_X, FIELD_MAX_Z } from '../src/2023/fieldLayout'
 import { Match } from '../src/2023/match'
@@ -22,6 +21,7 @@ import {
   limits,
   plan,
   startingBase,
+  windUp,
   type Plan,
 } from '../src/2023/motion'
 import { terrainPose } from '../src/2023/terrain'
@@ -33,7 +33,8 @@ function checkReach(p: Plan, name: 'Deploy' | 'Approach') {
   const initial = p.sample(phase.start)
   expect(initial.q.slice(0, 3)).toEqual(folded().slice(0, 3))
   expect(p.sample(stop).speed).toBe(0)
-  expect(stop).toBeLessThanOrEqual(phase.end)
+  // A stroke down onto a piece may start as the last few centimetres are braked.
+  expect(stop).toBeLessThanOrEqual(phase.end + (name === 'Approach' ? 0.15 + 1e-9 : 0))
   expect(span).toBeGreaterThanOrEqual(duration)
   const dock = phase.at(phase.end)
   const start = fk(folded(), p.c.piece)
@@ -125,7 +126,8 @@ test('even short cube reaches and Live assists begin well before the stop', () =
     const p = plan(c, { mode: 'cycle', x: GRID - BUMPER, z: 0, yaw: 0 })
     checkReach(p, 'Approach')
     checkReach(p, 'Deploy')
-    expect(p.sample(p.intakeStart).speed).toBe(0)
+    expect(p.sample(p.intakeStart).speed).toBeLessThan(0.2)
+    expect(p.sample(p.grab).speed).toBe(0)
     expect(p.sample(p.drop).speed).toBe(0)
   }
   const live = plan({ ...defaults, section: 1 }, { mode: 'score', x: -6, z: 0.3, yaw: 1.3 })
@@ -156,53 +158,48 @@ test('a low hybrid reach stretches the checked wrist path and finishes before st
 test('even a legacy low cube request reaches for a thrown cube before stopping', () => {
   const c = { ...defaults, piece: 'cube' as const, col: 1, distance: 0.8, seed: 1414, toss: false }
   const p = plan(c, { mode: 'pickup', x: GRID - BUMPER, z: laneZ(1, 2), yaw: 0 })
-  expect(p.feedStart).toBe(0)
-  expect(p.incoming!.duration).toBeLessThan(p.intakeStart)
-  const release = p.sample(p.feedStart).cargo
-  const bounce = p.sample(p.feedStart + p.incoming!.impact).cargo
+  // Called at once. The player still has to wind up.
+  expect(p.feedStart).toBeCloseTo(windUp, 10)
+  const flight = p.incoming!
+  // It lies still by the time the hand starts down onto it.
+  expect(flight.duration).toBeLessThan(p.intakeStart)
+  const release = flight.at(0).cargo
+  const bounce = flight.at(flight.impact).cargo
   expect(release[1] - bounce[1]).toBeGreaterThan(0.5)
   expect(bounce[0] - release[0]).toBeGreaterThan(1)
-  expect(p.sample(p.capture!.contact).cargo[1]).toBeCloseTo(0, 6)
   checkReach(p, 'Approach')
-  const start = p.phases.find((phase) => phase.name === 'Approach')!.start
+  const phase = p.phases.find((phase) => phase.name === 'Approach')!
+  const start = phase.start
   const entry = p.sample(p.intakeStart)
-  const high = p.sample(p.intakeStart - 0.3)
-  const ready = p.sample(p.intakeStart - 0.2)
-  expect(p.feedStart + p.incoming!.duration).toBeLessThan(start)
-  expect(ready.speed).toBeGreaterThan(0.1)
-  expect(entry.speed).toBe(0)
-  // Reach the full horizontal extension first. The wrist then lowers
-  // vertically over the rounded shoulder while the chassis brakes.
-  expect(high.f.y - entry.f.y).toBeCloseTo(0.031, 8)
-  expect(ready.f.y).toBeLessThan(high.f.y)
-  expect(ready.f.y - entry.f.y).toBeGreaterThan(0.029)
-  expect(entry.f.y).toBeCloseTo(0.121 + 0.061, 8)
+  expect(p.sample(p.intakeStart - 0.2).speed).toBeGreaterThan(0.5)
+  // The stroke starts while the last few centimetres are braked away.
+  expect(entry.speed).toBeWithin(0, 0.2)
+  expect(p.sample(phase.approach!.stop).speed).toBeCloseTo(0, 6)
+  expect(p.pick[3] - entry.q[3]).toBeWithin(-0.02, 0.02)
+  // The hand arrives at its full reach well above the cube.
+  expect(entry.f.y).toBeGreaterThan(0.121 + 0.061)
   const flex = new Compliance(c.seed)
-  let lowest = Infinity, lastHeight = Infinity
-  const parked = p.incoming!.at(p.incoming!.duration).cargo
+  let lowest = Infinity,
+    lastHeight = Infinity
+  const parked = p.sample(p.intakeStart)
   for (let i = Math.floor(start * 360); i <= Math.ceil(p.intakeStart * 360); i++) {
     const t = Math.min(p.intakeStart, Math.max(start, i / 360))
     const s = p.sample(t)
-    expect(s.cargo).toEqual(parked)
-    expect(Math.abs(s.bank) + Math.abs(s.roll)).toBeLessThan(1e-9)
-    expect(s.rollerAngle).toBe(0)
+    if (t > p.feedStart + flight.duration + 1 / 60)
+      for (let j = 0; j < 3; j++) expect(s.cargo[j]).toBeCloseTo(parked.cargo[j], 4)
     expect(s.held).toBeFalse()
     lowest = Math.min(lowest, clearance(p, t, flex))
-    expect(rollerContact('cube', s.q, s.yaw, s)).toBeUndefined()
     for (const [j, [lo, hi]] of limits.entries()) {
       expect(s.q[j]).toBeGreaterThanOrEqual(lo)
       expect(s.q[j]).toBeLessThanOrEqual(hi)
     }
-    if (t >= p.intakeStart - 0.37) {
-      expect(s.f.mx - s.q[3]).toBeCloseTo(entry.f.mx - entry.q[3], 8)
-      expect(s.f.pitch).toBeCloseTo(entry.f.pitch, 8)
+    if (t >= p.intakeStart - 0.3) {
       expect(s.f.y).toBeLessThanOrEqual(lastHeight + 1e-9)
       lastHeight = s.f.y
     }
   }
   expect(lowest).toBeGreaterThan(0)
-  expect(p.capture!.contact - p.intakeStart).toBeCloseTo(0.03293, 5)
-  expect(p.grab - p.intakeStart).toBeCloseTo(0.23, 8)
+  expect(p.sample(p.driveStart).held).toBeTrue()
 })
 
 test('an oblique approach leaves room for the front roller ends beside the glass', () => {

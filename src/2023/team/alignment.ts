@@ -1,27 +1,30 @@
 // Terminal targets live in field coordinates. All corrections go through the
 // same velocity request, motor limits and contacts as manual steering.
 import { type Body, type Twist } from '../../../shared/physics'
-import { FIELD_CENTER_X, FIELD_MIN_Z, FIELD_MAX_Z } from '../fieldLayout'
-import { createField } from '../../../shared/planning'
-import { fieldBarriers, oppositeBay } from '../navigation'
+import type { PieceState } from '../../../shared/physics/rigid'
+import { rotate } from '../../../shared/physics/rigid/math'
+import type { RobotSpec } from '../../../shared/robot'
 import {
-  BUMPER,
-  CONE_Z,
-  CUBE_Z,
+  FIELD_CENTER_X,
+  FIELD_CENTER_Z,
+  FIELD_MIN_Z,
+  FIELD_MAX_Z,
   GRID,
   HIGH_X,
-  clamp,
-  defaults,
-  matches,
-  startingBase,
-  type Piece,
-} from '../motion'
-import { nodeInfo, type Match } from '../match'
-import { nodeZ } from './coach'
-import type { Cargo } from './feeds'
+  HIGH_Z,
+  LOW_X,
+} from '../fieldLayout'
+import { createField } from '../../../shared/planning'
+import { fieldBarriers, oppositeBay } from '../navigation'
+import { BUMPER, clamp, type Piece } from '../kinematics'
+import { matches, nodeInfo, nodeZ, type Grid } from './grid'
+import { trayOffset } from '../pieces/play'
+import { robots } from '../robots'
+import { carbon } from '../pieces/carbon'
+import { rigged, runSpeed, runUp, technique, type Job, type Technique } from '../pieces/technique'
 import type { DriverInput } from './controls'
 
-const { abs, cos, sin, hypot, atan2, PI } = Math
+const { abs, cos, sin, hypot, atan2, PI, sqrt, min, sign } = Math
 export const side = (i: number) => (i < 3 ? 1 : -1)
 export const reflect = (x: number, i: number) => (i < 3 ? x : 2 * FIELD_CENTER_X - x)
 export const delta = (a: number) => atan2(sin(a), cos(a))
@@ -31,43 +34,107 @@ export const field = {
   obstacles: [...fieldBarriers, oppositeBay],
 }
 const { fieldClear, clearSegment } = createField(field.bounds, field.obstacles)
-export const shelfReach = 0.97
+/** Usual distance from the chassis to a piece on the carpet or on a tray. */
 export const groundReach = 0.85
-export const chute = startingBase(defaults)
-export const shelves = [CONE_Z, CUBE_Z]
+export const shelfReach = 0.97
+/** Where Carbon stops at the single substation. */
+export const chute = { x: LOW_X, z: FIELD_CENTER_Z + 4.09 - 0.94, yaw: PI / 2 }
+/** Where a cone lies on the inner tray, and a cube on the outer one. */
+export const shelves = [HIGH_Z + trayOffset[0], HIGH_Z + 1.6542 + trayOffset[1]]
 export const levels = ['high', 'mid', 'hybrid'] as const
 export type Task = 'stow' | 'single' | 'shelf' | 'ground' | (typeof levels)[number]
+
+/** The robot a frame names, with the seats and wheels it plays with. */
+export const designOf = (id: string) => rigged(robots[id] ?? carbon)
+
+/** A piece a robot could drive to, as its own cameras and the crew see it. */
+export type Loose = {
+  id: number
+  piece: Piece
+  x: number
+  z: number
+  /** Which way the point of a cone on its side lies. */
+  point?: number
+}
+/** Pieces a robot could collect from the carpet. One that went over the rail is
+ *  out of the match, and one that still flies or rolls is not there yet. */
+export function onCarpet(pieces: Iterable<PieceState>): Loose[] {
+  const found: Loose[] = []
+  for (const p of pieces) {
+    const [x, y, z] = p.position
+    if (p.holder !== undefined || p.gate !== undefined || y > 0.3) continue
+    if (Math.abs(x - FIELD_CENTER_X) > GRID - FIELD_CENTER_X + 0.02) continue
+    if (z < FIELD_MIN_Z || z > FIELD_MAX_Z || Math.hypot(...p.velocity) > 0.6) continue
+    const loose: Loose = { id: p.id, piece: p.kind as Piece, x, z }
+    if (loose.piece === 'cone') {
+      // Its axis in the world, from the base to the point.
+      const [u, up, v] = rotate(p.rotation, [0, 1, 0])
+      if (up < -0.5) continue
+      if (up < 0.9) loose.point = Math.atan2(v, u)
+    }
+    found.push(loose)
+  }
+  return found
+}
 export type Goal = {
+  /** Chassis pose with the piece in reach, or over its node. */
   x: number
   z: number
   yaw: number
   task: Task
   piece: Piece
   id?: number
-  item?: Cargo
+  item?: number
+  /** What to drive at, and along which heading. */
+  at: { x: number; z: number }
+  heading: number
+  how: Technique
 }
 
-export function gridGoal(i: number, id: number, piece: Piece): Goal {
+/** A run at something along a heading. Undefined if this robot cannot do it. */
+function run(
+  spec: RobotSpec,
+  job: Job,
+  piece: Piece,
+  at: { x: number; z: number },
+  heading: number,
+): Goal | undefined {
+  const how = technique(spec, job, piece)
+  if (!how) return
   return {
-    x: reflect(dock, i),
-    z: nodeZ(id),
-    yaw: i < 3 ? 0 : PI,
-    task: levels[Math.floor(id / 9)],
+    x: at.x - how.reach * cos(heading),
+    z: at.z - how.reach * sin(heading),
+    yaw: delta(heading + (how.rear ? PI : 0)),
+    task: job === 'fallen' ? 'ground' : job,
     piece,
-    id,
+    at,
+    heading,
+    how,
   }
+}
+
+export function gridGoal(i: number, id: number, piece: Piece, spec: RobotSpec): Goal | undefined {
+  const goal = run(
+    spec,
+    levels[Math.floor(id / 9)],
+    piece,
+    { x: reflect(GRID, i), z: nodeZ(id) },
+    i < 3 ? 0 : PI,
+  )
+  return goal && { ...goal, id }
 }
 
 export function placement(
   b: Body,
   i: number,
   piece: Piece,
-  grid: Match,
+  spec: RobotSpec,
+  grid: Grid,
   free: (id: number) => boolean,
   previous?: Goal,
   requested?: Task,
 ) {
-  if (abs(reflect(b.x, i) - dock) > 1.35 || cos(b.yaw) * side(i) < 0.76) return
+  if (abs(reflect(b.x, i) - dock) > 1.35) return
   let best: Goal | undefined
   let value = -Infinity
   for (let id = 0; id < 27; id++) {
@@ -77,77 +144,153 @@ export function placement(
     const error = abs(nodeZ(id) - b.z)
     const keep = id === previous?.id
     if (error > (keep ? 0.46 : 0.39) || !free(id)) continue
+    const goal = gridGoal(i, id, piece, spec)
+    if (!goal || cos(b.yaw - goal.yaw) < 0.76) continue
     // Prefer a close link, then the best scoring opening in this lane.
     // Retain the target across a little driver drift while the wrist rises.
-    const score = grid.gain(node).total - 6 * error + (keep ? 0.6 : 0)
+    const score = grid.gain(id).total - 6 * error + (keep ? 0.6 : 0)
     if (score > value) {
       value = score
-      best = gridGoal(i, id, piece)
+      best = goal
     }
   }
   return best
 }
 
-export function floorGoal(item: Cargo, yaw: number): Goal | undefined {
-  const x = item.x - groundReach * cos(yaw),
-    z = item.z - groundReach * sin(yaw)
-  const r = BUMPER * (abs(cos(yaw)) + abs(sin(yaw)))
+export function floorGoal(item: Loose, heading: number, spec: RobotSpec): Goal | undefined {
+  const fallen = item.point !== undefined
+  // A hand only closes on a cone's point, so come at it from that end.
+  if (fallen && cos(heading - item.point!) > -0.92) return
+  const goal = run(spec, fallen ? 'fallen' : 'ground', item.piece, item, heading)
+  if (!goal) return
+  const { x, z, yaw } = goal
+  const r = spec.half * (abs(cos(yaw)) + abs(sin(yaw)))
   if (!fieldClear(x, z, r) || !clearSegment(x, z, 0.1, item.x, item.z, 0.1)) return
-  return { x, z, yaw, task: 'ground', item, piece: item.piece }
+  return { ...goal, item: item.id }
+}
+/** Headings worth trying for a piece on the carpet, best first. */
+export function headings(item: Loose, first: number) {
+  if (item.point !== undefined) return [item.point + PI]
+  return [first, 0, PI / 2, PI, -PI / 2]
+}
+
+export const trayX = (i: number) => reflect(HIGH_X - 0.13, i)
+export function shelfGoal(i: number, piece: Piece, spec: RobotSpec) {
+  const at = { x: trayX(i), z: shelves[piece === 'cone' ? 0 : 1] }
+  return run(spec, 'shelf', piece, at, i < 3 ? PI : 0)
+}
+export function chuteGoal(i: number, spec: RobotSpec) {
+  return run(spec, 'single', 'cone', { x: reflect(LOW_X, i), z: FIELD_CENTER_Z + 4.09 }, PI / 2)
 }
 
 export function pickup(
   b: Body,
   i: number,
-  floor: Cargo[],
+  spec: RobotSpec,
+  floor: readonly Loose[],
   previous: Goal | undefined,
   allowed: (piece: Piece) => boolean,
   requested?: Task,
-  ignore?: Cargo,
+  ignore?: number,
 ) {
   let best: Goal | undefined
   let cost = Infinity
-  function consider(g: Goal) {
-    if ((requested && requested !== g.task) || !allowed(g.piece)) return
+  function consider(g: Goal | undefined) {
+    if (!g || (requested && requested !== g.task) || !allowed(g.piece)) return
     const distance = hypot(g.x - b.x, g.z - b.z)
     const turn = abs(delta(g.yaw - b.yaw))
     const keep = previous?.task === g.task && previous.item === g.item && previous.piece === g.piece
-    if (distance > (keep ? 1.2 : 1.0) || turn > (keep ? 1.05 : 0.87)) return
+    if (distance > (keep ? 1.35 : 1.1) || turn > (keep ? 1.05 : 0.87)) return
     const value = distance + 0.5 * turn - (keep ? 0.26 : 0)
     if (value < cost) {
       best = g
       cost = value
     }
   }
-  consider({ ...chute, x: reflect(chute.x, i), task: 'single', piece: 'cone' })
-  for (const piece of ['cone', 'cube'] as const)
-    consider({
-      x: reflect(HIGH_X - 0.133 + shelfReach, i),
-      z: shelves[piece === 'cone' ? 0 : 1],
-      yaw: i < 3 ? PI : 0,
-      task: 'shelf',
-      piece,
-    })
+  consider(chuteGoal(i, spec))
+  for (const piece of ['cone', 'cube'] as const) consider(shelfGoal(i, piece, spec))
   for (const item of floor) {
-    if (item === ignore) continue
+    if (item.id === ignore) continue
     const dx = item.x - b.x,
       dz = item.z - b.z
-    if (hypot(dx, dz) > 2.05 || dx * cos(b.yaw) + dz * sin(b.yaw) < 0.24) continue
+    const rear = technique(spec, item.point === undefined ? 'ground' : 'fallen', item.piece)?.rear
+    const front = rear ? -1 : 1
+    if (hypot(dx, dz) > 2.05 || front * (dx * cos(b.yaw) + dz * sin(b.yaw)) < 0.24) continue
     // Approach along the observed bearing, then keep that heading while
     // drawing in. Backing off a little is legal when the bumper is too close.
-    const yaw = previous?.item === item ? previous.yaw : atan2(dz, dx)
-    const g = floorGoal(item, yaw)
-    if (g) consider(g)
-    else
-      for (const angle of [0, PI / 2, PI, -PI / 2]) {
-        const alternative = floorGoal(item, angle)
-        if (alternative) consider(alternative)
-      }
+    const bearing = previous?.item === item.id ? previous.heading : atan2(dz, dx)
+    for (const heading of headings(item, bearing)) {
+      const g = floorGoal(item, heading, spec)
+      consider(g)
+      if (g && heading === bearing) break
+    }
   }
   return best
 }
 
-export function align(b: Body, g: Goal, d: DriverInput, tracking = false): Twist | undefined {
+export type Approach = {
+  cmd: Twist
+  /** Lined up and on the way in. */
+  committed: boolean
+  /** Chassis to the piece along the run, and how far it lies to the right. */
+  gap: number
+  across: number
+}
+/** Room for a raised arm in front of the grid. A driver at the controls may start
+ *  closer, and an arm like Carbon's comes up inside it. */
+export const gridRun = (manned: boolean) => (manned ? 0.3 : 0.6)
+/**
+ * Line up first, then drive straight in at the speed the hand can cope with.
+ * Off line, back out and start again, as a driver would.
+ */
+export function approach(
+  b: Body,
+  g: Goal,
+  committed: boolean,
+  ready: boolean,
+  /** After a failed try, go in again only from the full run-up. */
+  again = false,
+  /** Straight run at a node. */
+  run = gridRun(true),
+): Approach {
+  const c = cos(g.heading),
+    s = sin(g.heading)
+  const dx = g.at.x - b.x,
+    dz = g.at.z - b.z
+  const gap = dx * c + dz * s,
+    across = dz * c - dx * s
+  const turn = delta(g.yaw - b.yaw)
+  const { how } = g
+  const placing = g.id !== undefined
+  const stage = how.reach + (placing ? run : runUp)
+  const lined = abs(across) < (placing ? 0.03 : 0.04) && abs(turn) < 0.06
+  if (!committed) {
+    const from = again ? stage - 0.08 : how.reach - 0.05
+    committed = lined && ready && gap < stage + 0.2 && gap > from
+  } else committed = abs(across) < 0.1 && abs(turn) < 0.2
+  const left = gap - stage
+  // A hand that is still off line must not sweep the piece aside.
+  const room = abs(across) < 0.25 || left < 0 ? 1 : 0.4
+  const along = committed
+    ? runSpeed(how, gap, placing ? 1.2 : undefined)
+    : sign(left) * min(2.2, abs(left) * 5, sqrt(7 * abs(left))) * room
+  // Next to the posts, back out before sliding along the grid.
+  const wedged = placing && !committed && run > gridRun(true) && gap < stage - 0.12
+  const sideways = wedged && abs(across) > 0.05 ? 0 : clamp(across * 5.5, -1.3, 1.3)
+  return {
+    cmd: {
+      vx: along * c - sideways * s,
+      vz: along * s + sideways * c,
+      omega: clamp(6 * turn, -3, 3),
+    },
+    committed,
+    gap,
+    across,
+  }
+}
+
+/** Whether a driver's stick, buttons and pose let the assist take over. */
+export function canAlign(b: Body, g: Goal, d: DriverInput, tracking = false) {
   if (
     !d.align ||
     d.lock ||
@@ -157,34 +300,33 @@ export function align(b: Body, g: Goal, d: DriverInput, tracking = false): Twist
     hypot(d.forward, d.right) > 0.35 ||
     abs(d.turn) > 0.14
   )
-    return
-  const dx = g.x - b.x,
-    dz = g.z - b.z
-  const distance = hypot(dx, dz),
-    turn = delta(g.yaw - b.yaw)
+    return false
   const intake = g.id === undefined
   // Allow room for the measured chassis to brake after acquisition.
-  const range = (intake ? 0.66 : 0.55) + (tracking ? 0.15 : 0)
-  if (
-    distance > range ||
-    abs(turn) > (intake ? 0.86 : 0.67) ||
-    hypot(b.vx, b.vz) > 2.3 ||
-    abs(b.omega) > 2.8
+  const range = (intake ? 0.85 : 0.6) + (tracking ? 0.25 : 0)
+  return (
+    hypot(g.x - b.x, g.z - b.z) <= range &&
+    abs(delta(g.yaw - b.yaw)) <= (intake ? 0.86 : 0.67) &&
+    hypot(b.vx, b.vz) <= 2.3 &&
+    abs(b.omega) <= 2.8
   )
-    return
-  const gain = Math.min(5.5, 1.3 / Math.max(distance, 0.001))
-  return { vx: dx * gain, vz: dz * gain, omega: clamp(6 * turn, -2.6, 2.6) }
 }
 
-// Release is stricter than the steering envelope. X is measured along
-// the grid normal, Z at the projected centre of the actual held piece.
-export function settled(b: Body, g: Goal, reach: number) {
-  const lateral = abs(b.z + sin(b.yaw) * reach - g.z)
-  const tolerance = g.task === 'hybrid' ? 0.075 : g.piece === 'cube' ? 0.06 : 0.033
+/** Release is stricter than the steering envelope. `off` is how far the held
+ *  piece sits to the right of the middle of the hand, along the run. */
+export function settled(b: Body, g: Goal | undefined, off = 0) {
+  if (!g) return false
+  const c = cos(g.heading),
+    s = sin(g.heading)
+  const dx = g.at.x - b.x,
+    dz = g.at.z - b.z
+  const turn = delta(b.yaw - g.yaw)
+  const lateral = abs(dz * c - dx * s - off - turn * g.how.reach)
+  const tolerance = g.task === 'hybrid' ? 0.06 : g.piece === 'cube' ? 0.045 : 0.022
   return (
-    abs(b.x - g.x) < 0.025 &&
+    abs(dx * c + dz * s - g.how.reach) < 0.03 &&
     lateral < tolerance &&
-    abs(delta(b.yaw - g.yaw)) < 0.035 &&
+    abs(turn) < 0.035 &&
     hypot(b.vx, b.vz) < 0.12 &&
     abs(b.omega) < 0.12
   )

@@ -2,22 +2,16 @@ import { reachGap, toolFront } from './approach'
 import { clearance, otherHalf, type Robot } from './avoidance'
 import { occupancy, pathCost, travel } from './availability'
 import { measuredBrake } from './braking'
-import { freeThrowClear } from './cubeThrow'
+import { throwClear } from './search'
 import { inside, plan, thrown, timedThrow, type Plan, type Request } from './motion'
 import type { Parked } from './navigation'
-import {
-  decisionPeriod,
-  forecast,
-  latency,
-  type Estimate,
-  type Track,
-} from './perception'
+import { decisionPeriod, forecast, latency, type Estimate, type Track } from './perception'
 import { alternateAim, alternatePickups } from './variation'
 
 // Keep the delivery, assigned node and measured momentum through a change
 // of loading station. The worker reconstructs this from the same prefix.
 export function pickupRequest(p: Plan): Request {
-  const { q, yaw } = p.sample(p.total)
+  const { q, yaw } = p.robot(p.total)
   const issued = p.observedAt?.(p.total)
   const prior = issued?.plan ?? p
   const remaining = prior.feedStart - (timedThrow(prior) ? p.total : (issued?.elapsed ?? p.total))
@@ -49,7 +43,7 @@ function access(p: Plan, view: Estimate, eta: number, fresh = false) {
   // Keep coasting tracks in collision checks. Require a new observation
   // before counting another decision toward abandoning the preferred bay.
   const since = fresh ? view.time - latency - decisionPeriod : -Infinity
-  return occupancy(view, p.pick[3], p.pick[4], eta, p.sample(p.grab).yaw, since)
+  return occupancy(view, p.pick[3], p.pick[4], eta, p.robot(p.grab).yaw, since)
 }
 
 function nearDock(p: Plan, x: number, z: number) {
@@ -70,27 +64,26 @@ function bestFeed(p: Plan, view: Estimate, request: Request, crossing = view) {
     const rail = options[0].c
     for (let i = 0; i < 6; i++) {
       const pass = { ...request, throwSeed: alternateAim(p.c.seed, i) }
-      options.push({ c: rail, request: pass }, { c: { ...rail, pickupVariant: undefined }, request: pass })
+      options.push(
+        { c: rail, request: pass },
+        { c: { ...rail, pickupVariant: undefined }, request: pass },
+      )
     }
   }
   for (const { c, request: cue } of options) {
     try {
       const next = plan(c, cue)
-      if (next.missed || !next.flight.scored) continue
+      if (!next.flight.scored) continue
       let reach = Infinity
       if (next.incoming) {
-        const aim = next.req.throwSeed ?? c.seed
-        if (
-          aim && fixed.length &&
-          !freeThrowClear(aim, () => fixed, next.incoming.duration, c.pickupVariant === 'railPass')
-        ) continue
-        const { q, yaw } = next.sample(next.grab)
+        if (fixed.length && !throwClear(next.incoming, () => fixed)) continue
+        const { q, yaw } = next.robot(next.grab)
         reach = reachGap(q[3], q[4], yaw, toolFront(q, c, true), fixed)
         if (reach < 0.06) continue
       }
       const gap = access(next, crossing, next.intakeStart)
       if (gap < 0.13) continue
-      const dock = { x: next.pick[3], z: next.pick[4], yaw: next.sample(next.grab).yaw }
+      const dock = { x: next.pick[3], z: next.pick[4], yaw: next.robot(next.grab).yaw }
       // A slow track can appear to drift away during a long forecast.
       // Budget room to turn and leave if it stays where we last saw it.
       let room = Infinity
@@ -175,11 +168,15 @@ export class Loading {
       // our receiving pose. Do not grab it remotely or drive into the
       // parked robot. A short crossing must not discard a playable pass.
       if (
-        !thrown(p.c) || p.req.roundTrip || p.missed || p.lostThrow ||
-        progress >= (p.capture?.contact ?? p.grab) ||
+        !thrown(p.c) ||
+        p.req.roundTrip ||
+        p.missed ||
+        p.lostThrow ||
+        progress >= p.grab ||
         now < p.feedStart + p.incoming.duration + latency
-      ) return false
-      const dock = { x: p.pick[3], z: p.pick[4], yaw: p.sample(p.grab).yaw }
+      )
+        return false
+      const dock = { x: p.pick[3], z: p.pick[4], yaw: p.robot(p.grab).yaw }
       const parked = view.tracks.flatMap((b) =>
         b.stationary && b.seen > now - latency - decisionPeriod ? [b.stationary] : [],
       )
@@ -190,7 +187,11 @@ export class Loading {
       const near = parked.some((b) => nearDock(p, b.x, b.z) < 2)
       const last = this.approach
       if (!near) this.approach = undefined
-      else if (!last || progress - last.progress > 0.15 || Math.hypot(own.x - last.x, own.z - last.z) > 0.2)
+      else if (
+        !last ||
+        progress - last.progress > 0.15 ||
+        Math.hypot(own.x - last.x, own.z - last.z) > 0.2
+      )
         this.approach = { time: now, progress, x: own.x, z: own.z }
       const stalled = this.approach && now - this.approach.time >= 1.5
       if (!occupied && !stalled) {
@@ -237,7 +238,7 @@ export class Loading {
     this.next = now + 0.3
     const prefix = measured()
     if (prefix.feedStart <= prefix.total) return false
-    const state = prefix.sample(prefix.total)
+    const state = prefix.robot(prefix.total)
     if (state.held || !inside(state.q, p.c.piece, false)) return false
     try {
       this.chosen = alternative(p, view, pickupRequest(prefix), atRelease)

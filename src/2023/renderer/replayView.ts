@@ -8,8 +8,11 @@ export function cameraSpeed(
   t: number,
   speed: number,
 ) {
-  return 0.5 * speed + 0.3 * plan.sample(Math.max(0, t - 0.14)).speed +
+  return (
+    0.5 * speed +
+    0.3 * plan.sample(Math.max(0, t - 0.14)).speed +
     0.2 * plan.sample(Math.max(0, t - 0.28)).speed
+  )
 }
 
 type Offset = { x: number; y: number; z: number }
@@ -30,11 +33,13 @@ function throwOffset(plan: Shot, t: number) {
 
 function followThrow(a: Offset, b: Offset, dt: number) {
   if (a === b || !dt) return a
-  const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z
+  const dx = b.x - a.x,
+    dy = b.y - a.y,
+    dz = b.z - a.z
   const distance = Math.hypot(dx, dy, dz)
   if (!distance) return a
   // Bound travel to 8 m/s, then ease into the shot or back to the robot.
-  const u = Math.min(8 * dt / distance, 1 - Math.exp(-5 * dt))
+  const u = Math.min((8 * dt) / distance, 1 - Math.exp(-5 * dt))
   return { x: a.x + u * dx, y: a.y + u * dy, z: a.z + u * dz }
 }
 
@@ -46,7 +51,7 @@ export class ThrowCamera {
 
   at(plan: Shot, t: number, key = plan): Offset {
     let frames = this.shots.get(key)
-    if (!frames) this.shots.set(key, frames = [centered])
+    if (!frames) this.shots.set(key, (frames = [centered]))
     const tick = Math.floor(t * hz)
     while (frames.length <= tick) {
       const i = frames.length - 1
@@ -61,8 +66,35 @@ export class ThrowCamera {
   }
 }
 
-export function droppedFeed(p: Pick<Plan, 'capture' | 'missed'>, t: number) {
-  return p.missed && p.capture && t >= p.capture.drop ? p.capture : undefined
+/** When a run's piece got away, first touched something low and lay still. It says
+ *  nothing before the piece is plainly past the hand. */
+export type MissedFeed = { drop: number; impact: number; settled: number }
+const misses = new WeakMap<Plan, MissedFeed | undefined>()
+function missOf(p: Plan): MissedFeed | undefined {
+  const { tape, piece } = p.pieces ?? {}
+  if (!p.missed || !tape || piece?.id === undefined) return
+  const { id, origin } = piece
+  const slips = tape.events.filter((e) => e.piece === id && e.type === 'dropped')
+  const at = (t: number) => tape.track.piece(id, origin + t)?.position
+  const drop = slips.length ? slips.at(-1)!.time - origin : Math.max(0, p.feedStart)
+  const end = at(p.total)
+  let impact = drop,
+    settled = drop
+  while (impact < p.total && (at(impact)?.[1] ?? 0) > 0.2) impact += 1 / 60
+  for (let t = p.total; end && t > impact; t -= 1 / 60) {
+    const here = at(t)
+    if (here && Math.hypot(...here.map((v, i) => v - end[i])) > 0.004) {
+      settled = t
+      break
+    }
+  }
+  return { drop, impact, settled: Math.max(settled, impact) }
+}
+export function missedFeed(p: Plan, t: number) {
+  if (!p.missed) return
+  if (!misses.has(p)) misses.set(p, missOf(p))
+  const miss = misses.get(p)
+  return miss && t >= miss.impact ? miss : undefined
 }
 
 // Label adjacent columns from the actual agreement, in physical order.
@@ -89,12 +121,11 @@ export class ReplayFields {
       spans.push({ ...span, until: Math.min(span.until, until) })
       if (span.until >= until) break
     }
-    if ((spans.at(-1)?.until ?? 0) < until)
-      spans.push({ field, epoch: field.timeAt(0), until })
+    if ((spans.at(-1)?.until ?? 0) < until) spans.push({ field, epoch: field.timeAt(0), until })
     this.history.set(next, spans)
   }
 
   at(plan: Plan, t: number) {
-    return this.history.get(plan)?.find(span => t < span.until)
+    return this.history.get(plan)?.find((span) => t < span.until)
   }
 }

@@ -4,6 +4,8 @@ import * as T from 'three'
 const STATIC = 5, // casters in the baked map
   BAKED = 6, // the sheet that lays the baked depth into each frame
   BAKE = 7 // the camera of the bake itself, which sees no meshes
+/** Layer for a simpler stand-in that only the shadow map should draw. */
+export const SHADOW_ONLY = BAKED
 
 const roots = new WeakMap<T.Scene, T.Object3D[]>()
 

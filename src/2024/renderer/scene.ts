@@ -5,6 +5,7 @@ import { FieldTour, fitViewport, orientAxes } from '../../../shared/view/camera'
 import { bumperCloth, bumperWeave } from '../../../shared/view/cloth'
 import { FieldInk, thoughts } from './thoughts'
 import { Trail, lifetime, maxRings, type Knot } from '../../../shared/view/trails'
+import { addMotors, withoutMotors } from './motors'
 import { electronics, finishes } from './trim'
 import * as T from 'three'
 import {
@@ -13,12 +14,12 @@ import {
   physical,
   mesh,
   box,
-  shadow,
   texture,
   robotMaterials,
   loadAssembly,
 } from '../../../shared/view'
-import { createArena, createNote, createTraffic, floorIrradiance } from './arena'
+import { createArena, createNote, createTraffic } from './arena'
+import { photos } from './photos'
 import { robot2024 as cad } from '../calibration'
 import type { Aim } from '../game'
 import { lift, type Frame } from '../replay'
@@ -39,8 +40,9 @@ export const views = [
   'Speaker',
 ] as const
 export type View = (typeof views)[number]
-async function createRobot(scene: T.Scene, renderer: T.WebGLRenderer) {
-  const root = group(scene),
+/** Encore's own model in its CAD pose. The test bench draws it too. */
+export async function assembleRobot(parent: T.Object3D, meshURL: string) {
+  const root = group(parent),
     carriage = group(root, ...cad.shooterPivot)
   const shooter = group(carriage, ...(cad.shooterPivot.map((x) => -x) as [number, number, number]))
   const bodies: Record<string, T.Group> = { base: root, shooter }
@@ -64,17 +66,22 @@ async function createRobot(scene: T.Scene, renderer: T.WebGLRenderer) {
     wheel('fly' + i, shooter, x, y)
   const mats = robotMaterials()
   const data = (window as Window & { assembly?: string }).assembly
-  const meshURL = location.pathname.endsWith('/2024') ? './2024/robot.bin' : './robot.bin'
   const [parts, panel] = await Promise.all([loadAssembly(meshURL, data), finishes()])
   let deck: T.Mesh<T.BufferGeometry, T.MeshStandardMaterial> | undefined
   for (const { body, surface, geometry } of parts) {
     const print = surface === 'deck' || surface === 'rear'
     const material = print ? panel(geometry, surface === 'deck') : mats[surface].clone()
     material.vertexColors = !print
-    const part = mesh(bodies[body], geometry, material)
+    const part = mesh(
+      bodies[body],
+      surface === 'dark' ? withoutMotors(geometry, body) : geometry,
+      material,
+    )
     part.name = body + ' · ' + surface
     if (surface === 'deck') deck = part as T.Mesh<T.BufferGeometry, T.MeshStandardMaterial>
   }
+  addMotors(root, 'base')
+  addMotors(shooter, 'shooter')
   electronics(root)
   const bumpers = group(root)
   const cloth = bumperCloth(bumperWeave())
@@ -93,11 +100,23 @@ async function createRobot(scene: T.Scene, renderer: T.WebGLRenderer) {
   }
   box(bumpers, cloth, -0.355, 0.131, 0, 0.089, 0.133, 0.8, 0.015)
   mesh(bumpers, new T.PlaneGeometry(0.377, 0.114), ink, -0.4, 0.131, 0).rotation.y = -PI / 2
-  const shade = shadow(scene, 1.6, 1.6, 0.42)
+  return { root, carriage, shooter, pinion, hooks, rollers, deck, bumpers, cloth }
+}
+async function createRobot(
+  scene: T.Scene,
+  renderer: T.WebGLRenderer,
+  ready: Promise<unknown>,
+  prepare: () => Promise<void>,
+) {
+  const meshURL = location.pathname.endsWith('/2024') ? './2024/robot.bin' : './robot.bin'
+  const [model] = await Promise.all([assembleRobot(scene, meshURL), ready])
+  const { root, carriage, shooter, pinion, hooks, rollers, deck, bumpers, cloth } = model
+  // The probe draws the whole field. Have its shaders ready first.
+  await prepare()
   const reflect = deck
-    ? createReflections(LENGTH / 2, WIDTH / 2, renderer, scene, root, deck, [shade], 0.38)
+    ? createReflections(LENGTH / 2, WIDTH / 2, renderer, scene, root, deck, [], 0.38)
     : undefined
-  if (!reflect) arenaProbe(LENGTH / 2, WIDTH / 2, renderer, scene, root, [shade])
+  if (!reflect) arenaProbe(LENGTH / 2, WIDTH / 2, renderer, scene, root, [])
   let last = 0
   const sway = new ChassisSway()
   return {
@@ -114,7 +133,6 @@ async function createRobot(scene: T.Scene, renderer: T.WebGLRenderer) {
       root.rotation.set(roll * grounded, -b.yaw, pitch * grounded, 'YZX')
       cloth.color.set(g.side === 'blue' ? 0x10379a : 0xb01424)
       cloth.sheenColor.set(g.side === 'blue' ? 0x708ddd : 0xff7892)
-      shade.position.set(b.x, 0.005, b.z)
       carriage.rotation.z = cad.pitch - g.pitch
       pinion.rotation.z = 8 * carriage.rotation.z
       hooks.rotation.z = -1.3 * g.climb
@@ -130,23 +148,18 @@ async function createRobot(scene: T.Scene, renderer: T.WebGLRenderer) {
 }
 
 export async function createScene(host: HTMLElement) {
-  const { renderer, scene, camera, lights, controls, station, render } = createStage(
-    host,
-    LENGTH / 2,
-    WIDTH / 2,
-    floorIrradiance,
-    {
+  const { renderer, scene, camera, lights, controls, station, render, refine, ready, prepare } =
+    createStage(host, LENGTH / 2, WIDTH / 2, {
       near: 0.025,
       far: 350,
       minDistance: 0.65,
       maxDistance: 250,
       maxPolarAngle: PI * 0.49,
       enablePan: false,
-      hall: { blueAtLeft: true },
-    },
-  )
+      hall: { blueAtLeft: true, photos },
+    })
   const arena = createArena(scene)
-  const robot = await createRobot(scene, renderer)
+  const robot = await createRobot(scene, renderer, ready, prepare)
   const notes = [createNote(scene)]
   let emitter: T.Group | undefined
   const parts = [
@@ -176,8 +189,6 @@ export async function createScene(host: HTMLElement) {
         [notes[0].g],
         parts,
         cad.halfWidth,
-        lights.carpet,
-        lights.carpetShadows,
         () => (emitter ? { kind: 3, object: emitter } : undefined),
         robot.cloth.color,
       )
@@ -346,6 +357,7 @@ export async function createScene(host: HTMLElement) {
     }
     arc.show(points, 0, true)
   }
+  await prepare()
   const draw = (g: Frame, seconds: number, goal: Aim) => {
     const b = g.peers[Number(watching)] ?? g.robot,
       s = sign(g.side)
@@ -420,7 +432,10 @@ export async function createScene(host: HTMLElement) {
     }
     snap = false
     if (!station.locked) controls.update()
-    if (!dirty) return false
+    if (!dirty) {
+      refine()
+      return false
+    }
     dirty = false
     camera.updateMatrixWorld()
     arena(g.match, camera, b, g.away?.match, layers.zones)

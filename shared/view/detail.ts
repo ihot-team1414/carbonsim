@@ -40,7 +40,9 @@ function prepare() {
 // Coarser levels only add an index. They share the original vertices, so
 // normals, baked occlusion and the split hard edges stay as authored.
 // Pass a smaller limit for wire guards, whose bars are only millimetres thick.
-export function addDetail(full: T.BufferGeometry, limit = Infinity) {
+// Pass your own errors, in metres, for a dense part that is seen from far away.
+// Those levels follow the shape alone and may cross a hard edge.
+export function addDetail(full: T.BufferGeometry, limit = Infinity, errors?: number[]) {
   const { index, attributes } = full
   if (
     !enabled ||
@@ -71,7 +73,7 @@ export function addDetail(full: T.BufferGeometry, limit = Infinity) {
   }
   const indices = Uint32Array.from(index.array)
   pending.set(full.id, full)
-  worker.postMessage({ id: full.id, points, shading, indices, limit } satisfies DetailJob, [
+  worker.postMessage({ id: full.id, points, shading, indices, limit, errors } satisfies DetailJob, [
     points.buffer,
     shading.buffer,
     indices.buffer,
@@ -101,6 +103,8 @@ function attach(full: T.BufferGeometry, reduced: DetailIndex[]) {
 
 // Give each mesh the coarsest level whose error stays below a fraction of a
 // pixel. World matrices must be current. Clones are picked up by geometry.
+// Set userData.detail to accept a larger error, in metres, at any distance, or
+// userData.tolerance to accept more of a pixel.
 export function createDetail(renderer: T.WebGLRenderer) {
   const box = new T.Box3()
   const size = new T.Vector2()
@@ -119,7 +123,11 @@ export function createDetail(renderer: T.WebGLRenderer) {
         .copy(levels[0].geometry.boundingBox!)
         .applyMatrix4(o.matrixWorld)
         .distanceToPoint(eye)
-      const allowed = (tolerance * pixel * distance) / o.matrixWorld.getMaxScaleOnAxis()
+      const allowed = Math.max(
+        o.userData.detail ?? 0,
+        ((o.userData.tolerance ?? tolerance) * pixel * distance) /
+          o.matrixWorld.getMaxScaleOnAxis(),
+      )
       let best = levels[0]
       for (const level of levels) if (level.error <= allowed) best = level
       o.geometry = best.geometry

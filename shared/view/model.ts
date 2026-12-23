@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { finish } from './fieldMaterials'
 
 type Parent = T.Object3D
 function group(parent: Parent, x = 0, y = 0, z = 0) {
@@ -131,23 +132,23 @@ function shadow(parent: Parent, w: number, d: number, strength: number, y = 0.00
   parent.add(m)
   return m
 }
-const steel = physical(0xd5d6d7, 0.68, 0.29),
-  rubber = physical(0x141416, 0.02, 0.79),
+const steel = finish('steel'),
+  rubber = finish('rubber'),
   blue = physical(0x204b88, 0.62, 0.39)
-const black = physical(0x19191a, 0.06, 0.5),
-  machined = physical(0xe5e5e4, 0.72, 0.24)
+const black = finish('anodised'),
+  machined = finish('machined')
 
 export function robotMaterials(): Record<string, T.MeshStandardMaterial> {
   return {
     steel,
-    plate: physical(0xd1d1d1, 0.62, 0.32),
+    plate: finish('plate', 0xc6c9cc),
     machined,
-    sprocket: physical(0x131313, 0.28, 0.36),
-    printed: physical(0x171717, 0.02, 0.61),
+    sprocket: finish('anodised', 0x16171a),
+    printed: finish('printed'),
     belt: rubber,
     dark: black,
-    iron: physical(0xbababc, 0.65, 0.38),
-    tread: physical(0x141618, 0.03, 0.85),
+    iron: finish('iron'),
+    tread: finish('rubber', 0x17181b),
   }
 }
 

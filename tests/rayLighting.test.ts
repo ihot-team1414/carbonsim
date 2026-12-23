@@ -20,7 +20,6 @@ function rig() {
   pivot.position.y = 0.121
   const metal = new T.MeshStandardMaterial({ metalness: 0.7 })
   const cloth = new T.MeshPhysicalMaterial({ sheen: 0.4 })
-  const carpet = new T.MeshStandardMaterial()
   base.add(new T.Mesh(new T.BoxGeometry(), cloth))
   const deck = new T.MeshPhysicalMaterial()
   base.add(new T.Mesh(new T.BoxGeometry(), [deck, metal]))
@@ -31,11 +30,7 @@ function rig() {
     shader.uniforms.arenaMap = { value: probe }
   }
   const mirror = deck.onBeforeCompile
-  const update = bindRayLighting(
-    { base, upper, lower, hand, cargo: { cube, cone } },
-    carpet,
-    T.ShaderChunk.shadowmap_pars_fragment,
-  )
+  const update = bindRayLighting({ base, upper, lower, hand, cargo: { cube, cone } })
   const shader = { ...T.ShaderLib.standard, uniforms: {} } as T.WebGLProgramParametersWithUniforms
   metal.onBeforeCompile(shader, {} as T.WebGLRenderer)
   return {
@@ -52,30 +47,25 @@ function rig() {
     shader,
     update,
     cloth,
-    carpet,
   }
 }
 
-test('cloth, chassis and carpet share the same moving contact frame', () => {
-  const { base, cloth, carpet, shader, update } = rig()
+test('cloth and chassis share the same moving contact frame', () => {
+  const { base, cloth, shader, update } = rig()
   const compile = (mat: T.MeshStandardMaterial) => {
     const s = { ...T.ShaderLib.standard, uniforms: {} } as T.WebGLProgramParametersWithUniforms
     mat.onBeforeCompile(s, {} as T.WebGLRenderer)
     return s
   }
   const bumper = compile(cloth)
-  const floor = compile(carpet)
-  expect(floor.defines?.TRACE_CARPET).toBe(1)
-  expect(bumper.defines?.TRACE_CARPET).toBeUndefined()
   expect(bumper.defines?.TRACE_METAL).toBeUndefined()
   expect(bumper.uniforms.toBase).toBe(shader.uniforms.toBase)
-  expect(bumper.uniforms.toBase).toBe(floor.uniforms.toBase)
   for (const pitch of [-0.26, 0, 0.26]) {
     base.position.set(-1.3, 0.21, 0.05)
     base.rotation.set(0, 1.1, pitch, 'YZX')
     update()
     const edge = new T.Vector3(0.45, 0.062, 0)
-    const measured = base.localToWorld(edge.clone()).applyMatrix4(floor.uniforms.toBase.value)
+    const measured = base.localToWorld(edge.clone()).applyMatrix4(bumper.uniforms.toBase.value)
     expect(measured.distanceTo(edge)).toBeLessThan(1e-7)
   }
 })

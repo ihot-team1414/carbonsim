@@ -1,148 +1,99 @@
-import * as THREE from 'three'
+import * as T from 'three'
+import { photo, photosReady } from './photo'
+import { fieldLamps } from './rig'
 
-// Capture the overhead banks and side reflectors once. They appear in the
-// brushed metal even when the camera is looking straight down at the field.
-function reflections(renderer: THREE.WebGLRenderer) {
-  const rig = new THREE.Scene()
-  rig.background = new THREE.Color(0x40434a)
-  const plane = new THREE.PlaneGeometry()
-  const panel = (color: number, intensity: number) =>
-    new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(intensity) })
-  const key = panel(0xfff8ee, 20)
-  const cool = panel(0xe1edff, 18)
-  const bounce = panel(0xf5f7fa, 2.1)
-  const strip = panel(0xeef5ff, 6)
-  function bank(
-    mat: THREE.Material,
-    x: number,
-    y: number,
-    z: number,
-    w: number,
-    h: number,
-    aimX = 0,
-  ) {
-    const light = new THREE.Mesh(plane, mat)
-    light.scale.set(w, h, 1)
-    light.position.set(x, y, z)
-    light.lookAt(aimX, 0, 0)
-    rig.add(light)
+// The path-traced view from the middle of the field, with its lamps put back at
+// full strength. An 8-bit image cannot hold them, and they draw the small hard
+// highlights along every tube and shaft.
+function surroundings(renderer: T.WebGLRenderer, probe: T.Texture) {
+  const rig = new T.Scene()
+  const dome = new T.Mesh(
+    new T.SphereGeometry(40, 48, 24),
+    new T.ShaderMaterial({
+      side: T.BackSide,
+      uniforms: { probe: { value: probe } },
+      vertexShader:
+        'varying vec3 ray; void main(){ ray=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
+      fragmentShader: `
+        varying vec3 ray;
+        uniform sampler2D probe;
+        void main(){
+          vec3 d=normalize(ray);
+          vec2 uv=vec2(atan(d.z,d.x)*.15915494+.5,asin(d.y)*.31830989+.5);
+          vec3 c=pow(textureLod(probe,uv,0.).rgb,vec3(2.4))*1.2;
+          // People, tables and stands round the field give metal something
+          // to reflect besides black cloth.
+          c+=vec3(.020,.019,.030)*exp(-pow((d.y-.06)/.16,2.));
+          gl_FragColor=vec4(c,1.);
+        }`,
+    }),
+  )
+  rig.add(dome)
+  // Larger and dimmer than the real lenses, with the same light. The map's
+  // texels could not hold them otherwise.
+  const glow = new T.MeshBasicMaterial({ color: new T.Color(1, 0.965, 0.92).multiplyScalar(26) })
+  const disc = new T.CircleGeometry(0.3, 20)
+  for (const { x, y, z, aim } of fieldLamps) {
+    const lamp = new T.Mesh(disc, glow)
+    lamp.position.set(x - 0.9, y - 0.7, z - 0.35)
+    lamp.lookAt(x * 0.94, 0, aim)
+    rig.add(lamp)
   }
-  for (const x of [-4.3, 0, 4.3]) {
-    bank(key, x, 8, 3.6, 3.6, 1.04, x)
-    bank(cool, x, 8, -3.6, 3.6, 1.04, x)
-  }
-  for (const side of [-1, 1]) {
-    bank(bounce, 9 * side, 1.5, 0, 1.8, 5.6)
-    // Long strip boxes break into bright streaks on shafts and rolled edges.
-    bank(cool, 8 * side, 4.2, 0, 9, 0.62)
-    bank(key, 0, 4, side * 8, 12, 0.54)
-    bank(bounce, 0, 1.2, 9 * side, 8, 1.1)
-    bank(strip, side * 4.5, 2.45, side * 6, 0.45, 3.8)
-    bank(strip, -side * 5.9, 2.5, side * 4, 0.62, 3.3)
-  }
-  const generator = new THREE.PMREMGenerator(renderer)
-  const map = generator.fromScene(rig, 0.022)
+  const generator = new T.PMREMGenerator(renderer)
+  const map = generator.fromScene(rig, 0, 0.1, 100, { size: 256 })
   generator.dispose()
-  plane.dispose()
-  for (const mat of [key, cool, bounce, strip]) mat.dispose()
+  rig.traverse((o) => {
+    if (!(o instanceof T.Mesh)) return
+    o.geometry.dispose()
+    o.material.dispose()
+  })
   return map.texture
 }
 
-// Short, irregular tufts over a coarser heather. Mipmaps let the fine pile
-// disappear naturally in the overhead shot without shimmering during motion.
-export function floorTexture(surface: 'carpet' | 'concrete', width: number, depth: number) {
-  const size = 512
-  const pixels = new Uint8Array(size * size * 4)
-  const flecks = new Float32Array(size * size)
-  let seed = 2023
-  for (let i = 0; i < flecks.length; i++) {
-    seed = (seed * 16807) % 2147483647
-    flecks[i] = seed / 2147483647 - 0.5
-  }
-  // Aligned tufts lie flatter in patches of compressed pile. Interpolate on
-  // a periodic 20 x 80 mm grid so no boundary is visible when the tile repeats.
-  function pile(x: number, y: number) {
-    const u = x & ~7
-    const v = y & ~31
-    const row = (j: number) =>
-      THREE.MathUtils.lerp(flecks[j + u], flecks[j + ((u + 8) % size)], (x - u) / 8)
-    return THREE.MathUtils.lerp(row(v * size), row(((v + 32) % size) * size), (y - v) / 32)
-  }
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const i = y * size + x
-      const previous = (i + flecks.length - size) % flecks.length
-      const tuft = flecks[i] + 0.64 * flecks[previous]
-      const heather = flecks[(y >> 2) * (size >> 2) + (x >> 2)]
-      let shade = 189 + 61 * tuft + 34 * heather
-      if (surface === 'concrete') {
-        // Saw-cut expansion joints and exposed aggregate in the service aisle.
-        const patch = flecks[(y >> 5) * (size >> 5) + (x >> 5)]
-        shade = 211 + 42 * tuft + 19 * heather + 7 * patch
-        if (x < 2 || y < 2) shade *= 0.48
-        else if (x === 2 || y === 2) shade += 19
-      }
-      pixels[i * 4] = pixels[i * 4 + 1] = pixels[i * 4 + 2] = Math.min(255, shade)
-      pixels[i * 4 + 3] = surface === 'concrete' ? 255 : 128 + 240 * pile(x, y)
-    }
-  }
-  const map = new THREE.DataTexture(pixels, size, size)
-  map.wrapS = map.wrapT = THREE.RepeatWrapping
-  if (surface === 'carpet') map.repeat.set(width / 1.28, depth / 1.28)
-  else map.repeat.set(36 / 3.05, 28 / 3.05)
-  map.magFilter = THREE.LinearFilter
-  map.minFilter = THREE.LinearMipmapLinearFilter
-  map.generateMipmaps = true
-  map.anisotropy = 4
-  map.needsUpdate = true
-  return map
-}
-
 export function arenaLights(
-  scene: THREE.Scene,
-  renderer: THREE.WebGLRenderer,
+  scene: T.Scene,
+  renderer: T.WebGLRenderer,
   cx: number,
   cz: number,
-  house = 0x0f1319,
+  probeUrl: string,
 ) {
   renderer.shadowMap.enabled = true
-  renderer.shadowMap.type = THREE.PCFShadowMap
-  renderer.toneMapping = THREE.NeutralToneMapping
-  renderer.toneMappingExposure = 1.01
-  scene.background = new THREE.Color(house)
-  const fog = new THREE.Fog(house, 6, 31)
-  scene.fog = fog
-  scene.environment = reflections(renderer)
-  scene.environmentIntensity = 0.62
+  renderer.shadowMap.type = T.PCFShadowMap
+  // The finish pass develops the picture itself. This covers the plain fallback.
+  renderer.toneMapping = T.AgXToneMapping
+  renderer.toneMappingExposure = 1
+  const house = 0x020203
+  scene.background = new T.Color(house)
+  // Stage haze catches the violet wash and just lifts the far blacks.
+  scene.fog = new T.FogExp2(0x08070d, 0.0075)
+  const probe = photo(probeUrl, { mipmaps: false })
+  const light = () => (scene.environment = surroundings(renderer, probe))
+  const ready = photosReady().then(light)
   // Rendered textures have no CPU copy for three to re-upload after a reset.
-  renderer.domElement.addEventListener('webglcontextrestored', () => {
-    scene.environment = reflections(renderer)
-  })
+  renderer.domElement.addEventListener('webglcontextrestored', light)
 
-  // One fixed shadow frustum for the entire field. Align the long edge with
-  // field X to keep texel density high and prevent swimming while tracking.
-  const key = new THREE.DirectionalLight(0xfff1e0, 3.2)
+  // The near truss is the key. It crosses the field at about 50 degrees, which
+  // gives every tube a bright side and a dark side. The far truss rims shapes
+  // from behind, a little cooler. The rest arrives from the surroundings. One
+  // fixed frustum covers the field, aligned with its long side to keep texels
+  // small and stop shadows swimming with the camera.
+  const key = new T.DirectionalLight(0xfff4e4, 2.9)
   key.target.position.set(cx, 0, cz)
-  key.position.set(cx - 4.1, 12, cz + 4.6)
+  key.position.set(cx - 4, 10.5, cz + 7.5)
+  const rim = new T.DirectionalLight(0xd9e4ff, 1.5)
+  rim.target = key.target
+  rim.position.set(cx + 5, 7, cz - 8)
+  scene.add(rim)
   key.castShadow = true
   key.shadow.mapSize.set(2048, 2048)
   key.shadow.bias = -0.00024
-  key.shadow.normalBias = 0.003
+  key.shadow.normalBias = 0.004
   key.shadow.radius = 1.05
-  key.shadow.intensity = 0.88
+  key.shadow.intensity = 0.94
   const shadow = key.shadow.camera
   shadow.up.set(0, 0, -1)
   Object.assign(shadow, { left: -10.2, right: 10.2, bottom: -6.15, top: 6.75, near: 4, far: 24 })
   shadow.updateProjectionMatrix()
   scene.add(key, key.target)
-
-  const rim = new THREE.DirectionalLight(0xcfe2ff, 1.55)
-  rim.position.set(2.2, 1.7, -5)
-  scene.add(rim, new THREE.HemisphereLight(0xeaf0ff, 0x8f8b86, 0.5))
-  for (const offset of [-6, 0, 6]) {
-    const pool = new THREE.PointLight(0xeef2ff, 18, 9.5)
-    pool.position.set(cx + offset, 5.15, cz - 0.36)
-    scene.add(pool)
-  }
-  return { fog, key }
+  return { key, ready }
 }

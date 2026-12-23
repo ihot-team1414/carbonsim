@@ -4,7 +4,15 @@ import { contactNormal, type BumperRoll, type Pressure } from './glance'
 import { clearance, otherHalf } from './avoidance'
 import type { Body } from './bumperContact'
 import { BUMPER, PATH_ACCEL, STEP, clamp, extent, folded } from './kinematics'
-import { clearSegment, fieldBarriers, fieldClear, fitField, lanePath, recoveryPath, replayClear } from './navigation'
+import {
+  clearSegment,
+  fieldBarriers,
+  fieldClear,
+  fitField,
+  lanePath,
+  recoveryPath,
+  replayClear,
+} from './navigation'
 import { decisionPeriod, type Estimate } from './perception'
 
 const { abs, cos, hypot, sin } = Math
@@ -114,10 +122,7 @@ function sidestep(own: Body, peers: Body[], goal: Point, previous?: Point) {
       const to = { x: own.x + tx * d - 0.15 * x, z: own.z + tz * d - 0.15 * z }
       fitField(to, extent(own.yaw))
       if (((to.x - b.x) * tx + (to.z - b.z) * tz) * sign < width + 0.12) continue
-      if (
-        reachable(own, to) &&
-        peers.every((p) => clearance({ ...to, yaw: own.yaw }, p) > 0)
-      )
+      if (reachable(own, to) && peers.every((p) => clearance({ ...to, yaw: own.yaw }, p) > 0))
         return to
     }
   }
@@ -141,7 +146,8 @@ export class DockTracker {
   // while translating. Leave the exact dock as the scoring target.
   turnSpace(own: Body, goal: Body, view: Estimate) {
     if (hypot(own.x - goal.x, own.z - goal.z) >= BUMPER) return
-    if (view.time < this.nextTurn && (!this.retreat || canRetreat(own, this.retreat))) return this.retreat
+    if (view.time < this.nextTurn && (!this.retreat || canRetreat(own, this.retreat)))
+      return this.retreat
     this.nextTurn = view.time + decisionPeriod
     this.retreat = undefined
     const radius = BUMPER * Math.SQRT2
@@ -184,10 +190,14 @@ export class DockTracker {
       }
     }
     const rail = aroundRail(own, goal)
-    this.target = sidestep(own, peers, rail ?? goal, this.target) ?? (rail && reachable(own, rail) ? rail : undefined)
+    this.target =
+      sidestep(own, peers, rail ?? goal, this.target) ??
+      (rail && reachable(own, rail) ? rail : undefined)
     if (this.rejoining && !this.target && !reachable(own, goal)) {
       const obstacles = peers.map((b) => ({
-        x: b.x, z: b.z, radius: (b.half * extent(b.yaw)) / BUMPER,
+        x: b.x,
+        z: b.z,
+        radius: (b.half * extent(b.yaw)) / BUMPER,
       }))
       const via = recoveryPath([own.x, own.z], [goal.x, goal.z], extent(own.yaw), obstacles, true)
       if (via && reachable(own, via)) this.target = via
@@ -201,6 +211,8 @@ export class DockTracker {
 // are still pressed together. Recompute a way out from the measured pose
 // to the actual destination. Use only bumper load and the delayed camera.
 export class ContactEscape {
+  /** The deck tips under a robot and can throw what it holds. Keep off it. */
+  constructor(private readonly level = false) {}
   private sampled = -Infinity
   private load = 0
   private pushed = -Infinity
@@ -249,23 +261,25 @@ export class ContactEscape {
     let best = -Infinity
     let choice
     for (const sign of [1, -1]) {
-      const tx = -sign * nz, tz = sign * nx
+      const tx = -sign * nz,
+        tz = sign * nx
       const to = { x: own.x + 1.35 * tx - away * nx, z: own.z + 1.35 * tz - away * nz }
       fitField(to, r)
       // At the end of a divider, a projected point can reach the other
       // side of the rail. Keep the move parallel to the boundary instead.
-      if (!reachable(own,to)) {
+      if (!reachable(own, to)) {
         if (abs(tx) > abs(tz)) to.z = own.z
         else to.x = own.x
         fitField(to, r)
       }
       const room = tx * (to.x - own.x) + tz * (to.z - own.z)
-      if (room < 0.18 || !reachable(own,to)) continue
+      if (room < 0.18 || !reachable(own, to)) continue
       const aim = tx * (goal.x - own.x) + tz * (goal.z - own.z)
       let score = 1.4 * room + 0.22 * (tx * own.vx + tz * own.vz) + 0.15 * clamp(aim, -1, 1)
       if (this.side) score += Math.min(2.4, 2 * room) * (tx * this.side.x + tz * this.side.z)
-      for (const [i,b] of view.tracks.entries()) {
-        const dx = b.x - own.x, dz = b.z - own.z
+      for (const [i, b] of view.tracks.entries()) {
+        const dx = b.x - own.x,
+          dz = b.z - own.z
         if (clearance(own, b) < 0.22 && dx * nx + dz * nz > 0.5) {
           const shift = dx * tx + dz * tz + 0.2 * (b.vx * tx + b.vz * tz)
           score -= 0.6 * shift + 4 * Math.max(0, r + otherHalf - (room - shift))
@@ -276,7 +290,7 @@ export class ContactEscape {
       }
       if (score > best) {
         best = score
-        choice = { to, side: {x: tx, z: tz} }
+        choice = { to, side: { x: tx, z: tz } }
       }
     }
     if (choice) {
@@ -287,8 +301,10 @@ export class ContactEscape {
 
   private deckBlocked(view: Estimate, r: number) {
     const s = stations[0]
-    return view.tracks.some(({ stationary: b }) => b &&
-      abs(b.x - s.x) < s.guardHalfLength + r + 0.3 && abs(b.z - s.z) < r + otherHalf)
+    return view.tracks.some(
+      ({ stationary: b }) =>
+        b && abs(b.x - s.x) < s.guardHalfLength + r + 0.3 && abs(b.z - s.z) < r + otherHalf,
+    )
   }
 
   // The strip between a guard and a divider only fits one chassis.
@@ -301,33 +317,43 @@ export class ContactEscape {
     const across = abs(own.z - s.z)
     const edge = s.x - s.guardHalfLength - r
     const exit = s.x + s.guardHalfLength + r
-    if (goal.x < s.x + s.halfLength || own.x < edge - 1.7 || own.x > exit + 0.3 ||
-      across > s.halfWidth + 1.9) {
+    if (
+      goal.x < s.x + s.halfLength ||
+      own.x < edge - 1.7 ||
+      own.x > exit + 0.3 ||
+      across > s.halfWidth + 1.9
+    ) {
       this.around = false
       return
     }
     // A stationary bumper closes the channel. Never commit to the
     // deck through it, even if that robot appeared after our first turn.
     if (this.deckBlocked(view, r)) {
-      this.around=false
+      this.around = false
       return
     }
     if (!this.around) {
-      if (own.vx > -0.45 || across < s.halfWidth || !view.tracks.some(b =>
-        b.x > own.x - 0.17 && b.x - own.x < 1.6 && abs(b.z - own.z) < 1.1)) return
+      if (
+        own.vx > -0.45 ||
+        across < s.halfWidth ||
+        !view.tracks.some((b) => b.x > own.x - 0.17 && b.x - own.x < 1.6 && abs(b.z - own.z) < 1.1)
+      )
+        return
       this.around = true
     }
     // Another robot can be entering the same corridor from behind.
     // Clear the end of the divider and yield outside, off the guard.
     if (own.x < s.x && across > s.halfWidth && own.x > edge - 0.2) {
       const next = view.predict(view.time + 0.45)
-      const mouth = { x:edge, z:s.z + side*(s.halfWidth+r), yaw:own.yaw }
-      const closing = view.tracks.findIndex((b,i) => b.x < own.x - 0.55 && b.vx > 0.9 && clearance(mouth,next[i]) < 0.2)
+      const mouth = { x: edge, z: s.z + side * (s.halfWidth + r), yaw: own.yaw }
+      const closing = view.tracks.findIndex(
+        (b, i) => b.x < own.x - 0.55 && b.vx > 0.9 && clearance(mouth, next[i]) < 0.2,
+      )
       if (closing >= 0) {
-        const b=next[closing]
-        const to={x: Math.min(own.x, s.x - 0.2), z:b.z + side*(r+otherHalf+0.22)}
-        fitField(to,r)
-        if (clearance({...to,yaw:own.yaw},b)>0.06) return to
+        const b = next[closing]
+        const to = { x: Math.min(own.x, s.x - 0.2), z: b.z + side * (r + otherHalf + 0.22) }
+        fitField(to, r)
+        if (clearance({ ...to, yaw: own.yaw }, b) > 0.06) return to
       }
     }
     if (across < s.halfWidth - r - 0.08) {
@@ -337,8 +363,7 @@ export class ContactEscape {
       }
       return { x: exit + 0.3, z: s.z }
     }
-    if (own.x < edge - 0.03)
-      return { x: Math.min(edge - 0.16,own.x + 0.12), z: s.z + side * 0.28 }
+    if (own.x < edge - 0.03) return { x: Math.min(edge - 0.16, own.x + 0.12), z: s.z + side * 0.28 }
     return { x: edge - 0.24, z: s.z + side * (s.halfWidth + r + 0.085) }
   }
 
@@ -354,11 +379,17 @@ export class ContactEscape {
       const view = observe()
       const future = view.predict(view.time + 0.32)
       const stop = { x: own.x + 0.16 * own.vx, z: own.z + 0.16 * own.vz, yaw: own.yaw }
-      if (view.tracks.some((b, i) =>
-        b.x > edge + 0.15 && abs(b.z - own.z) > 0.5 &&
-        clearance(own, b) < 0.45 && clearance(stop, future[i]) < 0.01 &&
-        (own.vz - b.vz) * (b.z - own.z) > 0.38
-      )) this.gateUntil = now + 0.52
+      if (
+        view.tracks.some(
+          (b, i) =>
+            b.x > edge + 0.15 &&
+            abs(b.z - own.z) > 0.5 &&
+            clearance(own, b) < 0.45 &&
+            clearance(stop, future[i]) < 0.01 &&
+            (own.vz - b.vz) * (b.z - own.z) > 0.38,
+        )
+      )
+        this.gateUntil = now + 0.52
     }
     if (now < this.gateUntil) return { x: s.x + 0.2, z: s.z }
   }
@@ -371,45 +402,74 @@ export class ContactEscape {
     const guard = s.z + s.halfWidth
     const edge = s.x - s.guardHalfLength - BUMPER
     if (
-      own.vx < 1 || own.x < edge - 2 || own.x > nose || own.z < guard + BUMPER ||
-      goal.z < guard - BUMPER || goal.x < s.x + s.halfLength || !this.crossingReady(view.time)
-    ) return
+      this.level ||
+      own.vx < 1 ||
+      own.x < edge - 2 ||
+      own.x > nose ||
+      own.z < guard + BUMPER ||
+      goal.z < guard - BUMPER ||
+      goal.x < s.x + s.halfLength ||
+      !this.crossingReady(view.time)
+    )
+      return
     const time = hypot(own.vx, own.vz) / Math.min(PATH_ACCEL, 324 / own.mass)
-    const x = own.x + own.vx * time / 2
-    const z = own.z + own.vz * time / 2
+    const x = own.x + (own.vx * time) / 2
+    const z = own.z + (own.vz * time) / 2
     if (x < edge - 2 * BUMPER || x > nose || z < guard + BUMPER || z > wall - BUMPER) return
     if (this.deckBlocked(view, extent(own.yaw))) return
 
     // Before the guard, offer the normal checked splice for an oncoming
     // bumper entering the lane. A failed offer leaves steering unchanged.
     if (x < edge) {
-      if (view.tracks.some(b =>
-        !b.stationary && b.uncertainty < 0.15 && b.vx < -0.5 && b.x > nose - otherHalf &&
-        b.z > guard - otherHalf && b.z < wall - otherHalf + b.uncertainty &&
-        b.z + 0.35 * b.vz > guard + otherHalf &&
-        b.x - own.x < 1.2 * (own.vx - b.vx) + BUMPER + otherHalf
-      )) return 'ramp'
+      if (
+        view.tracks.some(
+          (b) =>
+            !b.stationary &&
+            b.uncertainty < 0.15 &&
+            b.vx < -0.5 &&
+            b.x > nose - otherHalf &&
+            b.z > guard - otherHalf &&
+            b.z < wall - otherHalf + b.uncertainty &&
+            b.z + 0.35 * b.vz > guard + otherHalf &&
+            b.x - own.x < 1.2 * (own.vx - b.vx) + BUMPER + otherHalf,
+        )
+      )
+        return 'ramp'
       return
     }
 
     // Later, a robot accelerating across the exit can close the whole
     // lane. Require measured motion and a clear stopping segment.
     const dt = clamp((goal.x + BUMPER - own.x) / own.vx, 0.6, 1.15)
-    const crossing = view.tracks.some(b => {
+    const crossing = view.tracks.some((b) => {
       const accel = Math.min(4, b.az ?? 0)
       // Keep gaining lateral room toward the bay if even the leading
       // corner cannot reach the guard before the next decision and stop.
       const h = decisionPeriod + time
-      if (own.vz > 0 && goal.z > own.z &&
-          b.z + h * (b.vz + h * accel / 2) + b.uncertainty + otherHalf * Math.SQRT2 < guard) return false
-      return !b.stationary && b.uncertainty < 0.12 && b.z < guard &&
-        b.vx < 0 && b.vz > 0.55 && accel > 1.25 &&
+      if (
+        own.vz > 0 &&
+        goal.z > own.z &&
+        b.z + h * (b.vz + (h * accel) / 2) + b.uncertainty + otherHalf * Math.SQRT2 < guard
+      )
+        return false
+      return (
+        !b.stationary &&
+        b.uncertainty < 0.12 &&
+        b.z < guard &&
+        b.vx < 0 &&
+        b.vz > 0.55 &&
+        accel > 1.25 &&
         b.x + dt * b.vx > s.x + s.guardHalfLength + otherHalf &&
         b.z + dt * Math.min(4, b.vz + 0.5 * dt * accel) > guard - otherHalf
+      )
     })
     const stop = { x, z, yaw: own.yaw }
-    if (!crossing || !reachable(own, stop) ||
-        view.predict(view.time + time).some(b => clearance(stop, b) < 0.05)) return
+    if (
+      !crossing ||
+      !reachable(own, stop) ||
+      view.predict(view.time + time).some((b) => clearance(stop, b) < 0.05)
+    )
+      return
     // Brake along the measured velocity before turning. Keep the same
     // scoring target and let the existing recovery recheck the deck.
     this.around = true
@@ -426,7 +486,12 @@ export class ContactEscape {
 
   // After a sustained shove, the measured rail clearance can be shorter
   // than planned. Keep the chosen waypoint and constrain the wheel request.
-  guide(now: number, own: Body | undefined, dt: number, roll?: BumperRoll): Pick<BumperRoll, 'steer'> | undefined {
+  guide(
+    now: number,
+    own: Body | undefined,
+    dt: number,
+    roll?: BumperRoll,
+  ): Pick<BumperRoll, 'steer'> | undefined {
     if (!own || now - this.pushed >= 1.65) {
       this.braking = 0
       return roll
@@ -471,11 +536,13 @@ export class ContactEscape {
     return {
       steer(b, goal) {
         const v = roll?.steer(b, goal) ?? goal
-        const dx = v.vx - b.vx, dz = v.vz - b.vz
-        const scale = Math.min(1, PATH_ACCEL * dt / Math.max(0.001, hypot(dx, dz)))
+        const dx = v.vx - b.vx,
+          dz = v.vz - b.vz
+        const scale = Math.min(1, (PATH_ACCEL * dt) / Math.max(0.001, hypot(dx, dz)))
         if (side * dz * scale <= limit * dt) return v
         const lateral = dt * Math.sqrt(Math.max(0, PATH_ACCEL ** 2 - limit ** 2))
-        const dvx = (1 - mix) * clamp(dx * scale, -lateral, lateral) + mix * clamp(-b.vx, -lateral, lateral)
+        const dvx =
+          (1 - mix) * clamp(dx * scale, -lateral, lateral) + mix * clamp(-b.vx, -lateral, lateral)
         return { ...v, vx: b.vx + dvx, vz: b.vz + side * limit * dt }
       },
     }
@@ -501,12 +568,20 @@ export class ContactEscape {
     if (now < this.until) return this.around ? 'ramp' : 'slide'
   }
 
-  steer(now: number, own: Body, observe: () => Estimate, goal: Point, loaded = false, pinned?: number) {
+  steer(
+    now: number,
+    own: Body,
+    observe: () => Estimate,
+    goal: Point,
+    loaded = false,
+    pinned?: number,
+  ) {
     const committed = now <= this.until
     if (!committed) this.around = false
     // After a station redirect, let the drive follow its checked exit
     // around the crossing. Reversing would put us back in the queue.
-    const gate = loaded && pinned === undefined && !this.around && this.yieldAtExit(now, own, observe)
+    const gate =
+      loaded && pinned === undefined && !this.around && this.yieldAtExit(now, own, observe)
     if (gate && reachable(own, gate)) {
       this.until = now + 0.18
       return (this.target = gate)
@@ -525,7 +600,7 @@ export class ContactEscape {
       this.target = undefined
       return
     }
-    const ramp = loaded && pinned === undefined && this.ramp(own, goal, view)
+    const ramp = loaded && !this.level && pinned === undefined && this.ramp(own, goal, view)
     if (ramp && reachable(own, ramp)) {
       this.until = now + 0.6
       return (this.target = ramp)
@@ -543,7 +618,12 @@ export class ContactEscape {
     if (now - this.last < 0.16) {
       const slide = this.slide(own, goal, view)
       if (slide) {
-        if (!committed && !loaded && now - this.first < 0.22 && dx * (slide.x - own.x) + dz * (slide.z - own.z) < 0) {
+        if (
+          !committed &&
+          !loaded &&
+          now - this.first < 0.22 &&
+          dx * (slide.x - own.x) + dz * (slide.z - own.z) < 0
+        ) {
           this.target = undefined
           this.side = undefined
           return

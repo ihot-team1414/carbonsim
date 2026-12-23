@@ -128,7 +128,7 @@ test('changing traffic keeps the driven prefix and wheel velocities, while dropp
   expect(switched.plan.observedAt!(t + 0.1).intent).toBeUndefined()
   expect(switched.plan.sample(t + 0.5).q).not.toEqual(first.plan.sample(t + 0.5).q)
   expect(switched.plan.flight.scored).toBeTrue()
-  expect(switched.plan.sample(switched.plan.drop).held).toBeFalse()
+  expect(switched.plan.sample(switched.plan.free).held).toBeFalse()
   const next = switchField(switched.plan, t + 0.13, crossing(1), true, false, switched.impacts)
   expect(next.plan.sample(t + 0.13).q).toEqual(switched.plan.sample(t + 0.13).q)
   expect(next.plan.observedAt!(t + 0.14).intent).toBeUndefined()

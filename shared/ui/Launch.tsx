@@ -112,6 +112,8 @@ export function Launch({
               {games[y][0]} <span>{y}</span>
             </a>
           ))}
+          {/* The standalone files hold one season each, so they have no bench. */}
+          {location.protocol !== 'file:' && <a href={carbon ? './bench/' : '../bench/'}>Bench</a>}
         </div>
         <h1>{name}</h1>
         <img src={art} alt="" />

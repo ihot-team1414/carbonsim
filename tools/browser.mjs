@@ -50,6 +50,16 @@ try {
       page.evaluate(
         () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
       )
+    // Where on the slider the status first says something. Moments move with
+    // every change to the traffic, a pass or a drive. What happens does not.
+    const when = async (pattern, step = 2) => {
+      for (let cursor = 0; cursor <= 1000; cursor += step) {
+        await scrub(cursor)
+        await rendered()
+        if (pattern.test(await read('#status'))) return cursor
+      }
+      throw Error('The status never says ' + pattern)
+    }
     assert.equal(await page.locator('[data-node]').count(), 27)
     await page.locator('aside').waitFor({ state: 'hidden', timeout: 2500 })
     assert.equal(await page.locator('.transport').isVisible(), false)
@@ -233,7 +243,8 @@ try {
       null,
       { timeout: 8000 },
     )
-    await press('Space')
+    // Space works the arm by hand. The button has the robot drive there.
+    await click('#pickup')
     await page.keyboard.up('d')
     await page.locator('#status').waitFor({ state: 'visible', timeout: 5000 })
     assert.match(await read('#destination'), /Mid · Right/)
@@ -249,7 +260,10 @@ try {
     await press('BracketRight')
     await score(1)
     await ready()
-    assert.match(await read('#driving'), /Stowed/)
+    // The driver has the wheels while the arm is still folding.
+    await page.waitForFunction(() =>
+      document.querySelector('#driving').textContent.includes('Stowed'),
+    )
     await click('[data-source=low]')
     await scrub(180)
     await snap('liveIntake')
@@ -265,7 +279,7 @@ try {
     await scrub(99)
     await snap('chute')
     await press('i')
-    await scrub(155)
+    await scrub(200)
     await snap('conein')
     assert.match(await read('#nip'), /220 . 220 mm/)
     await press('h')
@@ -403,7 +417,7 @@ try {
     await impact(0.175)
     await snap('bounce')
     assert.match(await read('#impactPlot'), /Scored/)
-    assert.equal(await page.locator('#exitSpeed').inputValue(), '1.18')
+    assert.equal(await page.locator('#exitSpeed').inputValue(), '1.47')
     await click('[data-release=cone]')
     await page.locator('#exitSpeed').evaluate((el) => {
       el.value = 1.35
@@ -413,7 +427,7 @@ try {
     await snap('releaseExperiment')
     assert.match(await read('#nip'), /Vertical speed/)
     await click('#resetPower')
-    assert.equal(await page.locator('#exitSpeed').inputValue(), '1.08')
+    assert.equal(await page.locator('#exitSpeed').inputValue(), '1.47')
     await click('[data-tab=kin]')
     await snap('kin')
     await click('#inverse')
@@ -474,14 +488,16 @@ try {
     await status('Missed feed')
     assert.equal(await read('#scoreCount'), '0 pts · 0 links')
     await press('Space')
-    await status('Recovering cone')
+    // The cone comes to rest against the wall, with its point where no robot
+    // fits. The player sends another one down.
+    await status('To pickup|Approach|Redirect')
     await scrub(175)
     await snap('chuteRecovery')
     assert.equal(await read('#feedState'), 'Centered')
     await score(1)
     assert.equal(await read('#scoreCount'), '5 pts · 0 links')
-    // A missed low cube calls for a fresh throw. The original stays on
-    // the carpet and remains available through a change of source.
+    // An offset pass goes wrong. The cube stays on the carpet, right where the
+    // robot can go and get it.
     await page.goto(
       pathToFileURL(resolve('output/Arm Lab.html')).href + '?mode=live&traffic=0&seed=0',
     )
@@ -490,21 +506,39 @@ try {
     await press('c')
     await press('7')
     assert.equal(await read('#feedState'), '32 cm')
-    await press('Space')
-    await scrub(150)
+    await click('#pickup')
+    await scrub(85)
     await status('Cube in flight')
     assert.doesNotMatch(await read('#simNote'), /Missed/)
     await scrub(995)
     await status('Missed feed')
     await press('Space')
-    await status('Cube in flight')
+    await status('Recovering cube')
     assert.equal(await read('#scoreCount'), '0 pts · 0 links')
     await scrub(995)
     await press('Space')
     await ready()
     assert.equal(await read('#driving'), 'Holding cube')
-    await press('p')
+    // Raise the arm by hand and let go in the open. The cube falls, scores
+    // nothing and stays available through a change of source.
+    const driving = (text) =>
+      page.waitForFunction(
+        (text) => document.querySelector('#driving').textContent === text,
+        text,
+        { timeout: 5000 },
+      )
+    assert.equal(await page.locator('#findPiece').isVisible(), false)
+    // The robot stands beside the rail. From higher up the cube can go over it,
+    // and then it is out of the match.
+    await press('1')
+    await press('Space')
+    await page.waitForTimeout(900)
+    await snap('raisedByHand')
+    await press('Space')
+    await driving('Ready to intake')
     await page.locator('#findPiece').waitFor({ state: 'visible' })
+    await snap('droppedByHand')
+    assert.equal(await read('#scoreCount'), '0 pts · 0 links')
     await press('c')
     await press('8')
     await status('Recovering cube')
@@ -518,13 +552,13 @@ try {
     const lesson = pathToFileURL(resolve('output/Arm Lab.html')).href
     await page.goto(lesson + '?start=toss&traffic=0&seed=0')
     await sceneReady(page)
-    await scrub(248)
+    await scrub(200)
     await status('Cube in flight')
     await snap('cubeFlight')
-    await scrub(375)
+    await scrub(280)
     await status('Cube bouncing')
     await snap('cubeBounce')
-    await scrub(465)
+    await scrub(400)
     await snap('cubeCollect')
     await press('Backslash')
     await score(1)
@@ -542,8 +576,8 @@ try {
       new URL(await page.locator('#shuffleRun').getAttribute('href')).searchParams.has('t'),
       false,
     )
-    // The first impact is at 2.70 s. Its percentage of the lap changes with
-    // the time needed to recover from the contact and align at the grid.
+    // Find the first impact on the slider. Its time moves with every change to
+    // the pass or the drive before it.
     const seconds = Number((await read('#clock span')).match(/[\d.]+/)[0])
     const armAt = async (ms) => {
       await scrub(Math.round(ms / seconds))
@@ -554,15 +588,20 @@ try {
         .locator('.metric')
         .evaluateAll((nodes) => nodes.map((node) => parseFloat(node.textContent)))
     }
-    const beforeHit = await armAt(2600)
-    const kick = await armAt(2740)
-    // The transport rounds the lap to tenths. Sample near the middle
-    // of the first return swing, away from the elbow's zero crossing.
-    const rebound = await armAt(2870)
-    assert.ok(kick[0] - beforeHit[0] > 1 && kick[1] - beforeHit[1] < -0.8)
-    assert.ok(rebound[0] < beforeHit[0] - 0.5 && rebound[1] > beforeHit[1] + 0.3)
-    assert.deepEqual(await armAt(2740), kick)
-    await scrub(Math.round(2900 / seconds))
+    let hit = 2300
+    do await armAt((hit += 20))
+    while (hit < 4000 && !/impact/.test(await read('#trafficState')))
+    assert.ok(hit < 4000, 'nothing hit the robot')
+    const beforeHit = await armAt(hit - 100)
+    const swing = []
+    for (let ms = hit; ms < hit + 260; ms += 20) swing.push(await armAt(ms))
+    // The shoulder and elbow give way, then swing past where they were.
+    const peak = swing.reduce((best, now, i) => (now[0] > swing[best][0] ? i : best), 0)
+    assert.ok(swing[peak][0] - beforeHit[0] > 1)
+    assert.ok(Math.min(...swing.map((joints) => joints[1])) - beforeHit[1] < -0.8)
+    assert.ok(swing.slice(peak).some(([a, b]) => a < beforeHit[0] - 0.5 && b > beforeHit[1] + 0.3))
+    assert.deepEqual(await armAt(hit + 20 * peak), swing[peak])
+    await scrub(Math.round((hit + 30) / seconds))
     await page.waitForFunction(
       () => /3655 · .+ impact/.test(document.querySelector('#trafficState').textContent),
       null,
@@ -608,7 +647,7 @@ try {
     )
     // A blocked high pole changes the chosen column only when the
     // driver commits. The grid, HUD and score all follow the scrub clock.
-    await page.goto(lesson + '?seed=11&view=top&t=3.1&speed=0.25')
+    await page.goto(lesson + '?seed=16&view=top&t=3.1&speed=0.25')
     await sceneReady(page)
     await press('Backslash')
     const deliverySeconds = Number((await read('#clock span')).match(/[\d.]+/)[0])
@@ -618,7 +657,12 @@ try {
     )
     assert.equal(await read('#scoreCount'), '0 pts · 0 links')
     await snap('beforeReroute')
-    await scrub(Math.round(3800 / deliverySeconds))
+    // Find the moment it changes its mind, which moves with the traffic.
+    let reroute = 3100
+    do {
+      await scrub(Math.round((reroute += 100) / deliverySeconds))
+      await rendered()
+    } while (reroute < 7000 && !/Traffic reroute/.test(await read('#simNote')))
     await status('New target.*High.*Right 1')
     assert.equal(await read('#destination'), 'High · Right 1')
     assert.match(await read('#simNote'), /Traffic reroute/)
@@ -631,84 +675,81 @@ try {
     assert.doesNotMatch(await read('#simNote'), /Traffic reroute/)
     // Selecting the visible target pins it even if Auto had already
     // prepared a different bay for a later point on the scrub clock.
-    assert.equal(
-      (await page.locator('#captions button').allTextContents()).filter((v) => v === 'Drive')
-        .length,
-      1,
-    )
+    // A drive that several commands share has one label.
+    const labels = await page.locator('#captions button').allTextContents()
+    assert.ok(labels.includes('Drive') && labels.every((name, i) => name !== labels[i - 1]))
     await click('[data-node][data-id="8"]')
     await scrub(880)
     assert.equal(await read('#destination'), 'High · Right 3')
     assert.doesNotMatch(await read('#simNote'), /Traffic reroute/)
-    // SF8 team 125 strikes the cube at 0.454 s, out of camera range.
-    // The empty view arrives at 1.480 s, between slider ticks 734 and 735.
+    // SF8 team 125 strikes the cube out of camera range. Even once an image shows
+    // the empty spot, the player may just be waiting. So the robot keeps coming,
+    // and gives up when it is close and still sees nothing.
     await page.goto(lesson + '?start=toss&seed=23&match=2023cmptx_sf8m1')
     await sceneReady(page)
     await press('Backslash')
+    const thrownAt = await when(/^Cube in flight/)
+    const bouncesAt = await when(/^Cube bouncing/)
+    const redirectAt = await when(/^Redirect/)
     const missingPass = async () => {
-      await scrub(734)
-      await rendered()
-      const before = await read('#status')
-      assert.match(before, /^Cube bouncing.*Adjusting pass/)
-      await scrub(735)
-      await rendered()
-      const after = await read('#status')
-      assert.match(after, /^Cube bouncing.*m to pickup/)
-      await scrub(800)
-      await rendered()
-      const braking = await read('#status')
-      assert.match(braking, /^Cube bouncing.*m to pickup/)
+      const at = async (cursor) => {
+        await scrub(cursor)
+        await rendered()
+        return read('#status')
+      }
       const speed = (text) => parseFloat(text.split('·').at(-1))
-      assert.ok(speed(braking) < speed(before))
-      return [before, after, braking]
+      const struck = await at(bouncesAt)
+      assert.match(struck, /^Cube bouncing/)
+      const coming = await at(redirectAt - 2)
+      assert.doesNotMatch(coming, /deflected|Missed/)
+      const after = await at(redirectAt)
+      assert.match(after, /^Redirect.*m to pickup/)
+      const braking = await at(redirectAt + 50)
+      assert.ok(speed(braking) < speed(after) && speed(after) < speed(coming))
+      return [struck, coming, after, braking]
     }
-    await scrub(700)
-    await status('Cube bouncing.*Adjusting pass')
     const missing = await missingPass()
-    await scrub(150)
+    await scrub(thrownAt)
     await status('Cube in flight')
     assert.deepEqual(await missingPass(), missing)
     // An edit while rewound must not plan for the hit from the old run.
     await scrub(0)
-    await status('Cube in flight.*m to pickup')
+    await status('To pickup.*m to pickup')
     const tossStart = await read('#status')
     for (const lane of ['clear', 'auto'])
       await page.locator('#passage').selectOption(lane, { force: true })
     await rendered()
     assert.equal(await read('#status'), tossStart)
     assert.deepEqual(await missingPass(), missing)
+    // That one gets away. The player throws another.
     await scrub(999)
     await press('Space')
     await status('Cube in flight')
     assert.equal(await read('#gamePieces'), '0')
     assert.equal(await page.locator('[data-source=low]').getAttribute('aria-pressed'), 'true')
-    // The first visible deflection on this pass reaches the driver at
-    // 2.832222 s. Bracket that report even if a later hit changes the
-    // total length. The clock shows the duration to a tenth of a second.
+    // Here the robot sees the cube deflected, and follows where it went.
     await page.goto(lesson + '?start=toss&seed=1414&match=2023cmptx_sf8m1')
     await sceneReady(page)
     await press('Backslash')
     await rendered()
     const passSeconds = Number((await read('#clock span')).match(/[\d.]+/)[0])
     assert.ok(passSeconds > 3.22)
-    const noticeMs = 2832.222
-    const beforeNotice = Math.floor(noticeMs / (passSeconds + 0.05))
-    const afterNotice = Math.ceil(noticeMs / (passSeconds - 0.05))
+    const noticed = await when(/^Cube deflected/, 1)
     const trackingCursor = Math.round(3220 / passSeconds)
     const visiblePass = async () => {
-      await scrub(beforeNotice)
+      await scrub(noticed - 1)
       await rendered()
       const prior = await read('#status')
       assert.doesNotMatch(prior, /Cube deflected|Tracking throw/)
-      await scrub(afterNotice)
+      await scrub(noticed)
       await rendered()
-      const noticed = await read('#status')
-      assert.match(noticed, /Cube deflected.*Tracking throw/)
+      const seen = await read('#status')
+      assert.match(seen, /Cube deflected.*Tracking throw/)
       await scrub(trackingCursor)
       await rendered()
       const tracked = await read('#status')
       assert.match(tracked, /Cube deflected.*Tracking throw/)
-      return [prior, noticed, tracked]
+      return [prior, seen, tracked]
     }
     const deflected = await visiblePass()
     await snap('deflected')
@@ -718,16 +759,18 @@ try {
     await press('Backslash')
     await click('#intakeLab summary')
     assert.equal(await read('#repeatRun'), 'Replay seed 1414')
-    await scrub(20)
-    await status('Cube in flight')
-    assert.doesNotMatch(await read('#status'), /Tracking throw/)
-    await snap('trackLaunch')
-    await scrub(170)
-    await status('Cube bouncing.*Tracking throw')
-    await snap('trackBounce')
-    await scrub(25)
-    await status('m to pickup')
-    assert.doesNotMatch(await read('#status'), /Tracking throw/)
+    // With nobody else about, the pass goes as the robot expects. It never has to
+    // chase it.
+    for (const [cursor, state] of [
+      [60, 'Cube in flight'],
+      [170, 'Cube bouncing'],
+      [25, 'm to pickup'],
+    ]) {
+      await scrub(cursor)
+      await status(state)
+      assert.doesNotMatch(await read('#status'), /Tracking throw/)
+      await snap('trackLaunch' + cursor)
+    }
     await scrub(308)
     await snap('variedToss')
     const original = await read('#status')
@@ -744,7 +787,7 @@ try {
     // A deflected pass stays in bounds. Take over at the paused end or
     // one frame before the abort. Either way the cube remains available.
     for (const cursor of [1000, 999]) {
-      await page.goto(lesson + '?quality=low&start=toss&seed=7821&match=2023cmptx_sf10m1')
+      await page.goto(lesson + '?quality=low&start=toss&seed=24&match=2023cmptx_sf8m1')
       await sceneReady(page)
       await press('Backslash')
       await scrub(cursor)
@@ -755,10 +798,10 @@ try {
       assert.equal(await read('#driving'), 'Ready to intake')
       assert.equal(await read('#gamePieces'), '0')
     }
-    // The SF5 reach ends before the empty arm finishes folding. A field
+    // This SF10 reach ends before the empty arm finishes folding. A field
     // edit must not revive the old pickup or award it a phantom score.
     const emptyFold = async () => {
-      await page.goto(lesson + '?quality=low&start=toss&seed=7821&match=2023cmptx_sf5m1')
+      await page.goto(lesson + '?quality=low&start=toss&seed=1&match=2023cmptx_sf10m1')
       await sceneReady(page)
       await press('Backslash')
       await scrub(1000)
@@ -994,6 +1037,8 @@ try {
         await click('[data-piece="' + piece + '"]')
         await click('#preload')
         await click('[data-id="' + node + '"]')
+        // It sets off once the wheels have closed on the piece.
+        await page.locator('#pilot').waitFor({ state: 'hidden', timeout: 5000 })
         await scrub(999)
         await press('Space')
         await ready()

@@ -36,7 +36,7 @@ Handoff    frame → finish → commitDelivery → next attempt or retry
 1. **Pick a goal.** `Match.choices` ranks legal openings by extra points per estimated second. `Match.auto` tries candidates in order. [`plan`](../../src/2023/motion.ts) builds a timed `Plan` for pickup, drive, placement and withdrawal. `openField` chooses a common starting instant for the five replay robots. [Traffic.start](../../src/2023/traffic.ts) can revise the pickup and departure lane using a camera estimate.
 2. **Drive the attempt.** [checkRoute](../../src/2023/rejoin.ts) calls [observedDrive](../../src/2023/contacts.ts) for each stage and joins the results with `playback`. Passing corrections can stay within a stage. A new pickup or scoring target starts a new stage. Inspect `Run.stages` when a route surprises you. Each stage keeps the requested `command` and the resulting `plan`. Both use the `Plan` type. A [background worker](../../src/2023/trafficWorker.ts) can prepare another attempt. [Lookahead](../../src/2023/lookahead.ts) checks the handoff time, recording clock and board before reuse.
 3. **Show the result.** At playback time `t`, [scene.ts](../../src/2023/renderer/scene.ts) uses `plan.sample(t)` for physical motion and `plan.observedAt?.(t)` for the command in effect. The prediction overlay can smooth estimates independently of steering. Live drive takes a separate path through [Driver.step](../../src/2023/drive.ts) and `LiveContact`.
-4. **Carry the result forward.** The next drive can begin during a rebound. `nextBoard()` reserves the outgoing node for planning. `updateLanding()` handles the pending placement as playback crosses settlement. [GameClock](../../src/2023/game.ts) counts 1414’s successful settlements in consecutive 135-second periods, even as each new command starts at zero.
+4. **Carry the result forward.** The next drive can begin during a rebound. `nextBoard()` reserves the outgoing node for planning. `commit()` counts each piece as playback crosses the moment it comes to rest. [GameClock](../../src/2023/game.ts) counts 1414’s successful settlements in consecutive 135-second periods, even as each new command starts at zero.
 
 ## Who can know what
 
@@ -44,7 +44,7 @@ Handoff    frame → finish → commitDelivery → next attempt or retry
 
 Steering combines measured motion with two sources of evidence.
 
-- **Delayed vision.** [Perception.snapshot](../../src/2023/perception.ts) builds tracks from a 20 Hz camera with 80 ms latency. [Passing.update](../../src/2023/passing.ts) revisits steering every 0.1 s using forecasts up to 1.6 s ahead. For the cube, [reactToThrow](../../src/2023/throwTraffic.ts) separates the physical deflection from what the driver has seen.
+- **Delayed vision.** [Perception.snapshot](../../src/2023/perception.ts) builds tracks from a 20 Hz camera with 80 ms latency. [Passing.update](../../src/2023/passing.ts) revisits steering every 0.1 s using forecasts up to 1.6 s ahead. For the cube, [Handler](../../src/2023/handling.ts) keeps the physical deflection apart from what the driver has seen.
 - **Local contact.** `World.advance` derives local pressure from the strongest qualifying bumper impulse in a step. [ContactEscape](../../src/2023/contactTracking.ts) and [BumperRoll](../../src/2023/glance.ts) can use sustained pressure before a new image arrives. The signal describes contact on 1414’s bumper and lost velocity, without revealing the other robot’s identity or pose. Try the [shove exercise](../../TEACHING.md#can-the-driver-recover-from-a-shove).
 
 ### A proposed boundary for a second game
@@ -68,7 +68,7 @@ Use simulated seconds, field X/Z in metres, yaw in radians and a 1/180 s Auto co
 Keep the swerve base. A belt collects a puck from a floor rack. Each bin pays four points once, after a puck stays inside for 0.25 s.
 
 1. Replace [fieldLayout.ts](../../src/2023/fieldLayout.ts) landmarks and the barriers in `navigation.ts`. Remove the charge stations from [terrain.ts](../../src/2023/terrain.ts). Check [fieldContact.ts](../../src/2023/fieldContact.ts) against the new walls and bin mouths.
-2. Replace the arm phases in `plan`, [createCapture](../../src/2023/capture.ts) and [releaseMotion](../../src/2023/pieceMotion.ts) with belt timing and puck contact.
+2. Replace the arm phases in `plan` with belt timing. Describe the puck, the belt and the bins as [data for the engine](physics.md), and set them up in place of [play.ts](../../src/2023/pieces/play.ts).
 3. Replace the 27-node board, links and column assignments in `Match` with two bins. Update `Match.gain` and `Match.points` for the four-point rule. Disable teammate inference. Start a timer when a puck enters. Clear it on an early exit. After 0.25 s of continuous occupancy, record one score event and close the bin for the round.
 4. At departure, adapt `Match.choices` to compare time to the rack, intake, travel to each open bin and ejection. Once loaded, adapt [scoreOptions](../../src/2023/scoring.ts) to compare the remaining trip from the measured pose. Filter out blocked approaches. End the round when both bins close.
 5. Replace the grid targets in `main.ts` and `scene.ts`. Draw the puck during the entire wait and display points when the field confirms the score.

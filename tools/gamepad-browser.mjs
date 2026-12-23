@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import { chromium } from 'playwright'
 import { loopbackServer } from './arena-loopback.mjs'
+import { wireReader } from './wire-reader.mjs'
 
 const browser = await chromium.launch({
   channel: 'chrome',
@@ -29,6 +30,7 @@ await page.routeWebSocket('ws://127.0.0.1:31414/**', (ws) => {
   connects++
   ws.onMessage(() => ws.send('ready'))
 })
+await page.addInitScript(await wireReader())
 await page.addInitScript(() => {
   Object.defineProperty(navigator, 'platform', { value: 'MacIntel' })
   window.plug = (index) => {
@@ -48,10 +50,11 @@ await page.addInitScript(() => {
   window.WebSocket = class extends WebSocket {
     constructor(...args) {
       super(...args)
+      const read = window.carbonWire.reader()
       this.addEventListener('message', ({ data }) => {
         if (typeof data !== 'string' || !data.startsWith('{')) return
-        const { snapshot } = JSON.parse(data)
-        if (snapshot) window.robot = snapshot.frame.robots[1]
+        const update = read(JSON.parse(data))
+        if (update) window.robot = update.snapshot.frame.robots[1]
       })
     }
   }
@@ -147,12 +150,21 @@ try {
     window.pad.buttons[4].pressed = false
     window.pad.buttons[0].pressed = true
   })
-  await page.waitForSelector('#pilot', { state: 'hidden' })
-  await page.waitForFunction(() =>
-    document.querySelector('#driving').textContent.includes('Holding'),
-  )
-  await page.waitForTimeout(300)
+  // A works the arm as in a match. The driver keeps the wheels, and the left
+  // trigger lines the robot up with the cone.
+  const label = (text) =>
+    page.waitForFunction(
+      (text) => document.querySelector('#driving').textContent.includes(text),
+      text,
+    )
+  await label('Reaching for cone')
+  assert.ok(await page.isVisible('#pilot'), 'A must leave the driver in control')
+  await page.evaluate(() => (window.pad.buttons[6].pressed = true))
+  await label('Holding cone')
+  await page.waitForTimeout(600)
+  assert.match(await page.innerText('#driving'), /Holding cone/, 'held A must not let go again')
   assert.ok(await page.isVisible('#pilot'), 'held A must not issue another command')
+  await page.evaluate(() => (window.pad.buttons[0].pressed = window.pad.buttons[6].pressed = false))
   console.log('Solo Carbon drove, braked and picked up using a simulated pad.')
   await page.goto(site + '/2024/?mode=manual&traffic=0&seed=51')
   await ready()

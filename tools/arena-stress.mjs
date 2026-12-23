@@ -5,11 +5,13 @@
 // checks replay delivery, with one room still playing when the others finish.
 import assert from 'node:assert/strict'
 import { on, once } from 'node:events'
+import { execFileSync } from 'node:child_process'
 import { setTimeout as wait } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import { gunzipSync } from 'node:zlib'
 import { WebSocket } from 'ws'
 import { inviteFor, roomName } from '../shared/multiplayer/invite.ts'
+import { reader } from '../src/2023/team/wire.ts'
 import { loopbackServer } from './arena-loopback.mjs'
 
 const { values } = parseArgs({
@@ -48,9 +50,15 @@ async function checkReplacement() {
   const server = await loopbackServer()
   const original = connect(server.local),
     replacement = connect(server.local)
+  const readers = new Map([
+    [original, reader()],
+    [replacement, reader()],
+  ])
   async function read(ws, test) {
     for await (const [data] of on(ws, 'message', { signal: AbortSignal.timeout(4000) })) {
-      const msg = JSON.parse(data)
+      const raw = JSON.parse(data)
+      // Rebuild each update as a browser does, so a wrong change fails the run.
+      const msg = readers.get(ws)(raw) ?? raw
       if (test(msg)) return msg
     }
   }
@@ -91,6 +99,17 @@ function report(label, times) {
   console.log(label, times.length, 'samples, median', at(0.5), 'p95', at(0.95), 'max', at(1), 'ms')
 }
 
+// Processor time, which a busy machine does not stretch the way it does a gap.
+function cpuSeconds(pid) {
+  const time = execFileSync('ps', ['-o', 'cputime=', '-p', String(pid)])
+    .toString()
+    .trim()
+  return time
+    .split(/[-:]/)
+    .map(Number)
+    .reduce((sum, part) => sum * 60 + part, 0)
+}
+
 await checkReplacement()
 console.log('Replacing a live socket retained seats and neutralized held controls')
 const server = await loopbackServer()
@@ -99,7 +118,7 @@ async function join(key, slot, create, resume) {
   const ws = connect(server.local)
   // Six players fill all driver seats. Larger groups split roles and spectate.
   const seat = players <= 6 ? 2 * slot : slot
-  const peer = { ws, seat, seq: 0, pending: [], bytes: 0, updates: 0 }
+  const peer = { ws, seat, seq: 0, pending: [], bytes: 0, updates: 0, whole: 0, read: reader() }
   peers.push(peer)
   peer.send = (data) =>
     transmit(() => {
@@ -115,7 +134,8 @@ async function join(key, slot, create, resume) {
         return
       }
       const t = now(),
-        msg = JSON.parse(data)
+        raw = JSON.parse(data),
+        msg = peer.read(raw) ?? raw
       if (msg.welcome !== undefined) {
         peer.id = msg.welcome
         peer.token = msg.token
@@ -124,6 +144,7 @@ async function join(key, slot, create, resume) {
       }
       if (msg.pong !== undefined) return pings.push(t - msg.pong)
       peer.state = msg
+      if (raw.full) peer.whole = data.length
       if (!msg.snapshot.running) return
       const clock = msg.snapshot.frame.time
       if (peer.last) {
@@ -200,12 +221,20 @@ try {
   }
   rooms[0].clients[0].send({ command: 'start' })
   await until(() => peers.every((p) => p.state.snapshot.running), 'kickoff')
+  const cpu = cpuSeconds(server.pid),
+    clocks = () => rooms.reduce((s, r) => s + r.clients[0].state.snapshot.frame.time, 0)
+  const began = clocks()
   if (values.full) await until(() => rooms.every((r) => r.clients[0].tape), 'all replays', 175000)
   else await wait(seconds * 1000)
+  const spent = cpuSeconds(server.pid) - cpu
   for (const peer of peers) {
     assert.equal(peer.ws.readyState, WebSocket.OPEN)
     assert.ok(peer.updates > 1)
   }
+  console.log(
+    'Server CPU',
+    ((100 * spent) / (clocks() - began)).toFixed(1) + '% of a core per room playing in real time',
+  )
   report('Ping', pings)
   report('Input sent to acknowledging snapshot', acks)
   report('Snapshot gap', gaps)
@@ -223,6 +252,17 @@ try {
   console.log(
     'Average snapshot kB/s per client',
     (peers.reduce((s, p) => s + p.bytes / elapsed(p), 0) / 1000 / peers.length).toFixed(1),
+  )
+  console.log(
+    'Average snapshot',
+    (
+      peers.reduce((s, p) => s + p.bytes, 0) /
+      1000 /
+      peers.reduce((s, p) => s + p.updates, 0)
+    ).toFixed(2),
+    'kB, whole state on joining',
+    (peers.reduce((s, p) => s + p.whole, 0) / 1000 / peers.length).toFixed(1),
+    'kB',
   )
   if (values.full) {
     for (const {

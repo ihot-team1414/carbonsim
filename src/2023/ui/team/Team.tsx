@@ -287,9 +287,11 @@ export default function Team() {
       })
   }, [room])
   const final = state.snapshot && state.snapshot.frame.time >= duration ? state.snapshot : undefined
+  const shown = displayState(state)
   return (
     <>
-      <div id="crewWorld">
+      {/* The match decides which robots fill the empty seats. */}
+      <div id="crewWorld" data-match={shown.snapshot?.matchId}>
         {/* The renderer writes the column, the piece and the position. */}
         <div id="coachPin" aria-hidden="true" hidden>
           <b />
@@ -301,7 +303,7 @@ export default function Team() {
           <Cube />
         </div>
       </div>
-      <MatchHud room={room} state={displayState(state)} ready={status === 'ready'} />
+      <MatchHud room={room} state={shown} ready={status === 'ready'} />
       <div hidden={!!(state.review || state.archive || final)}>
         <Lobby room={room} state={state} ready={status === 'ready'} />
       </div>

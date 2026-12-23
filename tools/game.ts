@@ -1,4 +1,5 @@
 // bun tools/game.ts [--allies=0|1] [--pickup=...] [seed[:recording[:slot]] ...]
+import { loadPhysics } from '../shared/physics/rigid'
 import { GAME_SECONDS, gameStats } from '../src/2023/game'
 import type { GridAgreement } from '../src/2023/agreement'
 import { Traffic } from '../src/2023/traffic'
@@ -10,6 +11,9 @@ import { checkRoute, retryThrow, rejoin, type Recording, type Run } from '../src
 import { resumeSource, retryMiss } from '../src/2023/recovery'
 import { openingTime } from '../src/2023/opening'
 import type { Continuation, Impact } from '../src/2023/contacts'
+
+// Planning runs the physics, so have it ready for whoever imports this.
+await loadPhysics()
 
 export const seeds = [1, 4, 8, 11, 13, 1414, 1416, 2023]
 const pickups = {
@@ -58,11 +62,20 @@ export function encounters(hits: Impact[]) {
 type Delivery = { time: number; placement: Placement; grid?: number }
 export function allianceTotals(deliveries: Delivery[], agreement?: GridAgreement, starts = [0]) {
   const practice = starts.map((start, i) => ({
-    grid: i + 1, start, end: starts[i + 1] ?? GAME_SECONDS, board: new Match(agreement),
-    ownPieces: 0, teammatePieces: 0, ownPoints: 0, teammatePoints: 0,
+    grid: i + 1,
+    start,
+    end: starts[i + 1] ?? GAME_SECONDS,
+    board: new Match(agreement),
+    ownPieces: 0,
+    teammatePieces: 0,
+    ownPoints: 0,
+    teammatePoints: 0,
     fullAt: undefined as number | undefined,
   }))
-  let ownPoints = 0, teammatePoints = 0, links = 0, alliancePieces = 0
+  let ownPoints = 0,
+    teammatePoints = 0,
+    links = 0,
+    alliancePieces = 0
   const teammateTurns = []
   const ownTurns = []
   for (const { time, placement, grid = 1 } of [...deliveries].sort((a, b) => a.time - b.time)) {
@@ -71,7 +84,8 @@ export function allianceTotals(deliveries: Delivery[], agreement?: GridAgreement
     if (!current || time < current.start || time > current.end) throw Error('Invalid practice grid')
     const { board } = current
     const node = idOf(placement)
-    if (!board.canScore(node, placement.teammate?.team)) throw Error('Score outside assigned column')
+    if (!board.canScore(node, placement.teammate?.team))
+      throw Error('Score outside assigned column')
     if (board.scores.has(node)) throw Error('Duplicate score at node ' + node)
     const { total, bonus } = board.gain(placement)
     board.scores.set(node, placement)
@@ -94,7 +108,10 @@ export function allianceTotals(deliveries: Delivery[], agreement?: GridAgreement
     }
   }
   const grids = practice.map(({ board, ...stats }) => ({
-    ...stats, full: board.full, points: board.points, links: board.links,
+    ...stats,
+    full: board.full,
+    points: board.points,
+    links: board.links,
   }))
   return {
     ownPoints,
@@ -126,44 +143,41 @@ export function game(
   const traffic = new Traffic(true, recording, team, teammateScoring)
   const config = { ...defaults, seed, ...pickups[pickup], moveArmWhileDriving }
   const start = startingBase(config)
-  let board = new Match(traffic.agreement)
+  // What counts, and what the next plan may aim for. They differ while a piece
+  // that was just let go is still on its way to rest.
+  let board = new Match(traffic.agreement),
+    open = board
   const deliveries: Delivery[] = []
   const gridStarts = [0]
   let raw = board.auto(config, start)!
   // For paired simulations, hold the recording clock fixed even if an
   // earlier release changes the length of the first planned cycle.
-  const epoch = (traffic.now = startTime ?? openingTime(
-    seed,
-    traffic.replay.at,
-    recording.period,
-    start,
-    traffic.now,
-    raw,
-  ))
+  const epoch = (traffic.now =
+    startTime ?? openingTime(seed, traffic.replay.at, recording.period, start, traffic.now, raw))
   let elapsed = 0,
     retries = 0,
-    fallbackPieces = 0
+    fallbackPieces = 0,
+    fallen = 0
   let initial: Continuation | undefined
   const landings: number[] = []
   const strikes: Impact[] = []
   const turns: number[] = []
   while (elapsed < GAME_SECONDS) {
-    const first = traffic.start(raw, 0, board, true, initial?.camera)
+    const first = traffic.start(raw, 0, open, true, initial?.camera)
     let history!: Recording[]
     const run = checkRoute(
       first,
-      traffic.world(board),
+      traffic.world(open),
       0,
       true,
       (data) => (history = data),
       initial,
-      board,
+      open,
     )
     const p = run.plan
     const failed = p.lostThrow || p.missed || run.impacts?.aligned === false
     let handoff = failed ? p.total : launchTime(p)
-    if (handoff < p.total && board.withTeammates(p, handoff).remaining <= 1)
-      handoff = p.total
+    if (handoff < p.total && board.at(p, handoff).remaining <= 1) handoff = p.total
     const duration = Math.min(GAME_SECONDS - elapsed, handoff)
     if (!(duration > 0)) throw Error('No simulation time advanced')
     for (const [j, stage] of run.stages.entries()) {
@@ -173,39 +187,39 @@ export function game(
       }
     }
     const grid = gridStarts.length
-    report?.({ grid, elapsed, duration, traffic, raw, board, initial, run, history })
+    report?.({ grid, elapsed, duration, traffic, raw, board: open, initial, run, history })
     // Partners can finish a delivery while 1414 waits, misses, or retries.
     for (const { time, placement } of p.teammateScores ?? [])
       if (time <= duration) deliveries.push({ time: elapsed + time, placement, grid })
     board = board.withTeammates(p, duration)
-    if (!failed) {
-      if (
-        !p.flight.scored ||
-        !Number.isFinite(p.settled) ||
-        !board.canScore(idOf(p.c)) ||
-        board.scores.has(idOf(p.c))
+    // The field counts a piece in whichever run it comes to rest, often after
+    // the robot has already set off for the next one.
+    const { credited, lost } = board.recordLandings(p, duration)
+    for (const gone of lost)
+      deliveries.splice(
+        deliveries.findLastIndex((d) => d.grid === grid && idOf(d.placement) === idOf(gone)),
+        1,
       )
-        throw Error('Invalid delivery')
-      // The next drive can already be underway while the last piece bounces.
-      // Reserving its node cannot count a score beyond the horn.
-      board.record(p)
-      if (elapsed + p.settled <= GAME_SECONDS) {
-        landings.push(elapsed + p.settled)
-        if (p.c.preferredPickup) fallbackPieces++
-        turns.push(idOf(p.c))
-        deliveries.push({ time: elapsed + p.settled, placement: board.scores.get(idOf(p.c))!, grid })
-      }
+    for (const { time, placement } of credited) {
+      landings.push(elapsed + time)
+      turns.push(idOf(placement))
+      deliveries.push({ time: elapsed + time, placement, grid })
+      if (p.c.preferredPickup) fallbackPieces++
     }
+    if (!failed && handoff >= p.total && !p.flight.scored) fallen++
     elapsed += handoff
     if (elapsed >= GAME_SECONDS) break
     // The practice grid is replenished only after our final piece has
     // settled. Keep the match clock, replay, observations and drive alive.
-    if (board.full) {
+    const { full } = board
+    if (full) {
       gridStarts.push(elapsed)
       board = new Match(traffic.agreement)
     }
     traffic.sample(handoff)
-    initial = p.historyAt?.(handoff)
+    const { camera, peers, allies, field } = p.historyAt!(handoff)!
+    initial = { camera, peers, allies, field, clearGrid: full }
+    open = failed ? board : board.projected(p, handoff)
     if (failed) {
       retries++
       raw = p.lostThrow
@@ -214,7 +228,11 @@ export function game(
           ? rejoin(p, board)
           : retryMiss(p)
     } else {
-      raw = board.auto(nextDelivery(resumeSource(p.c)), endBase(p, handoff), departure(p, handoff))!
+      // Whatever was just let go has its node to itself until it settles.
+      const next = nextDelivery(resumeSource(p.c))
+      const from = [endBase(p, handoff), departure(p, handoff)] as const
+      // With every node taken but the last not counted yet, aim for that one again.
+      raw = (open.auto(next, ...from) ?? (open = board).auto(next, ...from))!
     }
   }
   const events = encounters(strikes)
@@ -234,6 +252,7 @@ export function game(
     points: totals.alliancePoints,
     ...totals,
     retries,
+    fallen,
     first: landings[0],
     average: stats.average,
     cycles,

@@ -251,7 +251,9 @@ export function detour(
     choice = { time: view.time, progress: t, goal: 1, passage, knots }
   }
 
-  for (const next of lane === 4 ? [3, 2] : [4, lane === 2 ? 3 : 2]) {
+  const cone = p.c.piece === 'cone' && t >= p.grab
+  const beside = lane === 2 ? 3 : 2
+  for (const next of lane === 4 ? [3, 2] : cone ? [beside] : [4, beside]) {
     // A stationary blocker occupies a passage even if we would not
     // reach it before this forecast expires.
     if (
@@ -262,7 +264,7 @@ export function detour(
       continue
     let path
     try {
-      path = lanePath(from, finish.q, false, next)
+      path = lanePath(from, finish.q, false, next, 0, undefined, cone)
     } catch {
       // The divider can block this entrance from the measured position.
       continue

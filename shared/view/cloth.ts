@@ -78,21 +78,28 @@ function embossed<M extends T.Material>(material: M, name: string, body: string)
   })
 }
 
-// Cordura pulled over pool noodles. Long horizontal sags follow the two
-// noodles, broken up by diagonal pulls between the staples.
+// Cordura stapled over pool noodles. It lies almost flat along each side with a
+// shallow sag between the noodles. Short sharp pleats gather where it turns a
+// corner, and handling leaves faint pale rubs along the top edge.
 export function drape<M extends T.Material>(material: M) {
   return embossed(
     material,
     'drape',
     `
       vec3 p=partPosition;
-      float along=p.x+p.z;
-      vec3 q=vec3(p.x*7.,p.y*34.+1.6*sin(along*9.),p.z*7.);
-      float pull=lumps(q+vec3(0.,along*5.,0.));
-      float crease=1.-abs(2.*lumps(q.yzx*vec3(.8,1.7,1.7)+7.)-1.);
-      float noodles=cos((p.y-.13)*92.);
-      normal=raised(normal,.0062*pull+.0034*crease*crease+.0012*noodles);
-      diffuseColor.rgb*=.8+.2*pull+.08*crease;
+      float along=p.x+p.z, corner=smoothstep(.31,.43,min(abs(p.x),abs(p.z)));
+      // Long soft hollows, with a few short tucks running off at a slant.
+      float sag=lumps(vec3(p.x*6.,p.y*13.,p.z*6.));
+      float slant=p.y*30.+along*5.*sin(along*3.1+2.*sag);
+      float tuck=1.-abs(2.*lumps(vec3(p.x*9.,slant,p.z*9.)+11.)-1.);
+      tuck*=tuck; tuck*=tuck*smoothstep(.45,.75,lumps(p*vec3(4.,9.,4.)+3.));
+      float pleat=1.-abs(2.*lumps(vec3((p.x-p.z)*46.,p.y*9.,along*7.))-1.);
+      float close=1.-smoothstep(1.2,4.5,vViewPosition.z);
+      vec2 yarn=sin(vec2(along,p.y)*5200.);
+      normal=raised(normal,.0050*sag+.0016*tuck+corner*.0019*pleat*pleat
+        +.0008*cos((p.y-.125)*98.)+close*.000035*yarn.x*yarn.y);
+      diffuseColor.rgb*=.90+.14*sag-.10*tuck-.15*corner*(1.-pleat)*(1.-pleat);
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(dot(diffuseColor.rgb,vec3(.33)))+.015,.10*smoothstep(.55,.8,lumps(p*vec3(21.,60.,21.)+5.)));
     `,
   )
 }
@@ -118,15 +125,15 @@ export function bumperCloth(weave: T.Texture, ink: T.Texture | null = null) {
   return drape(
     new T.MeshPhysicalMaterial({
       map: ink,
-      roughness: 0.94,
+      roughness: 0.78,
       bumpMap: weave,
       bumpScale: 0.00036,
       // Dyed nylon only lifts at the silhouette. A strong sheen would wash
       // the alliance colour out under the overhead banks.
-      sheen: 0.22,
+      sheen: 0.3,
       sheenRoughness: 0.7,
       sheenColor: 0x708ddd,
-      specularIntensity: 0.6,
+      specularIntensity: 0.75,
     }),
   )
 }

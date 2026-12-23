@@ -1,10 +1,10 @@
 import { checkRoute } from '../src/2023/rejoin'
 import { expect, test } from 'bun:test'
-import { throwFor } from '../src/2023/cubeThrow'
+import { throwFor } from '../src/2023/rollouts'
 import { nextDelivery, offset } from '../src/2023/variation'
 import { defaults, plan, sourcePoint, laneZ, GRID, BUMPER, type Config } from '../src/2023/motion'
 import { endBase, redirect, Match, departure, nodeInfo, idOf } from '../src/2023/match'
-import { recoverPiece } from '../src/2023/recovery'
+import { retryMiss } from '../src/2023/recovery'
 import { Traffic, pathGap } from '../src/2023/traffic'
 import { zebraMatches } from '../src/2023/zebra'
 import { solve } from '../src/2023/trafficWorker'
@@ -21,10 +21,10 @@ test('the planner waits for the throw even when the wrist starts deployed', () =
     const p = plan(c, req)
     expect(p.missed).toBe(false)
     expect(p.intakeStart - p.feedStart).toBeGreaterThan(p.incoming!.duration)
-    expect(p.sample(p.grab - 0.00001).held).toBe(false)
+    expect(p.sample(p.intakeStart).held).toBe(false)
     const before = p.sample(p.grab - 0.000001),
       after = p.sample(p.grab)
-    expect(after.held).toBe(true)
+    expect(p.sample(p.driveStart).held).toBe(true)
     for (let i = 0; i < 3; i++) expect(after.cargo[i]).toBeCloseTo(before.cargo[i], 4)
     expect(Math.cos(before.cargoYaw - after.cargoYaw)).toBeCloseTo(1, 7)
   }
@@ -41,12 +41,16 @@ test('new throws vary, a replan preserves the active one and a measured miss is 
     const changed = redirect(p, t, { ...config, row: 1 }, 'cycle')!
     expect(changed.sample(0).cargo).toEqual(p.sample(t).cargo)
     expect(changed.sample(0.28).cargo[0]).toBeCloseTo(p.sample(t + 0.28).cargo[0], 8)
-    expect(changed.missed).toBe(false)
     expect(redirect(p, t, { ...config, source: 'high' }, 'cycle')).toBeNull()
-    const miss = plan({ ...config, feedError: i % 2 ? 0.32 : -0.32 }, start)
+    const wide = plan({ ...config, feedError: i % 2 ? 0.32 : -0.32 }, start)
+    const { plan: miss } = checkRoute(wide, () => [], 0, true)
     expect(miss.missed).toBe(true)
-    const pickup = plan(recoverPiece(miss), { mode: 'cycle', ...endBase(miss) })
-    expect(pickup.incoming).toBeUndefined()
+    const command = retryMiss(miss)
+    const memory = miss.historyAt!(miss.total)
+    const pickup = checkRoute(command, () => [], 0, true, undefined, memory).plan
+    // The very cube that got away, from where it lies now.
+    expect(command.incoming).toBeUndefined()
+    expect(pickup.pieces!.piece.id).toBe(miss.pieces!.piece.id)
     expect(pickup.sample(0).cargo).toEqual(miss.sample(miss.total).cargo)
     expect(pickup.missed).toBe(false)
     expect(pickup.flight.scored).toBe(true)
@@ -117,7 +121,7 @@ test('later traffic cannot change the departure assignment at the SF5 chute', ()
   const run = checkRoute(p, tr.world())
   expect(run.impacts?.aligned).toBeTrue()
   expect(run.plan.flight.scored).toBeTrue()
-  expect(run.plan.sample(run.plan.grab).held).toBeTrue()
+  expect(run.plan.sample(run.plan.driveStart).held).toBeTrue()
 }, 15000)
 
 test('with only cone nodes left Auto reacts to traffic on the requested route', () => {

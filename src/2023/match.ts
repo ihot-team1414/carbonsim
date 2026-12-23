@@ -11,10 +11,9 @@ import {
   DRIVE_ACCEL,
   defaults,
   nearest,
-  target,
   matches,
   thrown,
-  timedThrow,
+  windUp,
   minReach,
   plan,
   GRID,
@@ -29,6 +28,7 @@ import {
   type Pose,
   type Request,
 } from './motion'
+import { landings, passAt } from './handling'
 import type { Base } from './physics'
 
 type Node = Pick<Config, 'row' | 'col' | 'section'>
@@ -76,7 +76,6 @@ function driveSeconds(a: Base, b: Base, passage: Config['passage']) {
   }
 }
 export type Placement = Config & {
-  landing?: { cargo: number[]; roll: number; printFrame?: Plan['printFrame'] }
   teammate?: Omit<AllyPickup, 'piece'>
 }
 export type TeammateScore = { time: number; placement: Placement }
@@ -144,9 +143,11 @@ export class Match {
   }
   record(p: Plan) {
     if (!Number.isFinite(p.settled) || !p.flight.scored) return
-    if (!this.canScore(idOf(p.c)) || this.scores.has(idOf(p.c))) return
-    const { cargo, roll } = p.sample(p.settled)
-    this.scores.set(idOf(p.c), { ...p.c, landing: { cargo, roll, printFrame: p.printFrame } })
+    // The field decides which node a piece is in, whatever the plan was.
+    this.count(p.landed ?? idOf(p.c), p.c)
+  }
+  count(id: number, c: Config) {
+    if (this.canScore(id) && !this.scores.has(id)) this.scores.set(id, { ...c, ...nodeInfo(id) })
   }
   // The chassis stop fixes the column. Both shelves can supply either
   // piece, but a known chute cone or field cube cannot change in transit.
@@ -188,10 +189,32 @@ export class Match {
     }
     if (source === 'high' && (pickup.source === 'shelf-left') !== (piece === 'cone'))
       placement.pickupVariant = 'otherShelf'
-    const v = target(placement)
-    placement.landing = { cargo: [v.x, v.rest, v.z], roll: 0 }
     this.scores.set(idOf(chosen), placement)
     return placement
+  }
+  /** Credit what the field has counted for 1414 by some time in a run, and take
+   *  back what has fallen off. The piece may have been let go in an earlier run. */
+  recordLandings(p: Plan, through: number) {
+    const credited: { time: number; placement: Placement }[] = [],
+      lost: Placement[] = []
+    for (const { time, node, kind, counts } of landings(p, through)) {
+      const mine = this.scores.get(node)
+      if (!counts) {
+        if (mine && !mine.teammate) {
+          this.scores.delete(node)
+          // It may have come and gone within this very run.
+          const just = credited.findIndex((c) => c.placement === mine)
+          if (just >= 0) credited.splice(just, 1)
+          else lost.push(mine)
+        }
+        continue
+      }
+      if (!this.canScore(node) || mine) continue
+      const placement: Placement = { ...p.c, piece: kind, ...nodeInfo(node) }
+      this.scores.set(node, placement)
+      credited.push({ time, placement })
+    }
+    return { credited, lost }
   }
   // A solve includes the whole drive. Only commit the prefix that played,
   // including on a failed attempt or a handoff before 1414's stow ends.
@@ -203,6 +226,12 @@ export class Match {
         this.scores.set(id, placement)
     }
   }
+  /** The board as it stands at some time in a run. */
+  at(p: Plan, through: number) {
+    const board = this.withTeammates(p, through)
+    board.recordLandings(p, through)
+    return board
+  }
   copy() {
     const copy = new Match(this.agreement)
     copy.scores = new Map(this.scores)
@@ -213,11 +242,15 @@ export class Match {
     board.recordTeammates(p, through)
     return board
   }
-  // Reserve the target for the planner without awarding a point before
-  // the free body has actually come to rest.
-  projected(p: Plan, through = 0) {
-    const future = this.withTeammates(p, through)
-    future.record(p)
+  // Reserve the target for the planner without awarding a point before the
+  // piece has come to rest. Until then nobody knows whether it will count.
+  projected(p: Plan, through = p.total) {
+    const future = this.at(p, through)
+    const id = idOf(p.c)
+    // It may have come to rest already, on the floor or in another node.
+    const settled = through >= p.total - 1e-9 && (p.fell || (p.landed ?? id) !== id)
+    if (p.free <= through && !settled && this.canScore(id) && !future.scores.has(id))
+      future.scores.set(id, p.c)
     return future
   }
   // Compare legal next cycles by marginal points per estimated second.
@@ -334,7 +367,7 @@ export function alternatePickupPlan(c: Config, req: Request) {
     alternatePickups(c),
     (other) => {
       const next = plan(other, req)
-      if (!next.missed && next.flight.scored) return next
+      if (next.flight.scored) return next
     },
     // The same barrier can also block this shelf.
     () => true,
@@ -358,25 +391,22 @@ export function autoPickup(c: Config, req: Request) {
     throw error
   }
 }
-export function fromBase(c: Config, base: Base, held = false, printFrame?: Plan['printFrame']) {
-  return plan(c, {
-    mode: held ? 'score' : 'cycle',
-    ...base,
-    printFrame: held ? printFrame : undefined,
-  })
+export function fromBase(c: Config, base: Base, held = false, across?: number) {
+  return plan(c, { mode: held ? 'score' : 'cycle', ...base, across: held ? across : undefined })
 }
 export function endBase(p: Plan, at = p.total): Base {
-  const { q, yaw } = p.sample(at)
+  const { q, yaw } = p.robot(at)
   return { x: q[3], z: q[4], yaw }
 }
 // The piece no longer touches the intake. The driver can back out while it
 // bounces, provided the next path starts at the measured dock with no twist.
+// Whether it will stay on its node is not known yet and must not matter here.
 export function launchTime(p: Plan) {
-  if (!Number.isFinite(p.free) || !p.flight.scored || p.req.roundTrip) return p.total
+  if (!Number.isFinite(p.free) || p.free > p.total || p.req.roundTrip) return p.total
   const t =
     p.c.moveArmWhileDriving === false ? p.stowed : Math.min(p.free + 0.02, p.settled, p.stowed)
-  const s = p.sample(t)
-  const before = p.sample(t - 0.001)
+  const s = p.robot(t)
+  const before = p.robot(t - 0.001)
   if (
     s.speed > 1e-5 ||
     Math.hypot(p.dock[3] - s.q[3], p.dock[4] - s.q[4]) > 1e-5 ||
@@ -395,17 +425,19 @@ export function departure(p: Plan, t: number): Request['brake'] {
   const stow = (observed?.plan ?? p).phases.find((phase) => phase.name === 'Stow')
   const from = observed?.elapsed ?? t
   if (!stow || from < stow.start || from >= stow.end) return
-  const { q, yaw } = p.sample(t)
+  const { q, yaw } = p.robot(t)
+  const left = stow.end - from
   const at = (s: number): Pose => {
-    const joints = stow.at(from + s)
+    const joints = stow.tail?.(left - s) ?? stow.at(from + s)
     return [joints[0], joints[1], joints[2], q[3], q[4]]
   }
   const phase: Phase = {
     ...stow,
     name: 'Retract',
     start: 0,
-    end: stow.end - from,
+    end: left,
     at,
+    tail: undefined,
     yaw: () => yaw,
     speed: () => 0,
   }
@@ -415,7 +447,7 @@ export function departure(p: Plan, t: number): Request['brake'] {
 // progress function starts with derivative one and ends with derivative
 // zero. Reversing the reach on a stopped chassis clears an empty intake.
 function stopBeforeRedirect(p: Plan, t: number): Request['brake'] {
-  const now = p.sample(t)
+  const now = p.robot(t)
   if (p.observedAt) return measuredBrake(p, t, now.held)
   if (!t && p.req.brake) return p.req.brake
   const phase = now.phase
@@ -460,13 +492,13 @@ function stopBeforeRedirect(p: Plan, t: number): Request['brake'] {
     return t + seconds * (u - u ** 3 + 0.5 * u ** 4)
   }
   const finalTime = coast(duration),
-    last = p.sample(finalTime)
+    last = p.robot(finalTime)
   const retreat = reach ? phase : undefined
   const retreatTime = retreat ? retreat.end - retreat.start : 0
   const rest = folded(last.q[3], last.q[4])
   const at = (s: number): Pose => {
     if (s <= duration) {
-      const q = p.sample(coast(Math.max(0, s))).q
+      const q = p.robot(coast(Math.max(0, s))).q
       // Do not begin a cancelled reach just because the previous chassis
       // trajectory decelerated inside the overlapping arm phase.
       return !reach && finalTime > phase.end ? folded(q[3], q[4]) : q
@@ -484,11 +516,11 @@ function stopBeforeRedirect(p: Plan, t: number): Request['brake'] {
     end: duration + retreatTime,
     peak: phase.peak,
     at,
-    yaw: (s) => p.sample(coast(Math.max(0, Math.min(s, duration)))).yaw,
+    yaw: (s) => p.robot(coast(Math.max(0, Math.min(s, duration)))).yaw,
     speed: (s) => {
       if (s >= duration) return 0
       const u = Math.max(0, s / duration)
-      return p.sample(coast(u * duration)).speed * (runOut ? 1 : 1 - u * u * (3 - 2 * u))
+      return p.robot(coast(u * duration)).speed * (runOut ? 1 : 1 - u * u * (3 - 2 * u))
     },
   }
   return { phase: brake, vx, vz, omega: yawRate, final: rest }
@@ -501,7 +533,7 @@ export function redirect(
   automatic = false,
 ): Plan | null {
   if (p.agreement && !new Match(p.agreement).canScore(idOf(c))) return null
-  const state = p.sample(t)
+  const state = p.robot(t)
   // Never swap a piece in the rollers or interrupt a release.
   if (state.held && !sameSource(p.c, c)) return null
   if (
@@ -521,7 +553,7 @@ export function redirect(
   )
     return null
   if (state.held && state.phase.name === 'Deploy') return null
-  const cue = p.queuedAt ?? p.withheld?.cue ?? p.feedStart
+  const cue = p.cue ?? p.feedStart
   // A manual edit can pin a new destination once this pass is known.
   // While the image is pending, defer the same edits for a clear,
   // delayed or missing pass. The player's private clock is not a cue.
@@ -532,18 +564,20 @@ export function redirect(
   const brake = stopBeforeRedirect(p, t)
   const issued = p.observedAt?.(t)
   const observed = issued?.plan ?? p
+  const pass = released ? passAt(p, t) : undefined
   const waiting =
     !released && !state.held && observed.incoming && sameSource(observed.c, c) && t < p.feedStart
+  // The player keeps to the time of the call, even if the drive has lost some.
+  const signal = waiting ? Math.max(0, cue - t) : undefined
   const solve = automatic ? autoPickup : plan
   const next: Plan = solve(c, {
     mode: state.held ? 'score' : mode,
-    printFrame: state.held ? p.printFrame : undefined,
-    throwElapsed: released ? t - p.feedStart : undefined,
+    across: state.held ? p.sample(t).grasp?.position[2] : undefined,
+    throwElapsed: released ? (pass?.age ?? t - p.feedStart) : undefined,
     throwSeed: released || waiting ? observed.req.throwSeed : undefined,
-    signal: waiting
-      ? Math.max(0, timedThrow(observed) ? cue - t : observed.feedStart - (issued?.elapsed ?? t))
-      : undefined,
-    deflection: released ? observed.req.deflection : undefined,
+    signal,
+    winding: (signal !== undefined && signal < windUp) || undefined,
+    deflection: released ? pass?.seen?.flight : undefined,
     x: state.q[3],
     z: state.q[4],
     yaw: state.yaw,

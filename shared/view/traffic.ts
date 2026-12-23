@@ -5,13 +5,20 @@ import type { fieldSurfaces } from './fieldMaterials'
 import { drape } from './cloth'
 type Finish = ReturnType<typeof fieldSurfaces>['fieldMaterial']
 
-type Team = { team: number | string; alliance: 'red' | 'blue'; design?: number }
+export type Team = { team: number | string; alliance: 'red' | 'blue'; design?: number }
 type Pose = { x: number; z: number; yaw: number; vx: number; vz: number }
 export type Point = [x: number, y: number]
 export type XYZ = [x: number, y: number, z: number]
 export const sides = [-1, 1]
 const padFace = 160
 const clothHeight = padFace + 32
+/** Where the number and the stitching sit on a printed cloth, for `loadRobot`. */
+export const clothPrint = {
+  width: 0.82,
+  height: 0.127,
+  depth: 0.084,
+  band: 1 - padFace / clothHeight,
+}
 
 export function along(a: Point, b: Point, t: number): Point {
   return [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]
@@ -42,7 +49,7 @@ function bumperGeometry() {
   return mergeGeometries(pads)
 }
 
-function bumperCloth({ team, alliance }: Team, fieldMaterial: Finish) {
+export function bumperCloth({ team, alliance }: Team, fieldMaterial: Finish) {
   const dye = alliance === 'blue' ? '#10379a' : '#b51526'
   const cloth = drape(fieldMaterial('tape'))
   cloth.name = `${alliance} bumper · ${team}`
@@ -316,12 +323,15 @@ export function practiceTraffic(
     emissiveIntensity: 0.9,
   })
   const pads = bumperGeometry()
+  const cloths: T.Mesh<T.BufferGeometry, T.MeshStandardMaterial>[] = []
   const robots = teams.map((team, i) => {
     const kit = machine((team.design ?? i) % 5, steel, graphite, rubber, amber, fieldMaterial)
     build(kit)
     const robot = kit.finish()
     robot.name = `Team ${team.team} · ${team.alliance}`
-    robot.add(new T.Mesh(pads, bumperCloth(team, fieldMaterial)))
+    const cloth = new T.Mesh(pads, bumperCloth(team, fieldMaterial))
+    cloths.push(cloth)
+    robot.add(cloth)
     robot.traverse((part) => {
       if (!(part instanceof T.Mesh)) return
       part.castShadow = part.receiveShadow = true
@@ -353,7 +363,7 @@ export function practiceTraffic(
       const team = next[i]
       const name = `Team ${team.team} · ${team.alliance}`
       if (robot.name === name) return
-      const pad = robot.children.at(-1)! as T.Mesh<T.BufferGeometry, T.MeshStandardMaterial>
+      const pad = cloths[i]
       pad.material.map?.dispose()
       pad.material.dispose()
       pad.material = bumperCloth(team, fieldMaterial)

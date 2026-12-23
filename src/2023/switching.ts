@@ -3,24 +3,18 @@ import type { Body } from './bumperContact'
 import { timedThrow, type Phase, type Plan } from './motion'
 import { Match, sameAgreement, type AutoTargets } from './match'
 import { BUMPER } from './kinematics'
+import { passAt } from './handling'
 import { weights } from './physics'
 import { Perception } from './perception'
-import { pendingThrow } from './throwTraffic'
 import { checkRoute, playback, type Run } from './rejoin'
 
 // Changing the field or the assist switch invalidates all unplayed
 // decisions. Keep the issued command on its local clock and the measured
-// prefix on the scrub clock, including a throw that has already left.
+// prefix on the scrub clock. The pieces carry on in the same world.
 function remaining(p: Plan, cursor: number, replacement?: Plan): Plan {
   const observed = p.observedAt?.(cursor)
   const base = replacement ?? observed?.plan ?? p
-  const progress = observed?.arm ?? observed?.elapsed ?? cursor
-  // If a late chute call held the arm at the roller mouth, preserve
-  // that pose and the elapsed gravity slide independently.
-  const from =
-    !base.incoming && base.c.source === 'low' && cursor < p.grab && progress >= base.feedStart
-      ? Math.min(progress, base.feedStart + Math.max(0, cursor - p.feedStart))
-      : progress
+  const from = observed?.arm ?? observed?.elapsed ?? cursor
   const shift = (s: Phase): Phase => ({
     ...s,
     start: Math.max(0, s.start - from),
@@ -38,73 +32,55 @@ function remaining(p: Plan, cursor: number, replacement?: Plan): Plan {
     if (played >= cursor) offsets.set(local, nominal)
     return local
   }
-  // A player's cue is on the simulation clock, even if the previous
-  // recording held the chassis before release. Keep just the time left.
+  // The robot goes by its own call and by what it has seen. A cube that the
+  // player has quietly thrown late is in the world, not in this command.
+  const pass = passAt(p, cursor)
   const timed = timedThrow(base) && Number.isFinite(base.feedStart)
-  // The nominal command keeps the agreed cue until the camera confirms
-  // another clock. The player's actual release travels in physical history.
-  const cue = p.queuedAt ?? p.withheld?.cue ?? p.feedStart
-  const searching = base.lostThrow && base.feedStart === Infinity
-  const feedStart = searching ? Infinity : timed
-    ? ((p.sightedAt ?? Infinity) <= cursor ? p.feedStart : cue) - cursor
-    : event(p.feedStart, base.feedStart)
-  const slideStart = base.unclaimed && feedStart <= 0 && cursor < p.grab
-    ? (base.slideStart ?? base.feedStart) - from
-    : undefined
-  const release = base.incoming && feedStart <= 0
-  const capture = base.capture
+  const feedStart = pass && timed ? -pass.age : event(p.feedStart, base.feedStart)
+  const called = pass && timed && pass.age >= 0
   const brake = base.req.brake
   const original = (t: number) => offsets.get(t) ?? t + from
-  const cargoTime = (t: number) =>
-    (release || timed) && original(t) < base.intakeStart
-      ? Math.min(base.intakeStart, t - feedStart + base.feedStart)
-      : original(t)
+  function robot(t: number) {
+    // The dynamics stencil also needs the incoming joint velocity at
+    // the cut. Clamping a lookback to the first pose invents a stop.
+    const s = base.robot(t < 0 ? original(t) : Math.max(from, original(t)))
+    return { ...s, phase: phases[rest.indexOf(s.phase)] ?? phases[0] }
+  }
+  const at = (time: number) => event(time, time)
   return {
     ...base,
-    withheld: undefined,
-    queuedAt: undefined,
     agreement: p.agreement,
     teammateScores: undefined,
     alliesAt: undefined,
+    cue: undefined,
+    sightedAt: undefined,
+    landed: undefined,
+    pieces: undefined,
+    follow: p.pieces?.piece.id,
     phases,
     req: {
       ...base.req,
-      signal: timed && !release ? feedStart : base.req.signal,
-      throwElapsed: release ? -feedStart : undefined,
+      signal: timed && !called ? feedStart : base.req.signal,
+      throwElapsed: called ? pass.age : undefined,
+      deflection: pass?.seen?.flight ?? base.req.deflection,
       brake: brake && brake.phase.end > from ? { ...brake, phase: shift(brake.phase) } : undefined,
     },
     feedStart,
-    slideStart,
-    initial: p.sample(cursor).q,
-    intakeStart: slideStart === undefined ? event(p.intakeStart, base.intakeStart) : base.intakeStart - from,
+    initial: p.robot(cursor).q,
+    intakeStart: event(p.intakeStart, base.intakeStart),
+    reachStart: base.reachStart - from,
+    bottom: base.bottom - from,
     grab: event(p.grab, base.grab),
     drop: event(p.drop, base.drop),
     deploy: event(p.deploy, base.deploy),
     driveStart: event(p.driveStart, base.driveStart),
     free: event(p.free, base.free),
     stowed: event(p.stowed, base.stowed),
-    settled: event(p.settled, base.settled),
+    settled: p.settled <= cursor ? p.settled - cursor : at(base.settled),
     total: base.total - from,
-    capture: capture && {
-      ...capture,
-      contact: event(p.capture?.contact ?? Infinity, capture.contact),
-      drop: capture.drop - from,
-      impact: capture.impact - from,
-      settled: capture.settled - from,
-      at: (t, q, yaw, touch) => capture.at(cargoTime(t), q, yaw, touch === undefined ? undefined : touch + from),
-    },
-    sample(t) {
-      // The dynamics stencil also needs the incoming joint velocity at
-      // the cut. Clamping a lookback to the first pose invents a stop.
-      const arm = t < 0 ? original(t) : Math.max(progress, original(t))
-      const s = base.sample(arm)
-      s.phase = phases[rest.indexOf(s.phase)] ?? phases[0]
-      if (cargoTime(t) !== arm) {
-        const { cargo, bank, roll, face, cargoYaw, rollerAngle } = base.sample(cargoTime(t))
-        Object.assign(s, { cargo, bank, roll, face, cargoYaw, rollerAngle })
-      }
-      return s
-    },
+    expected: (t) => base.expected(original(t)),
+    robot,
+    sample: (t) => ({ ...base.sample(original(t)), ...robot(t) }),
     forces: (t) => base.forces(original(t)),
   }
 }
@@ -113,8 +89,8 @@ function measured(p: Plan, t: number, twist = p.observedAt?.(t, true).twist): Bo
   // Restored plans retain the measured twist even without a separate
   // contact tape. Estimate it only for paths without that reading.
   const h = Math.min(t, 0.001)
-  const s = p.sample(t),
-    a = p.sample(t - h)
+  const s = p.robot(t),
+    a = p.robot(t - h)
   const delta = s.yaw - a.yaw
   return {
     x: s.q[3],
@@ -146,8 +122,8 @@ export function switchField(
   // Replacing the lineup discards peer identities, not the camera phase.
   const camera = prior?.camera ?? new Perception(p.c.seed).memory(memory?.camera.elapsed ?? cursor)
   const clocks = p.observedAt?.(cursor)
-  const previousArm = base.slideStart !== undefined ? p.observedAt?.(cursor - 1 / 180)?.arm : undefined
   const suffix: AllianceWorld = (t) => world(cursor + t)
+  suffix.robots = world.robots
   // A field switch cannot rewrite an issued command. The next delivery
   // adopts the new agreement. Do not apply a different lineup's visits
   // to this board, or manufacture a pickup from a disabled interval.
@@ -164,28 +140,6 @@ export function switchField(
       agreement: p.agreement,
       board: played(world.alliance.board ?? (targets === 'pickup' ? undefined : targets)),
     }
-  // Only the collision solver may replay earlier impulses. A measured
-  // pocket starts partway through a flight, so it cannot be regenerated
-  // from the release seed even if there are earlier bumper samples.
-  const flight = base.req.deflection
-  const origin = p.feedStart
-  const cube = pendingThrow(p, cursor)
-  const past = (t: number) => {
-    if (t >= cursor) return
-    const frame = previous?.sample(t)
-    if (frame || !sameRecording || cube?.recheckAt === undefined) return frame
-    // A restored stage can still supply the measured world when the
-    // caller has no separate contact tape. Never sample past the cut.
-    const twist = p.observedAt?.(t, true).twist
-    const peers = twist && p.historyAt?.(t)?.peers
-    if (peers) return { own: measured(p, t, twist), peers }
-  }
-  const replay = flight && origin >= 0 && cursor < p.grab && past(origin) &&
-    flight.data[2 + 2 * flight.hits.length] === 0 &&
-    flight.hits.every((hit) => past(origin + hit.time))
-  // Continue an uninterrupted push from its real origin. Replaying a
-  // measured restart from the release seed would erase the earlier edit.
-  if (sameRecording && replay && cube?.recheckAt !== undefined) cube.pocket = memory?.cube?.pocket
   const run = checkRoute(
     base,
     suffix,
@@ -197,19 +151,15 @@ export function switchField(
       peers: prior?.peers ?? [],
       allies: suffix.alliance && prior?.allies,
       own,
-      armRate: previousArm === undefined || clocks?.arm === undefined ? undefined : (clocks.arm - previousArm) * 180,
       lead:
         clocks?.drive !== undefined && clocks?.arm !== undefined
           ? clocks.drive - clocks.arm
           : undefined,
-      cube,
+      field: memory?.field,
     },
     activeTargets,
-    replay ? (age) => {
-      const frame = past(origin + age)
-      return frame ? [...frame.peers, frame.own] : []
-    } : undefined,
   )
+  const cut = previous?.sample(cursor)
   const prefix: Plan = {
     ...p,
     teammateScores: p.teammateScores?.filter((event) => event.time <= cursor),
@@ -218,15 +168,27 @@ export function switchField(
       .filter((s) => s.start < cursor)
       .map((s) => ({ ...s, end: Math.min(cursor, s.end) })),
   }
+  const [first] = run.stages
+  // Hits belong to the robots of their own recording.
+  const past = !sameRecording &&
+    previous && {
+      first: undefined,
+      last: undefined,
+      sample(t: number) {
+        const frame = previous.sample(t)
+        return frame && { ...frame, last: undefined }
+      },
+    }
+  const response = previous && cut ? { ...previous, ...past, news: undefined } : first.response
   const result = playback([
-    { start: 0, plan: prefix, command: p, response: sameRecording ? previous : undefined },
+    { start: 0, plan: prefix, command: p, response },
     ...run.stages.map((s) => ({ ...s, start: cursor + s.start })),
-  ], p.historyAt?.(0)?.cube?.ready)
+  ])
   // Preserve the measured tape for earlier scrubs, including older
   // switches. A collision on a different recording must not appear as
   // the last hit of a robot in the new lineup.
   const next = result.impacts
-  if (previous && next && !sameRecording)
+  if (previous && !sameRecording)
     result.impacts = {
       ...next,
       sample: (t) => (t < cursor ? previous : next).sample(t),

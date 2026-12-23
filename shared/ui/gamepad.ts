@@ -53,6 +53,8 @@ export class SoloPad {
   private previous = 0
   private buttons = 0
   private edges = 0
+  /** Up and down on the stick that turns the robot, which driving leaves free. */
+  spare = 0
   poll(active: boolean) {
     const pads = connectedPads()
     const pad =
@@ -71,6 +73,8 @@ export class SoloPad {
     this.buttons = enabled ? buttons : 0
     this.edges = this.buttons & ~this.previous
     this.previous = buttons
+    const turning = preferences.read().translation === 'left' ? 2 : 0
+    this.spare = enabled ? (pad.axes[turning + 1] ?? 0) : 0
     return enabled ? sticks(pad.axes, preferences.read()) : undefined
   }
   down(index: number) {

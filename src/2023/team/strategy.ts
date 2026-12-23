@@ -1,14 +1,17 @@
-import { nodeInfo, type Match } from '../match'
-import type { Piece } from '../motion'
+import type { Piece } from '../kinematics'
+import type { Grid } from './grid'
 import type { Call } from './coach'
-import type { Cargo } from './feeds'
 import type { Pickup } from './nextPiece'
 import type { Robot } from './game'
-import { dock, reflect } from './alignment'
+import { dock, reflect, type Loose } from './alignment'
 
 type Request = { piece: Piece; id: number; pickup: Pickup }
 export function samePickup(a: Pickup | undefined, b: Pickup) {
-  return a?.piece === b.piece && a.source === b.source && a.x === b.x && a.z === b.z
+  if (a?.piece !== b.piece || a.source !== b.source) return false
+  // The same piece, even if somebody nudged it since.
+  return a.item !== undefined && b.item !== undefined
+    ? a.item === b.item
+    : a.x === b.x && a.z === b.z
 }
 
 // Remember the requested cycle independently of the gripper. The driver
@@ -23,8 +26,8 @@ export class DrivePlan {
     i: number,
     robots: Robot[],
     calls: (Call | null)[],
-    grid: Match,
-    floor: Cargo[],
+    grid: Grid,
+    floor: readonly Loose[],
     now: number,
     remaining: number,
     approaching: boolean,
@@ -55,7 +58,7 @@ export class DrivePlan {
     if (wanted) {
       const { piece, id, pickup } = wanted
       const age = held ? now - (this.intake ?? now) : 0
-      const gain = grid.gain(nodeInfo(id))
+      const gain = grid.gain(id)
       const link = gain.bonus > 0
       // A loaded teammate's next-cycle forecast isn't a claim on this
       // pickup. Only yield the piece to someone collecting it right now.
@@ -67,9 +70,7 @@ export class DrivePlan {
           (!ally.held && !c.pending && pickup.source === 'floor' && samePickup(c.pickup, pickup))
         )
       })
-      const available =
-        pickup.source !== 'floor' ||
-        floor.some((p) => p.piece === piece && p.x === pickup.x && p.z === pickup.z)
+      const available = pickup.source !== 'floor' || floor.some((p) => p.id === pickup.item)
       const returning =
         dock - reflect(b.x, i) < 1.75 ||
         b.task === 'high' ||

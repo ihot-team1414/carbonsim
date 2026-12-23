@@ -17,7 +17,7 @@ import {
   TabsTrigger,
 } from '../../../../shared/ui/components'
 import { duration, names } from '../../team/game'
-import type { Result, Stint } from '../../team/recording'
+import { standing, type Result, type Stint } from '../../team/recording'
 import { listMatches, online, replayLink } from './matchStore'
 import type { Review, Room, RoomState } from './room'
 import { Driving } from './Driving'
@@ -247,6 +247,8 @@ function ReviewStats({ room, review, followed }: { room: Room; review: Review; f
     room.patch({ followed: i, camera: 'follow' })
     room.playback({ time: t, playing: false })
   }
+  // A piece can be knocked out of its node again. Then its points went with it.
+  const stood = new Set(standing(review.tape))
   return (
     <Tabs defaultValue="players">
       <TabsList aria-label="Match analysis">
@@ -268,7 +270,8 @@ function ReviewStats({ room, review, followed }: { room: Room; review: Review; f
               <Piece kind={p.piece} />
               {p.piece}
             </span>{' '}
-            +{p.points}
+            {stood.has(p) ? '+' + p.points : <s>+{p.points}</s>}
+            {!stood.has(p) && ' fell out'}
           </Button>
         ))}
         {!review.tape.plays.length && <p>No placements</p>}

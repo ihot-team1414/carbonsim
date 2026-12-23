@@ -49,7 +49,7 @@ export function pathCost(next: Plan, view: Estimate, until = next.drop, retry?: 
   const parked = view.tracks.filter((b) => hypot(b.vx, b.vz) < 0.55)
   for (let i = 0; i <= Math.ceil(until / 0.05); i++) {
     const t = 0.05 * i
-    const { q, yaw, phase } = next.sample(t)
+    const { q, yaw, phase } = next.robot(t)
     const own = { x: q[3], z: q[4], yaw }
     if (!plannedBumperClear(q, yaw, phase, -1e-7)) return Infinity
     const peers = t > horizon ? parked : view.predict(view.time + t)
@@ -64,7 +64,7 @@ export function pathCost(next: Plan, view: Estimate, until = next.drop, retry?: 
         // On a retry, the measured brake may already carry us into a
         // crossing common to every feed. Reject any worse approach.
         if (!retry) return Infinity
-        const prior = retry.sample(t)
+        const prior = retry.robot(t)
         const oldGap = clearance({ x: prior.q[3], z: prior.q[4], yaw: prior.yaw }, b)
         if (gap < oldGap - 0.02) return Infinity
       }

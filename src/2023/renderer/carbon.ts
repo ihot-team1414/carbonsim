@@ -1,25 +1,12 @@
 import type * as T from 'three'
 import { H, L1, L2, STEP, GRID, HIGH_X, HIGH_Z, LOW_X, LOW_Z, CONE_Z, CUBE_Z } from '../motion'
 import { staticShadows } from '../../../shared/view/shadows'
-import {
-  group,
-  physical,
-  box,
-  cylinder,
-  batch,
-  shadow,
-  steel,
-  black,
-  blue,
-  assembly,
-} from './model'
+import { group, physical, box, cylinder, batch, steel, black, blue, assembly } from './model'
 import { createField } from './field'
 import { gamePiece } from './gamePiece'
 export function gridDetails(g: T.Group) {
   const tape = physical(0x1d4489, 0, 0.68)
   const mat = physical(0x5a6470, 0.11, 0.96)
-  const s = shadow(g, 2.34, 2.65, 0.36, 0.003)
-  s.position.x = 0.728
   batch(g, (parts) => {
     box(parts, tape, -0.024, 0.002, 0, 0.051, 0.003, 3 * STEP)
     for (let i = -1; i < 2; i++) {
@@ -63,8 +50,6 @@ export function carbonRig(scene: T.Scene) {
     box(parts, blue, 0.02, 0.683, 0, 0.035, 0.024, 0.585, 0.006)
   })
   for (const z of [0, 1.654]) box(high, blue, -0.013, 0.928, z, 0.026, 0.027, 0.353, 0.004)
-  shadow(high, 1.46, 3.34, 0.3).position.set(-0.242, 0.005, 0.794)
-  shadow(low, 1.46, 3.19, 0.3).position.set(-0.25, 0.005, -0.92)
   return { base, mount, upper, lower, hand, field, high, low, robot }
 }
 export function shelfStock(high: T.Group) {

@@ -1,5 +1,43 @@
 Arm Lab
 Robot geometry derived from the supplied Final Robot Assembly.
+
+Opponent robots are simplified from CAD that these FIRST Robotics Competition teams
+published for the 2023 season, and are used with permission. The designs, names and
+numbers belong to the teams, who have not reviewed or endorsed this simulator.
+Team 125, The Nutrons, Duality
+https://www.chiefdelphi.com/t/frc125-the-nutrons-2023-code-and-cad-release/438641
+Team 695, Bison Robotics, Goldmodule
+https://www.chiefdelphi.com/t/bison-robotics-team-695-cad-code-release/446357
+Team 971, Spartan Robotics, DoffLE
+https://www.spartanrobotics.org/cad
+Team 1561, Robo Ducks, Duck N' Cover V2
+https://www.chiefdelphi.com/t/1561-cad-release-and-season-overview/436896
+Team 1727, REX, Incline
+https://cad.onshape.com/documents/ac9e5990fe4a758a1c5636ea/w/11d95f4e109fe5600879e51b
+Team 2614, MARS, MARVIN XVI
+https://www.chiefdelphi.com/t/team-2614-mountaineer-area-robotics-2023-charged-up-cad-and-code-release/447504
+Team 2910, Jack in the Bot, Phantom
+https://www.chiefdelphi.com/t/2910-cad-and-tech-binder-release-2023/436653
+Team 2930, Sonic Squirrels, Rober
+https://www.chiefdelphi.com/t/frc-2930-2023-charged-up-cad-and-code-release/438060
+Team 3494, The Quadrangles, AEGEAON
+https://www.chiefdelphi.com/t/3494-frc-2023-charged-up-cad-release/447514
+Team 6036, Peninsula Robotics, Dum-E
+https://www.chiefdelphi.com/t/6036-peninsula-robotics-cad-release-2023/436345
+
+Surface photographs and the hall panorama are derived from CC0 1.0 (public domain) assets.
+They were cropped, regraded, mirrored and packed for this simulator.
+Hall roof, from "Hangar Interior", Poly Haven, https://polyhaven.com/a/hangar_interior
+Venue floor, from "Hangar Concrete Floor", Poly Haven, https://polyhaven.com/a/hangar_concrete_floor
+Carpet pile, from "Carpet 012", ambientCG, https://ambientcg.com/a/Carpet012
+Clear panels, from "Scratches 002", "Scratches 003" and "Smear 001", ambientCG,
+https://ambientcg.com/a/Scratches002 https://ambientcg.com/a/Scratches003 https://ambientcg.com/a/Smear001
+Aluminium, from "Metal 009" and "Scratches 001", ambientCG,
+https://ambientcg.com/a/Metal009 https://ambientcg.com/a/Scratches001
+Tread plate, from "Diamond Plate 008 C", ambientCG, https://ambientcg.com/a/DiamondPlate008C
+https://creativecommons.org/publicdomain/zero/1.0/
+Drape, carpet wear, charge station wear and baked light were generated for this project.
+
 Field geometry derived from the official FIRST 2023 CHARGED UP field model.
 https://www.firstinspires.org/resource-library/frc/archived-game-documentation#2023
 Drive gearing and nominal speed follow Swerve Drive Specialties MK5 R2 with NEO motors.
@@ -750,3 +788,16 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+@dimforge/rapier3d-deterministic-compat (rigid body solver)
+
+Copyright 2020 Dimforge EURL
+
+Licensed under the Apache License, Version 2.0. The full text of that license
+is included above under class-variance-authority. You may also obtain a copy at
+http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software distributed
+under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
+CONDITIONS OF ANY KIND, either express or implied. See the License for the
+specific language governing permissions and limitations under the License.

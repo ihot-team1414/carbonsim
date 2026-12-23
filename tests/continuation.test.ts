@@ -58,6 +58,7 @@ test('an early worker handoff reconstructs the remaining stow exactly', () => {
     id: 1,
     config: p.c,
     base,
+    traffic: true,
     recording: tr.replay.match.match,
     replace: tr.replay.replace,
     epoch: tr.now,

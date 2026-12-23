@@ -4,6 +4,7 @@ import { DriveRibbon, speedColor, Trails, objectCenter } from '../src/2023/rende
 import {
   plan,
   defaults,
+  fk,
   folded,
   GRID,
   BUMPER,
@@ -16,7 +17,12 @@ import {
 import { stations, terrainHeight, terrainPose, maxTilt } from '../src/2023/terrain'
 import { Match, nodeInfo, redirect } from '../src/2023/match'
 import { Driver } from '../src/2023/drive'
-import { contactReplay, observedDrive, restoreContact, type ContactData } from '../src/2023/contacts'
+import {
+  contactReplay,
+  observedDrive,
+  restoreContact,
+  type ContactData,
+} from '../src/2023/contacts'
 import { revise } from '../src/2023/rolling'
 import { interval, type Intent } from '../src/2023/passing'
 import { decisionPeriod } from '../src/2023/perception'
@@ -37,10 +43,10 @@ test('speed colors run from cyan through mint, yellow and orange to red', () => 
 test('shaft speed is independent of the path color, which follows chassis translation', () => {
   const driver = new Driver()
   for (let n = 0; n < 100; n++) driver.step(defaults, new Set(['KeyQ']), 0.01)
-  expect(driver.sample(defaults).speed).toBeCloseTo(0, 7)
+  expect(driver.sample().speed).toBeCloseTo(0, 7)
   expect(driver.wheels[0].rpm).toBeGreaterThan(0)
   for (let n = 0; n < 100; n++) driver.step(defaults, new Set(['KeyS', 'ShiftLeft']), 0.01)
-  expect(driver.sample(defaults).speed).toBeCloseTo(0.4, 7)
+  expect(driver.sample().speed).toBeCloseTo(0.4, 7)
   const p = plan({ ...defaults, section: 1, lateral: -0.0508 })
   for (const ph of p.phases) {
     for (const fraction of [0.04, 0.23, 0.5, 0.6, 0.93]) {
@@ -274,7 +280,7 @@ test('a command keeps live history visible, and previews and reduced motion show
   const driver = new Driver()
   for (const x of [-0.96, 0]) {
     driver.pose = { x, z: 0, yaw: 0 }
-    trails.record(driver.sample(defaults), defaults.piece, x + 1)
+    trails.record(driver.sample(), defaults.piece, x + 1)
   }
   trails.plan(p, false)
   trails.show(true, false, true, true, false, 0, true)
@@ -365,7 +371,9 @@ function landing(mesh: Mesh) {
 }
 
 test('a correction moves one strip in place while the wheels and piece follow the new motion', () => {
-  const score = plan({ ...defaults, passage: 'station' }, { mode: 'score', x: -6, z: 0, yaw: 0 })
+  // A cube, because the bumps of the deck can shake a cone loose.
+  const c = { ...defaults, piece: 'cube', col: 1, passage: 'station' } as const
+  const score = plan(c, { mode: 'score', x: -6, z: 0, yaw: 0 })
   // End this test segment in motion so the cap has a measurable velocity.
   const p = {
     ...score,
@@ -479,7 +487,7 @@ test('an unseen revision hands the corrected endpoint and the original history b
   const driver = new Driver()
   for (const x of [-0.96, 0]) {
     driver.pose = { x, z: 0, yaw: 0 }
-    trails.record(driver.sample(defaults), p.c.piece, x + 1)
+    trails.record(driver.sample(), p.c.piece, x + 1)
   }
   trails.plan(p, false)
   trails.revise(next, 1.5)
@@ -535,11 +543,19 @@ test('Live fades while idle, follows the empty rollers, and breaks when a cube i
   const { trails, tail, history } = setup()
   const c = { ...defaults, piece: 'cube' as const, col: 1 }
   const driver = new Driver()
+  // The game adds where the piece really is. Here it sits right in the hand.
+  const frame = () => {
+    const f = driver.sample()
+    const { x, y } = fk(f.q, 'cube')
+    const out = x - f.q[3]
+    const cargo = [f.q[3] + Math.cos(f.yaw) * out, y, f.q[4] + Math.sin(f.yaw) * out]
+    return { ...f, cargo, cargoYaw: f.yaw, roll: 0, bank: 0 }
+  }
   const show = () => trails.show(true, true, false, true, false, 0)
   driver.pose = { x: 0.4, z: 0, yaw: Math.PI / 2 }
-  trails.record(driver.sample(c), 'cube', 100)
+  trails.record(frame(), 'cube', 100)
   driver.pose.x += 0.2
-  trails.record(driver.sample(c), 'cube', 100.1)
+  trails.record(frame(), 'cube', 100.1)
   show()
   expect(history.visible).toBe(true)
   expect(head(tail).x).toBeCloseTo(0.6, 5)
@@ -547,11 +563,11 @@ test('Live fades while idle, follows the empty rollers, and breaks when a cube i
   const count = g.drawRange.count
   expect(count).toBeGreaterThan(0)
   driver.held = true
-  trails.record(driver.sample(c), 'cube', 100.2)
+  trails.record(frame(), 'cube', 100.2)
   show()
   expect(g.drawRange.count).toBe(count)
   driver.pose.z += 0.2
-  const f = driver.sample(c)
+  const f = frame()
   trails.record(f, 'cube', 100.3)
   show()
   expect(head(tail).distanceTo(objectCenter(f, 'cube'))).toBeLessThan(1e-5)
@@ -640,6 +656,9 @@ test('rewinding an observed pass clears the later steering and restores the orig
   expect(strip(a.out)).toEqual(early)
 })
 
+// What the drive solver measured, for a stage whose plan is under test.
+const driven = (p: Plan) => observedDrive(p, () => [])
+
 test('an observed scoring splice replaces the abandoned lane on the exact command frame', () => {
   // The last two commands on the SF12 divider pass targeted nodes 11 and
   // 26, 3.35 m apart. Exercise the same playback splice between render ticks.
@@ -650,8 +669,8 @@ test('an observed scoring splice replaces the abandoned lane on the exact comman
   const cut = 1.537
   const next = redirect(first, cut, { ...first.c, ...nodeInfo(26) }, 'score')!
   const p = playback([
-    { start: 0, command: first, plan: { ...first, total: cut }, response: undefined },
-    { start: cut, command: next, plan: next, response: undefined },
+    { start: 0, command: first, plan: { ...first, total: cut }, response: driven(first) },
+    { start: cut, command: next, plan: next, response: driven(next) },
   ]).plan
   const a = setup(),
     b = setup()
@@ -782,7 +801,8 @@ test('a local steering trial advances continuously through a knot and cannot mov
 })
 
 test('a shove cannot draw a connector back to the requested lane or erase measured motion', () => {
-  const raw = new Match().auto(defaults, startingBase(defaults))!
+  const c = { ...defaults, seed: 0 }
+  const raw = new Match().auto(c, startingBase(c))!
   const traffic = new Traffic(true, zebraMatches[6])
   const p = contactReplay(raw, traffic.world())!.plan
   let t = 0,
@@ -906,7 +926,7 @@ test('a clear steering packet ending midway over the assigned ramp keeps the iss
 
 test('an issued change of passage shows the real deck crossing immediately, including worker seeks', () => {
   const p = plan(
-    { ...defaults, seed: 1414, row: 0, section: 1, col: 2 },
+    { ...defaults, seed: 1414, row: 0, section: 1, piece: 'cube', col: 1 },
     { mode: 'score', x: -8.4, z: 2.13, yaw: 0 },
   )
   const station = stations[0]
@@ -949,19 +969,38 @@ test('an issued change of passage shows the real deck crossing immediately, incl
 
 test('assisted recovery keeps the issued tip through 32 mm of slip, including packed reverse seeks', () => {
   const raw = plan(defaults, { mode: 'score', x: -6, z: 0, yaw: 0 })
-  const from = 0.82, h = 1 / 180
+  const from = 0.82,
+    h = 1 / 180
   const { q, yaw } = raw.sample(from)
-  const a = raw.sample(from - 0.001).q, b = raw.sample(from + 0.001).q
+  const a = raw.sample(from - 0.001).q,
+    b = raw.sample(from + 0.001).q
   const own = {
-    x: q[3], z: q[4] + 0.034, yaw, omega: 0, half: BUMPER, mass: 58,
-    vx: (b[3] - a[3]) / 0.002, vz: (b[4] - a[4]) / 0.002,
+    x: q[3],
+    z: q[4] + 0.034,
+    yaw,
+    omega: 0,
+    half: BUMPER,
+    mass: 58,
+    vx: (b[3] - a[3]) / 0.002,
+    vz: (b[4] - a[4]) / 0.002,
   }
   let data!: ContactData
-  const result = observedDrive(raw, () => [], from, true, (d) => (data = d), {
-    own, peers: [], camera: { seed: 1414, elapsed: 0, frames: [] },
-  }, from + 0.25)!
+  const result = observedDrive(
+    raw,
+    () => [],
+    from,
+    true,
+    (d) => (data = d),
+    {
+      own,
+      peers: [],
+      camera: { seed: 1414, elapsed: 0, frames: [] },
+    },
+    from + 0.25,
+  )!
   const copy = restoreContact(raw, unpackContact(structuredClone(packContact(data))))
-  const live = setup(), replay = setup()
+  const live = setup(),
+    replay = setup()
   live.trails.plan(result.plan, false)
   replay.trails.plan(copy.plan, false)
   const at = (scene: typeof live, t: number, animate: boolean) => {
@@ -1026,24 +1065,31 @@ test('the issued wheel request brakes on the command tick and can slide only alo
   const cut = 0.5
   const { trails, out } = setup()
   const drive = (x: number, vz: number) => {
-    trails.plan({
-      ...p,
-      sample(t) {
-        const s = p.sample(t)
-        const q: Pose = [...s.q]
-        q[3] = x + 2.9 * Math.min(t - cut, 0)
-        q[4] = vz * Math.min(t - cut, 0)
-        return { ...s, q, yaw: 0, speed: Math.hypot(2.9, vz) }
+    trails.plan(
+      {
+        ...p,
+        sample(t) {
+          const s = p.sample(t)
+          const q: Pose = [...s.q]
+          q[3] = x + 2.9 * Math.min(t - cut, 0)
+          q[4] = vz * Math.min(t - cut, 0)
+          return { ...s, q, yaw: 0, speed: Math.hypot(2.9, vz) }
+        },
+        observedAt: (t) => ({
+          plan: p,
+          elapsed: t,
+          drive: t,
+          twist: { vx: 2.9, vz, omega: 0 },
+          wheelRequest: { vx: t < cut || vz ? 2 : -1.65, vz },
+        }),
       },
-      observedAt: (t) => ({
-        plan: p, elapsed: t, drive: t, twist: { vx: 2.9, vz, omega: 0 },
-        wheelRequest: { vx: t < cut || vz ? 2 : -1.65, vz },
-      }),
-    }, false)
+      false,
+    )
   }
   const draw = (t: number) => {
     trails.show(true, false, true, false, false, t, false)
-    const g = out.geometry, last = (g.drawRange.count / 24 - 4) * 5 + 2
+    const g = out.geometry,
+      last = (g.drawRange.count / 24 - 4) * 5 + 2
     const points = g.getAttribute('position')
     return [points.getX(last), points.getZ(last)]
   }
@@ -1060,24 +1106,42 @@ test('the issued wheel request brakes on the command tick and can slide only alo
 
 test('a joined replay selects the wheel request on the absolute issue tick', () => {
   const raw = plan(defaults, { mode: 'score', x: -6, z: 0, yaw: 0 })
-  const start = 1.291111111111111, h = 1 / 180, at = start + 2 * h
+  const start = 1.291111111111111,
+    h = 1 / 180,
+    at = start + 2 * h
   expect(at - start).toBeLessThan(2 * h)
   const own = { x: -6, z: 0, yaw: 0, vx: 0, vz: 0, omega: 0, mass: 58, half: BUMPER }
+  const { tape, time } = raw.recorded(0)
   const data: ContactData = {
-    start: 0, from: 0, maxOffset: 0, unaligned: Infinity,
+    tape,
+    piece: { origin: time, notes: [] },
+    start: 0,
+    from: 0,
+    maxOffset: 0,
+    unaligned: Infinity,
     times: [0, h, 2 * h, 3 * h],
     frames: [0, 1, 2, 3].map(() => ({ own, peers: [], maxOffset: 0 })),
     wheelRequests: new Float64Array([0, 0, 0, 3, 0, -3, 0, -3]),
     trackingErrors: new Float32Array([0, 3, Infinity, 3]),
   }
-  const packed = packContact(structuredClone(data))
-  const copy = unpackContact(structuredClone(packed, {
-    transfer: [packed.samples.buffer, packed.wheelRequests!.buffer, packed.trackingErrors!.buffer],
-  }))
+  const packed = packContact({
+    ...data,
+    wheelRequests: data.wheelRequests!.slice(),
+    trackingErrors: data.trackingErrors!.slice(),
+  })
+  const copy = unpackContact(
+    structuredClone(packed, {
+      transfer: [
+        packed.samples.buffer,
+        packed.wheelRequests!.buffer,
+        packed.trackingErrors!.buffer,
+      ],
+    }),
+  )
   for (const record of [data, copy]) {
     const response = restoreContact(raw, record)
     const p = playback([
-      { start: 0, command: raw, plan: { ...raw, total: start }, response: undefined },
+      { start: 0, command: raw, plan: { ...raw, total: start }, response: driven(raw) },
       { start, command: raw, plan: response.plan, response },
     ]).plan
     const { trails, out } = setup()
@@ -1098,7 +1162,9 @@ test('a tracked braking phase keeps its issued deceleration through a small enco
   const first = plan(defaults, { mode: 'cycle', x: -6, z: 0, yaw: 0 })
   const brake = {
     ...first.phases[0],
-    name: 'Redirect' as const, start: 0, end: 0.6,
+    name: 'Redirect' as const,
+    start: 0,
+    end: 0.6,
     at: (t: number): Pose => [0, 0, 0, -6 + 3 * t - 2.875 * t * t, 0],
     speed: (t: number) => 3 - 5.75 * t,
     yaw: () => 0,
@@ -1107,22 +1173,32 @@ test('a tracked braking phase keeps its issued deceleration through a small enco
   const t = 0.009
   const { trails, out } = setup()
   const draw = (vx?: number, offset = 0, error?: number, intent?: Intent) => {
-    trails.plan({
-      ...first, total: 0.45, req: { ...first.req, mode: 'score' },
-      sample(time) {
-        const q = brake.at(time)
-        q[4] += offset
-        return { ...first.sample(time), q, speed: brake.speed(time), yaw: 0 }
+    trails.plan(
+      {
+        ...first,
+        total: 0.45,
+        req: { ...first.req, mode: 'score' },
+        sample(time) {
+          const q = brake.at(time)
+          q[4] += offset
+          return { ...first.sample(time), q, speed: brake.speed(time), yaw: 0 }
+        },
+        observedAt: (time) => ({
+          plan: issued,
+          elapsed: time,
+          drive: time,
+          twist: { vx: brake.speed(time), vz: 0, omega: 0 },
+          wheelRequest: vx === undefined ? undefined : { vx, vz: 0 },
+          trackingError: error ?? (vx === undefined ? undefined : Math.abs(vx - brake.speed(time))),
+          intent,
+          since: time,
+        }),
       },
-      observedAt: (time) => ({
-        plan: issued, elapsed: time, drive: time, twist: { vx: brake.speed(time), vz: 0, omega: 0 },
-        wheelRequest: vx === undefined ? undefined : { vx, vz: 0 },
-        trackingError: error ?? (vx === undefined ? undefined : Math.abs(vx - brake.speed(time))),
-        intent, since: time,
-      }),
-    }, false)
+      false,
+    )
     trails.show(true, false, true, true, false, t, false)
-    const g = out.geometry, i = (g.drawRange.count / 24 - 4) * 5 + 2
+    const g = out.geometry,
+      i = (g.drawRange.count / 24 - 4) * 5 + 2
     return g.getAttribute('position').getX(i)
   }
   const tracked = brake.speed(1 / 180) + 0.00021
@@ -1134,9 +1210,16 @@ test('a tracked braking phase keeps its issued deceleration through a small enco
   // steering override wins even when its first velocity is identical.
   issued.phases[0] = { ...brake, name: 'To pickup' }
   const intent: Intent = {
-    time: 0, progress: 0, goal: 1,
+    time: 0,
+    progress: 0,
+    goal: 1,
     knots: Array.from({ length: 11 }, (_, i) => ({
-      x: 0, z: 0, vx: 0, vz: 0, t: i * interval, rate: 1,
+      x: 0,
+      z: 0,
+      vx: 0,
+      vz: 0,
+      t: i * interval,
+      rate: 1,
     })),
   }
   const speed = brake.speed(t)
@@ -1158,12 +1241,23 @@ test('a tracked braking phase keeps its issued deceleration through a small enco
 test('a revised pickup can clear a guard on the bumper diagonal without losing the passage', () => {
   const p = plan(defaults, { mode: 'score', x: -6, z: 0, yaw: 0 })
   const station = stations[0]
-  const x = station.x - station.guardHalfLength, z = station.z - station.halfWidth
-  const issue = 0.1, end = 1.1, yaw = Math.PI / 4
+  const x = station.x - station.guardHalfLength,
+    z = station.z - station.halfWidth
+  const issue = 0.1,
+    end = 1.1,
+    yaw = Math.PI / 4
   const intent: Intent = {
-    time: 0, progress: 0, goal: 1, passage: 2,
+    time: 0,
+    progress: 0,
+    goal: 1,
+    passage: 2,
     knots: Array.from({ length: 23 }, (_, i) => ({
-      t: i * interval, rate: 1, x: 0, z: 0, vx: 0, vz: 0,
+      t: i * interval,
+      rate: 1,
+      x: 0,
+      z: 0,
+      vx: 0,
+      vz: 0,
     })),
   }
   // The tucked chassis passes diagonally outside the lower guard. A small
@@ -1174,26 +1268,42 @@ test('a revised pickup can clear a guard on the bumper diagonal without losing t
       return folded(x - distance * Math.SQRT1_2 - u, z - distance * Math.SQRT1_2 + u)
     }
     const phase = {
-      ...p.phases[0], name: 'To pickup', start: 0, end, at, loaded: false,
-      yaw: () => yaw, speed: () => (tilted ? 0.16 : 0.3) * Math.SQRT2,
+      ...p.phases[0],
+      name: 'To pickup',
+      start: 0,
+      end,
+      at,
+      loaded: false,
+      yaw: () => yaw,
+      speed: () => (tilted ? 0.16 : 0.3) * Math.SQRT2,
     }
     const base: Plan = {
-      ...p, req: { mode: 'cycle', x: at(0)[3], z: at(0)[4], yaw }, phases: [phase],
-      grab: end, total: end,
+      ...p,
+      req: { mode: 'cycle', x: at(0)[3], z: at(0)[4], yaw },
+      phases: [phase],
+      grab: end,
+      total: end,
       sample: (t) => ({ ...p.sample(t), q: at(t), phase, yaw, held: false, speed: phase.speed() }),
     }
     const revised = revise(base, [
       { leg: 0, from: issue, until: end, x: 0.05, z: 0.05, reason: 'throw' },
     ])
     const { trails, back } = setup()
-    trails.plan({
-      ...base,
-      observedAt: (t) => ({
-        plan: t < issue ? base : revised, elapsed: t, drive: t, since: t, intent,
-        wheelRequest: override ? { vx: -0.3, vz: 0.3 } : undefined,
-        trackingError: override ? Infinity : undefined,
-      }),
-    }, false)
+    trails.plan(
+      {
+        ...base,
+        observedAt: (t) => ({
+          plan: t < issue ? base : revised,
+          elapsed: t,
+          drive: t,
+          since: t,
+          intent,
+          wheelRequest: override ? { vx: -0.3, vz: 0.3 } : undefined,
+          trackingError: override ? Infinity : undefined,
+        }),
+      },
+      false,
+    )
     return (t: number) => {
       trails.show(true, false, true, true, true, t, false)
       return landing(back).z

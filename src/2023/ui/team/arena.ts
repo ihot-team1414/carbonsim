@@ -1,7 +1,8 @@
 import { regions, type ArenaRoute, type Region } from '../../../../shared/multiplayer/regions'
 import type { Snapshot } from '../../team/session'
 import type { Input } from '../../team/controls'
-import type { Tape } from '../../team/recording'
+import { openTape, type Tape } from '../../team/recording'
+import { reader, unpack, type WireFrame } from '../../team/wire'
 import { DriverPrediction } from '../../team/prediction'
 
 export type NetworkStats = {
@@ -18,6 +19,9 @@ type Update = {
   ack: Record<number, number>
   headings: number[]
   saved: boolean
+}
+type WireUpdate = Omit<Update, 'snapshot'> & {
+  snapshot: Omit<Snapshot, 'frame'> & { frame: WireFrame }
 }
 type Events = {
   update: (player: number, packet: Update) => void
@@ -59,6 +63,8 @@ export class ArenaClient {
   private seq = 0
   private lastSent = 0
   private previous?: Input
+  /** Knows the server's last update, which the next one changes. */
+  private read = this.freshReader()
   readonly stats: NetworkStats
   readonly prediction = new DriverPrediction()
   private storageKey: string
@@ -87,6 +93,9 @@ export class ArenaClient {
     this.connect()
   }
 
+  private freshReader() {
+    return reader<WireUpdate>(() => void this.send({ resync: true }))
+  }
   private connect() {
     const now = performance.now()
     this.deadline ||= now + 14000
@@ -102,6 +111,7 @@ export class ArenaClient {
     this.received = now
     this.lastPing = -Infinity
     this.player = -1
+    this.read = this.freshReader()
     ws.binaryType = 'arraybuffer'
     ws.onopen = () => {
       if (this.socket === ws)
@@ -119,7 +129,8 @@ export class ArenaClient {
       if (data instanceof ArrayBuffer) {
         void new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip')))
           .json()
-          .then(this.events.result)
+          .then((data) => this.events.result(openTape(data)))
+          .catch(() => this.events.status('The recording of this match did not arrive.', false))
         return
       }
       const packet = JSON.parse(data)
@@ -142,16 +153,11 @@ export class ArenaClient {
           this.stats.rtt === undefined ? sample : this.stats.rtt * 0.75 + sample * 0.25
       } else if (packet.warning) {
         this.events.status(packet.warning, true)
-      } else if (packet.snapshot && this.player >= 0) {
-        this.attempts = 0
-        this.deadline = 0
-        this.received = this.stats.received = t
-        this.stats.reconnecting = false
-        const s: Snapshot = packet.snapshot
-        const seat = s.owners.findIndex((owner, i) => owner === this.player && i % 2 === 0)
-        const driver = s.running && seat >= 0 ? seat >> 1 : -1
-        this.prediction.accept(driver, packet.headings[driver] ?? 0, packet.ack[this.player] ?? 0)
-        this.events.update(this.player, packet)
+      } else if (this.player >= 0) {
+        const update = this.read(packet)
+        if (!update) return
+        const { snapshot, ...rest } = update
+        this.accept({ ...rest, snapshot: { ...snapshot, frame: unpack(snapshot.frame) } }, t)
       }
     }
     this.timer = setInterval(() => {
@@ -173,9 +179,22 @@ export class ArenaClient {
         }
         return this.fail('This seat is active in another tab.')
       }
+      if (code === 4005)
+        return this.fail('This server could not start its physics engine. Create a new lobby.')
       if (code === 4003) return this.fail('Cannot join this server. Try a different region.')
       this.disconnected(ws)
     }
+  }
+  private accept(update: Update, t: number) {
+    this.attempts = 0
+    this.deadline = 0
+    this.received = this.stats.received = t
+    this.stats.reconnecting = false
+    const s = update.snapshot
+    const seat = s.owners.findIndex((owner, i) => owner === this.player && i % 2 === 0)
+    const driver = s.running && seat >= 0 ? seat >> 1 : -1
+    this.prediction.accept(driver, update.headings[driver] ?? 0, update.ack[this.player] ?? 0)
+    this.events.update(this.player, update)
   }
   private disconnected(ws: WebSocket) {
     if (this.socket !== ws) return

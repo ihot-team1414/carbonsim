@@ -1,6 +1,8 @@
 import * as T from 'three'
 import { box, group, mesh } from '../../../shared/view'
 import type { fieldSurfaces } from '../../../shared/view/fieldMaterials'
+import { photo } from '../../../shared/view/photo'
+import diamondPhoto from '../../../shared/view/photo/diamond.webp'
 import { AMPS, SOURCES, SUBWOOFER, SPEAKERS, STAGES, X, sign, type Alliance } from '../field'
 import { fieldGraphics, treadRelief } from './fieldGraphics'
 import type { Frame } from '../replay'
@@ -44,9 +46,16 @@ export function fieldModels(material: ReturnType<typeof fieldSurfaces>['fieldMat
     vinyl = material('plastic', 0xbfc5cb)
   for (const m of [plate, black, clear, vinyl]) m.side = T.DoubleSide
   clear.forceSinglePass = true
-  const tread = material('plate', 0xc1c4c6)
-  tread.normalMap = treadRelief()
-  tread.normalScale.setScalar(0.53)
+  const tread = material('plate', 0xd6d8d9)
+  tread.metalness = 0.62
+  if (typeof document === 'undefined') tread.normalMap = treadRelief()
+  else {
+    // Rolled aluminium tread plate, photographed.
+    tread.normalMap = photo(diamondPhoto, { repeat: true, anisotropy: 8 })
+    tread.normalMap.name = 'Photo · diamond'
+    tread.normalMap.repeat.setScalar(1 / 0.3)
+  }
+  tread.normalScale.setScalar(0.8)
   const stop = material('plastic', 0xbc1f23),
     auto = material('plastic', 0xe4b729)
   const foam = material('plastic', 0xf45713)

@@ -30,13 +30,7 @@ type Match2024 = Frame['match']
 
 import { fieldModels } from './fieldModels'
 import { fieldSurfaces } from '../../../shared/view/fieldMaterials'
-export const { fieldMaterial, floorIrradiance } = fieldSurfaces(
-  LENGTH / 2,
-  WIDTH / 2,
-  LENGTH / 2,
-  WIDTH / 2,
-  true,
-)
+export const { fieldMaterial, floorIrradiance } = fieldSurfaces()
 const steel = fieldMaterial('steel'),
   black = fieldMaterial('plastic', 0x141619)
 export const team = { blue: 0x175fe5, red: 0xe41e37 }
@@ -116,11 +110,30 @@ export function createArena(scene: T.Scene) {
       const span = end - start,
         count = Math.ceil(span / 1.83)
       box(parent, glass, start + span / 2, 0.252, z, span, 0.504, 0.012)
-      for (const y of [0.025, 0.489]) box(parent, steel, start + span / 2, y, z, span, 0.039, 0.051)
+      // A pipe strapped along the top, an angle along the bottom and a flat
+      // upright at each joint, held off the carpet by a folded foot outside.
+      const out = z === 0 ? -1 : 1
+      const pipe = (x: number, y: number, dz: number, r: number, l: number, m = steel) => {
+        const tube = new T.Mesh(new T.CylinderGeometry(r, r, l, 14).rotateZ(Math.PI / 2), m)
+        tube.position.set(x, y, z + dz)
+        parent.add(tube)
+      }
+      pipe(start + span / 2, 0.494, 0, 0.0167, span)
+      box(parent, steel, start + span / 2, 0.032, z, span, 0.056, 0.006)
+      box(parent, steel, start + span / 2, 0.007, z + out * 0.022, span, 0.006, 0.05)
       for (let i = 0; i <= count; i++) {
         const x = start + (span * i) / count
-        box(parent, steel, x, 0.255, z, 0.035, 0.505, 0.038)
-        box(parent, black, x, 0.012, z === 0 ? -0.055 : z + 0.055, 0.145, 0.024, 0.154)
+        box(parent, steel, x, 0.25, z + out * 0.014, 0.034, 0.47, 0.014)
+        box(parent, steel, x, 0.24, z + out * 0.032, 0.005, 0.4, 0.03)
+        box(parent, black, x, 0.008, z + out * 0.09, 0.145, 0.014, 0.2)
+        if (i < count) {
+          pipe(x + span / count - 0.17, 0.05, out * 0.022, 0.0167, 0.31)
+          for (const f of [0, 0.02, 0.5]) {
+            const strap = x + (f + 0.01) * (span / count)
+            pipe(strap, 0.494, 0, 0.0184, 0.005, black)
+            box(parent, black, strap, 0.47, z + out * 0.012, 0.005, 0.018, 0.01)
+          }
+        }
       }
     }
   }
@@ -146,15 +159,13 @@ export function createArena(scene: T.Scene) {
         { x: x(0), z: WIDTH - 1.03 },
       ],
       team[side],
-      0.065,
+      0.026,
     )
-    tint(markings.amp, team[side], 0.32)
-    tint(markings.source, team[side], 0.32)
-    const stageTint = tint(markings.stage, team[side], 0.1)
+    tint(markings.amp, team[side], 0.13)
+    tint(markings.source, team[side], 0.13)
+    const stageTint = tint(markings.stage, team[side], 0.02)
     // Stage protection expands to grounded robots at the endgame horn.
-    indicators.push(
-      (home) => (stageTint.material.opacity = home.phase === 'endgame' ? 0.31 : 0.055),
-    )
+    indicators.push((home) => (stageTint.material.opacity = home.phase === 'endgame' ? 0.2 : 0.03))
     box(parent, mat, x(WING_X), 0.002, WIDTH / 2, tape, 0.002, WIDTH)
     box(parent, black, x(START_X - tape / 2), 0.002, 3.8, tape, 0.002, 6.68)
     box(parent, mat, x(ampLength / 2), 0.003, ampDepth - tape / 2, ampLength, 0.002, tape)
@@ -234,9 +245,10 @@ export function createArena(scene: T.Scene) {
       const o = child as T.Mesh<T.BufferGeometry, T.Material>
       const solid = o.material,
         ghost = new T.MeshBasicMaterial({
-          color: 0x9fadbf,
+          color: 0x3c4148,
           transparent: true,
-          opacity: 0.12,
+          // Clear sheets only add fog to a cutaway. Leave just the frame, faintly.
+          opacity: solid.transparent ? 0 : 0.1,
           depthWrite: false,
           // Blend each structure once per pixel. Stacked lattice bars would
           // otherwise add up to a fog over the robot behind them.

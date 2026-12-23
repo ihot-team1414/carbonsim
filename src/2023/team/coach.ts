@@ -1,16 +1,14 @@
-import { nodeInfo, type Match } from '../match'
-import { laneZ, matches, type Piece } from '../motion'
+import type { Piece } from '../kinematics'
+import { matches, nodeInfo, nodeZ, type Grid } from './grid'
+export { nodeZ } from './grid'
 import type { Pickup } from './nextPiece'
 import type { Robot } from './game'
+import type { Task } from './alignment'
 
 // Column 1 is on the driver's left, even when viewing from overhead.
 // Blue looks toward -X, so its leftmost node has the largest Z.
 export const column = (i: number, id: number) => (i < 3 ? 9 - (id % 9) : 1 + (id % 9))
 export const rows = ['High', 'Mid', 'Hybrid']
-export function nodeZ(id: number) {
-  const { section, col } = nodeInfo(id)
-  return laneZ(section, col)
-}
 
 type Plan = {
   robot: Robot
@@ -21,6 +19,8 @@ type Plan = {
   charging: boolean
   armPiece: Piece
   extended: boolean
+  /** What this robot's hand can do. Everything when left out. */
+  can?: (task: Task, piece: Piece) => boolean
 }
 type Pending = { i: number; id: number; piece: Piece }
 export type Call = {
@@ -39,14 +39,14 @@ export type Call = {
 
 // Run once on the host for both seats. Don't change the AI's destinations
 // or reserve a physical node just because someone is looking at the board.
-export function coachGrid(grid: Match, plans: Plan[], flights: Pending[]) {
-  const board = Array.from({ length: 27 }, (_, id) => grid.scores.get(id)?.piece ?? null)
+export function coachGrid(grid: Grid, plans: Plan[], flights: Pending[]) {
+  const board = Array.from({ length: 27 }, (_, id) => grid.scores.get(id) ?? null)
   const calls = plans.map((): Call | null => null)
   const taken = new Set(flights.map((f) => f.id))
   const options = board.flatMap((piece, id) => {
     if (piece || taken.has(id)) return []
     const n = nodeInfo(id)
-    const gain = grid.gain(n)
+    const gain = grid.gain(id)
     return [{ id, ...n, z: nodeZ(id), points: gain.total, link: gain.bonus > 0 }]
   })
   // Honor AI drivers already en route, then loaded robots, then future pickups.
@@ -78,6 +78,7 @@ export function coachGrid(grid: Match, plans: Plan[], flights: Pending[]) {
           ? 'cube'
           : 'cone'
       if ((b.held || pickup) && piece !== preferred) continue
+      if (plans[i].can?.((['high', 'mid', 'hybrid'] as const)[n.row], piece) === false) continue
       // Favor the operator's preset, completing links and short slides along
       // the grid. Use the actual node ID for points, never the displayed number.
       const traffic = b.held && plans[i].traffic?.(n.z)

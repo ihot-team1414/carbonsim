@@ -169,7 +169,7 @@ for (const [label, a, b, straight, alternative] of [
 }
 
 test('a diagonal return from a short throw can use a faster crossing', () => {
-  const c = { ...defaults, seed: 21, piece: 'cube', toss: true } as const
+  const c = { ...defaults, seed: 27, piece: 'cube', toss: true } as const
   const base = { x: GRID - BUMPER - 0.064 * draw(c.seed, 4) ** 2, z: laneZ(-1, 0), yaw: 0 }
   const { x, z } = intercept(c.seed, base, offset(c))
   const pickup = folded(x, z)
@@ -286,9 +286,8 @@ test('a passing bend cannot clip a divider corner between traffic samples', () =
       const s = p.sample(Math.min(i / 1000, p.total))
       // Keep the planned bend's entire turning envelope. The measured
       // drive can turn past a guard tip with the arm and load tucked.
-      const clear = p === picked
-        ? fieldClear(s.q[3], s.q[4], extent(s.yaw))
-        : routeClear(s, p.c.piece)
+      const clear =
+        p === picked ? fieldClear(s.q[3], s.q[4], extent(s.yaw)) : routeClear(s, p.c.piece)
       if (!clear) throw Error('Guard at ' + i + ' ms')
     }
   }

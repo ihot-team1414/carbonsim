@@ -14,11 +14,9 @@ type Pending = { handoff: number; cycle: Plan; traffic: Traffic; job: Job; ready
 // already be recorded, or still be part of the outgoing piece's flight.
 function sameBoard(job: Job, match: Match, cycle?: Plan, through = 0) {
   if (!sameAgreement(job.agreement, match.agreement)) return false
-  if (cycle?.teammateScores?.length) match = match.withTeammates(cycle, through)
-  const reserve = cycle?.flight.scored && !match.scores.has(idOf(cycle.c))
-  if (job.scores.size !== match.scores.size + (reserve ? 1 : 0)) return false
-  if (reserve && !job.scores.has(idOf(cycle.c))) return false
-  for (const [id, p] of match.scores) {
+  const board = cycle ? match.projected(cycle, through) : match
+  if (job.scores.size !== board.scores.size) return false
+  for (const [id, p] of board.scores) {
     const saved = job.scores.get(id)
     if (saved?.piece !== p.piece || saved.teammate?.team !== p.teammate?.team) return false
   }
@@ -40,7 +38,8 @@ function restore({ cycle, job, handoff }: Pending, result: Result): Ready | unde
       result.recording.some(
         (r) => (r.target !== undefined && auto !== 'both') || (r.pickup && !auto),
       )
-    ) return
+    )
+      return
   }
   const p: Plan = plan(
     result.config,
@@ -67,7 +66,7 @@ function restore({ cycle, job, handoff }: Pending, result: Result): Ready | unde
     p,
     result.recording.map(({ contact, ...rest }) => ({
       ...rest,
-      contact: contact && unpackContact(contact),
+      contact: unpackContact(contact),
     })),
   )
   for (const { plan } of checked.stages)
@@ -108,7 +107,7 @@ export class Lookahead {
     cycle: Plan,
     traffic: Traffic,
     match: Match,
-    handoff = cycle.lostThrow ? cycle.total : cycle.settled,
+    handoff = launchTime(cycle),
     auto?: Retry['auto'],
   ) {
     if (this.disabled) return
@@ -131,8 +130,7 @@ export class Lookahead {
         this.following ||
         !next?.c.seed ||
         checked?.impacts?.aligned === false ||
-        !next.flight.scored ||
-        next.missed ||
+        !Number.isFinite(next.free) ||
         traffic.now < traffic.timeAt(handoff / 2) ||
         traffic.now >= epoch ||
         handoff !== launchTime(cycle)
@@ -145,13 +143,13 @@ export class Lookahead {
       match.scores = current.job.scores
     } else this.clear()
     if (
-      !traffic.enabled ||
       !Number.isFinite(handoff) ||
       !sameAgreement(match.agreement, traffic.agreement) ||
       !sameAgreement(cycle.agreement, match.agreement) ||
       !match.canScore(idOf(cycle.c)) ||
-      (!cycle.lostThrow && (!Number.isFinite(cycle.settled) || match.remaining <= 1))
-    ) return
+      (!cycle.lostThrow && (!Number.isFinite(cycle.free) || match.remaining <= 1))
+    )
+      return
     let retry: Retry | undefined
     if (cycle.lostThrow) {
       // Floor recoveries can resume the original throw. Only prepare a
@@ -160,9 +158,10 @@ export class Lookahead {
         !thrown(cycle.c) ||
         cycle.req.mode !== 'cycle' ||
         handoff !== cycle.total ||
-        cycle.sample(handoff).held ||
+        cycle.robot(handoff).held ||
         match.scores.has(idOf(cycle.c))
-      ) return
+      )
+        return
       const reading = brakeReading(cycle, handoff)
       if (reading.folding) return // The prior arm trajectory cannot be cloned.
       const cue = replacementCue(cycle, reading.speed)
@@ -182,6 +181,7 @@ export class Lookahead {
       retract: brake?.phase.end,
       retractFinal: brake?.final,
       scores: projected.scores,
+      traffic: traffic.enabled,
       recording: traffic.replay.match.match,
       replace: traffic.replay.replace,
       teammateScoring: traffic.teammateScoring,

@@ -36,6 +36,7 @@ import {
 } from '../src/2023/motion'
 import { fieldBarriers, fieldClear } from '../src/2023/navigation'
 import type { Base, Twist } from '../src/2023/physics'
+import { moved } from './moved'
 
 const { abs, min, max, hypot, cos, sin, PI } = Math
 const mirror = (x: number) => 2 * FIELD_CENTER_X - x
@@ -420,14 +421,10 @@ const cases = [
 ]
 function priorPlan(b: Bumper) {
   const raw = plan(defaults, { mode: 'score', x: 0.95, z: 0, yaw: 0 })
-  return {
-    ...raw,
-    total: 0,
-    sample(t: number) {
-      const { x, z, yaw } = move(b, t)
-      return { ...raw.sample(0), q: folded(x, z), yaw }
-    },
-  }
+  return moved({ ...raw, total: 0 }, (t) => {
+    const { x, z, yaw } = move(b, t)
+    return { ...raw.sample(0), q: folded(x, z), yaw }
+  })
 }
 
 function checkDeparture(p: Plan, b: Base) {
@@ -562,14 +559,11 @@ test('a stopped or still moving wrist can finish folding only within the measure
     expect(fold.phase.at(0)).toEqual(q)
     expect(fold.phase.peak).toBeLessThanOrEqual(1)
     expect(fold.final).toEqual(folded(deep.x, deep.z))
-    const measured = {
-      ...prior,
-      sample(t: number) {
-        const pose: Pose = [...q]
-        pose[2] += 1.8 * t
-        return { ...prior.sample(t), q: pose, held: loaded }
-      },
-    }
+    const measured = moved(prior, (t) => {
+      const pose: Pose = [...q]
+      pose[2] += 1.8 * t
+      return { ...prior.sample(t), q: pose, held: loaded }
+    })
     const req = loaded ? scoreRequest(measured) : pickupRequest(measured)
     const next = plan(defaults, req)
     expect(next.sample(0).q).toEqual(q)

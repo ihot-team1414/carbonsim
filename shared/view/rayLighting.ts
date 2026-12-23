@@ -130,20 +130,6 @@ const lighting = /* glsl */ `
   #ifndef TRACE_PIECE
     vec3 local = (toBase*vec4(posWS,1.)).xyz;
   #endif
-  #ifdef TRACE_CARPET
-    // The large planar receiver also sees the entire underside of the robot.
-    // Approximate its cosine-weighted footprint using the distance to the
-    // chassis in its own frame. The penumbra widens up on a tilted bridge.
-    float clearance = max(.04,.062-local.y);
-    // Integrate a soft edge on both sides of the bumper footprint. The
-    // narrower wheel contacts are supplied by the four module decals.
-    vec2 edge = abs(local.xz)-(bumperHalf-.012);
-    float edgeDist = length(max(edge,vec2(0.))) + min(max(edge.x,edge.y),0.);
-    float reach = edgeDist/clearance;
-    float coverage = .5-.5*reach*inversesqrt(1.+reach*reach);
-    visibleSky -= .85*coverage/(1.+5.*clearance*clearance);
-    float proximity = 1.-smoothstep(5.,8.,dot(local,local));
-  #else
     const float proximity = 1.;
     #ifndef TRACE_PIECE
       // Carpet closes off the lower hemisphere under the cloth. Above the
@@ -157,7 +143,6 @@ const lighting = /* glsl */ `
       float facing = max(dot(panel,nBase)*inversesqrt(d2),0.);
       visibleSky *= 1.-.65*facing/(1.+12.*d2);
     #endif
-  #endif
   if(proximity>0.) {
     float sky = visibility(posWS,nWS,normalize(vec3(.24,1.,-.38)));
     visibleSky *= mix(1.,sky,proximity);
@@ -186,8 +171,6 @@ export function bindLocalLighting(
   cargo: T.Group[],
   parts: Capsule[],
   half: number,
-  carpet: T.MeshStandardMaterial,
-  stableShadows: string,
   emitter: () => Emitter | undefined,
   bumperColor = new T.Color(0.032, 0.112, 0.72),
 ) {
@@ -202,7 +185,7 @@ export function bindLocalLighting(
     pieceKind: { value: 0 },
   }
   const seen = new Set<T.MeshStandardMaterial>()
-  function patch(mat: T.MeshStandardMaterial, kind: 'carpet' | 'metal' | 'piece' | 'body') {
+  function patch(mat: T.MeshStandardMaterial, kind: 'metal' | 'piece' | 'body') {
     if (seen.has(mat)) return
     seen.add(mat)
     // Compose *after* the arena probe. It supplies radiance for every miss.
@@ -217,10 +200,8 @@ export function bindLocalLighting(
       Object.assign(shader.uniforms, uniforms)
       shader.defines = { ...shader.defines, TUBE_COUNT: parts.length }
       if (kind === 'metal') shader.defines.TRACE_METAL = 1
-      if (kind === 'carpet') shader.defines.TRACE_CARPET = 1
       if (kind === 'piece') shader.defines.TRACE_PIECE = 1
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <shadowmap_pars_fragment>', stableShadows)
         .replace(
           '#include <common>',
           '#include <common>\n' + common(half) + (kind === 'metal' ? specular : ''),
@@ -229,7 +210,6 @@ export function bindLocalLighting(
     }
     mat.needsUpdate = true
   }
-  patch(carpet, 'carpet')
   for (const root of [base, ...cargo])
     root.traverse((obj) => {
       if (!(obj instanceof T.Mesh) || !(obj.material instanceof T.MeshStandardMaterial)) return
