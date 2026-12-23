@@ -10,8 +10,6 @@ sys.path.insert(0, str(Path(__file__).parent))
 from mathutils import Quaternion
 from scene import *
 
-I = D["joints"]["intake"]
-
 
 def trail(points, name="trail", radius=0.35, colour=(1.0, 0.33, 0.03)):
     cu = bpy.data.curves.new(name, "CURVE")
@@ -29,7 +27,7 @@ def trail(points, name="trail", radius=0.35, colour=(1.0, 0.33, 0.03)):
 def ghost(robot, alpha):
     """Fade everything but the parts that touch the coral."""
     for b, e in robot.body.items():
-        if b.startswith(("roller_", "ee_wheels")):
+        if b.startswith(("roller_", "ee_", "jaw_")):
             continue
         for o in e.children:
             for s in o.material_slots:
@@ -51,7 +49,7 @@ m = run["result"]["marks"]
 
 def local(f):
     """Coral in the robot frame."""
-    q = f["coral"][0]
+    q = f["coral"]
     base = Matrix.Translation((f["base"][0], f["base"][1], 0)) @ Matrix.Rotation(f["base"][2], 4, "Z")
     return base.inverted() @ Matrix.Translation(q[:3]) @ Quaternion(q[3:]).to_matrix().to_4x4()
 
@@ -59,18 +57,19 @@ def local(f):
 F = [f for f in run["frames"] if local(f).translation.x < 28 * IN and f["t"] < m["done"]]
 last = F[-1]
 r = Robot(ROOT / "output/2025/robot-bodies.glb")
-r.pose(last["pz"], last["arm"], I["floor"])
+r.pose(last["pz"], last["arm"], D["joints"]["intake"]["home"])
 ghost(r, 0.30)
 trail([local(f).translation for f in F], radius=0.22)
 t0 = F[0]["t"]
-times = [t0, t0 + 0.05, t0 + 0.09, m["aboard"] - 0.05, m["aboard"], m["aboard"] + 0.05, m["aboard"] + 0.11, m["docked"], m["carry"], m["carry"] + 0.14, m["carry"] + 0.30, m["carry"] + 0.40, last["t"]]
+own, feed, lift = m["owned"], m["feed"], m["lift"]
+times = [t0, t0 + 0.05, own - 0.03, own + 0.10, own + 0.16, own + 0.22, own + 0.29, feed, m["grip"], lift + 0.10, lift + 0.18, lift + 0.32, lift + 0.42, last["t"]]
 for i, t in enumerate(times):
     o = coral(f"g{i}")
     k = i / (len(times) - 1)
     o.data.materials.clear()
     o.data.materials.append(material(f"ghost{i}", (0.90 - 0.75 * k, 0.16 + 0.22 * k, 0.02 + 0.65 * k), 0.45, 0, 1))
     o.matrix_world = local(min(F, key=lambda f: abs(f["t"] - t)))
-camera((3.3, -1.75, 1.35), (0.22, 0.10, 0.68), 42)
+camera((3.5, -1.9, 1.5), (0.26, 0.10, 0.72), 40)
 out = ROOT / "output/2025/renders"
 out.mkdir(parents=True, exist_ok=True)
 shoot(out / "coral-path.png")

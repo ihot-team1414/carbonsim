@@ -5,10 +5,14 @@ import {
   algaeOnArm,
   coralInSlot,
   design,
-  dock,
+  armAcceleration,
+  armSpeed,
+  driveAcceleration,
+  handover,
   inch,
   contactX,
   extension,
+  folded,
   onPath,
   pathLength,
   travelAt,
@@ -166,7 +170,8 @@ test('the L2, L3 and L4 poses put the bore on the measured Branch tips', () => {
     const off = Math.hypot(tip.y - at[1] - along * dir[1], tip.z - at[2] - along * dir[2])
     // Flush against the base, the tip waits just outside the lower rim.
     expect(off, level).toBeLessThan(CORAL_BORE - PIPE_RADIUS)
-    expect(off, level).toBeLessThan(0.25 * inch)
+    // L4 starts a third of an inch to one side, because the tube slides on at 18 degrees to the pipe.
+    expect(off, level).toBeLessThan((level === 'L4' ? 0.4 : 0.05) * inch)
     expect(along - CORAL_LENGTH / 2, level).toBeGreaterThan(0)
     expect(along - CORAL_LENGTH / 2, level).toBeLessThan(1 * inch)
     const { hit, pieces, branch, c } = placeCoral(level)
@@ -213,19 +218,25 @@ test('Algae poses reach both staged heights and the processor opening', () => {
   ] as const) {
     const { at } = algaeOnArm(poses[pose])
     const ball = reefSpec.algae[height]
-    expect(Math.abs(at[1] - (design.half + reefSpec.face - ball.r))).toBeLessThan(0.75 * inch)
-    expect(Math.abs(at[2] - ball.y)).toBeLessThan(0.75 * inch)
+    // The bumper stops the tool short of the seat, along the mouth. The jaws pull the ball in.
+    const { dir } = algaeOnArm(poses[pose])
+    const y = design.half + reefSpec.face - ball.r - at[1],
+      z = ball.y - at[2]
+    const short = y * dir[1] + z * dir[2]
+    expect(short, pose).toBeGreaterThan(0)
+    expect(short, pose).toBeLessThan(4 * inch)
+    expect(Math.abs(y * dir[2] - z * dir[1]), pose).toBeLessThan(2.5 * inch)
   }
   const [, , z] = algaeOnArm(poses.processor).at
   expect(z - 8.125 * inch).toBeGreaterThan(7 * inch)
   expect(z + 8.125 * inch).toBeLessThan(27 * inch)
 })
 
-test('the intake path runs from the carpet, over the bumper, to the crosswise dock', () => {
+test('the intake path runs from the carpet into the pocket, and folds up to the tool', () => {
   const [x, z] = onPath(0)
   expect(x).toBeCloseTo(contactX, 9)
   expect(z).toBeLessThan(CORAL_RADIUS + 0.2 * inch)
-  // Roller A touches a tube that still lies on the carpet.
+  // The front roller touches a tube that still lies on the carpet.
   const [ax, az] = design.rollers[0]
   expect(Math.hypot(ax - x, az - z)).toBeLessThan(CORAL_RADIUS + 1.3 * inch)
   for (let s = 0; s <= pathLength; s += 0.005) {
@@ -236,21 +247,21 @@ test('the intake path runs from the carpet, over the bumper, to the crosswise do
     expect(Math.hypot(gapX, gapZ)).toBeGreaterThan(CORAL_RADIUS - 0.3 * inch)
     expect(travelAt(px)).toBeGreaterThanOrEqual(0)
   }
-  const [ex, ez] = onPath(pathLength)
-  expect(Math.hypot(ex - dock.at[0], ez - dock.at[2])).toBeLessThan(0.25 * inch)
-  expect(Math.abs(dock.dir[1])).toBeCloseTo(1, 9)
+  // The caged tube rides up with the intake. The rollers then feed it a short way into the tool.
+  const [ex, ez] = folded(onPath(pathLength), design.intake.home)
+  expect(Math.hypot(ex - handover.at[0], ez - handover.at[2])).toBeLessThan(5 * inch)
+  expect(Math.abs(handover.dir[1])).toBeCloseTo(1, 6)
 })
 
-test('the measured odds favour a crosswise tube inside the mouth', () => {
+test('the measured odds hold up off centre and crooked, and end at the mouth', () => {
   const odds = (deg: number, offset = 0, speed = 9) =>
     intakeOdds((deg * Math.PI) / 180, offset * inch, speed * 0.3048)
-  expect(odds(0)).toBeGreaterThan(0.95)
-  expect(odds(40)).toBeLessThan(odds(20))
-  expect(odds(90)).toBeLessThan(0.1)
+  for (const speed of [3, 9, 15])
+    for (const deg of [0, 20, 40])
+      expect(odds(deg, 2, speed), `${deg} deg at ${speed} ft/s`).toBeGreaterThan(0.88)
+  expect(odds(90)).toBeGreaterThan(0.75)
   expect(odds(0, 4)).toBeGreaterThan(0.85)
-  expect(odds(0, 9)).toBe(0)
-  expect(odds(0, 0, 3)).toBeLessThan(odds(0))
-  expect(odds(0, 0, 15)).toBeGreaterThan(0.95)
+  expect(odds(0, 12)).toBe(0)
 })
 
 test('the rollers stay inside the G415 reach through the whole swing', () => {
@@ -311,10 +322,45 @@ test('every move between poses obeys the joint limits and clears the dock', () =
         expect(Math.abs(elevator.v - v), label).toBeLessThanOrEqual(design.elevator.a * dt + 1e-9)
         expect(Math.abs(arm.v - w), label).toBeLessThanOrEqual(design.arm.a * dt + 1e-9)
         expect(swept(lift.pose), label).toBe(false)
+        // A tall robot swings its arm slowly.
+        const top = armSpeed(elevator.q) + armAcceleration(elevator.q) * dt * 2
+        if (elevator.q > poses.L4.lift - 1 * inch) expect(Math.abs(arm.v), label).toBeLessThan(top)
         v = elevator.v
         w = arm.v
       }
-      expect(time, `${from} to ${to}`).toBeLessThan(1.3)
+      expect(time, `${from} to ${to}`).toBeLessThan(1.6)
+    }
+})
+
+test('a tall robot drives gently', () => {
+  let last = Infinity
+  for (const name of ['processor', 'L3', 'L4'] as const) {
+    const a = driveAcceleration(poses[name].lift)
+    expect(a).toBeLessThan(last)
+    last = a
+  }
+  const robot = new Atoll('blue', { x: 3, z: 3, yaw: 0 }, 1)
+  robot.lift.elevator.q = poses.L4.lift
+  // Statics put the tipping point at 0.59 g with the arm out.
+  expect(robot.pace(dt).acceleration).toBeLessThan(0.44 * 9.81)
+})
+
+test('the mast sensors tell which side of a Branch the arm is on', () => {
+  const pieces = new Pieces(3)
+  for (const face of FACES.blue)
+    for (const hand of [-1, 1]) {
+      const look = (off: number, gap = 0) => {
+        const pose = reefDock('blue', face, hand * reefSpec.branch + off * inch, gap * inch)
+        const robot = new Atoll('blue', pose, 1)
+        robot.advance(dt, pieces, false)
+        return robot.sight
+      }
+      expect(look(0)).toBe(0)
+      expect(look(0.8)).toBe(1)
+      expect(look(-0.8)).toBe(-1)
+      expect(look(2.5)).toBeUndefined()
+      // They read true only up against the base.
+      expect(look(0, 4)).toBeUndefined()
     }
 })
 

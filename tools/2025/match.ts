@@ -25,7 +25,7 @@
 //         mast is the height of a simplified robot's lift, 0 for 1414.
 //     "atoll": {
 //       "elevator": Pz in metres, "arm": rad, "intake": rad from the floor
-//       pose, "climber": rad from home, "rollers": -1|0|1, "tool": -1|0|1,
+//       pose, "climber": rad from pulled in, "rollers": -1|0|1, "tool": -1|0|1,
 //       "climb": 0 to 1 through the pull, "cage": index of the held Cage or -1.
 //           A held Cage leans toward robot +x by climb * cage_lean_deg on top
 //           of the robot's own pitch. Its chain stays plumb.
@@ -83,6 +83,7 @@ function frame(g: Game2025) {
       arm: r4(robot.lift.arm.q),
       intake: r4(robot.intake.q),
       front: r4(robot.front),
+      jaw: r4(robot.jaw),
       climber: r4(robot.hooks.q),
       climb: r4(robot.climb),
       cage: robot.climbing === 'no' ? -1 : g.cages.at[g.side].indexOf(g.nearestCage(robot.body)),

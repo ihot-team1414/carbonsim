@@ -1,7 +1,7 @@
 """Films of recorded physics runs, played back on the real CAD. Nothing here moves a coral: physics/record.py did.
 
 blender -b -P pickup.py -- <film> [still seconds]
-films: speeds mouth side crooked handoff driving cycle random fails old new latch
+films: speeds side crooked handover driving cycle random algae latch
 """
 
 import sys
@@ -13,12 +13,7 @@ from scene import *
 
 RUNS, FRAMES = ROOT / "output/2025/runs", ROOT / "output/2025/frames"
 args = sys.argv[sys.argv.index("--") + 1 :]
-OLD = args[0] == "old"
-J = D["joints"]["intake"]
-PX, PZ = J["pivot"]
-ROLL = J.get("rollers", {})
-OUTER, ROOF = ("A", "B", "C"), ("T", "U")
-CX, HOVER = D["arm"]["plane_x"], D["poses"]["hover"]["Pz"]
+J, P = D["joints"], D["poses"]
 
 
 def load_runs(name):
@@ -37,11 +32,11 @@ def at(run, t):
     a, b = f[i], f[i + 1]
     k = min(1.0, max(0.0, (t - a["t"]) / (b["t"] - a["t"])))
     mix = lambda p, q: p + (q - p) * k
-    out = {n: mix(a[n], b[n]) for n in ("intake", "pz", "arm", "wheel")}
+    out = {n: mix(a[n], b[n]) for n in ("intake", "front", "jaw", "pz", "arm", "wheel")}
     out["base"] = [mix(p, q) for p, q in zip(a["base"], b["base"])]
     out["roll"] = {n: mix(a["roll"][n], b["roll"][n]) for n in a["roll"]}
-    out["swing"] = {n: mix(a["swing"][n], b["swing"][n]) for n in a["swing"]}
-    out["coral"] = [[*(mix(p, q) for p, q in zip(u[:3], v[:3])), *Quaternion(u[3:]).slerp(Quaternion(v[3:]), k)] for u, v in zip(a["coral"], b["coral"])]
+    u, v = a["coral"], b["coral"]
+    out["coral"] = [*(mix(p, q) for p, q in zip(u[:3], v[:3])), *Quaternion(u[3:]).slerp(Quaternion(v[3:]), k)]
     out["stage"] = a["stage"]
     return out
 
@@ -69,26 +64,8 @@ class Player:
         x, y, yaw = f["base"]
         here = self.world @ Vector((x, y, 0))
         self.r.place(here.x, here.y, yaw + self.turn)
-        self.r.pose(f["pz"], f["arm"], f["intake"])
-        fold = about(PX, PZ, -f["intake"])
-        undo = about(PX, PZ, J["home"])  # bodies are drawn folded; this brings them to the floor pose
-        body = self.r.body
-        for n, w in f["roll"].items():
-            b = body.get(f"roller_{n}")
-            if not b:
-                continue
-            rx, rz = ROLL[n]
-            sense = 1 if n in OUTER + ROOF else -1
-            spin = about(rx, rz, sense * math.degrees(w))
-            if n in ("T", "U", "I1", "I3"):
-                b.matrix_local = spin
-            elif n == "A":
-                b.matrix_local = fold @ about(*ROLL["C"], -f["swing"].get("A", 0.0)) @ spin @ undo
-            else:
-                b.matrix_local = fold @ spin @ undo
-        if "intake_swing" in body:
-            body["intake_swing"].matrix_local = fold @ about(*ROLL["C"], -f["swing"].get("A", 0.0)) @ undo
-        q = f["coral"][0]
+        self.r.pose(f["pz"], f["arm"], f["intake"], front=f["front"], jaw=f["jaw"], spin=f["wheel"], turn=dict(A=f["roll"]["A"], K=-f["roll"]["K"]))
+        q = f["coral"]
         self.c.matrix_world = self.world @ Matrix.Translation(q[:3]) @ Quaternion(q[3:]).to_matrix().to_4x4()
         self.base = here
         self.yaw = yaw + self.turn
@@ -147,7 +124,6 @@ def ease(k):
 
 
 FULL, LIGHT = ROOT / "output/2025/robot-full.glb", ROOT / "output/2025/robot-bodies.glb"
-GLB_OLD = ROOT / "output/2025/robot-old.glb"
 
 
 def film(name, run, tag, res, fps, slow, t0, t1, view, glb=FULL, samples=12, lens=45, clip=None, setup=None, place=(0, 0, 0), thin=None):
@@ -205,68 +181,39 @@ def stuck(eye, tgt):
 
 
 def lifted(run, extra=0.16):
-    """A moment after the lift starts, or a second after the coral came aboard if it never did."""
+    """A moment after the lift starts, or a second after first touch if the coral never got that far."""
     m = run["result"]["marks"]
-    return m["lift"] + extra if "lift" in m else m.get("aboard", 0.6) + 1.0
+    return m["lift"] + extra if "lift" in m else m.get("touch", 0.2) + 1.1
 
 
 name = args[0]
 pick = [int(a) for a in args[1:2] if a.isdigit()]
-runs = load_runs({"side": "slow", "new": "slow"}.get(name, name))
+runs = load_runs({"side": "slow"}.get(name, name))
 if pick:
     runs = [r for r in runs if r["i"] in pick]
-SIDE = -6.95 * IN  # section plane of the cutaways, just outside the end of a docked coral
+SIDE = -6.4 * IN  # section plane of the cutaways, just outside the end of a held coral
 if name == "speeds":
     for r in runs:
-        film(name, r, f"{r['i']}", (640, 960), 30, 8, 0.02, lifted(r, 0.02) - 0.0, chase(1.25, -0.95, 0.62, 0.43, -0.02, 0.20), lens=52)
-elif name == "mouth":  # close on the two outer rollers, stripes on the coral show its spin
-    d = 3.0
-    base_init = Player.__init__
-
-    def striped(self, *a, **k):
-        base_init(self, *a, **k)
-        me = self.c.data
-        me.materials.append(material("stripe", (0.85, 0.12, 0.02), 0.5))
-        me.materials.append(material("stripe b", (0.02, 0.10, 0.45), 0.5))
-        for f in me.polygons:
-            c = f.center
-            a_ = math.degrees(math.atan2(c.y, c.x)) % 360
-            if math.hypot(c.x, c.y) > 1.9 * IN and (a_ < 24 or 180 < a_ < 204):
-                f.material_index = 1 if a_ < 24 else 2
-
-    Player.__init__ = striped
-    for r in runs:
-        t0 = next(f["t"] for f in r["frames"] if "A" in f["touch"]) - 0.03
-        film(name, r, f"{r['i']}", (640, 960), 30, 20, t0, r["result"]["marks"]["aboard"] + 0.05, chase(0.555, -d, 0.185, 0.555, 0, 0.185), lens=255, clip=d + SIDE)
+        film(name, r, f"{r['i']}", (640, 960), 30, 7, 0.02, lifted(r, 0.12), chase(1.45, -1.10, 0.78, 0.36, -0.02, 0.30), lens=47)
 elif name == "side":
     d = 3.0
-    film(name, runs[0], "0", (1920, 1080), 30, 14, 0.03, lifted(runs[0], 0.10), chase(0.33, -d, 0.24, 0.33, 0, 0.24), lens=88, clip=d + SIDE)
+    film(name, runs[0], "0", (1920, 1080), 30, 12, 0.03, lifted(runs[0], 0.16), chase(0.36, -d, 0.36, 0.36, 0, 0.36), lens=74, clip=d + SIDE)
 elif name == "crooked":
     for r in runs:
-        film(name, r, f"{r['i']}", (960, 540), 30, 7, 0.05, lifted(r, 0.05), chase(1.25, -0.35, 1.25, 0.36, -0.02, 0.16), lens=48)
-elif name == "handoff":
+        film(name, r, f"{r['i']}", (640, 540), 30, 6, 0.05, max(lifted(r, 0.05), 1.0), chase(1.65, -0.45, 1.45, 0.42, -0.02, 0.20), lens=44)
+elif name == "handover":
     r = runs[0]
-    t0 = r["result"]["marks"]["docked"] - 0.16
-    d = 3.0
-    film(name, r, "side", (960, 1080), 30, 9, t0, lifted(r, 0.16), chase(0.10, -d, 0.40, 0.10, 0, 0.40), lens=120, clip=d + SIDE)
-    e = 3.0
-    film(name, r, "front", (960, 1080), 30, 9, t0, lifted(r, 0.16), chase(e, -0.02, 0.40, 0, -0.02, 0.40), lens=120, clip=e - 8.3 * IN)
+    t0, d, e = r["result"]["marks"]["owned"] + 0.12, 3.0, 3.0
+    film(name, r, "side", (960, 1080), 30, 9, t0, lifted(r, 0.16), chase(0.20, -d, 0.44, 0.20, 0, 0.44), lens=112, clip=d + SIDE)
+    film(name, r, "front", (960, 1080), 30, 9, t0, lifted(r, 0.16), chase(e, -0.02, 0.62, 0.15, 0, 0.44), lens=104)
 elif name == "driving":
     d = 3.0
     for r in runs:
-        film(name, r, f"{r['i']}-out", (960, 1080), 30, 5, 0.10, lifted(r, 0.35), chase(1.35, -1.75, 1.35, 0.12, 0, 0.30), lens=48)
-        film(name, r, f"{r['i']}-cut", (960, 1080), 30, 5, 0.10, lifted(r, 0.35), stuck((0.20, -d, 0.33), (0.20, 0, 0.33)), lens=100, clip=d + SIDE)
+        film(name, r, f"{r['i']}-out", (960, 1080), 30, 5, 0.10, lifted(r, 0.35), chase(1.45, -1.85, 1.40, 0.12, 0, 0.34), lens=46)
+        film(name, r, f"{r['i']}-cut", (960, 1080), 30, 5, 0.10, lifted(r, 0.35), stuck((0.30, -d, 0.40), (0.30, 0, 0.40)), lens=84, clip=d + SIDE)
 elif name == "random":
     for r in runs:
-        film(name, r, f"{r['i']:02d}", (240, 216), 30, 2.5, 0.10, max(1.35, min(1.7, lifted(r, 0.3))), chase(1.35, -1.35, 0.85, 0.25, 0, 0.26), glb=LIGHT, samples=6, lens=48, thin=0.12)
-elif name == "fails":
-    for r in runs:
-        film(name, r, f"{r['i']}", (960, 1080), 30, 6, 0.05, 1.05, chase(1.45, -1.25, 0.95, 0.30, 0, 0.22), lens=50)
-elif name == "old":
-    for r in runs:
-        film(name, r, f"{r['i']}", (960, 1080), 30, 6, 0.05, 1.05, chase(1.45, -1.25, 0.75, 0.30, 0, 0.22), glb=GLB_OLD, lens=50)
-elif name == "new":  # the same camera as "old"
-    film(name, runs[0], "0", (960, 1080), 30, 6, 0.05, 1.05, chase(1.45, -1.25, 0.75, 0.30, 0, 0.22), lens=50)
+        film(name, r, f"{r['i']:02d}", (240, 216), 30, 2.5, 0.10, max(1.45, min(1.8, lifted(r, 0.3))), chase(1.75, -1.75, 1.35, 0.18, 0, 0.56), glb=LIGHT, samples=6, lens=40, thin=0.12)
 elif name == "cycle":
     r = runs[0]
 
@@ -284,13 +231,67 @@ elif name == "cycle":
         k = ease((t - 0.95) / 0.75)
         return p.base + Vector((-1.6, -1.35, 1.05)).lerp(Vector((-2.0, -1.75, 1.75)), k), p.base + Vector((-0.12, 0, 0.36)).lerp(Vector((-0.05, 0.1, 0.85)), k)
 
-    film(name, r, "real", (1920, 1080), 60, 1, 0.0, 2.6, wide, lens=30, setup=court, place=place)
-    film(name, r, "slow", (1920, 1080), 30, 4, 0.12, 2.2, near, lens=34, setup=court, place=place)
+    film(name, r, "real", (1920, 1080), 60, 1, 0.0, 2.7, wide, lens=30, setup=court, place=place)
+    film(name, r, "slow", (1920, 1080), 30, 4, 0.12, 2.3, near, lens=34, setup=court, place=place)
+elif name == "algae":
+    r = runs[0]
+    s = reset("BLENDER_EEVEE_NEXT", 14, (1920, 1080))
+    world(0.55)
+    field()
+    for x in (-5, 0, 5):
+        area((x, -3.0, 7.5), (x, 0, 0), 4, 700)
+        area((x, 4.5, 7.0), (x, 0, 0.5), 3, 420, (0.9, 0.95, 1))
+    rb, pose0 = Robot(FULL), P["algae_low"]
+    ball = algae("our ball")
+    phi = math.radians(pose0["arm"] + D["arm"]["coral_axis_offset"])
+    F_ = r["frames"]
+    clear_ = next(i for i in range(len(F_) - 1) if F_[i]["hand"][1] >= max(f["hand"][1] for f in F_) - 0.02)  # hand at its closest to the reef
+    close = F_[clear_]["hand"]
+    for face in range(6):  # a face with a low ball
+        p0, yaw = at_face(rb, face, 0)
+        out = Vector((math.cos(yaw + math.pi / 2), math.sin(yaw + math.pi / 2), 0))
+        spot = p0 + Vector((math.cos(yaw), math.sin(yaw), 0)) * D["arm"]["plane_x"] * IN * 0 + out * (HALF := (D["chassis"]["width_y"] / 2 + BUMP + 32.75 - 26.53) * IN) + Vector((0, 0, 35.85 * IN))
+        near_ = [o for o in bpy.data.objects if "c" in o.keys() and (Vector(o["c"]) - spot).length < 0.16 and abs(max(o.dimensions) - 0.413) < 0.03]
+        if near_:
+            near_[0].hide_render = True
+            break
+    side_ = Vector((-out.y, out.x, 0))
+    cam = camera((0, 0, 2), (0, 0, 0), 40)
+    dest = FRAMES / name / "0"
+    dest.mkdir(parents=True, exist_ok=True)
+    n, t, one = 0, 0.12, float(args[args.index("still") + 1]) if "still" in args else None
+    while t < F_[-1]["t"]:
+        if one is None or abs(t - one) < 0.006:
+            f = F_[min(len(F_) - 1, int(t * 240))]
+            d_ = [a - b for a, b in zip(f["hand"], close)]
+            level, rise = d_[1] * math.cos(phi) - d_[2] * math.sin(phi), d_[1] * math.sin(phi) + d_[2] * math.cos(phi)
+            level = max(level, -14.0)
+            at_ = p0 + out * (level * IN)
+            rb.place(at_.x, at_.y, yaw)
+            arm_, pz_ = pose0["arm"] + f["tilt"], pose0["Pz"] + rise
+            rb.pose(pz_, arm_, J["intake"]["home"], jaw=sum(f["jaw"]) / 2, spin=f["wheel"])
+            q = math.radians(arm_)
+            s0 = Vector((D["arm"]["plane_x"], D["arm"]["pivot_y"] + D["arm"]["length"] * math.cos(q), pz_ + D["arm"]["length"] * math.sin(q)))
+            g = q + math.radians(D["arm"]["coral_axis_offset"])
+            rel = [a - b for a, b in zip(f["ball"], f["hand"])]
+            w = s0 + Vector((rel[0], rel[1] * math.cos(g) - rel[2] * math.sin(g), rel[1] * math.sin(g) + rel[2] * math.cos(g)))
+            ball.matrix_world = rb.root.matrix_world @ Matrix.Translation(w * IN)
+            mid = p0 + out * 0.36 + Vector((0, 0, 0.92 + 0.42 * min(1.0, max(0, f["tilt"]) / 52)))
+            eye = mid + side_ * -2.3 - out * 0.95 + Vector((0, 0, 0.55))
+            aim(cam, eye, mid)
+            s.render.filepath = str(dest / f"{n:04d}.png")
+            bpy.ops.render.render(write_still=True)
+        t += 1 / 30 / 2.0
+        n += 1
+    (dest / "meta.json").write_text(json.dumps(dict(title=r["title"], result=r["result"], setup={}, frames=n)))
+    print("FILM", name, 0, n, flush=True)
 elif name == "latch":
-    K = D["joints"]["climber"]
-    H, OUT_ = K["latch"], K["out"]
+    sys.path.insert(0, str(ROOT / "tools/2025/physics"))
+    K = J["climber"]
+    H, OUT_, START = K["latch"], K["out"], K["home"]
     PSI = math.radians(K["home_from_vertical"] + OUT_)
     PINX, PINZ = K["pivot"][0] - K["arm"] * math.sin(PSI), K["pivot"][1] - K["arm"] * math.cos(PSI)
+    PULL = 1.6  # seconds shown for the pull
 
     def cage_():
         e = bpy.data.objects.new("cage", None)
@@ -313,57 +314,90 @@ elif name == "latch":
         return e, c
 
     mix = lambda a, b, k: [p + (q - p) * k for p, q in zip(a, b)]
-    want = int(args[1]) if len(args) > 1 and args[1].isdigit() else None
     for r in load_runs("latch"):
-        if want not in (None, r["i"]):
+        if pick and r["i"] not in pick:
             continue
-        for tag, res, eye, tgt, lens, clip in (("wide", (960, 1080), (-0.98, -0.98, 0.98), (-0.48, 0.0, 0.53), 58, None), ("top", (960, 1080), (-0.50, 0.001, 3.0), (-0.50, 0.0, 0.5), 250, 3.0 - 23.2 * IN)):
+        views = [("wide", (960, 1080), (-1.12, -1.12, 1.20), (-0.50, 0.0, 0.62), 56, None), ("top", (960, 1080), (-0.52, 0.001, 3.0), (-0.52, 0.0, 0.5), 215, 3.0 - 26.2 * IN)]
+        if r["i"] == 0:
+            views.append(("pull", (1920, 1080), (-1.9, -2.6, 1.25), (-0.15, 0.0, 0.52), 46, None))
+        for tag, res, eye, tgt, lens, clip in views:
             s = reset("BLENDER_EEVEE_NEXT", 14, res)
             s.view_settings.look = "AgX - Punchy"
             lamps = rigged()
             area((-1.6, -1.6, 2.2), (-0.45, 0, 0.5), 1.0, 45)
             floor()
             rb = Robot(FULL)
-            for b in rb.body:
-                if b.startswith("latch"):
-                    for o in rb.body[b].children:
-                        o.data.materials.clear()
-                        o.data.materials.append(material("gate", (0.95, 0.42, 0.03), 0.35))
+            for b in ("latch_l", "latch_r"):
+                for o in rb.body[b].children:
+                    o.data.materials.clear()
+                    o.data.materials.append(material("ear", (0.95, 0.42, 0.03), 0.35))
             e, ch = cage_()
             cam = camera((0, 0, 2), (0, 0, 0), lens)
             if clip:
                 cam.data.clip_start = clip
             out = FRAMES / name / f"{r['i']}-{tag}"
             out.mkdir(parents=True, exist_ok=True)
-            F_, t, n = r["frames"], 0.35, 0
-            top = None
-            while t < F_[-1]["t"]:
-                i = min(len(F_) - 2, int((t - F_[0]["t"]) * 480))
-                a, b, k = F_[i], F_[i + 1], min(1, max(0, (t - F_[i]["t"]) * 480))
-                x, y, yaw = mix(a["base"], b["base"], k)
-                rb.place(x, y, yaw)
-                rb.pose(D["poses"]["carry_coral"]["Pz"], -111, J["home"], OUT_)
-                hook = about(*K["pivot"], OUT_)
-                tip = about(PINX, PINZ, sum(mix(a["head"], b["head"], k)) / 2)
-                rb.body["climber_head"].matrix_local = tip @ hook
-                for g, which, side_, sg in zip(mix(a["gate"], b["gate"], k), ("il", "ol", "ir", "or"), (1, 1, -1, -1), (-1, 1, 1, -1)):
-                    q = Matrix.Translation(((PINX + H["gate_x"]) * IN, side_ * H["gate_y"][0 if which[0] == "i" else 1] * IN, 0))
-                    rb.body[f"latch_{which}"].matrix_local = tip @ q @ Matrix.Rotation(math.radians(sg * g), 4, "Z") @ q.inverted() @ hook
-                c = mix(a["cage"], b["cage"], k)
-                e.matrix_world = Matrix.Translation(c[:3]) @ Quaternion(c[3:]).normalized().to_matrix().to_4x4()
-                if top is None:
-                    top = Vector((F_[0]["cage"][0], F_[0]["cage"][1], 61.6 * IN))
-                v = Vector(c[:3]) - top
+            high = P["load"]["Pz"] + 8
+            hook = about(*K["pivot"], OUT_ - START)
+
+            def chain_to(top, eye_):
+                v = eye_ - top
                 ch.matrix_world = Matrix.Translation(top + v / 2) @ v.to_track_quat("Z", "X").to_matrix().to_4x4() @ Matrix.Scale(v.length, 4, Vector((0, 0, 1)))
-                here = Vector((x, y, 0))
-                follow(lamps, here)
-                aim(cam, here + Vector(eye), here + Vector(tgt))
-                if tag == "top":
-                    cam.rotation_euler = (0, 0, -math.pi / 2)
-                s.render.filepath = str(out / f"{n:04d}.png")
-                if "still" not in args or n in (int(args[args.index("still") + 1]),):
-                    bpy.ops.render.render(write_still=True)
-                t += 1 / 30 / 3.5
+
+            still, n = int(args[args.index("still") + 1]) if "still" in args else None, 0
+            if tag == "pull":
+                from cage import BASE, EYE, hang, pose as lean_
+
+                level, tilt, _ = hang()
+                x0 = lean_(OUT_)["eye"][0]
+                total = round(PULL * 30 * 2.2)
+                for n in range(total + 30):
+                    k = min(1.0, n / total)
+                    a = OUT_ * (1 - k)
+                    c = lean_(a)
+                    rb.pose(high, D["joints"]["arm"]["home"], J["intake"]["home"], a, head=math.degrees(c["lean"]) + OUT_ - a)
+                    air = max(0.0, (BASE + EYE) - c["eye"][1])  # inches the robot hangs clear
+                    pitch = math.radians(tilt) * min(1.0, air / 4.0)
+                    turn_ = Matrix.Rotation(-pitch, 4, "Y")
+                    eye_r = Vector((c["eye"][0], 0, c["eye"][1])) * IN
+                    here = Vector((x0 * IN, 0, (BASE + EYE) * IN if air else c["eye"][1] * IN)) - (turn_ @ eye_r)
+                    rb.root.matrix_world = Matrix.Translation(here) @ turn_
+                    u, m_ = Vector((c["u"][0], 0, c["u"][1])), Vector((-c["n"][0], 0, -c["n"][1]))
+                    M_ = Matrix((m_, Vector((0, 1, 0)), u)).transposed().to_4x4()
+                    e.matrix_world = rb.root.matrix_world @ Matrix.Translation(eye_r) @ M_
+                    chain_to(Vector((x0 * IN, 0, 61.6 * IN)), rb.root.matrix_world @ eye_r)
+                    follow(lamps, here)
+                    aim(cam, Vector((x0 * IN + 0.42, 0, 0)) + Vector(eye), Vector((x0 * IN + 0.42, 0, 0)) + Vector(tgt))
+                    s.render.filepath = str(out / f"{n:04d}.png")
+                    if still in (None, n):
+                        bpy.ops.render.render(write_still=True)
                 n += 1
+            else:
+                F_, t, top = r["frames"], 0.35, None
+                while t < F_[-1]["t"]:
+                    i = min(len(F_) - 2, int((t - F_[0]["t"]) * 480))
+                    a, b, k = F_[i], F_[i + 1], min(1, max(0, (t - F_[i]["t"]) * 480))
+                    x, y, yaw = mix(a["base"], b["base"], k)
+                    rb.place(x, y, yaw)
+                    rb.pose(high, D["joints"]["arm"]["home"], J["intake"]["home"], OUT_)
+                    tip = about(PINX, PINZ, a["head"] + (b["head"] - a["head"]) * k)
+                    rb.body["climber_head"].matrix_local = tip @ hook
+                    for g, side_, which in zip(mix(a["gate"], b["gate"], k), (1, -1), "lr"):
+                        q = Matrix.Translation(((PINX + H["ear_x"]) * IN, side_ * H["ear_y"] * IN, 0))
+                        rb.body[f"latch_{which}"].matrix_local = tip @ q @ Matrix.Rotation(math.radians(-side_ * g), 4, "Z") @ q.inverted() @ hook
+                    c = mix(a["cage"], b["cage"], k)
+                    e.matrix_world = Matrix.Translation(c[:3]) @ Quaternion(c[3:]).normalized().to_matrix().to_4x4()
+                    top = top or Vector((F_[0]["cage"][0], F_[0]["cage"][1], 61.6 * IN))
+                    chain_to(top, Vector(c[:3]))
+                    here = Vector((x, y, 0))
+                    follow(lamps, here)
+                    aim(cam, here + Vector(eye), here + Vector(tgt))
+                    if tag == "top":
+                        cam.rotation_euler = (0, 0, -math.pi / 2)
+                    s.render.filepath = str(out / f"{n:04d}.png")
+                    if still in (None, n):
+                        bpy.ops.render.render(write_still=True)
+                    t += 1 / 30 / 3.5
+                    n += 1
             (out / "meta.json").write_text(json.dumps(dict(title=r["title"], result=r["result"], setup=r["setup"], frames=n)))
             print("FILM", name, r["i"], tag, n, flush=True)

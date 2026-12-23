@@ -1,33 +1,40 @@
-"""How far can the grab wheels wear before the handoff suffers? Radius lost to wear, and rubber gone slick.
+"""How far can the end effector's wheels wear before pickups suffer? Rubber lost from the radius, and rubber gone slick.
 
-python wear.py [runs per cell]
+python wear.py [runs per cell]     writes output/2025/wear.json
 """
 
 import json
 import sys
+from multiprocessing import Pool
 
 import numpy as np
-from layouts import MID
+from cycle import Cycle
+from drive import MOVES, shuffle
+from layout import EE, make
 from model import ROOT
-from trials import NAMES, friction, run, wilson
+from trials import NAMES, friction, wilson
+
+
+def one(a):
+    worn, slick, i = a
+    r, move = np.random.default_rng(500000 + i), NAMES[i % len(NAMES)]
+    mu = friction(r)
+    mu["flex"] *= slick
+    e = dict(EE, rr=EE["rr"] - worn, rf=EE["rf"] - worn)
+    c = Cycle(make(), mu=mu, mass=float(r.uniform(1.1, 1.8)), speed=float(r.uniform(5, 15)), offset=float(r.uniform(-3, 3)), yaw=float(r.uniform(-20, 20)), after=MOVES[move] if move in MOVES else shuffle(i), log=30, e=e)
+    return worn, slick, c.run()
+
 
 if __name__ == "__main__":
-    n = int(sys.argv[1]) if len(sys.argv) > 1 else 20
-    jobs = []
-    for worn in (0.0, 1 / 16, 1 / 8, 3 / 16):
-        for slick in (1.0, 0.6):
-            for j, m in enumerate(NAMES):
-                for i in range(n):
-                    s = 500000 + j * 1000 + i
-                    r = np.random.default_rng(s)
-                    mu = friction(r)
-                    mu["flex"] *= slick
-                    jobs.append((f"{worn:.4f}|{slick}", s, dict(speed=float(r.uniform(6, 15)), offset=float(r.uniform(-2, 2)) + MID, yaw=float(r.uniform(-12, 12)), move=m, mu=mu, L=dict(wheel_r=1.125 - worn))))
-    R = run(jobs)
+    n = int(sys.argv[1]) if len(sys.argv) > 1 else 90
+    cells = [(w, s) for w in (0.0, 1 / 16, 1 / 8, 3 / 16) for s in (1.0, 0.6)]
+    with Pool(9) as p:
+        R = p.map(one, [(w, s, i) for w, s in cells for i in range(n)], chunksize=4)
     out = {}
-    for k in sorted(R):
-        d, h = (sum(bool(r[q]) for r, _ in R[k]) for q in ("docked", "held"))
-        out[k] = dict(docked=d, held=h, scrub=float(np.median([r["scrub"][0] for r, _ in R[k] if r["held"]] or [0])))
-        w, s = k.split("|")
-        print(f"worn {float(w):.3f} in, grip x{s}: held {h} of {d} seated, {h / d:.3f} {np.round(wilson(h, d), 3).tolist()}, rubs {out[k]['scrub']:.1f} in along the coral")
+    for w, s in cells:
+        q = [r for a, b, r in R if (a, b) == (w, s)]
+        h = sum(r["held"] for r in q)
+        rub = float(np.median([r["scrub"][0] for r in q if r["held"]] or [0]))
+        out[f"{w:.4f}|{s}"] = dict(n=n, held=h, rub=rub)
+        print(f"worn {w:.4f} in, grip x{s}: held {h} of {n} {np.round(wilson(h, n), 2).tolist()}, worst wheel rubs {rub:.1f} in along the coral", flush=True)
     (ROOT / "output/2025/wear.json").write_text(json.dumps(out))

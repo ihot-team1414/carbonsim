@@ -249,7 +249,7 @@ export function spin(error: number, top: number, accel: number, gain = 9) {
 }
 
 // Rest-to-rest estimate used only to rank options.
-export function driveTime(distance: number, turn: number, speed = 4.6, accel = 7) {
+export function driveTime(distance: number, turn: number, speed = 4.6, accel = 5.5) {
   const line =
     distance > (speed * speed) / accel
       ? distance / speed + speed / accel

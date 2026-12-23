@@ -114,13 +114,7 @@ export class Driver {
       vx: input.vx,
       vz: input.vz,
       omega: input.omega,
-      pose: v.algae
-        ? 'carry_algae'
-        : v.coral !== 'ready'
-          ? 'hover'
-          : v.lift.arm > 0.8
-            ? 'start'
-            : 'carry_coral',
+      pose: v.algae ? 'carry_algae' : v.coral !== 'ready' ? 'hover' : 'carry_coral',
       intake: input.floor ? 'floor' : 'stow',
       collect: input.floor || v.coral === 'loading',
     }

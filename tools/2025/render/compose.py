@@ -135,76 +135,47 @@ def runs(name):
     return json.loads((RUNS / f"{name}.json").read_text())
 
 
+def grid(f, ims, cols, w, h, labels, dots, note):
+    im = Image.new("RGB", (W, H), (6, 7, 10))
+    for k, (q, l, dot) in enumerate(zip(ims, labels, dots)):
+        x, y = (k % cols) * w, (k // cols) * h
+        im.paste(q, (x, y))
+        pill(im, (x + 22, y + 20), l, 30, dot=dot)
+    d = ImageDraw.Draw(im)
+    for k in range(1, cols):
+        d.line((k * w, 0, k * w, H), fill=(6, 7, 10), width=6)
+    for k in range(1, H // h):
+        d.line((0, k * h, W, k * h), fill=(6, 7, 10), width=6)
+    pill(im, (W - 28, H - 72), note, 26, anchor="r")
+    f.put(im)
+
+
 def speeds():
-    side_by_side("1 floor pickup at 5, 10 and 15 ft per s", [Clip("speeds", str(i)) for i in range(3)], ["5 ft/s", "10 ft/s", "15 ft/s"], 30, "Slowed 8 times. Tape lines are 1 ft apart.", repeat=1)
-
-
-def mouth():
-    """The two outer rollers up close, with what touches the coral and how fast it spins."""
-    q = runs("mouth")
-    c = [Clip("mouth", str(i)) for i in range(3)]
-    f = Film("1b between the two outer rollers", 30)
-    names = {"A": "front roller", "B": "upper roller", "C": "inner roller", "K1": "wall", "K2": "wall", "K3": "wall", "I1": "belts", "carpet": "carpet", "roll": "belts", "bumper": "bumper"}
-    start = [next(x["t"] for x in r["frames"] if "A" in x["touch"]) for r in q]
-    n = max(x.n for x in c)
-    for i in range(n + 25):
-        im = Image.new("RGB", (W, H), (6, 7, 10))
-        for k, x in enumerate(c):
-            g = x[i].resize((720, 1080), Image.LANCZOS).crop((40, 0, 680, 1080))
-            im.paste(g, (k * 640, 0))
-            t = start[k] - 0.03 + min(i, x.n - 1) / 30 / 20
-            fr = min(q[k]["frames"], key=lambda z: abs(z["t"] - t))
-            near = [z for z in q[k]["frames"] if abs(z["t"] - t) < 0.006]
-            on = []
-            for z in near:
-                for w, lb in z["touch"].items():
-                    if lb > 0.5 and names.get(w) and names[w] not in on:
-                        on.append(names[w])
-            pill(im, (k * 640 + 24, 24), q[k]["title"], 38)
-            pill(im, (k * 640 + 24, 98), f"{max(0, 1000 * (t - start[k])):.0f} ms after touch", 26)
-            pill(im, (k * 640 + 24, H - 148), f"Coral spin {abs(fr['spin'])} rpm", 28)
-            pill(im, (k * 640 + 24, H - 86), "Touching: " + (", ".join(sorted(on, key=list(dict.fromkeys(names.values())).index)) or "nothing"), 26)
-        d = ImageDraw.Draw(im)
-        for k in (1, 2):
-            d.line((k * 640, 0, k * 640, H), fill=(6, 7, 10), width=6)
-        pill(im, (W - 24, 24), "Slowed 20 times", 26, anchor="r")
-        f.put(im)
-    f.close()
+    side_by_side("1 floor pickup at 5, 10 and 15 ft per s", [Clip("speeds", str(i)) for i in range(3)], ["5 ft/s", "10 ft/s", "15 ft/s"], 30, "Slowed 7 times. Tape lines are 1 ft apart.")
 
 
 def side():
-    m = marks(runs("slow")[0])
-    k = 14
-    t = lambda s: (s - 0.03) * k
-    single("side", "0", 30, [(0, "Cutaway, slowed 14 times. 10 ft/s"), (t(0.12), "The front roller rides over the coral and presses it on the wall"), (t(m["aboard"] - 0.09), "The powered wall lifts it over the bumper"), (t(m["aboard"] + 0.03), "Belts below, rollers above: it cannot spin in place"), (t(m["docked"] - 0.05), "Seated on the pads. The intake stays down as a gate"), (t(m["grip"] - 0.03), "Wheels closed"), (t(m["lift"]), "Lift, and only now the intake folds")], out="2 inside the intake")
+    m, k = marks(runs("slow")[0]), 12
+    t = lambda s: max(0.05, (s - 0.03) * k)
+    single("side", "0", 30, [(0, "Cutaway, slowed 12 times. 10 ft/s"), (t(m["touch"]), "Both rollers pull. The coral cannot sit still between them"), (t(m["owned"] - 0.02), f"Caged {1000 * (m['owned'] - m['touch']):.0f} ms after first touch: rollers, back plate and hood close it in"), (t(m["owned"] + 0.10), "The whole intake folds. Nothing else has to move the coral"), (t(m["feed"] - 0.06), "The end effector comes down as a lid"), (t(m["feed"]), "The same two rollers feed it up"), (t(m["press"]), "Pressed home between the wheels"), (t(m["lift"]), "Lift")], out="2 inside the intake")
 
 
 def crooked():
-    q = runs("crooked")
-    f = Film("3 off centre and crooked", 30)
-    c = [Clip("crooked", str(i)) for i in range(4)]
+    q, c = runs("crooked"), [Clip("crooked", str(i)) for i in range(6)]
+    f = Film("3 crooked, end-on and off centre", 30)
     n = max(x.n for x in c)
     for i in range(n + 24):
-        im = Image.new("RGB", (W, H))
-        for k, x in enumerate(c):
-            im.paste(x[i], ((k % 2) * 960, (k // 2) * 540))
-            done = i >= x.n - 1
-            pill(im, ((k % 2) * 960 + 24, (k // 2) * 540 + 22), f"{x.meta['title']}, {q[k]['setup']['speed']:g} ft/s", 32, dot=GOOD if done and x.meta["result"]["held"] else BAD if done else None)
-        d = ImageDraw.Draw(im)
-        d.line((960, 0, 960, H), fill=(6, 7, 10), width=6)
-        d.line((0, 540, W, 540), fill=(6, 7, 10), width=6)
-        pill(im, (W - 28, H - 76), "Slowed 7 times", 26, anchor="r")
-        f.put(im)
+        ok = [GOOD if x.meta["result"]["held"] else BAD for x in c]
+        grid(f, [x[i] for x in c], 3, 640, 540, [x.meta["title"] for x in c], [o if i >= x.n - 1 else None for o, x in zip(ok, c)], "8 ft/s, slowed 6 times")
     f.close()
 
 
-def handoff():
-    r = runs("handoff")[0]
-    m = marks(r)
-    t0 = m["docked"] - 0.16
-    a, b = Clip("handoff", "side"), Clip("handoff", "front")
-    f = Film("4 handoff", 30)
-    notes = [(t0, "Settling against the pads"), (m["docked"], "Two sensors agree: seated. Tool comes down"), (m["grip"] - 0.05, "Last 3 in at 45 in/s: wheels close on the coral"), (m["grip"], "Wheels hold position for 0.06 s"), (m["lift"], "Lift. The wheels roll it onto centre")]
+def handover():
+    m = marks(runs("handover")[0])
+    t0 = m["owned"] + 0.12
+    a, b = Clip("handover", "side"), Clip("handover", "front")
+    f = Film("4 handover", 30)
+    notes = [(0, "Folding with the coral held"), (m["feed"] - 0.08, "End effector comes down as a lid"), (m["feed"], "Rollers feed the coral up"), (m["press"], "Elevator presses the wheels over it"), (m["grip"], "Two rollers below, four wheels around it"), (m["lift"], "Lift. The wheels roll it onto centre")]
     for i in range(a.n + 25):
         im = Image.new("RGB", (W, H))
         im.paste(a[i], (0, 0))
@@ -212,20 +183,17 @@ def handoff():
         ImageDraw.Draw(im).line((960, 0, 960, H), fill=(6, 7, 10), width=6)
         t = t0 + i / 30 / 9
         pill(im, (28, 28), "Side, cut away", 32)
-        pill(im, (988, 28), "Front, cut away", 32)
-        text = [x for s, x in notes if t >= s][-1]
-        pill(im, (W / 2, H - 104), text, 38, anchor="m")
+        pill(im, (988, 28), "Front", 32)
+        pill(im, (W / 2, H - 104), [x for s, x in notes if t >= s][-1], 38, anchor="m")
         pill(im, (W - 28, 28), "Slowed 9 times", 28, anchor="r")
         f.put(im)
     f.close()
 
 
 def driving():
-    q = runs("driving")
-    f = Film("5 handoff while driving hard", 30)
-    for k, r in enumerate(q):
-        a, b = Clip("driving", f"{k}-out"), Clip("driving", f"{k}-cut")
-        m = marks(r)
+    f = Film("5 driving hard from first touch", 30)
+    for k, r in enumerate(runs("driving")):
+        a, b, m = Clip("driving", f"{k}-out"), Clip("driving", f"{k}-cut"), marks(r)
         for i in range(a.n + 18):
             im = Image.new("RGB", (W, H))
             im.paste(a[i], (0, 0))
@@ -233,22 +201,22 @@ def driving():
             ImageDraw.Draw(im).line((960, 0, 960, H), fill=(6, 7, 10), width=6)
             t = 0.10 + i / 30 / 5
             pill(im, (28, 28), f"{r['title']} at {r['setup']['speed']:g} ft/s", 38)
-            stage = "Coming in" if t < m["aboard"] else "Indexing" if t < m["docked"] else "Seated" if t < m["grip"] else "Gripped" if t < m["lift"] + 0.05 else "Held"
+            at = lambda n: t >= m.get(n, 99)
+            stage = "Held" if r["result"]["held"] and t >= m.get("lift", 99) + 0.05 else "Handing over" if at("feed") else "Caged, folding" if at("owned") else "Coming in"
             pill(im, (988, 28), stage, 34, dot=GOOD if stage == "Held" else (250, 180, 40))
-            pill(im, (W - 28, H - 76), "About 1 g. Slowed 5 times", 26, anchor="r")
+            pill(im, (W - 28, H - 76), "The move starts 0.05 s after first touch. About 1 g. Slowed 5 times", 26, anchor="r")
             f.put(im)
     f.close()
 
 
 def cycle():
     f = Film("6 pickup to reef on the field", 60)
-    single("cycle", "real", 60, [(0, "Real time. 12 ft/s, turn, stop at the branch")], film=f, hold=0.6)
-    c = Clip("cycle", "slow")
-    m = marks(runs("cycle")[0])
+    single("cycle", "real", 60, [(0, "Real time. 12 ft/s, coral 25 deg crooked, turn, stop at the branch")], film=f, hold=0.6)
+    c, m = Clip("cycle", "slow"), marks(runs("cycle")[0])
     for i in range(c.n + 20):
         im = c[i]
         t = 0.12 + i / 30 / 4
-        text = "Coral meets the rollers" if t < m["aboard"] else "Turning at full effort while it indexes" if t < m["docked"] else "Seated and gripped on the move" if t < m["lift"] else "Lift to L3 on the way in"
+        text = "Coral meets the rollers" if t < m["owned"] else "Turning at full effort while the intake folds" if t < m["feed"] else "Handed over on the move" if t < m["lift"] else "Lift to L3 on the way in"
         pill(im, (40, H - 100), text, 36)
         pill(im, (W - 40, H - 92), "Slowed 4 times", 28, anchor="r")
         f.put(im, 2)
@@ -268,36 +236,38 @@ def random():
             X, Y = (k % 8) * 240, (k // 8) * 216
             im.paste(x[i], (X, Y))
             t = 0.10 + i / 30 / 2.5
-            m = marks(r[k])
-            ok, end = r[k]["result"]["held"], m.get("lift", 1.2) + 0.12
-            if t >= end:
+            ok, end = r[k]["result"]["held"], marks(r[k]).get("lift", 1.2) + 0.12
+            if t >= end or i >= n:
                 good, bad = good + ok, bad + (not ok)
                 d.rectangle((X + 2, Y + 2, X + 237, Y + 213), outline=(GOOD if ok else BAD) + (255,), width=4)
-            pill(im, (X + 8, Y + 8), f"{r[k]['setup']['speed']:.0f} ft/s", 17)
-        pill(im, (W / 2, H - 78), f"Held {good}   Lost {bad}   of 40.  5 to 15 ft/s, up to 3 in off, up to 20 deg crooked, full-effort driving", 28, anchor="m")
+            pill(im, (X + 8, Y + 8), f"{r[k]['setup']['speed']:.0f} ft/s, {abs(r[k]['setup']['yaw']):.0f} deg", 16)
+        pill(im, (W / 2, H - 78), f"Held {good}   Lost {bad}   of 40.  4 to 15 ft/s, up to 5 in off and 40 deg crooked, full-effort driving from first touch", 27, anchor="m")
         f.put(im)
     f.close()
 
 
-def fails():
-    side_by_side("fails", [Clip("fails", str(i)) for i in range(2)], ["End-on coral", "60 deg crooked, 2 in off"], 30, "What still fails. Slowed 6 times.", out="8 what still fails")
-
-
-def old():
-    """The old frames come from a build of the first version: pass its frames folder after --old."""
-    global FRAMES
-    keep = FRAMES
-    FRAMES = Path(sys.argv[sys.argv.index("--old") + 1]) if "--old" in sys.argv else keep
-    a = Clip("old", "1")
-    FRAMES = keep
-    side_by_side("old", [a, Clip("new", "0")], ["Before: the intake I showed you, 10 ft/s", "Now, 10 ft/s"], 30, "Slowed 6 times", out="0 old intake against new")
+def algae():
+    r = runs("algae")[0]
+    c, F_ = Clip("algae", "0"), r["frames"]
+    f = Film("8 algae off the reef", 30)
+    near = max(x["hand"][1] for x in F_) - 0.02
+    t1 = next(x["t"] for x in F_ if x["hand"][1] >= near)
+    t2 = next(x["t"] for x in F_ if x["t"] > t1 + 0.05 and x["hand"][1] < near - 0.5)
+    t3 = next(x["t"] for x in F_ if x["tilt"] > 1)
+    for i in range(c.n + 20):
+        im = c[i]
+        t = 0.12 + i / 30 / 2.0
+        text = "Wheels spinning in, jaws closed" if t < t1 - 0.12 else "The ball spreads the sprung jaws. Pulling it in also pulls them shut" if t < t2 else "Up and out along the branches" if t < t3 else "Held through 1.8 s of 1 g jerks, then thrown"
+        pill(im, (40, H - 100), text, 36)
+        pill(im, (W - 40, H - 92), "Slowed 2 times", 28, anchor="r")
+        f.put(im)
+    f.close()
 
 
 def latch():
-    f = Film("9 how the climber grabs", 30)
-    for k, title in ((0, "Straight in"), (1, "3/4 in off centre, 3 deg crooked")):
-        a, b = Clip("latch", f"{k}-wide"), Clip("latch", f"{k}-top")
-        q = runs("latch")[k]["frames"]
+    f = Film("9 how the climber grabs and lifts", 30)
+    for k, title in ((0, "Straight in"), (1, "1 in off centre, 4 deg crooked")):
+        a, b, q = Clip("latch", f"{k}-wide"), Clip("latch", f"{k}-top"), runs("latch")[k]["frames"]
         for i in range(a.n):
             im = Image.new("RGB", (W, H))
             im.paste(a[i], (0, 0))
@@ -306,16 +276,22 @@ def latch():
             t = 0.35 + i / 30 / 3.5
             g = min(q, key=lambda x: abs(x["t"] - t))
             seen = max((max(x["gate"]) for x in q if x["t"] <= t), default=0)
-            text = "Backing into the hanging cage" if seen < 8 else "Pipes push the gates open" if max(g["gate"]) > 12 else "Gates snap shut behind the pipes"
+            text = "Backing into the hanging cage" if seen < 8 else "Pipes push the two ears aside" if max(g["gate"]) > 14 else "Ears shut. Pulling away drags the cage along"
             pill(im, (28, 28), title, 36)
             pill(im, (988, 28), "From above, cut away", 32)
             pill(im, (W / 2, H - 104), text, 38, anchor="m")
             pill(im, (W - 28, 28), "Slowed 3.5 times", 26, anchor="r")
             f.put(im)
+    c = Clip("latch", "0-pull")
+    for i in range(c.n):
+        im = c[i]
+        pill(im, (W / 2, H - 104), "The arms pull in, the cage leans over the saddle and the robot hangs under the chain", 36, anchor="m")
+        pill(im, (W - 28, 28), "From the statics, not the contact model", 26, anchor="r")
+        f.put(im)
     f.close()
 
 
-ALL = dict(old=old, speeds=speeds, mouth=mouth, side=side, crooked=crooked, handoff=handoff, driving=driving, cycle=cycle, random=random, fails=fails, latch=latch)
+ALL = dict(speeds=speeds, side=side, crooked=crooked, handover=handover, driving=driving, cycle=cycle, random=random, algae=algae, latch=latch)
 if __name__ == "__main__":
     a = [x for x in sys.argv[1:] if x in ALL]
     for n in a or ALL:

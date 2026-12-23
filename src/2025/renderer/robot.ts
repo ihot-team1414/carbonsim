@@ -3,13 +3,13 @@ import { group, loadAssembly, mesh, physical, shadow } from '../../../shared/vie
 import { bumperCloth, bumperWeave } from '../../../shared/view/cloth'
 import { arenaProbe } from '../../../shared/view/reflections'
 import { ChassisSway } from '../../../shared/view/sway'
-import { armPin } from '../climb'
-import { design, inch } from '../design'
+import { armPin, cageLean } from '../climb'
+import { design, folded, handover, inch } from '../design'
 import { LENGTH, WIDTH } from '../field'
 import type { Frame } from '../replay'
 import { assetURL } from './arena'
 
-const { PI, cos, max, min, sin } = Math
+const { PI, max, min } = Math
 const corners = ['fl', 'fr', 'rl', 'rr'] as const
 
 // The packed mesh is in the robot's y-up frame (x, z, -y) with every joint at
@@ -26,19 +26,21 @@ export async function createRobot(scene: T.Scene, renderer: T.WebGLRenderer) {
     carriage = group(frame)
   const arm = anchor(carriage, design.planeX, design.elevator.home, -design.pivotY)
   const intake = anchor(frame, design.intakePivot[0], design.intakePivot[1], 0)
-  // The sprung front roller hangs from roller C. The drawing holds the intake
-  // folded, so that shaft starts where the fold leaves it.
-  const [cx, cz] = design.rollers[2],
-    [qx, qz] = design.intakePivot
-  const fold = design.intake.home
-  const front = anchor(
-    intake.inner,
-    qx + (cx - qx) * cos(fold) - (cz - qz) * sin(fold),
-    qz + (cx - qx) * sin(fold) + (cz - qz) * cos(fold),
-    0,
+  // The front roller arms turn about a hinge on the intake. The drawing holds
+  // the intake folded, so the hinge starts where the fold leaves it.
+  const [hingeX, hingeZ] = folded(design.intakeHinge, design.intake.home)
+  const front = anchor(intake.inner, hingeX, hingeZ, 0)
+  // The jaws turn about the rear wheel shafts, which hang straight down here.
+  const jaws = [1, -1].map((side) =>
+    anchor(
+      arm.inner,
+      design.planeX + side * design.jawHinge[0],
+      handover.at[2],
+      -(handover.at[1] + handover.dir[1] * design.jawHinge[1]),
+    ),
   )
   const hooks = anchor(frame, design.climberPivot[0], design.climberPivot[1], 0)
-  const [pinX, pinZ] = armPin(0)
+  const [pinX, pinZ] = armPin(design.climberStart)
   const head = anchor(hooks.inner, pinX, pinZ, 0)
   const modules = design.wheels.map(([x, y]) => {
     const steer = anchor(frame, x, 0, -y)
@@ -54,13 +56,15 @@ export async function createRobot(scene: T.Scene, renderer: T.WebGLRenderer) {
     intake: intake.inner,
     climber: hooks.inner,
     climber_head: head.inner,
-    ee_wheels_front: arm.inner,
-    ee_wheels_rear: arm.inner,
+    ee_front: arm.inner,
+    ee_rear: arm.inner,
+    jaw_front: jaws[0].inner,
+    jaw_rear: jaws[1].inner,
     intake_swing: front.inner,
     roller_A: front.inner,
-    ...Object.fromEntries(['B', 'C', 'K1', 'K2', 'K3'].map((n) => ['roller_' + n, intake.inner])),
-    ...Object.fromEntries(['I1', 'I3', 'T', 'U'].map((n) => ['roller_' + n, frame])),
-    ...Object.fromEntries(['il', 'ol', 'ir', 'or'].map((n) => ['latch_' + n, head.inner])),
+    roller_K: intake.inner,
+    latch_l: head.inner,
+    latch_r: head.inner,
   }
   corners.forEach((c, i) => {
     bodies['module_' + c] = modules[i].steer.inner
@@ -107,8 +111,8 @@ export async function createRobot(scene: T.Scene, renderer: T.WebGLRenderer) {
         inner = a.inner
         split.set(body, inner)
         const tool = name.startsWith('ee')
-        // Rollers in front of and above the tube turn against the wall and the belts.
-        const sense = tool ? (name.endsWith('front') ? 1 : -1) : /_[KI]/.test(name) ? 1 : -1
+        // The two rollers turn against each other to pull a tube between them.
+        const sense = tool ? (name.endsWith('front') ? 1 : -1) : name.endsWith('K') ? 1 : -1
         spinners.push({ pivot: a.pivot, tool, sense, axis: tool ? 'y' : 'z' })
       }
       parent = inner
@@ -143,9 +147,10 @@ export async function createRobot(scene: T.Scene, renderer: T.WebGLRenderer) {
       arm.pivot.rotation.x = a.arm - design.arm.home
       intake.pivot.rotation.z = a.intake - design.intake.home
       front.pivot.rotation.z = a.front
-      hooks.pivot.rotation.z = -a.hooks
-      // The heads turn with the arms until they hold a Cage, then with it.
-      head.pivot.rotation.z = a.climb ? a.hooks - design.climberOut - design.cageLean * a.climb : 0
+      jaws.forEach(({ pivot }, i) => (pivot.rotation.y = (i ? -1 : 1) * a.jaw))
+      hooks.pivot.rotation.z = design.climberStart - a.hooks
+      // The head turns with the arms until it holds a Cage, then with the Cage.
+      head.pivot.rotation.z = a.climb ? a.hooks - design.climberOut - cageLean(a.hooks) : 0
       modules.forEach(({ steer, wheel }, i) => {
         steer.pivot.rotation.y = -a.modules[i][0]
         wheel.pivot.rotation.z = -a.modules[i][1]

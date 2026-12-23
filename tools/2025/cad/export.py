@@ -74,8 +74,8 @@ def write_step(robot, path, skip=()):
     print(f"{path.name}: {path.stat().st_size / 1e6:.1f} MB, {len(protos)} unique parts")
 
 
-def posed(robot, Pz, arm, intake, climber=0.0):
-    """Same assembly with every moving body at another pose."""
+def posed(robot, Pz, arm, intake, climber=None):
+    """Same assembly with every moving body at another pose. The climber stays up unless told."""
     from clash import pose_transforms
 
     m = pose_transforms(Pz, arm, intake, climber)
@@ -190,7 +190,7 @@ def run(robot, args):
     print("invalid solids:", bad or "none")
     allm = sum(b[0] for b in bodies.values())
     battery_, bump = 13.0, bodies["bumpers"][0]
-    # 31 ft of paired 12 AWG to 15 motors 1.45, battery leads and SB50 0.6, CAN 0.25, Ethernet and small loads 0.4, connectors 0.15, sleeve and ties 0.25, cable chain 0.4
+    # 31 ft of paired 12 AWG to 14 motors 1.45, battery leads and SB50 0.6, CAN 0.25, Ethernet and small loads 0.4, connectors 0.15, sleeve and ties 0.25, cable chain 0.4
     wiring = 3.5
     robot_lb = allm - battery_ - bump + wiring
     cg = sum(b[1] for b in bodies.values()) / allm

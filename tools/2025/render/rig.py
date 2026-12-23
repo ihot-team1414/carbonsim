@@ -58,11 +58,13 @@ class Robot:
     def place(self, x, y, yaw, roll=None):
         self.root.matrix_world = Matrix.Translation((x, y, 0)) @ Matrix.Rotation(yaw, 4, "Z") @ (roll or Matrix())
 
-    def pose(self, Pz=None, arm=None, intake=None, climber=0.0, steer=(0, 0, 0, 0), roll=(0, 0, 0, 0), head=None, front=0.0):
+    def pose(self, Pz=None, arm=None, intake=None, climber=None, steer=(0, 0, 0, 0), roll=(0, 0, 0, 0), head=None, front=0.0, jaw=0.0, spin=0.0, turn=None):
+        """climber counts from the pulled-in pose, as in design.json. front lifts roller A, jaw opens both jaws, spin turns the wheels (deg)."""
         J, A = D["joints"], D["arm"]
         Pz = J["elevator"]["home"] if Pz is None else Pz
         arm = J["arm"]["home"] if arm is None else arm
         intake = J["intake"]["home"] if intake is None else intake
+        climber = J["climber"]["home"] if climber is None else climber
         dz = (Pz - J["elevator"]["home"]) * IN
         T = lambda *p: Matrix.Translation(Vector(p) * IN)
         R = lambda d, ax: Matrix.Rotation(math.radians(d), 4, ax)
@@ -72,22 +74,29 @@ class Robot:
         px, pz = J["intake"]["pivot"]
         fold = T(px, 0, pz) @ R(-(intake - J["intake"]["home"]), "Y") @ T(-px, 0, -pz)
         qx, qz = J["climber"]["pivot"]
-        hook = T(qx, 0, qz) @ R(climber, "Y") @ T(-qx, 0, -qz)
-        m = {"stage1": Matrix.Translation((0, 0, dz / 2)), "carriage": up, "arm": swing, "ee_wheels_front": swing, "ee_wheels_rear": swing,
-             "intake": fold, "climber": hook, "climber_head": hook}
-        if head is not None:  # cage latched: heads turn with the cage about their pins
+        hook = T(qx, 0, qz) @ R(climber - J["climber"]["home"], "Y") @ T(-qx, 0, -qz)
+        m = {"stage1": Matrix.Translation((0, 0, dz / 2)), "carriage": up, "arm": swing, "intake": fold, "climber": hook, "climber_head": hook}
+        # jaws and wheels turn about axes that point away from the arm pivot
+        a0, k = math.radians(J["arm"]["home"]), math.radians(A["coral_axis_offset"])
+        s0 = Vector((A["plane_x"], A["pivot_y"] + A["length"] * math.cos(a0), J["elevator"]["home"] + A["length"] * math.sin(a0)))
+        cd, wd = Vector((0, math.cos(a0 + k), math.sin(a0 + k))), Vector((0, -math.sin(a0 + k), math.cos(a0 + k)))
+        for sx, n in ((1, "front"), (-1, "rear")):
+            h = s0 + Vector((sx * A["jaw"]["hinge"][0], 0, 0)) + cd * A["jaw"]["hinge"][1]
+            m[f"ee_{n}"] = swing @ T(*h) @ Matrix.Rotation(math.radians(-sx * spin), 4, wd) @ T(*[-v for v in h])
+            m[f"jaw_{n}"] = swing @ T(*h) @ Matrix.Rotation(math.radians(-sx * jaw), 4, wd) @ T(*[-v for v in h])
+        if head is not None:  # cage latched: the head turns with the cage about the cross tube
             c = J["climber"]
-            r = math.radians(c["home_from_vertical"])
+            r = math.radians(c["home_from_vertical"] + c["home"])
             pin = (qx - c["arm"] * math.sin(r), 0, qz - c["arm"] * math.cos(r))
             m["climber_head"] = hook @ T(*pin) @ R(head, "Y") @ T(*[-v for v in pin])
-        for k in ("il", "ol", "ir", "or"):
-            m[f"latch_{k}"] = m["climber_head"]
-        for k in ("intake_swing", *(f"roller_{n}" for n in ("A", "B", "C", "K1", "K2", "K3"))):
-            m[k] = fold
-        if front:  # the sprung front roller hangs from roller C, given in the floor pose
-            hx, hz = J["intake"]["rollers"]["C"]
-            home = T(px, 0, pz) @ R(-J["intake"]["home"], "Y") @ T(-px, 0, -pz)
-            m["roller_A"] = m["intake_swing"] = fold @ home @ T(hx, 0, hz) @ R(-front, "Y") @ T(-hx, 0, -hz) @ home.inverted()
+        m["latch_l"] = m["latch_r"] = m["climber_head"]
+        home = T(px, 0, pz) @ R(-J["intake"]["home"], "Y") @ T(-px, 0, -pz)
+        hx, hz = J["intake"]["hinge"]
+        lift = fold @ home @ T(hx, 0, hz) @ R(-front, "Y") @ T(-hx, 0, -hz) @ home.inverted()
+        m["intake_swing"] = lift
+        for n, base in (("A", lift), ("K", fold)):
+            x, z = J["intake"][n]
+            m[f"roller_{n}"] = base @ home @ T(x, 0, z) @ R((turn or {}).get(n, 0.0), "Y") @ T(-x, 0, -z) @ home.inverted()
         for i, k in enumerate(("fl", "fr", "rl", "rr")):
             wx, wy = D["chassis"]["wheel_centres"][i]
             s = T(wx, wy, 0) @ Matrix.Rotation(steer[i], 4, "Z") @ T(-wx, -wy, 0)
@@ -103,7 +112,8 @@ def slot(Pz, arm):
     a, f = math.radians(arm), math.radians(arm + A["coral_axis_offset"])
     s = Vector((A["plane_x"], A["pivot_y"] + A["length"] * math.cos(a), Pz + A["length"] * math.sin(a)))
     c = Vector((0, math.cos(f), math.sin(f)))
-    return s * IN, c, (s + c * A["algae_centre_from_slot"]) * IN
+    w = Vector((0, -math.sin(f), math.cos(f)))
+    return s * IN, c, (s + c * A["algae_centre_from_slot"] + w * A["algae_centre_outward"]) * IN
 
 
 def coral(name="coral"):

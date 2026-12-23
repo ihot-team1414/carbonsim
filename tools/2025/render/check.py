@@ -34,7 +34,7 @@ for i, v in enumerate(args[1:]):
     n = [float(x) for x in v.split(",")]
     az, el, span, pz, arm, inn, cl = n[:7]
     tgt = Vector(((n[7] if len(n) > 7 else 0) * IN, 0, (n[8] if len(n) > 8 else 20) * IN))
-    r.pose(pz, arm, inn, cl)
+    r.pose(pz, arm, inn, cl, front=n[9] if len(n) > 9 else 0, jaw=n[10] if len(n) > 10 else 0)
     a, e = math.radians(az), math.radians(el)
     d = Vector((math.cos(e) * math.cos(a), math.cos(e) * math.sin(a), math.sin(e)))
     cam.data.ortho_scale = span * IN

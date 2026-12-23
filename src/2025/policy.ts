@@ -1,5 +1,5 @@
 import type { Track } from '../../shared/sim'
-import { contactX, degree, design, inch, poses, type Pose } from './design'
+import { contactX, degree, design, driveAcceleration, inch, poses, type Pose } from './design'
 import {
   BRANCHES,
   CAGES,
@@ -35,7 +35,7 @@ import {
   wrap,
 } from './navigation'
 import { LATCH_X } from './climb'
-import { clearOut } from './peers'
+import { clearOut, elbow } from './peers'
 import { netShot } from './aim'
 import { atollLimits } from './drivetrain'
 import { AUTO_SECONDS, CORAL_POINTS, CORAL_RP_COUNT, HORN, phaseAt } from './rules'
@@ -70,13 +70,21 @@ export type View = {
   algae: boolean
   hooks: number
   climbing: 'no' | 'pulling' | 'hung'
+  /** Side of a Branch that the arm is on, from the two sensors that see its post. */
+  branch?: -1 | 0 | 1
   open: (branch: Branch) => boolean
   occupied: readonly (number | undefined)[]
   staged: (face: number) => boolean
   floor: readonly Sighting[]
   peers: readonly Track[]
   /** Branches, bays and Cages that partners have called. */
-  claims: { branches: ReadonlySet<number>; bays: ReadonlySet<string>; cages: ReadonlySet<number> }
+  claims: {
+    branches: ReadonlySet<number>
+    bays: ReadonlySet<string>
+    cages: ReadonlySet<number>
+    /** Where partners will stand at the Reef. */
+    docks: readonly XZ[]
+  }
   counts: Record<Level, number>
   processed: { ours: number; theirs: number }
   supply: number
@@ -103,9 +111,11 @@ const placeSeconds = 0.55,
   throwSeconds = 0.8
 const chance = { L1: 0.94, L2: 0.96, L3: 0.96, L4: 0.96, net: 0.85, processor: 0.95 }
 const pickupChance = 0.85,
-  rollingDrag = 0.8
+  rollingDrag = 0.8,
+  brake = 0.85, // share of the drive limit that a planned stop uses
+  press = -0.05 // aim this far inside the Reef base, so the bumper meets it at a walk
 const climbSeconds = design.climberSwing + design.pullSeconds + 2.4,
-  climbMargin = 1.6
+  climbMargin = 2.4
 
 export const jobKey = (j?: Job) => (j ? JSON.stringify(j) : '')
 
@@ -125,8 +135,15 @@ export class Pilot {
   private denied?: XZ & { until: number }
   private escape = 0
   private cage = -1
-  private settled = 0
+  /** Seconds the bumper has been flush with the Reef. */
+  private flush = 0
+  private decided = 0
+  /** Decisions in a row that have driven the robot into the base. */
+  private pushed = 0
   private lined = false
+  private raising = false
+  /** Seconds spent pushing without reaching the base. */
+  private stalled = 0
   private best = Infinity
   private bestAt = 0
   private readonly rankingPoint: number
@@ -192,29 +209,30 @@ export class Pilot {
     const k = t - (rollingDrag * t * t) / (2 * speed)
     return { ...p, x: p.x + p.vx * k, z: p.z + p.vz * k }
   }
-  // Meet the tube close to broadside, with room to stop behind it.
+  // The intake takes a tube at any angle, so drive at it the short way. Broadside
+  // is a little surer, and there has to be room to stop behind it.
   private pickupPose(seen: Sighting, own: XZ & { yaw: number }) {
     const p = this.lead(seen, own)
     let best = { x: 0, z: 0, yaw: 0, cost: Infinity }
     const bearing = atan2(p.z - own.z, p.x - own.x)
-    for (const skew of [0, 0.35, -0.35, 0.6, -0.6])
-      for (const flip of [PI / 2, -PI / 2]) {
-        const yaw = wrap(p.yaw + flip + skew)
-        // Aim the middle of the mouth, which sits right of the robot's middle.
-        const x = p.x - cos(yaw) * contactX - sin(yaw) * design.mouthCentre,
-          z = p.z - sin(yaw) * contactX + cos(yaw) * design.mouthCentre
-        const at = { x, z, yaw }
-        const ok =
-          legal(at, design.half + 0.03) &&
-          !this.nearReef(at) &&
-          this.roomAhead(at) > design.nose + 0.1
-        const cost =
-          abs(wrap(yaw - bearing)) +
-          0.3 * abs(wrap(yaw - own.yaw)) +
-          0.55 * abs(skew) +
-          (ok ? 0 : 10)
-        if (cost < best.cost) best = { ...at, cost }
-      }
+    const broad = [PI / 2, -PI / 2].flatMap((f) => [-0.5, 0, 0.5].map((k) => p.yaw + f + k))
+    for (const q of [0, 0.35, -0.35, 0.8, -0.8].map((k) => bearing + k).concat(broad)) {
+      const yaw = wrap(q)
+      const x = p.x - cos(yaw) * contactX,
+        z = p.z - sin(yaw) * contactX
+      const at = { x, z, yaw }
+      const ok =
+        legal(at, design.half + 0.03) &&
+        !this.nearReef(at) &&
+        this.roomAhead(at) > design.nose + 0.1
+      const crooked = abs(cos(yaw - p.yaw)) // 1 is end-on
+      const cost =
+        abs(wrap(yaw - bearing)) +
+        0.5 * abs(wrap(yaw - own.yaw)) +
+        0.5 * crooked * crooked +
+        (ok ? 0 : 10)
+      if (cost < best.cost) best = { ...at, cost }
+    }
     return best
   }
   // Clear distance from a pose to the first wall or the Reef along its nose.
@@ -303,6 +321,8 @@ export class Pilot {
       if (d < radius) wait = max(wait, 1.6)
       else if (d < radius + 0.5) wait = max(wait, 0.5)
     }
+    // Two robots do not fit side by side across a corner of the Reef.
+    if (v.claims.docks.some((q) => hypot(q.x - p.x, q.z - p.z) < elbow)) wait = max(wait, 1.6)
     return wait
   }
   private spot(job: Job) {
@@ -338,7 +358,9 @@ export class Pilot {
     const auto = v.time < AUTO_SECONDS
     const end = auto ? AUTO_SECONDS : HORN
     const left = end - v.time
-    const own = v.pose
+    // Rank from where the robot can stop, not from where it is passing through.
+    const coast = hypot(v.vx, v.vz) / (2 * 5)
+    const own = { x: v.pose.x + v.vx * coast, z: v.pose.z + v.vz * coast, yaw: v.pose.yaw }
     const out: Option[] = []
     const add = (job: Job, gain: number, seconds: number, finish: Pose2, label: string) => {
       const late = auto ? 0 : this.climbBudget(finish, v)
@@ -502,8 +524,9 @@ export class Pilot {
         this.bestAt = v.time
       }
       // Stop trying to push through a defender, or a dock that will not settle.
-      const blocked = d > 0.45 && this.job.kind !== 'feed' && v.time - this.bestAt > 1.2
-      const slow = v.time - this.jobStart > 4.5
+      const blocked =
+        d > 0.45 && this.job.kind !== 'feed' && v.time - this.bestAt > 1.2 && hypot(v.vx, v.vz) < 1
+      const slow = v.time - this.jobStart > 4.5 || this.stalled > 0.6
       if (blocked) {
         this.denied = { x: at.x, z: at.z, until: v.time + 5 }
         // Wedged between bumpers: back out before choosing a new way.
@@ -528,7 +551,9 @@ export class Pilot {
       return
     }
     const current = ranked.find((o) => jobKey(o.job) === jobKey(this.job))
-    if (valid && current && first.rate < current.rate * 1.22) {
+    // With a Coral in hand, changing Branches costs more than it wins.
+    const loyal = this.job.kind === 'score' ? 1.7 : 1.22
+    if (valid && current && first.rate < current.rate * loyal) {
       current.chosen = true
       return
     }
@@ -538,9 +563,10 @@ export class Pilot {
   private start(job: Job, v: View) {
     if (jobKey(job) === jobKey(this.job)) return
     this.job = job
+    this.raising = false
     this.jobStart = v.time
     this.nextRoute = 0
-    this.settled = 0
+    this.flush = this.stalled = 0
     this.best = Infinity
     this.bestAt = v.time
   }
@@ -598,7 +624,7 @@ export class Pilot {
     const turn = wrap(goal.yaw - own.yaw)
     const raised = v.lift.lift > 34 * inch
     let speed = 4.8,
-      accel = raised ? 4.8 : 7.4
+      accel = 0.92 * driveAcceleration(v.lift.lift)
     let exit = 0
     let to: XZ = goal
     const face =
@@ -610,13 +636,25 @@ export class Pilot {
     const at = (gap: number) =>
       face ? { x: goal.x + face.n.x * gap, z: goal.z + face.n.z * gap } : goal
 
+    // Raise the tool so that it gets to height as the robot gets there, but not
+    // before a tall robot could still stop in time.
+    const arriving = (pose: keyof typeof poses) => {
+      const fast = hypot(v.vx, v.vz)
+      if (d < 3.6) accel = min(accel, brake * driveAcceleration(poses[pose].lift))
+      const soon = 2 * d < (v.liftEta(poses[pose]) + 0.3) * fast && fast * fast < 1.9 * accel * d
+      const go = d < 0.32 || soon || this.raising
+      this.raising = go && d < 1.6
+      return go
+    }
+
     // Position error in the docking frame.
     let square = false
+    let dock: { n: XZ; t: XZ; gap: number; lat: number } | undefined
     if (face) {
       const ex = own.x - goal.x,
         ez = own.z - goal.z
       const gap = ex * face.n.x + ez * face.n.z,
-        lat = ex * face.t.x + ez * face.t.z
+        camera = ex * face.t.x + ez * face.t.z
       const pose: keyof typeof poses =
         job.kind === 'score'
           ? BRANCHES[this.side][job.branch].level
@@ -626,35 +664,43 @@ export class Pilot {
               ? 'algae_high'
               : 'algae_low'
       const holding = job.kind === 'algae' || v.coral === 'ready' || v.coral === 'leaving'
-      if (holding && d < 0.42 + 0.42 * hypot(v.vx, v.vz)) cmd.pose = pose
-      // The preload starts with the arm up. Keep it there on the way.
-      else if (v.coral === 'ready') cmd.pose = v.lift.arm > 45 * degree ? 'start' : 'carry_coral'
+      if (holding && arriving(pose)) cmd.pose = pose
+      else if (v.coral === 'ready') cmd.pose = 'carry_coral'
       // Stay clear of the pipes until the tool is at height.
       const eta = v.liftEta(poses[pose])
       const set = holding && v.liftAt(poses[pose])
-      if (set || (holding && eta < 0.12 && cmd.pose === pose)) to = at(-0.012)
-      else to = at(0.19)
+      const free = set || (holding && eta < 0.12 && cmd.pose === pose)
       if (job.kind === 'algae') cmd.grab = d < 0.5
-      // Pushing without moving means the bumper is flush, whatever the camera
-      // says about the last centimetre.
-      const flush = gap < 0.02 || (gap < 0.08 && hypot(v.vx, v.vz) < 0.05)
-      square =
-        flush &&
-        abs(lat) < (job.kind === 'trough' ? 0.04 : 0.012) &&
-        abs(turn) < 0.03 &&
-        hypot(v.vx, v.vz) < 0.13 &&
-        abs(v.omega) < 0.25
-      if (gap < 0.3) {
-        // Line up along the face first, then close the gap.
-        accel = min(accel, 4.8)
-        if (abs(lat) > 0.05 && gap > 0.06) to = at(max(0.05, min(0.19, gap)))
-      }
+      // Drive into the base until it stops the robot. That squares the robot up
+      // and sets the distance, whatever the camera says about the last inch.
+      const inward = v.vx * face.n.x + v.vz * face.n.z
+      const touching = gap < 0.1 && this.pushed > 2 && abs(inward) < 0.06
+      this.flush = touching && free ? this.flush + max(0, v.time - this.decided) : 0
+      const held = free && !touching && hypot(v.vx, v.vz) < 0.12 && d < 0.45
+      this.stalled = held ? this.stalled + max(0, v.time - this.decided) : 0
+      // The bore has 30 mm to spare. Ask for less at first, then take what there is.
+      const tight = job.kind === 'trough' ? 0.04 : min(0.02, 0.01 + 0.05 * this.flush)
+      // Up against the base the robot sees the Branch itself. That beats any camera.
+      const seen = job.kind === 'score' && abs(camera) < 0.06 ? v.branch : undefined
+      const lost = job.kind === 'score' && seen === undefined && this.flush > 0.08
+      const lat =
+        seen !== undefined
+          ? seen * 0.016
+          : lost
+            ? camera + 0.035 * Math.sign(sin(9 * this.flush)) // look to both sides
+            : camera
+      const sure = job.kind === 'score' ? seen === 0 : abs(lat) < tight
+      const aligned = sure && abs(turn) < 0.035 && abs(v.omega) < 0.35
+      square = touching && aligned && hypot(v.vx, v.vz) < 0.15
+      // Line up along the face before the bumper touches, because it drags on the base.
+      const aside = abs(lat) > 0.05 ? min(0.19, max(0.06, gap)) : 0.025
+      const near = abs(lat) > (this.flush > 0 ? 0.024 : 0.018) ? aside : press
       // A turning corner needs this much room beside the base.
-      if (abs(turn) > 0.14) to = at(0.21)
-      if (job.kind !== 'algae' && set && v.coral === 'ready') {
-        this.settled = square ? this.settled + 1 : 0
-        if (this.settled >= 2) cmd.eject = true
-      }
+      const corner = abs(turn) > 0.14 ? 0.21 : abs(turn) > 0.05 ? 0.05 : press
+      const hold = max(near, corner, free ? press : 0.19)
+      to = at(hold)
+      if (d < 0.4) dock = { n: face.n, t: face.t, gap: gap - hold, lat }
+      if (job.kind !== 'algae' && set && v.coral === 'ready' && square) cmd.eject = true
       this.label =
         job.kind === 'score'
           ? 'Score ' + BRANCHES[this.side][job.branch].letter + ' ' + pose
@@ -680,7 +726,10 @@ export class Pilot {
       const room = this.roomAhead(goal) - design.nose
       const roll = max(0.5, min(3, Math.sqrt(2 * 5 * max(0.02, room - 0.05))))
       const lined =
-        left > -0.12 && abs(turn) < 0.3 && off < 0.04 + 0.2 * max(0, left) && v.intake < 6 * degree
+        left > -0.12 &&
+        abs(turn) < 0.45 &&
+        off < 0.07 + 0.25 * max(0, left) &&
+        v.intake < 12 * degree
       exit = roll
       if (lined) to = { x: goal.x + c * 0.2, z: goal.z + s * 0.2 }
       else {
@@ -689,17 +738,21 @@ export class Pilot {
       }
     } else if (job.kind === 'net') {
       this.label = 'Net shot'
-      cmd.pose = d < 1.1 ? 'net' : 'carry_algae'
+      cmd.pose = arriving('net') ? 'net' : 'carry_algae'
       square = d < 0.05 && abs(turn) < 0.05 && hypot(v.vx, v.vz) < 0.15
       if (square && v.liftAt(poses.net)) cmd.eject = true
     } else if (job.kind === 'processor') {
       this.label = 'Processor'
-      cmd.pose = d < 1.3 ? 'processor' : 'carry_algae'
-      const wall = PROCESSORS[this.side]
-      const gap = d
-      if (gap < 0.8 && abs(own.x - goal.x) > 0.06)
-        to = { x: goal.x, z: goal.z + wall.inward.z * 0.4 }
-      square = abs(own.x - goal.x) < 0.05 && abs(own.z - goal.z) < 0.04 && abs(turn) < 0.05
+      cmd.pose = arriving('processor') ? 'processor' : 'carry_algae'
+      // The ball reaches past the bumper, so line up with the opening first.
+      const n = { x: 0, z: PROCESSORS[this.side].inward.z },
+        t = { x: 1, z: 0 }
+      const gap = (own.z - goal.z) * n.z,
+        lat = own.x - goal.x
+      const hold = abs(lat) > 0.06 || abs(turn) > 0.1 ? 0.35 : -0.02
+      to = { x: goal.x, z: goal.z + n.z * hold }
+      if (d < 0.6) dock = { n, t, gap: gap - hold, lat }
+      square = abs(lat) < 0.05 && gap < 0.04 && abs(turn) < 0.05
       if (square && v.liftAt(poses.processor)) cmd.eject = true
     } else if (job.kind === 'climb') {
       this.label = 'Climb'
@@ -711,7 +764,7 @@ export class Pilot {
       this.lined =
         off < (this.lined ? 0.025 : 0.018) &&
         abs(turn) < 0.05 &&
-        v.hooks > design.climberOut - 0.08 &&
+        abs(v.hooks - design.climberOut) < 0.08 &&
         gap < 0.5
       const { lined } = this
       if (!lined) to = pre
@@ -738,7 +791,15 @@ export class Pilot {
       this.path.length > 2 || d > 0.35 || exit
         ? follow(own, this.path, pace)
         : approach(own, to, pace)
-    if (face && d < 0.35) drive = approach(own, to, pace)
+    if (dock) {
+      // Each direction closes on its own, so sideways error is gone before contact.
+      const close = (e: number, gain: number) =>
+        -Math.sign(e) * min(speed, gain * abs(e), Math.sqrt(1.2 * accel * abs(e)))
+      const n = close(dock.gap, 8),
+        t = close(dock.lat, 10)
+      drive = { vx: n * dock.n.x + t * dock.t.x, vz: n * dock.n.z + t * dock.t.z }
+      this.pushed = n < -0.25 ? this.pushed + 1 : 0
+    } else this.pushed = 0
     if (this.escape > v.time) drive = clearOut(own, v.peers, 2.2)
     cmd.vx = drive.vx
     cmd.vz = drive.vz
@@ -749,6 +810,7 @@ export class Pilot {
     const free = this.roomToTurn(v.pose) || abs(turn) < 0.14
     const rate = raised ? 4 : atollLimits.maxOmega * 0.82
     cmd.omega = free ? spin(turn, rate, raised ? 12 : 26) : 0
+    this.decided = v.time
     return cmd
   }
   private clearOfReef(p: XZ) {

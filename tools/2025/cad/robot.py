@@ -18,7 +18,7 @@ def build():
         m.build(r)
         print(f"{m.__name__:8s} {time.time() - t:5.1f} s", flush=True)
     chassis.bumpers(r)
-    rise = {"stage1": LIFT / 2, "carriage": LIFT, "arm": LIFT, "ee_wheels_front": LIFT, "ee_wheels_rear": LIFT}
+    rise = {"stage1": LIFT / 2, **{b: LIFT for b in ("carriage", "arm", "ee_front", "ee_rear", "jaw_front", "jaw_rear")}}
     r.items = [(i, shift(z=rise[i.body]).Multiplied(t) if i.body in rise else t) for i, t in r.items]
     return r
 

@@ -181,7 +181,7 @@ def flexwheel(od=2.0, width=1.0, bore="hex"):
         if od >= 1.9:
             p = p.difference(slot)
     return Part(f"flex wheel {od:g} x {width:g}", f"{od:g} in flex wheel, {width:g} wide, 45A, {bore} bore",
-                extrude(p, width), "flex", source="WCP", mass={(2.0, 0.5): 0.044, (2.0, 0.98): 0.09}.get((od, width)))
+                extrude(p, width), "flex", source="WCP", mass={(2.0, 0.5): 0.044, (2.0, 0.98): 0.09, (4.0, 0.98): 0.24, (2.25, 0.98): 0.11}.get((od, width)))
 
 
 @lru_cache(None)

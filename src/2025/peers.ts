@@ -155,12 +155,14 @@ export function clearOut(own: XZ, others: readonly XZ[], speed: number) {
   return n < 1e-6 ? { vx: 0, vz: 0 } : { vx: (x / n) * speed, vz: (z / n) * speed }
 }
 
+/** Two robots at the Reef need this much between their centres, even across a corner. */
+export const elbow = 1.08
 export type PeerWorld = {
   time: number
   pieces: Pieces
   bodies: readonly Footprint[]
   /** Branches and bays that others are already using. */
-  claimed: { branches: ReadonlySet<number>; bays: ReadonlySet<string> }
+  claimed: { branches: ReadonlySet<number>; bays: ReadonlySet<string>; docks: readonly XZ[] }
   quarry?: Footprint
   /** Cage that 1414 has called for its climb. */
   reserved?: XZ
@@ -201,6 +203,22 @@ export class Peer {
   get branch() {
     return this.task.kind === 'place' ? this.task.branch : undefined
   }
+  /** Where this robot will stand at the Reef, as its drivers would call it. */
+  get dock() {
+    const { task } = this
+    return task.kind === 'place' || task.kind === 'ball' ? this.reefSpot(task) : undefined
+  }
+  private reefSpot(task: Extract<Task, { kind: 'place' | 'ball' }>): Goal {
+    const f = FACES[this.side][task.face]
+    const lat = task.kind === 'place' ? task.lat : 0
+    const c = REEFS[this.side]
+    const r = REEF_FACE + this.body.half
+    return {
+      x: c.x + f.n.x * r + f.t.x * lat,
+      z: c.z + f.n.z * r + f.t.z * lat,
+      yaw: wrap(f.angle + PI),
+    }
+  }
   get bay() {
     return this.task.kind === 'fetch' ? this.task.bay + ':' + (this.task.along < 0 ? '-' : '+') : ''
   }
@@ -227,9 +245,17 @@ export class Peer {
     }
     this.defending = false
     if (this.coral) {
+      // Room beside every spot at the Reef that the alliance has already called.
+      const room = (face: number, lat: number) => {
+        const p = this.reefSpot({ kind: 'place', face, lat })
+        return w.claimed.docks.every((q) => hypot(q.x - p.x, q.z - p.z) > elbow)
+      }
       const open = BRANCHES[side].filter(
         (q) =>
-          spec.levels.includes(q.level) && w.pieces.open(side, q) && !w.claimed.branches.has(q.id),
+          spec.levels.includes(q.level) &&
+          w.pieces.open(side, q) &&
+          !w.claimed.branches.has(q.id) &&
+          room(q.face, q.hand * 6.47 * inch),
       )
       const cost = (q: (typeof open)[number]) => {
         const n = FACES[side][q.face].n
@@ -244,12 +270,14 @@ export class Peer {
         undefined,
       )
       if (spec.levels[0] === 'L1' || !best) {
-        const face = FACES[side].reduce((a, f) => {
+        const lat = this.dice.range(-0.2, 0.2)
+        const free = FACES[side].filter((f) => room(f.id, lat))
+        const face = (free.length ? free : FACES[side]).reduce((a, f) => {
           const c = REEFS[side]
           const d = (q: typeof f) => hypot(b.x - c.x - q.n.x * 1.4, b.z - c.z - q.n.z * 1.4)
           return d(f) < d(a) ? f : a
         })
-        this.task = { kind: 'place', face: face.id, lat: this.dice.range(-0.2, 0.2) }
+        this.task = { kind: 'place', face: face.id, lat }
       } else
         this.task = {
           kind: 'place',
@@ -300,17 +328,8 @@ export class Peer {
         }
       }
       case 'place':
-      case 'ball': {
-        const f = FACES[side][task.face]
-        const lat = task.kind === 'place' ? task.lat : 0
-        const c = REEFS[side]
-        const r = REEF_FACE + h
-        return {
-          x: c.x + f.n.x * r + f.t.x * lat,
-          z: c.z + f.n.z * r + f.t.z * lat,
-          yaw: wrap(f.angle + PI),
-        }
-      }
+      case 'ball':
+        return this.reefSpot(task)
       case 'net': {
         const [lo, hi] = NETS[side].z
         return {

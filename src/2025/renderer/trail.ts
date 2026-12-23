@@ -14,8 +14,8 @@ const done = new Set<number>((['scored', 'trough'] as const).map((s) => coralSta
 
 type History = { knots: Knot[]; carried: number; ended: boolean }
 
-// The path of each Coral that 1414 handles, from the carpet, over the bumper
-// and through the dock and tool, to the Reef. It is drawn over the robot,
+// The path of each Coral that 1414 handles, from the carpet, up with the
+// folding intake and through the tool, to the Reef. It is drawn over the robot,
 // because most of it runs inside the frame.
 export class CoralTrail {
   private readonly paths = new Map<number, History>()

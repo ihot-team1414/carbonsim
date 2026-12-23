@@ -315,7 +315,7 @@ export async function createArena(scene: T.Scene) {
     // saddle with the robot.
     const r = g.robots[0]
     const h = hang(g.atoll.climb)
-    const tilt = design.cageLean * g.atoll.climb + h.pitch
+    const tilt = h.lean + h.pitch
     chain.quaternion.identity()
     chain.scale.y = 1
     const c = Math.cos(r.yaw),

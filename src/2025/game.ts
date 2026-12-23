@@ -323,13 +323,15 @@ export class Game2025 {
     const branches = new Set<number>(),
       bays = new Set<string>(),
       cages = new Set<number>()
+    const docks: XZ[] = []
     for (const p of this.peers) {
       if (p.side !== this.side) continue
       if (p.branch !== undefined) branches.add(p.branch)
       if (p.bay) bays.add(p.bay)
+      if (p.dock) docks.push(p.dock)
       cages.add(p.spec.cage)
     }
-    return { branches, bays, cages }
+    return { branches, bays, cages, docks }
   }
   /** What the pilot, or a driver's assist, may know right now. */
   view(): View {
@@ -355,6 +357,7 @@ export class Game2025 {
             : 'loading',
       algae: !!robot.algae,
       hooks: robot.hooks.q,
+      branch: robot.sight,
       climbing: robot.climbing,
       open: (branch) => pieces.open(side, branch),
       occupied: pieces.occupied[side],
@@ -395,14 +398,18 @@ export class Game2025 {
     if (this.ticks % 3 === 0) {
       for (const p of this.peers) {
         const branches = new Set<number>(),
-          bays = new Set<string>()
+          bays = new Set<string>(),
+          docks: XZ[] = []
         for (const q of this.peers)
           if (q !== p && q.side === p.side) {
             if (q.branch !== undefined) branches.add(q.branch)
             if (q.bay) bays.add(q.bay)
+            if (q.dock) docks.push(q.dock)
           }
         if (p.side === this.side) {
           const j = this.pilot.job
+          if (!manual && (j.kind === 'score' || j.kind === 'trough' || j.kind === 'algae'))
+            docks.push(this.pilot.target(j, this.view()))
           if (!manual && j.kind === 'score') branches.add(j.branch)
           if (!manual && j.kind === 'feed') bays.add(j.bay + ':-').add(j.bay + ':+')
         }
@@ -410,7 +417,7 @@ export class Game2025 {
           time: this.time,
           pieces,
           bodies,
-          claimed: { branches, bays },
+          claimed: { branches, bays, docks },
           quarry: robot.body,
           reserved:
             p.side === this.side && this.pilot.job.kind === 'climb'
@@ -422,15 +429,13 @@ export class Game2025 {
     }
 
     // Drive. Hanging robots leave the carpet and the contact solver.
-    // The robot code holds the turn rate down while a tube climbs into the mouth.
-    const most = robot.mouthful ? design.mouthTurn : Infinity
-    const cmd = { ...robot.command, omega: max(-most, min(most, robot.command.omega)) }
     const moving: { body: Footprint; request: Twist; index: number }[] = []
     if (robot.climbing === 'no')
-      moving.push({ body: robot.body, request: active ? cmd : stop, index: 0 })
+      moving.push({ body: robot.body, request: active ? robot.command : stop, index: 0 })
     this.peers.forEach((p, i) => {
       if (!p.climb) moving.push({ body: p.body, request: p.request, index: i + 1 })
     })
+    this.world.setDrive(robot.body, { drive: atollDrive, limits: robot.pace(dt) })
     const entries = this.entries
     const before = { x: robot.body.x, z: robot.body.z }
     this.world.step(

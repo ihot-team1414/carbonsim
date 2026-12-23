@@ -5,7 +5,7 @@ from lift import RAILS
 
 RAIL_Z = 2.75  # centre of every 2 in tall frame tube (1.75 to 3.75)
 CORNER = 4.26  # MK5n: tubes start this far from the frame corner
-LT = 3.9  # rear longitudinal rails that carry the climber and elevator gearbox
+LT = 5.25  # rear longitudinal rails that carry the climber and elevator gearbox
 
 
 def modules(asm):
@@ -54,7 +54,7 @@ def build(asm):
             c = Polygon([(sx * HX, sy * HY), (sx * 7.0, sy * HY), (sx * 7.0, sy * 7.4), (sx * HX, sy * 7.4)])
             pan = pan.difference(c)
     pan = soften(pan, 0.25)
-    keep = unary_union([sbox(-HX, y - 0.45, -3, y + 0.45) for y in (LT, -LT)]
+    keep = unary_union([sbox(-HX, y - 0.45, -3, y + 0.45) for y in (LT, -LT)] + [sbox(1, y - 0.45, HX, y + 0.45) for y in (7.1, -7.1)]
                        + [sbox(x - 0.45, -HY, x + 0.45, HY) for x in RAILS]
                        + [sbox(-HX, HY - 0.95, HX, HY), sbox(-HX, -HY, HX, -HY + 0.95), sbox(HX - 0.95, -HY, HX, HY),
                           sbox(-HX, -HY, -HX + 0.95, HY)])
@@ -74,22 +74,24 @@ def electronics(e):
     e.add(battery(), frame((-9.45, -1.66, z), (0, 0, 1), (1, 0, 0)))
     strap = extrude(rect(-1.72, 1.72, 0, 6.35, 0.2).difference(rect(-1.6, 1.6, -0.1, 6.2, 0.1)), 1.0)
     e.add(part("0801", "Battery strap bracket", strap, PC, "laser"), frame((-9.95, -1.66, z), (1, 0, 0), (0, 1, 0)))
-    e.add(pdh(), frame((8.2, 0, z), (0, 0, 1), (0, 1, 0)))
-    e.add(roborio(), frame((3.85, -9.4, z), (0, 0, 1), (1, 0, 0)))
-    e.add(canivore(), frame((2.9, 9.0, z), (0, 0, 1), (0, 1, 0)))
-    e.add(pigeon(), frame((2.9, 6.2, z), (0, 0, 1)))
+    e.add(pdh(), frame((4.4, 0, z), (0, 0, 1), (0, 1, 0)))
+    e.add(roborio(), frame((10.3, -3.55, z), (0, 0, 1), (1, 0, 0)))
+    e.add(canivore(), frame((4.0, 9.4, z), (0, 0, 1), (0, 1, 0)))
+    e.add(pigeon(), frame((12.6, 2.6, z), (0, 0, 1)))
     e.add(breaker(), frame((-7.0, 9.2, z), (0, 0, 1), (1, 0, 0)))
-    panel = poly([(-4.6, 1.95), (-7.2, 1.95), (-7.2, 6.45), (-13.6, 6.45), (-13.6, 12.6), (-11.2, 14.6), (-4.6, 14.6)], 0.35)
-    ph = [(x, z, 0.201) for x in (-5.1, -6.7) for z in (2.25, 3.25)] + [(-6.1, 12.1, 0.201)]
+    panel = poly([(-4.6, 1.95), (-7.2, 1.95), (-7.2, 6.45), (-13.6, 6.45), (-13.6, 11.6), (-12.6, 12.6), (-6.55, 12.6), (-6.55, 7.6), (-4.6, 7.6)], 0.35)
+    from climb import STAY, YO
+
+    ph = [(x, z, 0.201) for x in (-5.1, -6.7) for z in (2.25, 3.25)] + [(*STAY, 0.201)]
     e.add(flat("0803", "Sponsor panel, 1/16 in", panel, 0.0625, PC, ph, pocket=False), on_y(-HY + 1.0625))
     for x, z, _ in ph[:4]:
         e.add(shcs(0.375), frame((x, -HY + 1.0625, z), (0, 1, 0)))
     face = -HY + 1.0625
     e.add(radio(), frame((-9.4, face, 9.6), (0, 1, 0), (1, 0, 0)))
     e.add(rsl(), frame((-12.6, face, 9.6), (0, 1, 0)))
-    # a stay from the top of the panel to an ear of the climber plate keeps it from flapping
-    e.add(standoff(6.84), frame((-6.1, face, 12.1), (0, 1, 0)))
-    e.add(shcs(0.375), frame((-6.1, face - 0.0625, 12.1), (0, -1, 0)))
+    # a stay from the panel to the climber tower keeps it from flapping
+    e.add(standoff(round(-YO - face, 3)), frame((STAY[0], face, STAY[1]), (0, 1, 0)))
+    e.add(shcs(0.375), frame((STAY[0], face - 0.0625, STAY[1]), (0, -1, 0)))
 
 
 def bumpers(asm):

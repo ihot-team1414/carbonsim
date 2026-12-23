@@ -4,12 +4,10 @@ import { advanceBall } from './pieces'
 
 const { hypot, min, sqrt } = Math
 
-// Estimates for a ball leaving the tool. The wheels start from rest, so the
-// contact length limits how much of the wheel speed the ball picks up.
+// A ball leaving the tool, matched to the speed in physics/algae.py.
 export const wheelSpin = 70, // m/s², tool wheels under one X44
-  ballSlip = 0.72, // share of wheel speed that reaches the ball
   ballContact = 0.18 // m of travel before the ball leaves the wheels
-export const netSpeed = min(design.algaeExit * ballSlip, sqrt(2 * wheelSpin * ballContact))
+export const netSpeed = min(design.algaeExit, sqrt(2 * wheelSpin * ballContact))
 
 // Distance from the Barge centreline to the robot centre for a net shot from
 // rest. The tool throws toward the robot's left.

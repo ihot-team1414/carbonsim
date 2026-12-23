@@ -1,12 +1,15 @@
-import { stop } from '../../shared/physics'
+import { stop, type DriveLimits } from '../../shared/physics'
 import type { Pose as Planar } from '../../shared/sim'
 import {
   algaeOnArm,
   coralInSlot,
   design,
-  dock,
+  driveAcceleration,
   extension,
+  reefSpec,
+  folded,
   frontLift,
+  handover,
   inch,
   contactX,
   onPath,
@@ -20,11 +23,12 @@ import {
   type Point3,
   type PoseName,
 } from './design'
-import { ballContact, ballSlip, wheelSpin } from './aim'
+import { ballContact, wheelSpin } from './aim'
 import { hang, LATCH_X, type Hang } from './climb'
 import {
   CORAL_LENGTH,
   CORAL_RADIUS,
+  FACES,
   REEFS,
   PROCESSORS,
   ALGAE_RADIUS,
@@ -35,8 +39,8 @@ import {
   type Alliance,
   type XZ,
 } from './field'
-import { clear, Joint, Lift } from './mechanism'
-import { MASS } from './drivetrain'
+import { clear, foldClear, Joint, Lift } from './mechanism'
+import { atollLimits, MASS } from './drivetrain'
 import { Dice, type Algae, type Coral, type Footprint, type Pieces } from './pieces'
 
 const { abs, cos, exp, hypot, max, min, sin, sqrt } = Math
@@ -108,8 +112,8 @@ export class Localizer {
 
 type Load = {
   piece: Coral
-  /** Up the bumper, waiting for the tool, along the indexer, docked, gripped, leaving. */
-  stage: 'intake' | 'gate' | 'indexer' | 'dock' | 'slot' | 'exit'
+  /** Into the pocket, caged and folding, fed up into the tool, gripped, leaving. */
+  stage: 'intake' | 'caged' | 'hand' | 'slot' | 'exit'
   clock: number
   /** Metres along the intake path, then out of the tool. */
   travel: number
@@ -133,16 +137,14 @@ export type Release = {
   aim: PoseName
 }
 
-const gripSeconds = 0.08,
-  processorSpeed = 2.4,
+const processorSpeed = 2.4,
   troughSpeed = 5 * 12 * inch, // slow enough to stay in the trough
-  straighten = 300 * degree, // per second, vectored wheels on roller A
-  centre = 0.9 // m/s toward the middle of the mouth
+  straighten = 600 * degree, // per second, both rollers pulling a tube flat
+  centre = 1.4, // m/s toward the middle, along the side guides
+  swingOut = 0.7, // seconds from the grip until the arm is clear
+  ballGrab = 4.2 * inch // the jaws pull a ball in from this far
 const rollerFront = design.rollers[0][0] + design.rollerRadius,
-  plates = 11.29 * inch // outer face of the front roller arms in the CAD
-const onBumper = travelAt(20.5 * inch), // tube on top of the roller wall
-  waitAt = travelAt(13 * inch) // last spot that stays clear of the tool
-export const loadSeconds = pathLength / design.coralSpeed
+  plates = 10.45 * inch // outer face of the front roller arms in the CAD
 
 // Chance that a tube goes from the carpet into the tool. The rates come from
 // 9,360 rigid-body runs in tools/2025/physics, tabled by offset from the
@@ -169,15 +171,19 @@ export class Atoll {
   /** Legal starting configuration, with the tool closed on the preload. */
   readonly lift = new Lift(poses.start)
   readonly intake = new Joint(design.intake)
+  /** Climber arms. They start up and only ever turn down, so the ratchet stays engaged. */
   readonly hooks = new Joint({
-    home: 0,
+    home: design.climberStart,
     min: 0,
-    max: design.climberOut,
-    v: (1.6 * design.climberOut) / design.climberSwing,
-    a: (8 * design.climberOut) / design.climberSwing ** 2,
+    max: design.climberStart,
+    v: (1.6 * (design.climberStart - design.climberOut)) / design.climberSwing,
+    a: (8 * (design.climberStart - design.climberOut)) / design.climberSwing ** 2,
   })
   readonly localizer: Localizer
   readonly dice: Dice
+  private readonly eyes: Dice
+  /** Side of a Branch that the arm is on, if the mast sensors see its post. */
+  sight?: -1 | 0 | 1
   command: Command = idle
   coral?: Load
   algae?: Catch
@@ -190,6 +196,8 @@ export class Atoll {
   releases: Release[] = []
   pickups = 0
   misses = 0
+  private effort = atollLimits.acceleration
+  private was = { vx: 0, vz: 0 }
   private cooldown = 0
   private grabWait = 0
   time = 0
@@ -202,6 +210,7 @@ export class Atoll {
   ) {
     this.dice = new Dice(seed ^ 0x7a31)
     this.localizer = new Localizer(new Dice(seed ^ 0x10ca1))
+    this.eyes = new Dice(seed ^ 0xe7e5)
     this.body = {
       ...stop,
       ...start,
@@ -225,13 +234,17 @@ export class Atoll {
     }
     this.carry()
   }
-  /** A tube is still on the roller wall. A fast turn would throw it out of the mouth. */
-  get mouthful() {
-    return this.coral?.stage === 'intake' && this.coral.travel < onBumper
-  }
   /** Lift of the sprung front roller, for the renderer. */
   get front() {
-    return this.coral?.stage === 'intake' ? frontLift(this.coral.travel) : 0
+    const load = this.coral
+    if (load?.stage === 'intake') return frontLift(load.travel)
+    if (load?.stage === 'caged') return frontLift(pathLength)
+    return load?.stage === 'hand' ? frontLift(pathLength) * (1 - load.travel) : 0
+  }
+  /** Opening of the sprung jaws, for the renderer. */
+  get jaw() {
+    if (this.algae) return 37 * degree
+    return this.coral?.stage === 'slot' || this.coral?.stage === 'exit' ? 2.6 * degree : 0
   }
   get rise() {
     return this.hang?.lift ?? 0
@@ -249,30 +262,69 @@ export class Atoll {
   get reach() {
     return extension(this.lift.pose, this.intake.q)
   }
+  // Two range sensors on the mast look level at the post under a Branch. Each
+  // sees it over about 1.7 in, and the two overlap in the middle: both see it
+  // when the arm is in line, one when it is off to a side. They only read true
+  // with the bumper close to the base. The numbers come
+  // from tracing the beams against the official field CAD.
+  private look(): -1 | 0 | 1 | undefined {
+    const b = this.body
+    for (const face of FACES[this.side]) {
+      const c = REEFS[this.side]
+      const x = b.x - c.x - face.n.x * reefSpec.face,
+        z = b.z - c.z - face.n.z * reefSpec.face
+      const gap = x * face.n.x + z * face.n.z - design.half,
+        turn = abs(sin((b.yaw - face.angle + Math.PI / 2) / 2))
+      if (gap > 0.6 * inch || gap < -1 * inch || turn > 0.05) continue
+      const at = x * face.t.x + z * face.t.z + design.planeX
+      const off = at - (at > 0 ? 1 : -1) * reefSpec.branch + this.eyes.normal(0.12 * inch)
+      const near = off > -1.2 * inch && off < 0.35 * inch,
+        far = off < 1.2 * inch && off > -0.35 * inch
+      return near && far ? 0 : near ? -1 : far ? 1 : undefined
+    }
+  }
+  // The drive code slows down for a tall robot, and turns gently while a tube
+  // changes hands and swings out.
+  pace(dt: number): DriveLimits {
+    const { vx, vz } = this.body
+    const top = min(atollLimits.acceleration, driveAcceleration(this.lift.elevator.q))
+    // Braking builds up over a tenth of a second, so a tall robot does not rock.
+    const now = hypot(vx - this.was.vx, vz - this.was.vz) / dt
+    this.effort = min(top, max(2.5, min(now, this.effort)) + (top / design.driveRamp) * dt)
+    this.was = { vx, vz }
+    const swinging =
+      this.coral?.stage === 'hand' || (this.coral?.stage === 'slot' && this.coral.clock < swingOut)
+    return {
+      ...atollLimits,
+      acceleration: this.effort,
+      maxOmega: swinging ? design.calmTurn : atollLimits.maxOmega,
+    }
+  }
   estimate() {
     return this.localizer.read(this.body, this.side)
   }
 
-  // The dock handoff overrides the requested pose until the tool has the Coral.
+  // The handover overrides the requested pose until the tool has the Coral.
   private poseGoal() {
     const c = this.command
     const load = this.coral
     if (!this.algae && load) {
-      if (load.stage === 'dock') return poses.load
+      if (load.stage === 'hand') return poses.load
       if (load.stage !== 'slot' && load.stage !== 'exit') return poses.hover
       if (load.stage === 'slot' && load.clock < 0.02) return poses.hover
     }
     return poses[c.pose]
   }
-  // The indexer runs under the tool. It is only clear with the tool high.
-  private get indexerClear() {
+  // The intake swings under the carriage and the tool.
+  private get foldFree() {
     const { lift, arm } = this.lift.pose
-    return arm > 25 * degree || lift > clear - 0.3 * inch
+    return lift > clear - 0.3 * inch || (arm > 17 * degree && lift > foldClear)
   }
 
   advance(dt: number, pieces: Pieces, active: boolean, cages: readonly XZ[] = CAGES[this.side]) {
     this.time += dt
     this.localizer.step(dt)
+    this.sight = this.look()
     const c = active
       ? this.command
       : { ...idle, pose: this.command.pose, intake: this.command.intake }
@@ -288,17 +340,21 @@ export class Atoll {
       return
     }
     if (active) {
-      this.lift.step(dt, this.poseGoal())
-      // The lowered rollers keep a tube from rolling back out, so they stay
-      // down until the tool has closed on it.
-      const loading = this.coral && this.coral.stage !== 'slot' && this.coral.stage !== 'exit'
-      const angle = loading || c.intake === 'floor' ? design.intakeFloor : design.intake.home
-      this.intake.step(dt, angle)
+      const stage = this.coral?.stage
+      const down =
+        stage === 'intake' || (c.intake === 'floor' && stage !== 'caged' && stage !== 'hand')
+      const angle = down ? design.intakeFloor : design.intake.home
+      const goal = this.poseGoal()
+      // The carriage stays above a moving intake, and the intake waits for it.
+      const resting = this.intake.near(angle, 1 * degree)
+      this.lift.step(dt, resting ? goal : { ...goal, lift: max(goal.lift, foldClear + 0.2 * inch) })
+      this.intake.step(dt, resting || this.foldFree ? angle : this.intake.q)
       this.body.scoop =
         this.intake.q < 25 * degree
           ? { front: rollerFront, half: plates, mouth: design.mouth + 3 * inch }
           : undefined
-      this.hooks.step(dt, c.climb ? design.climberOut : 0)
+      const deployed = this.hooks.q < design.climberStart - 2 * degree
+      this.hooks.step(dt, c.climb || deployed ? design.climberOut : design.climberStart)
       this.rollers = c.collect ? 1 : c.purge ? -1 : 0
       this.wheels = c.eject ? 1 : c.grab ? -1 : 0
     }
@@ -313,7 +369,7 @@ export class Atoll {
   }
   private get toolBusy() {
     const s = this.coral?.stage
-    return s === 'dock' || s === 'slot' || s === 'exit'
+    return s === 'hand' || s === 'slot' || s === 'exit'
   }
 
   local(p: Point3): Local {
@@ -326,7 +382,7 @@ export class Atoll {
   }
 
   private collect(pieces: Pieces) {
-    if (this.intake.q > 3 * degree) return
+    if (this.intake.q > 3 * degree || this.algae) return
     const b = this.body
     for (const p of pieces.coral) {
       const loose = p.state === 'floor' || (p.state === 'flight' && !p.lane)
@@ -335,7 +391,7 @@ export class Atoll {
       if (hypot(p.x - b.x, p.z - b.z) > 0.9) continue
       const [x, y] = this.local(p)
       if (x > contactX + 0.4 * inch || x < design.nose + 1 * inch) continue
-      const offset = abs(y - design.mouthCentre)
+      const offset = abs(y)
       if (offset > design.mouth + 3 * inch) continue
       const [ax, ay] = this.local({ x: b.x + p.dir.x, y: 0, z: b.z + p.dir.z })
       const skew = Math.atan2(ay < 0 ? ax : -ax, abs(ay))
@@ -358,7 +414,7 @@ export class Atoll {
       travel: travelAt(x),
       speed: 0,
       offset: this.dice.normal(0.003),
-      lateral: y - dock.at[1],
+      lateral: y,
       skew,
       rolling,
     }
@@ -384,27 +440,33 @@ export class Atoll {
       }
       load.skew -= Math.sign(load.skew) * min(abs(load.skew), straighten * dt)
       load.lateral -= Math.sign(load.lateral) * min(abs(load.lateral), centre * dt)
-      // Only a tube lying flat on the bumper can roll up it.
-      const top = abs(load.skew) > 4 * degree ? onBumper : waitAt
+      // A crooked tube waits at the rollers until they have pulled it flat.
+      const top = abs(load.skew) > 8 * degree ? pathLength * 0.45 : pathLength
       load.travel = min(max(top, load.travel), load.travel + design.coralSpeed * dt)
-      if (load.travel >= waitAt - 1e-9) load.stage = 'gate'
-    }
-    if (load.stage === 'gate' && this.indexerClear) load.stage = 'indexer'
-    if (load.stage === 'indexer') {
-      load.lateral -= Math.sign(load.lateral) * min(abs(load.lateral), centre * dt)
-      load.travel = min(pathLength, load.travel + design.coralSpeed * dt)
       if (load.travel >= pathLength - 1e-9) {
-        load.stage = 'dock'
+        load.stage = 'caged'
         load.clock = 0
-        load.lateral = load.skew = 0
       }
     }
-    if (load.stage === 'dock') {
-      if (this.algae || !this.lift.at(poses.load, 0.3 * inch, 1.2 * degree)) load.clock = 0
-      else if (load.clock >= gripSeconds) {
+    if (load.stage === 'caged') {
+      load.skew = 0
+      load.lateral -= Math.sign(load.lateral) * min(abs(load.lateral), centre * dt)
+      const { home } = design.intake
+      if (
+        !this.algae &&
+        this.intake.near(home, 0.5 * degree) &&
+        this.lift.at(poses.hover, 1 * inch)
+      ) {
+        load.stage = 'hand'
+        load.clock = load.travel = 0
+      }
+    }
+    if (load.stage === 'hand') {
+      // The rollers feed the tube up while the tool presses down on it.
+      load.travel = min(1, load.clock / design.handSeconds)
+      if (load.travel >= 1 && this.lift.at(poses.load, 0.3 * inch, 1.2 * degree)) {
         load.stage = 'slot'
-        load.clock = 0
-        load.travel = 0
+        load.clock = load.travel = load.lateral = 0
       }
     } else if (load.stage === 'slot' && c.eject && !this.algae) {
       load.stage = 'exit'
@@ -452,7 +514,7 @@ export class Atoll {
     const want = toField(this.body, algaeOnArm(this.lift.pose).at)
     for (const a of pieces.algae) {
       if (a.state !== 'reef' && a.state !== 'floor') continue
-      if (hypot(a.x - want.x, a.y - want.y, a.z - want.z) > 2.4 * inch) continue
+      if (hypot(a.x - want.x, a.y - want.y, a.z - want.z) > ballGrab) continue
       if (this.dice.next() > 0.96) {
         this.grabWait = 0.5
         this.misses++
@@ -478,7 +540,7 @@ export class Atoll {
     if (!c.eject && !load.travel) return
     if (load.from) return
     const net = this.lift.arm.q > 90 * degree
-    const top = net ? design.algaeExit * ballSlip : processorSpeed
+    const top = net ? design.algaeExit : processorSpeed
     load.speed = min(top, load.speed + wheelSpin * dt)
     load.travel += load.speed * dt
     if (load.travel < (net ? ballContact : 0.05)) return
@@ -520,7 +582,7 @@ export class Atoll {
     return { along: x - LATCH_X, lateral: y }
   }
   private latch(cages: readonly XZ[]) {
-    if (this.hooks.q < design.climberOut - 4 * degree) return
+    if (abs(this.hooks.q - design.climberOut) > 4 * degree) return
     for (const cage of cages) {
       const { along, lateral } = this.cageError(cage)
       const square = abs(sin(this.body.yaw)) // the Cages hang square to the field
@@ -560,10 +622,16 @@ export class Atoll {
         at = [s.at[0] + offset, s.at[1], s.at[2]]
         dir = s.dir
       } else {
+        // Drawn in the floor pose, then folded with the intake.
         const { lateral, skew } = this.coral
-        const [x, z] = onPath(stage === 'dock' ? pathLength : travel)
+        const rest = folded(onPath(stage === 'intake' ? travel : pathLength), this.intake.q)
+        const u = stage === 'hand' ? travel * travel * (3 - 2 * travel) : 0
         dir = [sin(skew), -cos(skew), 0]
-        at = [x, dock.at[1] + lateral, z]
+        at = [
+          rest[0] + (handover.at[0] - rest[0]) * u,
+          lateral + (handover.at[1] - lateral) * u,
+          rest[1] + (handover.at[2] - rest[1]) * u,
+        ]
       }
       Object.assign(p, this.point(at))
       p.dir = this.direction(dir)

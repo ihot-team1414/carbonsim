@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import { openCapture } from './capture.mjs'
 
-const [seed = '1', time = '63.44', out = 'src/2025/ui/atoll.webp'] = process.argv.slice(2)
+const [seed = '1', time = '75.52', out = 'src/2025/ui/atoll.webp'] = process.argv.slice(2)
 const app = await openCapture({ seed, traffic: '0' }, { width: 1000, height: 1000 })
 try {
   await app.page.evaluate((t) => window.atoll.skip(t), Number(time))

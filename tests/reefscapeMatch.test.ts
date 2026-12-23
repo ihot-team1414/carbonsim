@@ -59,6 +59,18 @@ test('robots start apart, on their own line and off the Cages', () => {
   }
 })
 
+test('alone, every placement lands and the cycle stays quick', () => {
+  const seeds = [1, 2, 3, 4]
+  let scored = 0
+  for (const seed of seeds) {
+    const g = play({ seed, traffic: false })
+    const coral = g.actions.filter((a) => a.kind === 'coral')
+    expect(coral.filter((a) => !a.made)).toHaveLength(0)
+    scored += coral.length
+  }
+  expect(scored / seeds.length).toBeGreaterThanOrEqual(27)
+}, 60000)
+
 test('a seed replays exactly and another seed differs', () => {
   const summary = (g: Game2025) => ({
     actions: g.actions,

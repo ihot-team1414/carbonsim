@@ -21,10 +21,8 @@ import numpy as np
 from meshes import Glb, Pack, pieces, simplify, weld
 
 BODIES = {
-    "chassis", "stage1", "carriage", "arm", "ee_wheels_front", "ee_wheels_rear",
-    "intake", "intake_swing", "climber", "climber_head", "bumpers",
-    *(f"latch_{k}" for k in ("il", "ol", "ir", "or")),
-    *(f"roller_{k}" for k in ("A", "B", "C", "K1", "K2", "K3", "I1", "I3", "T", "U")),
+    "chassis", "stage1", "carriage", "arm", "ee_front", "ee_rear", "jaw_front", "jaw_rear",
+    "intake", "intake_swing", "roller_A", "roller_K", "climber", "climber_head", "latch_l", "latch_r", "bumpers",
     *(f"{part}_{corner}" for part in ("module", "wheel") for corner in ("fl", "fr", "rl", "rr")),
 }  # fmt: skip
 
@@ -36,8 +34,8 @@ def turn(v):
 
 # Bodies that hold several rollers, with the source axis they turn about.
 ROLLERS = {
-    "ee_wheels_front": 2,
-    "ee_wheels_rear": 2,
+    "ee_front": 2,
+    "ee_rear": 2,
     **{b: 1 for b in BODIES if b.startswith("roller_")},
 }
 

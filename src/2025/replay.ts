@@ -96,6 +96,7 @@ export function capture(g: Game2025, matchNumber = 1) {
       arm: robot.lift.arm.q,
       intake: robot.intake.q,
       front: robot.front,
+      jaw: robot.jaw,
       hooks: robot.hooks.q,
       rollers: robot.rollers,
       wheels: robot.wheels,
@@ -174,6 +175,7 @@ function blend(a: Frame, b: Frame, u: number, time: number): Frame {
       arm: mix(a.atoll.arm, b.atoll.arm, u),
       intake: mix(a.atoll.intake, b.atoll.intake, u),
       front: mix(a.atoll.front, b.atoll.front, u),
+      jaw: mix(a.atoll.jaw, b.atoll.jaw, u),
       hooks: mix(a.atoll.hooks, b.atoll.hooks, u),
       climb: mix(a.atoll.climb, b.atoll.climb, u),
       modules: a.atoll.modules.map(([angle, roll], i) => [

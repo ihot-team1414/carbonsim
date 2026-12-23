@@ -97,10 +97,9 @@ function releaseKeys() {
 let jump: (time: number) => void = () => {}
 const showStatistics = statistics((time) => jump(time))
 const coralNote = {
-  intake: 'Coral on the bumper',
-  gate: 'Coral waiting for the tool',
-  indexer: 'Coral on the indexer',
-  dock: 'Coral docked',
+  intake: 'Coral in the rollers',
+  caged: 'Coral held, folding',
+  hand: 'Handing over',
   slot: 'Coral in the tool',
   exit: 'Releasing',
 } as const

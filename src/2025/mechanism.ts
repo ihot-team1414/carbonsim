@@ -1,4 +1,13 @@
-import { degree, design, inch, poses, type JointSpec, type Pose } from './design'
+import {
+  armAcceleration,
+  armSpeed,
+  degree,
+  design,
+  inch,
+  poses,
+  type JointSpec,
+  type Pose,
+} from './design'
 
 const { abs, max, min, sign, sqrt } = Math
 
@@ -10,8 +19,8 @@ export class Joint {
   constructor(readonly spec: JointSpec) {
     this.q = spec.home
   }
-  step(dt: number, goal: number) {
-    const { a, v: top, min: lo, max: hi } = this.spec
+  step(dt: number, goal: number, { a, v: top }: { a: number; v: number } = this.spec) {
+    const { min: lo, max: hi } = this.spec
     const target = max(lo, min(hi, goal))
     const error = target - this.q
     const s = sign(error) || 1
@@ -34,19 +43,20 @@ export class Joint {
     return abs(this.q - goal) <= tolerance
   }
   // Seconds to rest at the goal on an unobstructed profile.
-  eta(goal: number) {
-    const { a, v } = this.spec
+  eta(goal: number, { a, v }: { a: number; v: number } = this.spec) {
     const d = abs(goal - this.q)
     return d > (v * v) / a ? d / v + v / a : 2 * sqrt(d / a)
   }
 }
 
 // With the pivot below `clear`, the hanging tool and a Coral in it would sweep
-// through the bumper and the dock plates. The arm may only hang straight over
-// the dock or point above the bumper there.
+// through the folded intake. The arm may only hang straight over the pocket or
+// point above the bumper there.
 export const clear = poses.hover.lift - 0.4 * inch
-const hanging = -108 * degree,
-  raised = 20 * degree
+const hanging = -106.5 * degree,
+  raised = 9 * degree
+/** The intake swings through the space under the carriage. */
+export const foldClear = 23.5 * inch
 export const swept = (q: Pose) => q.lift < clear - 1e-6 && q.arm > hanging && q.arm < raised
 
 export class Lift {
@@ -80,12 +90,20 @@ export class Lift {
       if (from <= hanging && from > hanging - 1.5 * degree) angle = min(angle, from)
     }
     elevator.step(dt, height)
-    arm.step(dt, angle)
+    arm.step(dt, angle, this.pace(elevator.q, height))
+  }
+  // The arm may move as fast as the present height allows, and always plans a
+  // stop that is gentle enough for the highest point of the move.
+  private pace(now: number, next: number) {
+    return { v: armSpeed(now), a: armAcceleration(max(now, next)) }
   }
   at(goal: Pose, lift = 0.35 * inch, angle = 0.9 * degree) {
     return this.elevator.near(goal.lift, lift) && this.arm.near(goal.arm, angle)
   }
   eta(goal: Pose) {
-    return max(this.elevator.eta(goal.lift), this.arm.eta(goal.arm))
+    return max(
+      this.elevator.eta(goal.lift),
+      this.arm.eta(goal.arm, this.pace((this.elevator.q + goal.lift) / 2, goal.lift)),
+    )
   }
 }

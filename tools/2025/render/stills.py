@@ -66,8 +66,10 @@ def on_field(name, setup, eye, target, lens=40, samples=128):
 
 H = D["joints"]["elevator"]["home"]
 studio("hero-start", -58, (2.9, -2.9, 1.55), (0, 0, 0.53), 52, Pz=P["start"]["Pz"], arm=P["start"]["arm"])
-studio("hero-rear", 128, (2.9, -2.9, 1.6), (0, 0, 0.53), 52, Pz=H, arm=-111)
-studio("hero-intake", -66, (2.7, -2.7, 1.35), (0.06, -0.02, 0.50), 50, Pz=P["hover"]["Pz"], arm=-111, intake=0)
+studio("hero-rear", 128, (2.9, -2.9, 1.6), (0, 0, 0.53), 52, Pz=H, arm=P["load"]["arm"])
+studio("hero-intake", -66, (2.7, -2.7, 1.35), (0.06, -0.02, 0.50), 50, Pz=P["hover"]["Pz"], arm=P["hover"]["arm"], intake=0)
+studio("hero-arm", -52, (1.9, -1.9, 1.15), (0.08, 0.05, 0.62), 58, Pz=P["hover"]["Pz"], arm=P["hover"]["arm"])
+studio("hero-climb", 140, (2.4, -2.4, 1.5), (-0.1, 0, 0.62), 52, Pz=P["load"]["Pz"] + 8, arm=P["load"]["arm"], climber=D["joints"]["climber"]["out"])
 studio("hero-l4", -150, (4.1, -4.1, 1.75), (0.0, 0, 1.02), 52, Pz=P["L4"]["Pz"], arm=P["L4"]["arm"])
 
 
