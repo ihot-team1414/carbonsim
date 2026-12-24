@@ -1,4 +1,4 @@
-"""CAD kit for Atoll: exact line/arc plates, tubes, instanced parts, STEP assemblies.
+"""CAD kit: exact line/arc plates, tubes, instanced parts, STEP assemblies.
 
 Authoring units are inches in the robot frame (x forward, y left, z up).
 Solids are stored in millimetres because that is what STEP consumers expect.

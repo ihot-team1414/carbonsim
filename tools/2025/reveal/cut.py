@@ -1,6 +1,6 @@
 """Grade the frames, add captions and sound, and encode.
 
-uv run --no-project --with pillow python cut.py FRAMES score.wav OUT.mp4 [--size=3840x2160] [--codec=hevc|h264] [--crf=18] [--still=f,f,...]
+.venv/bin/python tools/2025/reveal/cut.py FRAMES score.wav OUT.mp4 [--size=3840x2160] [--codec=hevc|h264] [--crf=18] [--still=f,f,...]
 """
 
 import json

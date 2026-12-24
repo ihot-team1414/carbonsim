@@ -1,0 +1,23 @@
+{
+  "name": "Unnamed",
+  "team": 1414,
+  "season": __YEAR__,
+  "units": "inches, degrees, pounds, seconds",
+  "frame": "x forward, y left, z up, origin on the carpet under the frame centre",
+  "chassis": {
+    "length_x": 30,
+    "width_y": 28,
+    "bumper": 3.25,
+    "bumper_z": [1.25, 6.0],
+    "wheel_diameter": 4,
+    "wheel_centres": [[12.375, 11.375], [12.375, -11.375], [-12.375, 11.375], [-12.375, -11.375]],
+    "cross_rails": [-2.0, 1.0],
+    "drive": { "module": "SDS MK5n", "motor": "Kraken X60 FOC", "ratio": 6.03, "free_speed_fps": 16.8 }
+  },
+  "rules": { "robot_lb": 115, "perimeter": 120, "start_height": 42, "reach": 18, "note": "2025 values. Replace them with this season's manual" },
+  "joints": {
+    "arm": { "body": "arm", "parent": "chassis", "type": "turn", "axis": [0, -1, 0], "through": [-0.5, 0, 21.0], "home": 0, "min": -20, "max": 90, "note": "example mechanism. Delete it with cad/example.py" }
+  },
+  "poses": { "start": { "arm": 90 }, "reach": { "arm": 0 } },
+  "mass_lb": 60
+}

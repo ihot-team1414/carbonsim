@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "deny": ["WebSearch", "WebFetch", "mcp__*", "Read(//**/FRC1414-*-Code/**)", "Read(//**/Downloads/**)"]
+  },
+  "sandbox": {
+    "enabled": true,
+    "allowUnsandboxedCommands": false,
+    "network": { "allowedDomains": [] },
+    "filesystem": { "denyRead": ["~/Downloads"] }
+  }
+}

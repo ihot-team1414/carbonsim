@@ -20,7 +20,7 @@ Shared modules stay season independent. A game can import its own code and the l
 
 ## Run and verify
 
-1. Run `bun install --frozen-lockfile`, then `bun run dev`. Choose a season or use a direct URL such as `/?mode=team`, `/?seed=0&traffic=0` or `/2024/?seed=51&paused=1`.
+1. On a new computer run `./setup.sh` once ([guide](docs/setup.md)). Otherwise run `bun install --frozen-lockfile`. Then `bun run dev`. Choose a season or use a direct URL such as `/?mode=team`, `/?seed=0&traffic=0` or `/2024/?seed=51&paused=1`.
 2. Run `bun run typecheck` and focused Bun tests while editing. Run `bun test --timeout 100000 tests` for the full suite. Some cases simulate whole matches and can take several minutes together.
 3. Run `bun run build` before browser checks. It builds the multipage site and **both** portable files. Chrome checks read the build on disk. Rebuild after edits. Node 22.12+ and Google Chrome are needed.
 4. Run `bun run test:ui` for the full UI pass or choose one of the focused commands below. The full UI run passes `--loopback` for a local game server between isolated browsers. Run `ARCADE_SCREENSHOTS=1 node tools/arcade-browser.mjs` to save the menus, lobby, match and results under `output/`. `--online` uses Carbon’s live Vercel servers. `--usb` can pulse a physical controller.

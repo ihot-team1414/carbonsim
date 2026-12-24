@@ -2,7 +2,7 @@
 
 Choose [Carbon · 2023](https://carbon.ihot1414.com/) or [Encore · 2024](https://carbon.ihot1414.com/2024/). Select **Solo drive**, **Watch auto** or a lab. Expand **Match settings** to pick a setup and seed. Carbon also offers **Multiplayer**. The season switch is on the start screen. During play, select the robot wordmark to return to the menu. Existing seeded links go straight to the simulator.
 
-[How the React app works](docs/architecture/app.md) · [Contributor and agent guide](AGENTS.md) · [Shared simulator library](shared/README.md)
+[How the React app works](docs/architecture/app.md) · [Contributor and agent guide](AGENTS.md) · [Shared simulator library](shared/README.md) · [Set up a computer or start a new season](docs/setup.md)
 
 **View → Pin to a field station** puts you at any of the six driver stations or a human-player position. Try the [2023 single substation](https://carbon.ihot1414.com/?station=blue-single) or [2024 Source](https://carbon.ihot1414.com/2024/?station=blue-source). Use **+ / −** for optical zoom. Choose a preset, follow a team or press **H** to unpin.
 

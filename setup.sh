@@ -128,8 +128,8 @@ fi
 check "Blender renders a picture" "blender -b --python-exit-code 1 -P tools/setup/render_check.py -- output/setup-render.png"
 check "ffmpeg writes video" "ffmpeg -v error -y -f lavfi -i testsrc=d=0.2:s=64x64 -pix_fmt yuv420p output/setup-check.mp4"
 optional "team font" "'$PY' -c \"import sys;sys.path.insert(0,'tools');from fonts import face;sys.exit('Waldenburg' not in face())\"" "renders will use DIN Condensed. Add the font files to cad-files/fonts"
-optional "Modal, for cloud renders" "uvx modal profile current" "run 'uvx modal token new' and sign in. This computer can render by itself, only slower"
-optional "GitHub, for pushing" "gh auth status" "run 'gh auth login'"
+optional "Modal, for cloud renders" "[ -n \"\${MODAL_TOKEN_ID:-}\" ] || [ -s ~/.modal.toml ]" "run 'uvx modal token new' and sign in. This computer can render by itself, only slower"
+optional "GitHub, for pushing" "gh api user" "run 'gh auth login'"
 rm -f output/setup-check.mp4
 case ":$(PATH=/usr/bin:/bin ${SHELL:-/bin/zsh} -lc 'echo $PATH' 2> /dev/null):" in *":$HOME/.local/bin:"*) ;; *) echo "  note     add ~/.local/bin to your PATH so 'blender' is found" ;; esac
 if [ $BAD = 0 ]; then say "Ready. Start with: bun run dev"; else say "$BAD checks failed. Details: $LOG"; exit 1; fi

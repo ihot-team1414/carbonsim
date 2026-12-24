@@ -1,4 +1,4 @@
-"""Shared layout numbers and assembly helpers for Atoll. Inches, robot frame."""
+"""Assembly helpers any robot can use: numbered parts, tubes, plates, bolts. Inches, robot frame."""
 
 import json
 from pathlib import Path
@@ -12,19 +12,15 @@ D = json.loads((ROOT / "tools/2025/design.json").read_text())
 cots.X60_FRAME = frame((0, -1.23, 0), (0, -1, 0), (1, 0, 0)).Inverted()
 
 HX, HY = D["chassis"]["length_x"] / 2, D["chassis"]["width_y"] / 2
-ARM_X = D["arm"]["plane_x"]
-PIVOT_Y, ARM_R, SKEW = D["arm"]["pivot_y"], D["arm"]["length"], D["arm"]["coral_axis_offset"]
-PZ, HOME = D["joints"]["elevator"]["min"], D["joints"]["arm"]["home"]  # drawn at the bottom stop
-LIFT = D["joints"]["elevator"]["home"] - PZ  # exported in the docked start pose
-CORAL_D, CORAL_L = 4.5, 11.875
 
 AL, BK, PC = "aluminium", "black aluminium", "smoked polycarbonate"
 LENGTHS = [0.375, 0.5, 0.625, 0.75, 0.875, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3, 3.5, 4]
 CUSTOM = {}
+PREFIX = f"1414-{D['season'] % 100}-P-"
 
 
 def part(n, name, shape, mat, process, profile=None, t=None, mass=None, detail="full"):
-    pn = f"1414-25-P-{n}"
+    pn = f"{PREFIX}{n}"
     if pn in CUSTOM:
         raise ValueError(f"duplicate {pn}")
     CUSTOM[pn] = Part(pn, name, shape, mat, process, mass, profile, t, detail=detail)
@@ -123,7 +119,7 @@ def beam(asm, n, name, a, b, up, w=2, t=1, wall=0.125, plugs=(1, 1), pitch=0.5, 
     """Punched box tube from a to b with tapped plugs and their screws in both ends."""
     a, b = V(a), V(b)
     d, L = unit(b - a), float(np.linalg.norm(b - a))
-    key = f"1414-25-P-{n}"
+    key = f"{PREFIX}{n}"
     if key not in CUSTOM:
         s = boxtube(L, w, t, wall, holes, pitch, edge=end)
         part(n, f"{name}, {w}x{t}x{'1/8' if wall > 0.1 else '1/16'} x {L:.2f}", s, mat, "tube")

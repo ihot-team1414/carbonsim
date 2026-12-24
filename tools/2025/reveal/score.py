@@ -1,6 +1,6 @@
 """Original soundtrack for the reveal, synthesised here. 120 bpm, D minor, 80 s, cut to the same grid as film.py.
 
-uv run --no-project --with numpy --with scipy --with numba python score.py out.wav
+.venv/bin/python tools/2025/reveal/score.py out.wav
 """
 
 import sys

@@ -1,30 +1,16 @@
-"""Interference check. Mesh BVHs find candidate pairs, solid booleans measure the real overlap.
+"""Interference check for Atoll, drawn and along its match paths.
 
 python clash.py static          overlaps inside the docked robot
 python clash.py motion          moving bodies against everything along the match paths
 """
 
 import sys
-from collections import defaultdict
-from itertools import combinations
 
-import fcl
 import numpy as np
-from base import *
-from export import matrix, mesh
 from robot import build
+from solids import *
 
 J, POSE = D["joints"], D["poses"]
-EXPECT = ("belt", "chain", "bearing", "gear", "pulley", "sprocket", "sleeve", "spacer", "collar", "MK5n", "wheel", "MAXPlanetary", "217-", "ratchet", "Ratchet", "rope", "rounded hex", "vectored", "X60", "X44")
-
-
-def volume(a, ta, b, tb):
-    s = common(moved(a.shape, ta), moved(b.shape, tb))
-    g = GProp_GProps()
-    BRepGProp.VolumeProperties_s(s, g)
-    return abs(g.Mass()) / IN**3
-
-
 MOVING = ("stage1", "carriage", "arm", "ee_front", "ee_rear", "jaw_front", "jaw_rear", "intake", "intake_swing", "roller_A", "roller_K", "climber", "climber_head", "latch_l", "latch_r")
 
 
@@ -51,44 +37,6 @@ def pose_transforms(Pz, arm, intake, climber=None, head=None, swing_=0.0, jaw=0.
     open_ = {n: swing.Multiplied(turn(s0 + V((s * a["jaw"]["hinge"][0], 0, 0)) + cd * a["jaw"]["hinge"][1], wd, -s * jaw)) for s, n in ((1, "front"), (-1, "rear"))}
     return {"stage1": shift(z=dz / 2), "carriage": up, "arm": swing, "ee_front": swing, "ee_rear": swing, "jaw_front": open_["front"], "jaw_rear": open_["rear"],
             "intake": fold, "roller_K": fold, "intake_swing": lift_, "roller_A": lift_, "climber": hook, "climber_head": at_head, "latch_l": at_head, "latch_r": at_head}
-
-
-class Scene:
-    def __init__(self, robot, fasteners=False):
-        cache = {}
-        self.parts = []
-        for p, t, body, path in robot.walk():
-            if p.detail == "fastener" and not fasteners:
-                continue
-            if id(p) not in cache:
-                v, f = mesh(p.shape, 0.4, 0.5)
-                m = fcl.BVHModel()
-                m.beginModel(len(v), len(f))
-                m.addSubModel(v / IN, f)
-                m.endModel()
-                cache[id(p)] = m
-            self.parts.append((p, t, "chassis" if body.startswith(("module", "wheel")) else body, fcl.CollisionObject(cache[id(p)])))
-
-    def clashes(self, moves, bodies=None, same=False, limit=0.004):
-        by = defaultdict(list)
-        placed = []
-        for i, (p, t, body, o) in enumerate(self.parts):
-            u = moves[body].Multiplied(t) if body in moves else t
-            m = matrix(u)
-            o.setTransform(fcl.Transform(m[:3, :3], m[:3, 3] / IN))
-            by[body].append(i)
-            placed.append(u)
-        out = []
-        groups = [(b, b) for b in by] if same else [(a, b) for a, b in combinations(by, 2) if bodies is None or a in bodies or b in bodies]
-        for a, b in groups:
-            pairs = combinations(by[a], 2) if a == b else ((i, k) for i in by[a] for k in by[b])
-            for i, k in pairs:
-                oi, ok = self.parts[i][3], self.parts[k][3]
-                if fcl.collide(oi, ok, fcl.CollisionRequest(), fcl.CollisionResult()):
-                    v = volume(self.parts[i][0], placed[i], self.parts[k][0], placed[k])
-                    if v > limit:
-                        out.append((round(v, 3), a, self.parts[i][0].pn + " " + self.parts[i][0].name[:34], b, self.parts[k][0].pn + " " + self.parts[k][0].name[:34]))
-        return sorted(out, reverse=True)
 
 
 LOAD = J["arm"]["home"]
@@ -134,16 +82,11 @@ def pull():
 
 
 if __name__ == "__main__":
-    s = Scene(build())
     mode = sys.argv[1] if len(sys.argv) > 1 else "static"
     if mode == "static":
-        rows = s.clashes({}, same=True) + s.clashes({})
-        for r in rows:
-            if any(k in r[2] for k in EXPECT) and any(k in r[4] for k in EXPECT):
-                continue
-            print(r)
+        static(build())
     else:
-        seen = {}
+        s, seen = Scene(build()), {}
         for label, pz, a, i, c, fr, jw, *hd in [*paths(), *pull()]:
             for r in s.clashes(pose_transforms(pz, a, i, c, hd[0] if hd else None, fr, jw), bodies=MOVING):
                 if all(any(w in q for w in EXPECT) for q in (r[2], r[4])) and r[1][:2] not in ("ee", "ja") and r[3][:2] not in ("ee", "ja"):

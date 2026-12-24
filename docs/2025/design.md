@@ -245,16 +245,14 @@ A separate agent audited every session transcript on 2026-12-23.
 ## Rebuild it
 
 ```sh
-uv venv --python 3.12
-uv pip install cadquery-ocp==7.9.3.1.1 numpy scipy shapely ezdxf trimesh python-fcl
-# output/2025/cots needs A.step and B.step (MK5n) and x60.brep, from fetch.py and your 2024 assembly
-.venv/bin/python tools/2025/cad/fetch.py "Main Assembly.step"
+./setup.sh                                        # programs, libraries and private CAD files. See docs/setup.md
+# how two of those files were made
+.venv/bin/python tools/2025/cad/fetch.py "Main Assembly.step"                              # Kraken X60, from the 2024 assembly
 .venv/bin/python tools/2025/cad/step2glb.py FE-2025.STEP output/2025/cots/field.glb 1.5   # official field, for renders and fieldcheck.py
 .venv/bin/python tools/2025/cad/robot.py          # STEP, parts, DXF, BOM, meshes. --quick skips STEP
 .venv/bin/python tools/2025/cad/clash.py motion
 blender -b -P tools/2025/render/stills.py
 
-uv pip install mujoco numba pillow
 cd tools/2025/physics
 ../../../.venv/bin/python layout.py               # writes the intake geometry and handover to design.json, which the CAD reads
 ../../../.venv/bin/python trials.py 30            # the 4,800 runs behind the tables, and the odds the simulator uses
@@ -265,19 +263,20 @@ cd tools/2025/physics
 cd ../../.. && blender -b -P tools/2025/render/pickup.py -- side && .venv/bin/python tools/2025/render/compose.py side
 ```
 
-The reveal film is path-traced on [Modal](https://modal.com) GPUs. It replays two simulated matches and the recorded pickups, algae pull and cage latch on the full CAD. The opening close-ups, the run-up to the first pickup and the last shot are posed by hand. A full 4K render is 2,400 frames.
+The reveal film is path-traced on [Modal](https://modal.com) GPUs. It replays two simulated matches and the recorded pickups, algae pull and cage latch on the full CAD. The opening close-ups, the run-up to the first pickup and the last shot are posed by hand. The film is 2,400 frames.
 
 ```sh
-export REVEAL=/tmp/ihot-reveal && mkdir -p $REVEAL/runs && cp output/2025/runs/*.json $REVEAL/runs/
+export REVEAL=$PWD/output/2025/reveal && mkdir -p $REVEAL/runs && cp output/2025/runs/*.json $REVEAL/runs/
 bun tools/2025/match.ts --seed=3 --traffic=0 --json=$REVEAL/solo.json      # all of L3 and L4 filled
 bun tools/2025/match.ts --seed=4 --json=$REVEAL/traffic.json               # every scoring location in one match
 cd tools/2025/reveal
+PY=../../../.venv/bin/python
 blender -b -P build.py                            # field, robot, materials and lights in one scene
 blender -b -P film.py -- list                     # shots and frame numbers. `pick` and `signs` search for clear cameras
 uvx modal run cloud.py --mode test --frames 60,450 --res 960x540 --samples 32 --out look
-uvx modal run cloud.py --mode full --res 3840x2160 --samples 48 --thr 0.02 --chunk 40 --procs 2 --out final
-uv run --no-project --with numpy --with scipy --with numba python score.py $REVEAL/score.wav
-uv run --no-project --with pillow python cut.py $REVEAL/final $REVEAL/score.wav reveal.mp4 --codec=hevc
+uvx modal run cloud.py --mode full --res 1920x1080 --samples 80 --chunk 60 --procs 2 --out final
+$PY score.py $REVEAL/score.wav
+$PY cut.py $REVEAL/final $REVEAL/score.wav reveal.mp4 --size=1920x1080
 ```
 
 `search.py` is how the roller positions were found. Dimensions live in [design.json](../../tools/2025/design.json) and at the top of each module. `output/` is ignored by Git, and so is vendor geometry.

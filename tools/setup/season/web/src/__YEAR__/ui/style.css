@@ -1,0 +1,89 @@
+/* Colors, type and shared widgets come from shared/ui. This file places the dock. */
+@import '../../../shared/ui/style.css';
+
+header > a.team-mark {
+  width: auto;
+  font: 500 20px/1 var(--font);
+  letter-spacing: -0.05em;
+  color: var(--ink);
+  text-decoration: none;
+}
+.header-right {
+  margin-left: auto;
+}
+/* Each total is a solid block in its alliance color. */
+#scoreboard > :where(.scoreStat, #awayStat) {
+  --side: var(--blue-fill);
+  color: white;
+  background: var(--side);
+}
+.red #scoreboard > .scoreStat,
+body:not(.red) #scoreboard > #awayStat {
+  --side: var(--red-fill);
+}
+#scoreboard > :is(.scoreStat, #awayStat) b {
+  color: white;
+}
+/* The shared scoreboard also carries 2024 statistics. */
+#scoreboard > :is(#chargeStat, .extraStat) {
+  display: none !important;
+}
+/* Match options live in the View menu, so there is no side panel yet. */
+#panelToggle {
+  display: none;
+}
+#stationWrap {
+  width: auto;
+}
+.menuLayers .row {
+  min-height: 30px;
+  font-size: 13px;
+  color: var(--secondary);
+}
+
+.transport {
+  position: absolute;
+  bottom: max(var(--edge), env(safe-area-inset-bottom));
+  left: var(--edge);
+  width: min(460px, calc(100vw - 2 * var(--edge)));
+  height: 52px;
+  padding: 0 6px 0 0;
+  display: flex;
+  align-items: center;
+}
+.transport > button {
+  width: 44px;
+  height: 100%;
+}
+#status {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 0 8px;
+}
+#status > * {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#action {
+  flex-shrink: 0;
+  font: 500 17px/1.2 var(--font);
+  letter-spacing: -0.025em;
+}
+#detail {
+  font: 500 12.5px var(--data);
+  color: var(--secondary);
+}
+.transport #rate {
+  width: 56px;
+  height: 36px;
+  font-size: 13px;
+}
+@media (max-width: 600px) {
+  #detail {
+    display: none;
+  }
+}

@@ -74,11 +74,11 @@ def write_step(robot, path, skip=()):
     print(f"{path.name}: {path.stat().st_size / 1e6:.1f} MB, {len(protos)} unique parts")
 
 
-def posed(robot, Pz, arm, intake, climber=None):
-    """Same assembly with every moving body at another pose. The climber stays up unless told."""
+def posed(robot, *pose):
+    """Same assembly with every moving body at another pose, in the terms clash.pose_transforms takes."""
     from clash import pose_transforms
 
-    m = pose_transforms(Pz, arm, intake, climber)
+    m = pose_transforms(*pose)
     return Asm(robot.name, robot.body, [(i, m[i.body].Multiplied(t) if i.body in m else t) for i, t in robot.items])
 
 
@@ -183,7 +183,8 @@ def summary(robot):
     return count, parts, bodies, groups
 
 
-def run(robot, args):
+def run(robot, args, finals):
+    """finals(robot) lists the assemblies to deliver as (file name, posed robot, part kinds to leave out)."""
     OUT.mkdir(parents=True, exist_ok=True)
     count, parts, bodies, groups = summary(robot)
     bad = [p.pn for p in parts.values() if not BRepCheck_Analyzer(p.shape).IsValid()]
@@ -210,9 +211,8 @@ def run(robot, args):
     if "--quick" in args:
         return
     write_glb(robot, OUT / "robot-full.glb")
-    start, l4, up = D["poses"]["start"], D["poses"]["L4"], D["joints"]["intake"]["home"]
-    write_step(posed(robot, start["Pz"], start["arm"], D["joints"]["intake"]["start"]), OUT / "Atoll 1414-25-A-0001.step")
-    write_step(posed(robot, l4["Pz"], l4["arm"], D["joints"]["intake"]["floor"]), OUT / "Atoll L4 and intake down, no fasteners.step", skip=("fastener",))
+    for name, r, skip in finals(robot):
+        write_step(r, OUT / name, skip=skip)
     for sub in ("dxf", "parts"):
         (OUT / sub).mkdir(exist_ok=True)
         for f in (OUT / sub).glob("1414-*"):

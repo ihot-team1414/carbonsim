@@ -8,7 +8,7 @@ from collections import defaultdict
 import fcl
 import numpy as np
 from base import *
-from clash import Scene
+from solids import Scene
 from export import matrix, mesh
 from robot import build
 

@@ -1,0 +1,19 @@
+{
+  "name": "__GAME__",
+  "length": 17.548,
+  "width": 8.052,
+  "match": { "auto": 15, "teleop": 135 },
+  "obstacles": [{ "name": "example wall", "box": [8.5, 9.05, 3.0, 5.05], "height": 1.0 }],
+  "pieces": [
+    { "name": "ball", "shape": "sphere", "diameter": 0.24, "mass": 0.3, "starts": [[4.5, 2.0], [4.5, 6.0], [7.0, 4.0], [10.5, 4.0], [13.0, 2.0], [13.0, 6.0]] },
+    { "name": "tube", "shape": "tube", "diameter": 0.114, "length": 0.3, "mass": 0.65, "starts": [[6.0, 1.2], [6.0, 6.8], [11.5, 1.2], [11.5, 6.8]] }
+  ],
+  "goals": [
+    { "name": "blue goal", "side": "blue", "box": [0.1, 0.9, 3.4, 4.65], "height": 0.8, "points": { "ball": 2, "tube": 3 } },
+    { "name": "red goal", "side": "red", "box": [16.65, 17.45, 3.4, 4.65], "height": 0.8, "points": { "ball": 2, "tube": 3 } }
+  ],
+  "starts": {
+    "blue": [[2.0, 1.6, 0.0], [2.0, 4.0, 0.0], [2.0, 6.4, 0.0]],
+    "red": [[15.55, 6.4, 3.14159], [15.55, 4.0, 3.14159], [15.55, 1.6, 3.14159]]
+  }
+}

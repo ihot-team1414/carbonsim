@@ -8,7 +8,7 @@ import chassis
 import climb
 import intake
 import lift
-from base import *
+from atoll import *
 
 
 def build():
@@ -26,4 +26,9 @@ def build():
 if __name__ == "__main__":
     import export
 
-    export.run(build(), sys.argv[1:])
+    def finals(robot):
+        start, l4, i = D["poses"]["start"], D["poses"]["L4"], D["joints"]["intake"]
+        yield "Atoll 1414-25-A-0001.step", export.posed(robot, start["Pz"], start["arm"], i["start"]), ()
+        yield "Atoll L4 and intake down, no fasteners.step", export.posed(robot, l4["Pz"], l4["arm"], i["floor"]), ("fastener",)
+
+    export.run(build(), sys.argv[1:], finals)

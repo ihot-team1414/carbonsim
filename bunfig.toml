@@ -1,2 +1,2 @@
 [test]
-pathIgnorePatterns = ["**/output/**"]
+pathIgnorePatterns = ["**/output/**", "**/tools/setup/**"]

@@ -19,10 +19,9 @@ test('core, season logic, renderers and React surfaces stay independent', () => 
   const scan = new Bun.Transpiler({ loader: 'ts' })
   const jsx = new Bun.Transpiler({ loader: 'tsx' })
   const shared = resolve(import.meta.dir, '../shared') + sep
-  const seasons = ['2023', '2024', '2025'].map(
-    (year) => resolve(import.meta.dir, '../src', year) + sep,
-  )
-  const contract = resolve(import.meta.dir, '../tools/2025/design.json')
+  const seasons = readdirSync(resolve(import.meta.dir, '../src'))
+    .filter((name) => /^20\d\d$/.test(name))
+    .map((year) => resolve(import.meta.dir, '../src', year) + sep)
   function layer(file: string, root: string) {
     const part = file.slice(root.length).split(sep)[0]
     return part === 'ui' ? 2 : part === 'view' || part === 'renderer' ? 1 : 0
@@ -40,9 +39,10 @@ test('core, season logic, renderers and React surfaces stay independent', () => 
           continue
         }
         const target = resolve(dirname(file), path.split('?')[0])
-        // Atoll's CAD and simulation read the same contract. It is plain data.
-        if (target === contract) {
-          expect(root, name).toBe(seasons[2])
+        // A season's CAD and simulation read the same plain data files.
+        const contract = /\/tools\/(20\d\d)\/(design|field)\.json$/.exec(target)
+        if (contract) {
+          expect(root, name).toEndWith(`${sep}src${sep}${contract[1]}${sep}`)
           continue
         }
         const destination = target.startsWith(shared) ? shared : root
