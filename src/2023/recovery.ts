@@ -72,9 +72,14 @@ function settledMiss(p: Plan) {
   return { end, fallen: { ...fallen, loose: fallen.loose! } }
 }
 
-/** The wheels closed on nothing at all, because nobody had set a piece out yet. */
-const nothingThere = (p: Plan) =>
-  p.missed && p.pieces !== undefined && p.pieces.piece.id === undefined
+/** There is nothing to go back for. The wheels closed on nothing at all, because nobody
+ *  had set a piece out yet, or it is caught somewhere on the folded arm. */
+function nothingThere(p: Plan) {
+  if (!p.missed || p.pieces === undefined) return false
+  if (p.pieces.piece.id === undefined) return true
+  const { held, cargo, q } = p.sample(p.total)
+  return held || (cargo[1] > 0.3 && hypot(cargo[0] - q[3], cargo[2] - q[4]) < 0.6)
+}
 
 /** What to go after once a run has missed: that piece where it lies now. */
 export function recoverPiece(p: Plan): Config {

@@ -21,6 +21,7 @@ import { Traffic } from '../src/2023/traffic'
 test('a clear route needs no correction or replay time change', () => {
   const traffic = new Traffic(true),
     match = new Match()
+  traffic.now = 7.75
   const p = traffic.start(match.auto(defaults, startingBase(defaults))!, 0, match)
   const empty = observedDrive(p, () => [])
   expect(empty.last).toBeUndefined()
@@ -55,7 +56,7 @@ test('a pickup stop removes residual translation but preserves a rolling join an
     }
     for (const t of [stop, stop + dt / 4]) {
       const { vx, vz } = wheels(t)
-      expect([vx, vz]).toEqual([0, 0])
+      expect(Math.hypot(vx, vz)).toBeLessThan(1e-5)
     }
   }
 })

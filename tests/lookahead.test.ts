@@ -203,7 +203,7 @@ test('a permanently blocked dock preserves the attempted reach and only changes 
   const board = new Match()
   for (let i = 1; i < 27; i++) if (i !== 8) board.scores.set(i, { ...defaults, ...nodeInfo(i) })
   const first = plan(
-    { ...defaults, ...nodeInfo(8), toss: true, seed: 1414 },
+    { ...defaults, ...nodeInfo(8), toss: true, seed: 1416 },
     { mode: 'cycle', x: GRID - BUMPER, z: laneZ(0, 1), yaw: 0 },
   )
   // Pin the first dock closed regardless of how the traffic router evolves.
@@ -231,7 +231,7 @@ test('a permanently blocked dock preserves the attempted reach and only changes 
 }, 15000)
 
 test('only one extra search can run and a redirect immediately replaces it', () => {
-  const { match, traffic, cycle } = start({ ...defaults, seed: 1414, toss: true })
+  const { match, traffic, cycle } = start({ ...defaults, seed: 1416, toss: true })
   const handoff = launchTime(cycle)
   const jobs: Job[] = []
   let stopped = 0

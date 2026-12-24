@@ -19,12 +19,14 @@ import {
   smooth,
   STEP,
   type Body,
+  type Config,
   type Piece,
   type Pose,
 } from './kinematics'
 import { chargedUp, nodeRegion } from './pieces'
-import { carbon, handOver } from './pieceField'
-import { ejectOutput, HumanPlayers, type Task } from './pieces/play'
+import { carbon, gripsOf, handOver } from './pieceField'
+import { ejectOutput, HumanPlayers, strokeOut, type Task } from './pieces/play'
+import { technique, type Row } from './pieces/technique'
 import { GRID, HIGH_X } from './fieldLayout'
 import { draw } from './variation'
 
@@ -170,6 +172,13 @@ export const taskOf = (row: number): Task => rows[row]
 const fastest = Math.max(...carbon.rollers.map((r) => r.speed))
 export const nominalExit = (piece: Piece, row = 0) =>
   ejectOutput(carbon, taskOf(row), piece) * fastest
+/** Cubes that are let go of as in multiplayer: those off a tray, which sit further in
+ *  the hand, and any for the low row, where the hand has to stay clear of it after. */
+export const byHand = ({ source, piece, row }: Pick<Config, 'source' | 'piece' | 'row'>) =>
+  piece === 'cube' && (source === 'high' || row === 2)
+/** Speed the wheels turn at to let a piece go, where that is not the usual one. */
+export const exitOf = (c: Pick<Config, 'source' | 'piece' | 'row'>) =>
+  byHand(c) ? technique(carbon, taskOf(c.row) as Row, 'cube')!.eject * fastest : undefined
 const releases = new Map<string, Release>()
 /** Whether letting go from a pose scores, and how long after the hand has left.
  *  Every lane is alike, so one trial answers for all of them. */
@@ -179,6 +188,8 @@ export function release(
   place: Pose,
   withdraw: Pose,
   speed = nominalExit(piece, row),
+  /** Where the piece came from. */
+  source: Config['source'] = 'floor',
 ): Release {
   // Work with rounded numbers, so that an answer from memory is the answer that
   // the worker, which remembers other trials, would find for itself.
@@ -186,42 +197,53 @@ export function release(
   const joints = (q: Pose) => q.slice(0, 3).map((v) => round(v, 0.02))
   const dock = round(place[3] - GRID, 0.001)
   const pace = round(speed, 0.001)
-  const key = JSON.stringify([piece, row, joints(place), joints(withdraw), dock, pace])
-  let found = releases.get(key)
-  if (found) return found
-  const world = bare()
-  const node = row * 9 + (piece === 'cone' ? 5 : 4)
-  const z = ((node % 9) - 4) * STEP
-  const arm = (q: Pose) => joints(q).map((v) => v * RAD)
-  const [from, to] = [arm(place), arm(withdraw)]
-  const robot = world.addRobot(carbon, { x: GRID + dock, z, yaw: 0 }, from)
-  const id = handOver(world, robot, piece)
-  for (let i = 0; i < 40 && !robot.held.length; i++) world.advance(slice)
-  robot.eject(pace / fastest)
-  const start = world.time
-  const back = retreat[piece]
-  const clear = start + releaseHold[piece] + back
-  const region = nodeRegion('blue', node)
-  const falling: number[] = []
-  let time = Infinity,
-    impacts = 0
-  while (time === Infinity && world.time < start + 4) {
-    const u = back ? (world.time + slice - clear + back) / back : world.time < clear ? 0 : 1
-    if (u < 1) robot.follow(from.map((v, i) => v + (to[i] - v) * smooth(Math.max(0, u))))
-    else robot.aim('stow')
-    for (const knock of world.advance(slice))
-      if (knock.fresh && knock.other.type === 'fixture') impacts++
-    if (world.time > clear) falling.push(world.get(id)!.velocity[1])
-    if (world.settled(region).includes(id)) time = world.time
+  const key = JSON.stringify([piece, row, joints(place), joints(withdraw), dock, pace, source])
+  const known = releases.get(key)
+  if (known) return known
+  // It has to work for every way the piece may sit.
+  const grips = gripsOf({ source, piece })
+  let found: Release | undefined
+  for (const grip of grips) {
+    const next = trial(grip)
+    if (!found || !next.scored) found = next
+    if (!next.scored) break
   }
-  world.free()
-  const at = (seconds: number) => {
-    const f = clamp(seconds / slice, 0, falling.length - 1),
-      i = Math.floor(f)
-    return { vy: falling[i] + ((falling[i + 1] ?? falling[i]) - falling[i]) * (f - i) }
+  releases.set(key, found!)
+  return found!
+
+  function trial(grip: (typeof grips)[number]): Release {
+    const world = bare()
+    const node = row * 9 + (piece === 'cone' ? 5 : 4)
+    const z = ((node % 9) - 4) * STEP
+    const arm = (q: Pose) => joints(q).map((v) => v * RAD)
+    const [from, to] = [arm(place), arm(withdraw)]
+    const robot = world.addRobot(carbon, { x: GRID + dock, z, yaw: 0 }, from)
+    const id = handOver(world, robot, piece, 0, undefined, grip)
+    for (let i = 0; i < 40 && !robot.held.length; i++) world.advance(slice)
+    robot.eject(pace / fastest, strokeOut(carbon, piece))
+    const start = world.time
+    const back = retreat[piece]
+    const clear = start + releaseHold[piece] + back
+    const region = nodeRegion('blue', node)
+    const falling: number[] = []
+    let time = Infinity,
+      impacts = 0
+    while (time === Infinity && world.time < start + 4) {
+      const u = back ? (world.time + slice - clear + back) / back : world.time < clear ? 0 : 1
+      if (u < 1) robot.follow(from.map((v, i) => v + (to[i] - v) * smooth(Math.max(0, u))))
+      else robot.aim('stow')
+      for (const knock of world.advance(slice))
+        if (knock.fresh && knock.other.type === 'fixture') impacts++
+      if (world.time > clear) falling.push(world.get(id)!.velocity[1])
+      if (world.settled(region).includes(id)) time = world.time
+    }
+    world.free()
+    const at = (seconds: number) => {
+      const f = clamp(seconds / slice, 0, falling.length - 1),
+        i = Math.floor(f)
+      return { vy: falling[i] + ((falling[i + 1] ?? falling[i]) - falling[i]) * (f - i) }
+    }
+    const duration = Math.max(slice, Math.min(time, start + 4) - clear)
+    return { scored: time < Infinity, duration, impacts, exitSpeed: speed, at }
   }
-  const duration = Math.max(slice, Math.min(time, start + 4) - clear)
-  found = { scored: time < Infinity, duration, impacts, exitSpeed: speed, at }
-  releases.set(key, found)
-  return found
 }

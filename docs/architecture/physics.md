@@ -154,7 +154,7 @@ These are success rates over 200 seeds with every pocket removed. Each seed has 
 
 - **Cube on carpet.** The misses are cubes that start too close to the bumper. The rollers land on the far edge and push it under the hand.
 - **High cones.** The cone can stop in either of two places in the hand, 4 cm apart, and one setpoint has to serve both.
-- **Cube release.** The hand is the same above and below. A cube drawn to within about 3 cm of the middle can leave through the top.
+- **Cube release.** Running the wheels backwards is not enough. The hand is the same above and below, so a cube that sits deep or twisted would be pushed both ways and stay. The `cube out` program turns every wheel so as to push it out below.
 
 | | Squeeze | Hold |
 | --- | --- | --- |
@@ -189,7 +189,11 @@ bun tools/robots/practice.ts --write                    # into src/2023/pieces/d
 - **What counts.** The arm may not scrape along the field, and the bumper may not shove or run over what the hand is reaching for. The hand has to take the piece by itself, keep it while the arm folds and the chassis swings away, and hold it square and at the same depth every time. A jammed piece that comes free when the arm lifts does not count. A placement has to work with the arm raised before the run in, and with the arm still coming up on the way.
 - **Seats.** The CAD shows where a piece fits, not how far the wheels must squeeze it. The first job of a kind also learns the seat, from where real pickups leave the piece. Placing then starts from where the robot's own pickups left the piece, kept in [holds.json](../../tests/rigid/holds.json), so practise the pickups first.
 - **Not good enough.** A robot does not try a job in a match below half its practice runs. `technique()` returns undefined for it.
-- **Slack.** A drill can be perfect at its own speed and useless a few centimetres off, which is all a driver without the assist can manage. Carbon's two carpet pickups therefore also work from a standstill anywhere in a stretch of 10 cm, whichever way a cube is turned. Practice does not check this. [The match tests](../../tests/teamArm.test.ts) do.
+- **Carbon plays like the real one.** Its poses at the walls and over the carpet start from the setpoints in [the team's own code](https://github.com/ihot-team1414/FRC1414-2023-Code) and were tuned by hand from there. Practice leaves them alone.
+- **Up against the wall.** A `snug` drill puts the hand in place first and then drives until the bumper stops at the wall. Nobody has to judge a distance. At a shelf the shoulder sweeps the hand onto the cone from inside the bumper, so it also folds right there. `via` is a waypoint for that, because the straight way would go through the tray.
+- **On the move.** A `rolling` drill takes a piece off the carpet at any speed. The hand starts down by how fast the piece gets closer, and the chassis eases off if it would arrive first. Hand-steered from the side, Carbon takes it from straight above with its `over` drills.
+- **Wherever the driver stops.** Nobody stops to the centimetre. If the robot stands still in front of a piece, `further()` moves the same hand poses in or out, and the chassis waits there for the second it takes. That works from 0.58 to 1.3 m for a cone and from 0.82 m for a cube. Closer than that the status says to back up.
+- **Slack.** A drill can be perfect at its own speed and useless a few centimetres off, which is all a driver without the assist can manage. Practice does not check this. [teamWall](../../tests/teamWall.test.ts) and [teamArm](../../tests/teamArm.test.ts) do, with a driver who only pushes the stick.
 - **Letting go.** The hand draws back along the axis of a cone, toward its point, and up. Practice tries a few of those before it changes anything else about a placement. A low cone that stays standing is worth more than one that falls over.
 - **One robot at a time.** Name robots and jobs with `--write` to leave the rest of the table alone.
 - **Run it again** after a change to a robot, a wheel or the engine. It checks what it knows first, and only works on what no longer holds.

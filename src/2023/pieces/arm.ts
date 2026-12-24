@@ -5,6 +5,8 @@
 // will do. If it is wrong, the arm runs into something solid and stops there.
 import type { Chassis, RigidRobot } from '../../../shared/physics/rigid'
 import { drivenJoints } from '../../../shared/robot'
+import { FIELD_CENTER_X, FIELD_MAX_Z, FIELD_MIN_Z, GRID, HIGH_X } from '../fieldLayout'
+import { clamp } from '../kinematics'
 
 export type Trip = {
   /** Share of its speed the arm may use. */
@@ -12,6 +14,9 @@ export type Trip = {
   /** Joints to pass on the way, because the straight way would take the arm or its
    *  piece through the robot's own chassis. */
   via?: readonly number[]
+  /** The waypoint is only for getting round the field, so the straight way will do
+   *  as well where that is clear. Says when to try the waypoint. */
+  detour?: 'first' | 'last'
   /** Other poses it knows, for going round. */
   known?: readonly (readonly number[])[]
   /** Pieces to leave alone. */
@@ -30,6 +35,18 @@ export type Leaving = {
   /** When it last looked whether it can fold without taking the piece along. */
   looked?: number
 }
+/** A guess of where a chassis will be, short of the walls that would stop it. */
+function indoors(at: Chassis, half: number): Chassis {
+  const r = half * (Math.abs(Math.cos(at.yaw)) + Math.abs(Math.sin(at.yaw)))
+  // Each end has a grid, and beside it the other alliance's substation further back.
+  const end = Math.abs((at.z < bay ? GRID : HIGH_X) - FIELD_CENTER_X) - r
+  return {
+    ...at,
+    x: clamp(at.x, FIELD_CENTER_X - end, FIELD_CENTER_X + end),
+    z: clamp(at.z, FIELD_MIN_Z + r, FIELD_MAX_Z - r),
+  }
+}
+const bay = 2.74 // z of the divider between a grid and the substation next to it
 const same = (a: readonly number[], b: readonly number[]) => a.every((v, i) => v === b[i])
 const glance = 0.05 // m the chassis may move before the way ahead is checked again
 const pause = 0.15 // s between looks while waiting
@@ -46,6 +63,8 @@ export class Arm {
   /** Something is in the way, and it waits for the chassis to make room. */
   waiting = false
   private legs: (readonly number[])[] = []
+  /** The leg it is on. */
+  private aimed?: readonly number[]
   private began = 0
   private looked = -Infinity
   private checked = -Infinity
@@ -59,7 +78,18 @@ export class Arm {
 
   /** It is where it was sent. */
   get there() {
-    return !!this.goal && !this.waiting && this.legs.length < 2 && this.rigid.arrived
+    return (
+      !!this.goal &&
+      !this.waiting &&
+      this.legs.length === 1 &&
+      this.legs[0] === this.aimed &&
+      this.rigid.arrived
+    )
+  }
+
+  /** It has waited for long enough that the driver should hear about it. */
+  get stuck() {
+    return this.waiting && (this.last?.time ?? 0) - this.began > 0.4
   }
 
   /** Call every tick with where the arm should end up. */
@@ -98,7 +128,10 @@ export class Arm {
         const ahead = foresight / (time - last.time)
         const on = (key: 'x' | 'z' | 'yaw') =>
           chassis[key] + ahead * (chassis[key] - last.chassis[key])
-        const next = { ...chassis, x: on('x'), z: on('z'), yaw: on('yaw') }
+        const next = indoors(
+          { ...chassis, x: on('x'), z: on('z'), yaw: on('yaw') },
+          rigid.spec.half,
+        )
         if (Math.hypot(next.x - x, next.z - z) + Math.abs(next.yaw - yaw) > 0.03) spots.push(next)
       }
       const legs = this.way(goal, trip, spots)
@@ -111,7 +144,10 @@ export class Arm {
         rigid.hold()
       }
     }
-    if (!this.waiting) return rigid.aim(this.legs[0], true, trip.pace)
+    if (!this.waiting) {
+      this.aimed = this.legs[0]
+      return rigid.aim(this.aimed, true, trip.pace)
+    }
     if (time - this.began > patience) rigid.aim(this.via ?? goal, true, 0.4 * (trip.pace ?? 1))
   }
   /** A single stroke, down onto a piece for example. Contact stops it. */
@@ -120,6 +156,7 @@ export class Arm {
     this.legs = [goal]
     this.waiting = false
     this.stood = this.via = undefined
+    this.aimed = goal
     this.rigid.aim(goal, true)
   }
 
@@ -148,12 +185,15 @@ export class Arm {
       (j, i) => Math.abs(joints[i] - via[i]) < Math.min(0.12 * j.rate, 0.25),
     )
   }
-  private way(goal: readonly number[], { known = [], avoid }: Trip, spots: readonly Chassis[]) {
+  private way(goal: readonly number[], trip: Trip, spots: readonly Chassis[]) {
+    const { known = [], avoid, detour } = trip
     const { rigid, via } = this
     const open = (to: readonly number[], from?: readonly number[]) =>
       spots.every((chassis) => rigid.canSwing(to, { chassis, from, avoid }))
-    if (via) return open(via) ? [via, goal] : undefined
+    if (via && detour !== 'last' && open(via)) return [via, goal]
+    if (via && !detour) return
     if (open(goal)) return [goal]
+    if (via && detour === 'last' && open(via)) return [via, goal]
     const others = known.filter((pose) => !same(pose, goal))
     for (let i = 0; i < Math.min(tries, others.length); i++) {
       const pose = others[this.next++ % others.length]

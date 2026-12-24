@@ -3,8 +3,9 @@
 // and the physics decides whether it works. tools/robots/practice.ts finds the
 // numbers the way a drive team does, by trying, and tests/rigid/robotTrials.ts
 // measures them.
-import { Vector3 } from 'three'
+import { Matrix3, Vector3 } from 'three'
 import {
+  drivenJoints,
   mounted,
   solveLinks,
   type Pocket,
@@ -17,7 +18,9 @@ import { drills, seats } from './drills'
 import { ejectOutput, handles, poseName, strokeFor, type Kind, type Task } from './play'
 
 export type Row = 'high' | 'mid' | 'hybrid'
-export type Source = 'ground' | 'fallen' | 'shelf' | 'single'
+/** `fallen` is a cone on its side, and `over` a piece on the carpet that the hand
+ *  meets from the side and takes from straight above. */
+export type Source = 'ground' | 'fallen' | 'over' | 'shelf' | 'single'
 export type Job = Row | Source
 /** Where a hand stops a piece, on the link of the robot's own pocket. `play` is
  *  how far real pickups leave it from there: along a cone's axis, sideways along
@@ -38,10 +41,17 @@ export type Drill = {
   /** Joints on the way in, if the arm has to come down onto the piece. */
   ready?: readonly number[]
   /** Joints to pass on the way out and back, where the straight way would take
-   *  the arm or its piece through the robot's own chassis. */
+   *  the arm or its piece through the robot's own chassis. In a snug drill, through
+   *  the wall it stands at. */
   via?: readonly number[]
   /** Joints right after, to pull the piece or the empty hand clear. */
   lift?: readonly number[]
+  /** The bumper goes right up against the wall or the grid, and stops there. The
+   *  hand is in place before that, so a driver only has to push. */
+  snug?: boolean
+  /** Works at any speed, off the carpet. Nobody has to line up and creep in, and the
+   *  hand comes down by how fast the piece gets closer. */
+  rolling?: boolean
   /** Chassis centre to the piece, the chute's lip or the grid's front edge. */
   reach: number
   /** Metres to push on beyond that, into the piece. */
@@ -75,6 +85,7 @@ const nominal: Record<Job, number> = {
   hybrid: dock,
   ground: 0.85,
   fallen: 0.85,
+  over: 0.85,
   shelf: 0.97,
   single: 0.94,
 }
@@ -86,7 +97,7 @@ const ownReach: Record<string, number> = {
   'shelf cube': 1.075,
   chute: 0.94,
 }
-const poseFor = (job: Job): Task => (job === 'fallen' ? 'ground' : job)
+const poseFor = (job: Job): Task => (job === 'fallen' || job === 'over' ? 'ground' : job)
 export const isRow = (job: Job): job is Row => job === 'high' || job === 'mid' || job === 'hybrid'
 
 const rigs = new WeakMap<RobotSpec, RobotSpec>()
@@ -161,6 +172,58 @@ export function untried(spec: RobotSpec, job: Job, kind: Kind): Drill | undefine
     eject: ejectOutput(spec, task, kind),
   }
 }
+
+/** The joints that hold the hand `out` metres further from the robot, at the same
+ *  height and angle. Undefined if the arm does not get there. */
+export function further(spec: RobotSpec, pose: readonly number[], out: number) {
+  const driven = drivenJoints(spec)
+  if (driven.length !== 3) return
+  const { link } = spec.pockets[0]
+  const hand = (q: readonly number[]) => {
+    const { position, rotation } = solveLinks(spec, q).get(link)!
+    const along = new Vector3(1, 0, 0).applyQuaternion(rotation)
+    return [position.x, position.y, Math.atan2(along.y, along.x)]
+  }
+  const goal = hand(pose)
+  goal[0] += out
+  const q = [...pose]
+  for (let i = 0; i < 12; i++) {
+    const now = hand(q)
+    const miss = goal.map((v, k) => v - now[k])
+    miss[2] = Math.atan2(Math.sin(miss[2]), Math.cos(miss[2]))
+    if (Math.hypot(...miss) < 1e-4)
+      return driven.every(({ min, max }, k) => q[k] >= min && q[k] <= max) ? q : undefined
+    // How much each joint moves the hand, from a small turn of it.
+    const h = 1e-4
+    const rows = new Matrix3()
+    const by = q.map((_, k) => hand(q.map((v, j) => (j === k ? v + h : v))))
+    rows.set(
+      ...([0, 1, 2].flatMap((r) => by.map((b) => (b[r] - now[r]) / h)) as Parameters<
+        Matrix3['set']
+      >),
+    )
+    if (Math.abs(rows.determinant()) < 1e-6) return
+    const step = new Vector3(...miss).applyMatrix3(rows.invert())
+    const size = Math.max(1, step.length() / 0.3)
+    q[0] += step.x / size
+    q[1] += step.y / size
+    q[2] += step.z / size
+  }
+}
+
+/** Seconds an arm takes between two sets of joints, from rest to rest. */
+export function swingTime(spec: RobotSpec, from: readonly number[], to: readonly number[]) {
+  return drivenJoints(spec).reduce((most, { rate, acceleration }, i) => {
+    const way = Math.abs(from[i] - to[i])
+    const ramp = rate / acceleration
+    return Math.max(most, way > rate * ramp ? way / rate + ramp : 2 * Math.sqrt(way / acceleration))
+  }, 0)
+}
+/** How much further out than usual a hand has to start down to meet a piece that
+ *  comes closer at some speed, metres. It is over by the time it gets there, and a
+ *  cone would only fall over. */
+export const headStart = (spec: RobotSpec, kind: Kind, { ready, pose }: Drill, speed: number) =>
+  (kind === 'cone' ? 0.25 : 0.5) * Math.max(0, speed) * swingTime(spec, ready ?? pose, pose)
 
 const spans = new WeakMap<RobotSpec, Map<readonly number[], number>>()
 /** How far out from the middle of the chassis the arm reaches in a pose, below the

@@ -11,10 +11,10 @@ import {
   type RigidRobot,
   type SavedWorld,
 } from '../../shared/physics/rigid'
-import { compose } from '../../shared/physics/rigid/math'
+import { compose, multiply, turn } from '../../shared/physics/rigid/math'
 import { mounted, solveLinks, type LinkCollider, type RobotSpec } from '../../shared/robot'
-import { RAD, type Piece, type Pose } from './kinematics'
-import type { Base } from './physics'
+import { RAD, type Config, type Piece, type Pose } from './kinematics'
+import type { Base, Twist } from './physics'
 import { alliances, carbon as published, chargedUp, stationPoses } from './pieces'
 import { rigged } from './pieces/technique'
 import {
@@ -23,6 +23,7 @@ import {
   HumanPlayers,
   stage,
   strokeFor,
+  strokeOut,
   type BoardState,
   type PlayerState,
   type Task,
@@ -34,10 +35,34 @@ export const carbon = rigged(published)
 
 // Where the wheels leave a piece after a pickup, on the wrist. They stop a cube a
 // little past its pocket, and that is enough to matter on the high shelf.
-const usual: Record<Piece, [number, number, number]> = {
-  cone: [0.46, 0.008, 0],
-  cube: [0.274, -0.053, 0],
+const usual: Record<Piece, Grip> = {
+  cone: [0.46, 0.008],
+  cube: [0.274, -0.053],
 }
+/** Metres along the wrist and up from it, and how far it leans, radians. */
+type Grip = readonly [out: number, up: number, lean?: number]
+// A cube off the carpet sits a little deeper in the hand or further out of it.
+const scooped: readonly Grip[] = [usual.cube, [0.275, -0.074], [0.276, -0.03]]
+/** The range of ways a piece sits. A cube off a tray goes in further, because the
+ *  hand meets it from the front, and cones from a substation hang nose down. */
+const seats: Record<Config['source'], Record<Piece, readonly Grip[]>> = {
+  floor: { cone: [usual.cone], cube: scooped },
+  low: { cone: [[0.462, 0.025, 0.25]], cube: scooped },
+  high: {
+    cone: [
+      [0.468, 0.012, 0.185],
+      [0.463, 0.012, 0.22],
+      [0.47, 0.009, 0.145],
+    ],
+    cube: [
+      [0.276, -0.016],
+      [0.273, -0.01],
+      [0.279, -0.02],
+    ],
+  },
+}
+/** How a delivery's piece may sit in the hand, the likeliest way first. */
+export const gripsOf = ({ source, piece }: Pick<Config, 'source' | 'piece'>) => seats[source][piece]
 /** Put a piece in the hand the way a pickup leaves it, `across` metres to the
  *  right of the middle, and close the wheels. It moves along with the robot. */
 export function handOver(
@@ -45,12 +70,19 @@ export function handOver(
   robot: RigidRobot,
   kind: Piece,
   across = 0,
-  velocity: Vec3 = [0, 0, 0],
+  /** Of the chassis. */
+  { vx, vz, omega }: Twist = { vx: 0, vz: 0, omega: 0 },
+  [out, up, lean = 0]: Grip = usual[kind],
 ) {
   const { link, rotation = [0, 0, 0, 1] } = carbon.pockets.find((p) => p.piece === kind)!
-  const position: Vec3 = [usual[kind][0], usual[kind][1], across]
-  const pose = compose(robot.link(link), { position, rotation })
-  const id = world.add(kind, { ...pose, velocity })
+  const position: Vec3 = [out, up, across]
+  const inHand = { position, rotation: multiply(turn([0, 0, 1], lean), rotation) }
+  const pose = compose(robot.link(link), inHand)
+  // A robot that turns carries it round as well.
+  const { x, z } = robot.chassis
+  const [px, , pz] = pose.position
+  const velocity: Vec3 = [vx - omega * (pz - z), 0, vz + omega * (px - x)]
+  const id = world.add(kind, { ...pose, velocity, spin: [0, -omega, 0] })
   robot.intake(strokeFor(robot.spec, kind))
   return id
 }
@@ -319,7 +351,8 @@ export class PieceField {
     else {
       const fastest = Math.max(...robot.spec.rollers.map((r) => r.speed))
       const { eject, kind, speed } = wheels
-      robot.eject(speed === undefined ? ejectOutput(robot.spec, eject, kind) : speed / fastest)
+      const output = speed === undefined ? ejectOutput(robot.spec, eject, kind) : speed / fastest
+      robot.eject(output, strokeOut(robot.spec, kind))
     }
   }
   private place(i: number, { x, z, yaw }: Base) {

@@ -21,7 +21,10 @@ for (const source of ['low', 'high', 'floor'] as const)
           col: piece === 'cone' ? 2 : 1,
           distance: minReach(piece),
         }
-        const run = checkRoute(plan(c, { mode: 'cycle', ...startingBase(c) }), alone, 0, true)
+        // From further back, or the hand would sweep the tray as it slides aside.
+        const { x, z, yaw } = startingBase(c)
+        const from = { x: source === 'high' ? x + 1 : x, z, yaw }
+        const run = checkRoute(plan(c, { mode: 'cycle', ...from }), alone, 0, true)
         const miss = run.plan
         const m = new Match()
         expect(miss.missed).toBeTrue()
@@ -53,8 +56,10 @@ for (const source of ['low', 'high', 'floor'] as const)
         const first = tape.track.piece(goal.loose!.id, record.origin)!.position
         const id = goal.loose!.id
         const still = record.id === id
-        // The hand comes down with its wheels turning in the last bit of the drive.
-        const until = still ? recovery.intakeStart - 0.2 : 0
+        // The hand comes down with its wheels turning in the last bit of the drive,
+        // and takes a cube off a tray from the front as it gets there.
+        const early = source === 'high' && piece === 'cube' ? 0.45 : 0.2
+        const until = still ? recovery.intakeStart - early : 0
         for (const t of [0, until * 0.5, until]) {
           const now = tape.track.piece(id, record.origin + t)!.position
           for (let i = 0; i < 3; i++) expect(now[i]).toBeCloseTo(first[i], 3)

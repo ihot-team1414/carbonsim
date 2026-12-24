@@ -999,6 +999,7 @@ export function observedDrive(
     // Only an unloaded robot with a pickup ahead of it has anything to wait for.
     const collecting = base.req.mode !== 'score' && Number.isFinite(base.grab)
     let waited = 0,
+      leant = 0,
       loose = 0,
       over = 0,
       left = false
@@ -1381,6 +1382,13 @@ export function observedDrive(
       // Keep the wheel reference moving on a clear scoring approach.
       // A transverse error still holds the wrist on its independent clock.
       if (!gripping && ((dock && displaced) || (unstable && !clear))) {
+        // A hand that is up against the station itself keeps the chassis off line.
+        // Waiting does not change that, so it is a miss like any other.
+        if (collecting && shove && progress >= p.reachStart && progress < p.grab) leant += step
+        if (leant > 1.5 * patience) {
+          hands.record.ended = 'missed'
+          break
+        }
         progress = reach.advance(
           p,
           s.phase,

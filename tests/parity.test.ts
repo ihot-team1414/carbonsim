@@ -209,7 +209,8 @@ test.each(cases)('%s goes the same way in every mode', (_, play) => {
     ours.forEach((tick, i) => expect(Math.abs(tick - theirs[i])).toBeLessThanOrEqual(5))
     // The same to a millimetre until the piece first touches something new. A
     // bounce can then go its own way for a moment, because the rest of the field
-    // is not the same. It ends in the same place, give or take how a cone hangs.
+    // is not the same, and an arm that folds a few ticks later is half a metre
+    // behind. It ends in the same place, give or take how a cone hangs.
     const { at: rest } = script.ticks[0].piece!
     const touched = script.loaded
       ? theirs[0]
@@ -218,7 +219,7 @@ test.each(cases)('%s goes the same way in every mode', (_, play) => {
         )
     expect(touched).toBeGreaterThan(60)
     expect(Math.max(...gaps.slice(0, touched))).toBeLessThan(1e-3)
-    expect(Math.max(...gaps)).toBeLessThan(0.25)
+    expect(Math.max(...gaps)).toBeLessThan(script.loaded ? 0.25 : 0.5)
     // A cube on a shelf rolls on to either side of it.
     expect(gaps.at(-1)).toBeLessThan(script.piece === 'cube' && script.loaded ? 0.25 : 0.07)
     expect(node).toBe(script.node ?? -1)

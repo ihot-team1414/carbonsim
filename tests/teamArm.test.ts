@@ -4,7 +4,7 @@ import { expect, test } from 'bun:test'
 import { rotate } from '../shared/physics/rigid/math'
 import type { Quat } from '../shared/physics/rigid'
 import { robots } from '../src/2023/robots'
-import { designOf, gridGoal } from '../src/2023/team/alignment'
+import { designOf, gridGoal, shelfGoal } from '../src/2023/team/alignment'
 import { bit, idle } from '../src/2023/team/controls'
 import { draw } from '../src/2023/variation'
 import { carbon } from '../src/2023/pieces/carbon'
@@ -52,7 +52,8 @@ test('a hand over the wrong end of a fallen cone stays up and says why', () => {
   game.place(1, { x: -4, z: 2.2, yaw: PI })
   seats[1].operator = bit('cone')
   tick(60)
-  expect(game.world.robots[1].link('wrist').position[1]).toBeGreaterThan(0.6)
+  // High enough for the wheels to pass over the 21 cm of its flange.
+  expect(game.world.robots[1].link('wrist').position[1]).toBeGreaterThan(0.55)
   expect(game.robots[1].status).toContain('faces away')
   expect(game.robots[1].held).toBeNull()
 })
@@ -99,14 +100,15 @@ test('a driver who steers by eye gets most pieces, however fast they come', () =
 
 test('an arm without room waits, and goes up as soon as the chassis backs off', () => {
   const { game, seats, tick } = crewed()
-  const goal = gridGoal(1, 5, 'cone', carbon)!
-  game.place(1, short(goal, -0.05), 'cone')
+  // Up against the wall of the substation, asking for a post at the other end.
+  const goal = shelfGoal(1, 'cone', designOf('carbon'))!
+  game.place(1, short(goal, 0.01), 'cone')
   seats[1].operator = bit('high')
   tick(45)
   expect(game.robots[1].status).toContain('no room')
   expect(deepest(game.world)).toBeLessThan(0.006)
-  seats[1].driver!.forward = 0.2
-  tick(25)
+  seats[1].driver!.forward = -0.3
+  tick(70)
   seats[1].driver!.forward = 0
   tick(70)
   expect(game.robots[1].status).toBe('High node')

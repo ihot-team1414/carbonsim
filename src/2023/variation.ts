@@ -47,7 +47,7 @@ export function offset(c: Config) {
   if (!c.seed || c.loose || c.source === 'floor') return 0
   // A driver lines up on the chute by eye. A player's aim is already in the
   // throw, so only the mismatch after lining up with the cube is left there.
-  if (c.piece === 'cone' && c.source === 'low') return 0.04 * (2 * draw(c.seed, 47) - 1)
+  if (c.piece === 'cone' && c.source === 'low') return 0.03 * (2 * draw(c.seed, 47) - 1)
   const width = c.piece === 'cube' && c.source === 'low' ? 0.032 : 0.036
   return width * (draw(c.seed, 1) - draw(c.seed, 2))
 }

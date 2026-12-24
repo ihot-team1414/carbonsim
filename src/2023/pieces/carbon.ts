@@ -63,7 +63,9 @@ function roller(id: string, x: number, y: number, radius: number, cube: number):
     friction: 0.9, // estimate for a 40A tread on PVC or vinyl
     inward: y > 0 ? -1 : 1,
     speed: 2.1, // m/s, estimate for these wheels at 11 V
-    strokes: { cone: 1, cube },
+    // To let a cube go, every wheel turns so as to push it out below. If the upper two
+    // pushed up instead, a cube that sits deep or twisted would stay where it is.
+    strokes: { cone: 1, cube, 'cube out': y > 0 ? -cube : cube },
   }
 }
 // Rounded so every engine reads the same joint angles out of the inverse

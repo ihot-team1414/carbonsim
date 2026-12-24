@@ -13,6 +13,7 @@ import {
   HIGH_X,
   HIGH_Z,
   LOW_X,
+  chuteStance,
 } from '../fieldLayout'
 import { createField } from '../../../shared/planning'
 import { fieldBarriers, oppositeBay } from '../navigation'
@@ -36,7 +37,8 @@ const { abs, cos, sin, hypot, atan2, PI, sqrt, min, max, sign } = Math
 export const side = (i: number) => (i < 3 ? 1 : -1)
 export const reflect = (x: number, i: number) => (i < 3 ? x : 2 * FIELD_CENTER_X - x)
 export const delta = (a: number) => atan2(sin(a), cos(a))
-export const dock = GRID - BUMPER - 0.04
+/** With the bumper up against the grid. */
+export const dock = GRID - BUMPER
 export const field = {
   bounds: [HIGH_X, reflect(HIGH_X, 3), FIELD_MIN_Z, FIELD_MAX_Z] as const,
   obstacles: [...fieldBarriers, oppositeBay],
@@ -46,7 +48,7 @@ const { fieldClear, clearSegment } = createField(field.bounds, field.obstacles)
 export const groundReach = 0.85
 export const shelfReach = 0.97
 /** Where Carbon stops at the single substation. */
-export const chute = { x: LOW_X, z: FIELD_CENTER_Z + 4.09 - 0.94, yaw: PI / 2 }
+export const chute = { x: LOW_X, z: FIELD_MAX_Z - BUMPER, yaw: PI / 2 }
 /** Where a cone lies on the inner tray, and a cube on the outer one. */
 export const shelves = [HIGH_Z + trayOffset[0], HIGH_Z + 1.6542 + trayOffset[1]]
 export const levels = ['high', 'mid', 'hybrid'] as const
@@ -119,7 +121,7 @@ function run(
     x: at.x - how.reach * cos(heading),
     z: at.z - how.reach * sin(heading),
     yaw: delta(heading + (how.rear ? PI : 0)),
-    task: job === 'fallen' ? 'ground' : job,
+    task: job === 'fallen' || job === 'over' ? 'ground' : job,
     piece,
     at,
     heading,
@@ -210,7 +212,9 @@ export function shelfGoal(i: number, piece: Piece, spec: RobotSpec) {
   return run(spec, 'shelf', piece, at, i < 3 ? PI : 0)
 }
 export function chuteGoal(i: number, spec: RobotSpec) {
-  return run(spec, 'single', 'cone', { x: reflect(LOW_X, i), z: FIELD_CENTER_Z + 4.09 }, PI / 2)
+  // The other robots' hands sit in the middle.
+  const x = reflect(LOW_X, i) + (spec.id === carbon.id ? chuteStance : 0)
+  return run(spec, 'single', 'cone', { x, z: FIELD_CENTER_Z + 4.09 }, PI / 2)
 }
 
 export function pickup(
@@ -230,7 +234,7 @@ export function pickup(
     const distance = hypot(g.x - b.x, g.z - b.z)
     const turn = abs(delta(g.yaw - b.yaw))
     const keep = previous?.task === g.task && previous.item === g.item && previous.piece === g.piece
-    const [near, askew] = g.oneWay ? [detour, PI] : [1.1, 0.87]
+    const [near, askew] = g.oneWay ? [detour, PI] : [g.how.snug || g.how.rolling ? 1.6 : 1.1, 0.87]
     if (distance > near + (keep ? 0.25 : 0) || turn > askew + (keep ? 0.18 : 0)) return
     const value = distance + 0.5 * turn - (keep ? 0.26 : 0)
     if (value < cost) {
@@ -298,13 +302,22 @@ export function approach(
   const placing = g.id !== undefined
   const stage = how.reach + runFor(g, run)
   const lined = abs(across) < (placing ? 0.03 : 0.04) && abs(turn) < 0.06
-  if (!committed) {
+  // Moves that work from anywhere near the line need no lining up beforehand.
+  const easy = how.snug || (how.rolling && !g.oneWay)
+  if (easy && !committed)
+    committed =
+      abs(across) < 0.08 && abs(turn) < 0.15 && gap < stage + 0.1 && (!again || gap > stage - 0.08)
+  else if (!committed) {
     const from = again ? stage - 0.08 : how.reach - 0.05
     committed = lined && ready && gap < stage + 0.2 && gap > from
   } else committed = abs(across) < 0.1 && abs(turn) < 0.2
   if (!committed && g.oneWay) {
     const way = goRound(b, g)
     if (way) return { cmd: way, committed, gap, across }
+  }
+  if (easy) {
+    const back = again && !committed ? runUp : 0
+    return { cmd: pushIn(g, gap, across, turn, ready, back), committed, gap, across }
   }
   const left = gap - stage
   // A hand that is still off line must not sweep the piece aside.
@@ -324,6 +337,37 @@ export function approach(
     committed,
     gap,
     across,
+  }
+}
+
+/** Drive up against a wall, or on through a piece on the carpet, and square up on
+ *  the way. It only holds back while the arm is still coming up, or while it is too
+ *  far off line to make it. */
+function pushIn(
+  { heading, id, how }: Goal,
+  gap: number,
+  across: number,
+  turn: number,
+  ready: boolean,
+  /** Metres to back out first, for another go. */
+  back: number,
+) {
+  const c = cos(heading),
+    s = sin(heading)
+  const off = abs(across)
+  const left = gap - how.reach + (how.past ?? 0)
+  // On the carpet the hand sees to it itself that it gets there first.
+  const need = ready || how.rolling ? 0 : id === undefined ? 0.3 : 0.25
+  const wide = how.rolling ? 0.08 : 0.05
+  const hold = max(back, need, off > wide || abs(turn) > 0.14 ? min(0.35, 0.12 + off) : 0)
+  // Press on a little, so that the bumper really is against the wall.
+  const way = left - (hold || (how.snug ? -0.03 : 0))
+  const along = sign(way) * min(2.4, 6 * abs(way), 0.35 + sqrt(6 * abs(way)))
+  const sideways = clamp(across * 7, -1.6, 1.6)
+  return {
+    vx: along * c - sideways * s,
+    vz: along * s + sideways * c,
+    omega: clamp(7 * turn, -3.4, 3.4),
   }
 }
 
@@ -348,6 +392,28 @@ function goRound(b: Body, { at, heading, yaw }: Goal): Twist | undefined {
   }
 }
 
+/** The chute is hardly wider than the hand. A driver who pushes up to it slides over
+ *  the last few centimetres to its middle, unless they steer sideways themselves. */
+export function funnel(b: Body, { at, heading, how }: Goal, cmd: Twist): Twist {
+  const c = cos(heading),
+    s = sin(heading)
+  const across = (at.z - b.z) * c - (at.x - b.x) * s,
+    left = (at.x - b.x) * c + (at.z - b.z) * s - how.reach
+  const ahead = cmd.vx * c + cmd.vz * s,
+    aside = cmd.vz * c - cmd.vx * s
+  const turn = delta(heading - b.yaw)
+  if (left > 0.45 || abs(across) > 0.16 || abs(turn) > 0.3) return cmd
+  if (ahead < 0.05 || abs(aside) > max(0.25, 0.5 * ahead) || abs(cmd.omega) > 0.3) return cmd
+  const slide = clamp(6 * across, -0.7, 0.7) - aside
+  // Not up against the edges of the opening while still off to one side.
+  const hold = abs(across) > 0.03 && left < 0.08 ? ahead : 0
+  return {
+    vx: cmd.vx - slide * s - hold * c,
+    vz: cmd.vz + slide * c - hold * s,
+    omega: clamp(6 * turn, -1.5, 1.5),
+  }
+}
+
 /** Whether a driver's stick, buttons and pose let the assist take over. */
 export function canAlign(b: Body, g: Goal, d: DriverInput, tracking = false) {
   if (
@@ -362,7 +428,9 @@ export function canAlign(b: Body, g: Goal, d: DriverInput, tracking = false) {
     return false
   const intake = g.id === undefined
   // Allow room for the measured chassis to brake after acquisition.
-  const range = (g.oneWay ? detour : intake ? 0.95 : 1) + (tracking ? 0.25 : 0)
+  const range =
+    (g.oneWay ? detour : intake ? (g.how.snug || g.how.rolling ? 1.5 : 0.95) : 1) +
+    (tracking ? 0.25 : 0)
   return (
     hypot(g.x - b.x, g.z - b.z) <= range &&
     (g.oneWay || abs(delta(g.yaw - b.yaw)) <= (intake ? 0.86 : 0.67)) &&
@@ -381,12 +449,19 @@ export function settled(b: Body, g: Goal | undefined, off = 0) {
     dz = g.at.z - b.z
   const turn = delta(b.yaw - g.yaw)
   const lateral = abs(dz * c - dx * s - off - turn * g.how.reach)
-  const tolerance = g.task === 'hybrid' ? 0.06 : g.piece === 'cube' ? 0.045 : 0.022
+  const { snug } = g.how
+  // Up against the grid a cone finds its post from 6 cm off line, and a cube its
+  // place from further still.
+  const [cube, cone, low] = snug ? [0.08, 0.065, 0.08] : [0.045, 0.022, 0.06]
+  const tolerance = g.task === 'hybrid' ? low : g.piece === 'cube' ? cube : cone
+  const short = dx * c + dz * s - g.how.reach
+  const still = snug ? 0.2 : 0.12
   return (
-    abs(dx * c + dz * s - g.how.reach) < 0.03 &&
+    // Against the grid is right by itself, and a little short of it still works.
+    (snug ? short < 0.03 : abs(short) < 0.03) &&
     lateral < tolerance &&
-    abs(turn) < 0.035 &&
-    hypot(b.vx, b.vz) < 0.12 &&
-    abs(b.omega) < 0.12
+    abs(turn) < (snug ? 0.05 : 0.035) &&
+    hypot(b.vx, b.vz) < still &&
+    abs(b.omega) < still
   )
 }

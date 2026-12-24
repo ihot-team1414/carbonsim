@@ -28,6 +28,7 @@ import {
   facing,
   field,
   floorGoal,
+  funnel,
   gridGoal,
   gridRun,
   headings,
@@ -174,6 +175,8 @@ type Control = {
   assist?: Goal
   /** On the last straight run at the goal, and since when. */
   committed: boolean
+  /** What the hand is about to come down on. */
+  sight?: Sight
   /** The last run failed, so back out for another. */
   again?: boolean
   since: number
@@ -234,6 +237,7 @@ const doing: Record<Task, string> = {
 }
 const cramped = 'Back up · no room for the arm'
 const facesAway = 'Cone faces away · hold align'
+const tooClose = 'Back up a little · too close to the piece'
 const defaultPlayers = {}
 const firmUp = 0.1 // s with a piece in the hand before the arm moves away
 const settle = 0.6 // s for the wheels to take hold of a preload, before kickoff
@@ -271,7 +275,11 @@ export class TeamGame {
   private tilts = [0, 0]
   private ticks = 0
   /** Who last had each piece, and when it left the hand. */
-  private lastHeld = new Map<number, { robot: number; release: number; crew: number }>()
+  /** `gave` if the robot let go of it on purpose. */
+  private lastHeld = new Map<
+    number,
+    { robot: number; release: number; crew: number; gave?: boolean }
+  >()
   private control: Control[]
   private preloads: (number | undefined)[] = []
   private drive = new DriveWorld(field, limits, teamDrive, {
@@ -444,7 +452,8 @@ export class TeamGame {
     return this.control[i].heading
   }
   private impact(i: number, dv: number, wall = false) {
-    if (dv < 0.32) return
+    // Coming up against a wall to collect or to place is no bump.
+    if (dv < (wall ? 0.5 : 0.32)) return
     const b = this.robots[i]
     // Use the impulse per unit mass, so grazing a wall or being tapped
     // by a lighter chassis feels different from a full-speed head-on hit.
@@ -536,7 +545,7 @@ export class TeamGame {
     }
     if (!forceDrop && c.automatic && !placing) return
     hand.release(this.time, forceDrop && !!c.wedged)
-    this.lastHeld.set(piece.id, { robot: i, release: this.time, crew: c.crew })
+    this.lastHeld.set(piece.id, { robot: i, release: this.time, crew: c.crew, gave: true })
     b.alignment = undefined
     if (placing) {
       const kind = piece.kind as Piece
@@ -564,9 +573,10 @@ export class TeamGame {
       return
     }
     if (b.task === 'stow') this.arm(i, this.can(i, 'hybrid', b.held) ? 'hybrid' : 'ground', b.held)
-    // Far enough round is good enough.
+    // Far enough round is good enough, but in front of the grid it might as well score.
     const [x, y] = hand.mouth
-    if (!hand.ready && (x < b.half || y > 0.35)) return
+    const docked = abs(reflect(b.x, i) - dock) < 0.12
+    if (!hand.ready && (docked || x < b.half || y > 0.35)) return
     this.control[i].dropping = false
     this.release(i, true)
   }
@@ -617,7 +627,7 @@ export class TeamGame {
     const { right, out } = c.trim
     return {
       ...g,
-      how: { ...g.how, reach: max(b.half + 0.02, g.how.reach + out) },
+      how: { ...g.how, reach: g.how.snug ? g.how.reach : max(b.half + 0.02, g.how.reach + out) },
       at: { x: g.at.x + right * si, z: g.at.z - right * co },
     }
   }
@@ -709,7 +719,8 @@ export class TeamGame {
       } else if (hand.ready) this.release(i)
     }
     const exiting = !!hand.exit
-    hand.update(this.time, this.sight(i), standing(this.boards, this.world, b))
+    c.sight = this.sight(i)
+    hand.update(this.time, c.sight, standing(this.boards, this.world, b))
     if (exiting && !hand.exit) {
       b.task = hand.task
       // Only now is the piece on its own.
@@ -720,8 +731,9 @@ export class TeamGame {
     const past = hand.overhang - b.half
     b.limited = past > (b.limited ? 0.1 : 0.14)
     // Say why an arm stands still, and take that back once it moves.
-    if (hand.waiting && !hand.exit) b.status = cramped
-    else if (b.status === cramped) b.status = doing[b.task]
+    if (hand.stuck && !hand.exit) b.status = cramped
+    else if (hand.close(this.time)) b.status = tooClose
+    else if (b.status === cramped || b.status === tooClose) b.status = doing[b.task]
     if (b.task === 'stow' && b.status === 'Stowing' && hand.ready) b.status = 'Stowed'
   }
 
@@ -775,9 +787,13 @@ export class TeamGame {
       b.status = 'Cone was sideways'
       return
     }
-    // Folding up right at a tray or a chute would drag the piece into it.
-    if (b.task === 'shelf' || b.task === 'single') {
-      const heading = b.yaw + (c.hand.how?.rear ? PI : 0)
+    // Folding up right at a tray or a chute would drag the piece into it, unless
+    // the hand stays inside the bumper.
+    const heading = b.yaw + (c.hand.how?.rear ? PI : 0)
+    if (c.hand.how?.snug) {
+      if (c.guided) c.retreat = this.backOff(b, { heading }, 0)
+      this.arm(i, 'stow', b.held!)
+    } else if (b.task === 'shelf' || b.task === 'single') {
       c.backOut = { x: b.x, z: b.z, heading, since: this.time }
       if (c.guided) c.retreat = this.backOff(b, { heading }, 0)
     } else this.arm(i, 'stow', b.held!)
@@ -1195,7 +1211,8 @@ export class TeamGame {
     if (!goal || goal.task === 'stow') {
       c.stable = 0
       if (driver) c.committed = false
-      if (c.automatic) this.arm(i, 'stow', b.held ?? b.mode)
+      // Not while the wheels are still pulling a piece in.
+      if (c.automatic && (b.held || !biting)) this.arm(i, 'stow', b.held ?? b.mode)
       return
     }
     const trimmed = this.trimmed(i, goal)
@@ -1250,7 +1267,9 @@ export class TeamGame {
         settled(b, trimmed) &&
         (!driver ||
           !!adjustment ||
-          (hypot(driver.forward, driver.right) < 0.02 && abs(driver.turn) < 0.02))
+          // Up against the grid it stands still however hard the driver pushes.
+          ((goal.how.snug || hypot(driver.forward, driver.right) < 0.02) &&
+            abs(driver.turn) < 0.02))
       c.stable = ready ? c.stable + dt : 0
       if (ready) b.alignment = 'Hold position · AI operator placing'
       if (c.stable >= (c.practice ? 0.2 : 0.08)) c.release = true
@@ -1353,7 +1372,19 @@ export class TeamGame {
     if (pilot) return { vx: pilot.vx * scale, vz: pilot.vz * scale, omega: pilot.omega * scale }
     const cmd = driveRequest(b, i, seat.driver!, c.heading)
     if (correction && seat.driver?.turn) correction.omega = cmd.omega
-    return correction ?? cmd
+    if (correction) return this.easeIn(i, correction)
+    const slot = b.task === 'single' && !b.held && chuteGoal(i, hand.spec)
+    return this.easeIn(i, slot ? funnel(b, slot, cmd) : cmd)
+  }
+  /** Whoever asks for the arm late would run the piece over. Give it the moment it
+   *  needs to come down, by going no faster toward the piece than it can. */
+  private easeIn(i: number, cmd: Twist): Twist {
+    const { yaw } = this.robots[i],
+      { hand, sight } = this.control[i]
+    if (hand.parting(this.time)) return { vx: 0, vz: 0, omega: 0 }
+    const [c, s] = [cos(yaw), sin(yaw)]
+    const over = cmd.vx * c + cmd.vz * s - hand.ease(sight)
+    return over > 0 ? { ...cmd, vx: cmd.vx - over * c, vz: cmd.vz - over * s } : cmd
   }
 
   step(dt: number, seats: readonly Crew[]) {
@@ -1477,6 +1508,9 @@ export class TeamGame {
           release: this.lastHeld.get(piece)?.release ?? this.time - 1 / 60,
         })
       if (!fresh || other.link !== 'base' || impulse < 0.03) continue
+      // It just put that there itself.
+      const own = this.lastHeld.get(piece)!
+      if (own.gave && own.robot === other.id && this.time - own.release < 1) continue
       const b = this.robots[other.id]
       const strength = 1 - Math.exp(-impulse / 0.5)
       if (b.cubeHit?.time === this.time && b.cubeHit.strength >= strength) continue

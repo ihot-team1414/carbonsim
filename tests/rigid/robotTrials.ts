@@ -23,8 +23,9 @@ import { seats } from '../../src/2023/pieces/drills'
 import found from './holds.json'
 import { regions } from '../../src/2023/pieces/field'
 import { cube } from '../../src/2023/pieces/pieces'
-import type { Kind } from '../../src/2023/pieces/play'
+import { strokeOut, type Kind } from '../../src/2023/pieces/play'
 import { Arm, type Leaving } from '../../src/2023/pieces/arm'
+import { Hand } from '../../src/2023/team/hand'
 import {
   knownPoses,
   rigged,
@@ -92,6 +93,7 @@ export function errors(seed: number) {
 const parts = {
   ground: /^carpet$/,
   fallen: /^carpet$/,
+  over: /^carpet$/,
   shelf: /^(carpet|blue shelves|blue substation wall)$/,
   single: /^(carpet|blue chute|blue substation wall)$/,
   grid: /^(carpet|blue grid|blue posts|blue wall)$/,
@@ -142,7 +144,13 @@ export type Watch = (world: RigidWorld, robot: RigidRobot) => void
 function mover(world: RigidWorld, robot: RigidRobot, t: Technique, pace = t.haul) {
   const arm = new Arm(robot)
   return (to: readonly number[], avoid?: readonly number[]) => {
-    arm.to(to, world.time, { pace, via: t.via, known: knownPoses(robot.spec), avoid })
+    arm.to(to, world.time, {
+      pace,
+      via: t.via,
+      detour: t.snug ? (to === t.pose ? 'first' : 'last') : undefined,
+      known: knownPoses(robot.spec),
+      avoid,
+    })
     return arm.there
   }
 }
@@ -184,27 +192,36 @@ function approach(
   source: Source,
   watch?: Watch,
   scrapes?: ReturnType<typeof bumps>,
+  /** Metres to drive before it is there, and how far short of the wall it stops. */
+  run = runUp,
+  short = 0,
 ) {
   const c = Math.cos(target.heading),
     s = Math.sin(target.heading)
   const yaw = target.heading + (t.rear ? Math.PI : 0)
   const at = (gap: number) => ({ x: target.x - c * gap, z: target.z - s * gap, yaw })
   // From rest at the start of the run, with the drive's own acceleration.
-  const start = t.reach + runUp
+  const last = Math.max(t.reach - (t.past ?? 0), closest(source, robot.spec.half, target)) + short
+  const start = t.snug ? last + run : t.reach + run
+  const raise = mover(world, robot, t, 1)
   let pace = 0
   let gap = start
   robot.drive(at(gap))
   world.step()
   robot.intake(t.stroke, t.intake)
-  const last = Math.max(t.reach - (t.past ?? 0), closest(source, robot.spec.half, target))
   // Seconds to keep trying once it is all the way in.
   const patience = source === 'single' ? 1.9 : 1.1
   let stopped = 0,
     seen = 0
   for (let i = 0; i < 480; i++) {
-    pace = Math.min(pace + 7 / world.rate, runSpeed(t, gap))
+    const left = gap - last
+    pace = Math.min(
+      pace + 7 / world.rate,
+      t.snug ? Math.min(2, 0.35 + Math.sqrt(6 * left), 0.02 + 12 * left) : runSpeed(t, gap),
+    )
     if (gap > last) gap = Math.max(last, gap - pace / world.rate)
-    if (t.ready && gap <= t.reach + (t.lead ?? 0)) robot.aim(t.pose, true)
+    if (t.snug) raise(t.pose)
+    else if (t.ready && gap <= t.reach + (t.lead ?? 0)) robot.aim(t.pose, true)
     robot.drive(at(gap))
     world.step()
     watch?.(world, robot)
@@ -213,6 +230,53 @@ function approach(
     if (seen > 12) break
     // It has to go in by itself. Yanking a jammed piece free does not count.
     if (gap <= last + 0.004 && ++stopped > patience * world.rate) break
+  }
+  return { gap, at }
+}
+
+/** Drive straight over a piece on the carpet, asking for the arm on the way, with
+ *  the hand that multiplayer uses. Whoever `stops` brakes in front of it, sharply
+ *  or creeping up to it, by speed per metre left. */
+function rollOver(
+  world: RigidWorld,
+  robot: RigidRobot,
+  t: Technique,
+  id: number,
+  kind: Kind,
+  target: { x: number; z: number; heading: number },
+  { from, speed, stops }: { from: number; speed: number; stops: number },
+  watch: Watch,
+) {
+  const c = Math.cos(target.heading),
+    s = Math.sin(target.heading)
+  const at = (gap: number) => ({
+    x: target.x - c * gap,
+    z: target.z - s * gap,
+    yaw: target.heading,
+  })
+  const hand = new Hand(robot, kind)
+  hand.aim('ground', kind)
+  hand.how = t
+  let gap = from,
+    pace = speed,
+    seen = 0
+  for (let i = 0; i < 420; i++) {
+    const [x, , z] = world.get(id)!.position
+    const dx = x - robot.chassis.x,
+      dz = z - robot.chassis.z
+    const sight = { gap: dx * c + dz * s, across: dz * c - dx * s, free: true }
+    if (sight.gap < 0.3 || gap < -1.5) break
+    if (i % 2 === 0) hand.update(world.time, sight)
+    const left = Math.max(0, gap - t.reach + (t.past ?? 0))
+    const wish = Math.min(speed, stops ? Math.min(Math.sqrt(6 * left), stops * left) : Infinity)
+    const wanted = Math.min(wish, hand.ease(sight))
+    pace += Math.max(-13 / world.rate, Math.min(13 / world.rate, wanted - pace))
+    gap -= pace / world.rate
+    robot.drive(at(gap))
+    world.step()
+    watch(world, robot)
+    hand.feel(world.time)
+    if (holds(robot, id) && ++seen > 12) break
   }
   return { gap, at }
 }
@@ -240,7 +304,7 @@ export function pickup(
     const [x, , z] = world.get(id)!.position
     target = {
       x: x + e.off(0.02),
-      z: z + e.off(0.035 * care),
+      z: z + e.off((t.snug ? 0.05 : 0.035) * care),
       heading: Math.PI + e.off(0.04 * care),
     }
   } else if (source === 'single') {
@@ -264,19 +328,30 @@ export function pickup(
     })
     target = {
       x: spot[0] + 1.2 + e.off(0.02),
-      z: spot[2] + e.off(0.05 * care),
+      z: spot[2] + e.off((t.rolling ? 0.06 : 0.05) * care),
       heading: e.off(0.05 * care),
     }
   }
   const yaw = target.heading + (t.rear ? Math.PI : 0)
+  // A driver pushes up to a wall from anywhere, or stands at it already and only
+  // then asks for the arm. They seldom end up quite square against it.
+  const run = t.snug ? (seed % 3 === 2 ? 0 : e.from(0.4, 1)) : runUp
+  const short = t.snug ? e.from(0, 0.02) : 0
+  const stops = seed % 8 === 3 ? 8 : seed % 8 === 6 ? 3.5 : 0
+  const roll = { from: t.reach + e.from(0.3, 0.9), speed: e.from(0.4, 1.8), stops }
+  const first = t.snug
+    ? closest(source, spec.half, target) + short
+    : t.rolling
+      ? roll.from - run
+      : t.reach
   const robot = world.addRobot(
     spec,
     {
-      x: target.x - (t.reach + runUp) * Math.cos(target.heading),
-      z: target.z - (t.reach + runUp) * Math.sin(target.heading),
+      x: target.x - (first + run) * Math.cos(target.heading),
+      z: target.z - (first + run) * Math.sin(target.heading),
       yaw,
     },
-    t.ready ?? t.pose,
+    t.snug || t.rolling ? spec.poses.stow : (t.ready ?? t.pose),
   )
   const pocket = spec.pockets.find((p) => p.piece === kind)!
   let near = Infinity
@@ -305,13 +380,15 @@ export function pickup(
     }
     watch?.(w, r)
   }
-  const { gap, at } = approach(world, robot, t, id, target, source, gate, scrapes)
+  const { gap, at } = t.rolling
+    ? rollOver(world, robot, t, id, kind, target, roll, gate)
+    : approach(world, robot, t, id, target, source, gate, scrapes, run, short)
   const caught = holds(robot, id)
   if (!caught && !robot.gripping.some((g) => g.piece === id))
     return { ok: false, near, seconds: world.time, world, robot, id, why: 'never held' }
   // Off the carpet it folds up at once and swings round to leave. At a tray it
-  // makes room first.
-  const open = source === 'ground' || source === 'fallen'
+  // makes room first, unless the hand folds inside the bumper.
+  const open = source === 'ground' || source === 'fallen' || source === 'over'
   // The next goal is usually behind it, and an AI crew does not linger.
   const swing = (e.off(1) > 0 ? 1 : -1) * e.from(1, 2.4)
   const fold = mover(world, robot, t)
@@ -328,7 +405,7 @@ export function pickup(
       spin += Math.max(-14 / world.rate, Math.min(14 / world.rate, swing - spin))
       turned += spin / world.rate
     }
-    if (open ? i > 12 : out > gap + 0.19) fold(t.carry)
+    if (open || t.snug ? i > 12 : out > gap + 0.19) fold(t.carry)
     const pose = at(out)
     robot.drive({ ...pose, yaw: pose.yaw + turned })
     world.step()
@@ -401,8 +478,9 @@ export function score(
   const care = seed % 8 === 1 ? 0 : seed % 2 ? 0.4 : 1
   const heading = e.off(0.02 * care)
   const target = {
-    x: GRID + e.off(0.012 * care),
-    z: lane + e.off((kind === 'cone' ? 0.015 : 0.035) * care),
+    // Pushed up against the grid it can only be short, and less well lined up.
+    x: GRID + (t.snug ? 0.012 * (e.off(1) + 1) : e.off(0.012 * care)),
+    z: lane + e.off((kind === 'cone' ? (t.snug ? 0.028 : 0.015) : t.snug ? 0.05 : 0.035) * care),
   }
   const c = Math.cos(heading),
     s = Math.sin(heading)
@@ -483,13 +561,14 @@ export function score(
   for (let i = 0; !up && i < 360; i++) run(1 / 120, lift)
   run(0.1)
   if (!holds(robot, id)) return { ok: false, world, robot, id, why: 'dropped on the way' }
-  robot.eject(t.eject, t.stroke)
+  robot.eject(t.eject, strokeOut(robot.spec, kind))
   // Then as Hand does it: pull clear, back off, and fold once that leaves the piece
   // where it is. A driver may take their time about leaving.
   const wait = t.wait ?? 0.35
   const stay = spec.id === 'carbon' && seed % 3 === 0 ? 2.2 : 0
   const arm = new Arm(robot)
-  const leaving: Leaving = { item: id, began: world.time, wait, lift: t.lift, via: t.via }
+  const via = t.snug ? undefined : t.via
+  const leaving: Leaving = { item: id, began: world.time, wait, lift: t.lift, via }
   let folded: number | undefined,
     since = 0,
     pace = 0
@@ -502,7 +581,12 @@ export function score(
       robot.stop()
     }
     if (folded !== undefined)
-      arm.to(spec.poses.stow, world.time, { via: t.via, known: knownPoses(spec), avoid: [id] })
+      arm.to(spec.poses.stow, world.time, {
+        via: t.via,
+        detour: t.snug ? 'last' : undefined,
+        known: knownPoses(spec),
+        avoid: [id],
+      })
   })
   run(1.2)
   const scored = world.settled(nodeRegion('blue', node)).includes(id)

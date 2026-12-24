@@ -210,13 +210,18 @@ export function lanePath(
   parked?: Parked[],
   /** Carrying something that a ramp taken at speed would throw out. */
   gentle = false,
+  /** Come in to the end from here, straight at a wall instead of along it. */
+  runIn?: Point,
 ) {
   const from: Point = [a[3], a[4]],
     to: Point = [b[3], b[4]]
-  const key = seed && !parked ? [...from, ...to, straight, choice, seed, gentle].join('/') : ''
+  const key =
+    seed && !parked
+      ? [...from, ...to, straight, choice, seed, gentle, ...(runIn ?? [])].join('/')
+      : ''
   let line = key ? recentLines.get(key) : undefined
   if (!line) {
-    line = selectLine(from, to, straight, choice, seed, parked, gentle)
+    line = selectLine(from, to, straight, choice, seed, parked, gentle, runIn)
     if (!line) return
     if (key) {
       if (recentLines.size >= 32) recentLines.delete(recentLines.keys().next().value!)
@@ -236,6 +241,7 @@ function selectLine(
   seed: number,
   parked?: Parked[],
   gentle = false,
+  runIn?: Point,
 ) {
   const limit = gentle ? rampLimit : undefined
   const blocks: Box[] = []
@@ -247,7 +253,12 @@ function selectLine(
     const r = Math.min(radius + BUMPER + 0.08, distance(from), distance(to))
     blocks.push([x - r, x + r, z - r, z + r])
   }
-  const pts = corridor(from, to, blocks, choice)
+  function guideFor(...rest: [Box[], number, number?]) {
+    const path = corridor(from, runIn ?? to, ...rest)
+    if (path && runIn) path.push(to)
+    return path
+  }
+  const pts = guideFor(blocks, choice)
   if (!pts) throw new UnreachableRoute('The divider blocks this route.')
   const distance = distanceXZ(from, to)
   if (pts.length === 2 && (straight || distance < 5)) return
@@ -286,7 +297,7 @@ function selectLine(
       continue
     }
     const obstacles: Box[] = []
-    const guide = corridor(from, to, obstacles, lane, ramp ? 0.78 : 0.68)
+    const guide = guideFor(obstacles, lane, ramp ? 0.78 : 0.68)
     if (guide) consider(guide, obstacles)
   }
   // Tighten an expensive entry before falling back to the calibrated line.

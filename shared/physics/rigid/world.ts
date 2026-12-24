@@ -71,7 +71,7 @@ const everyRobot = 0xfff0
 const layer = (member: number, meets: number) => ((member << 16) | meets) >>> 0
 
 const mechanisms = new WeakMap<RobotSpec, Mechanism>()
-function mechanismOf(spec: RobotSpec) {
+export function mechanismOf(spec: RobotSpec) {
   let mechanism = mechanisms.get(spec)
   if (!mechanism) mechanisms.set(spec, (mechanism = new Mechanism(spec)))
   return mechanism

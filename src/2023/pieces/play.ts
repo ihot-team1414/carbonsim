@@ -10,7 +10,7 @@ import {
   type RigidWorld,
   type Vec3,
 } from '../../../shared/physics/rigid'
-import type { RobotSpec } from '../../../shared/robot'
+import { wayOut, type RobotSpec } from '../../../shared/robot'
 import { draw } from '../../../shared/sim/random'
 import { FIELD_CENTER_X, FIELD_CENTER_Z } from '../fieldLayout'
 import { alliances, feeders, nodeRegion, regions, slide, staging, type Alliance } from './field'
@@ -423,6 +423,8 @@ export function handles(spec: RobotSpec, task: Task, kind: Kind) {
 /** Wheel program for a piece, or undefined for full output on every shaft. */
 export const strokeFor = (spec: RobotSpec, kind: Kind) =>
   spec.rollers.some((r) => r.strokes?.[kind] !== undefined) ? kind : undefined
+/** The same for letting a piece go, where that is not just the way in reversed. */
+export const strokeOut = (spec: RobotSpec, kind: Kind) => wayOut(spec, strokeFor(spec, kind))
 /** Share of full output that lets a piece go: a gentle roll out onto a node, or
  *  the exit speed of a robot that throws. */
 export function ejectOutput(spec: RobotSpec, task: Task, kind: Kind) {

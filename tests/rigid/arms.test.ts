@@ -153,7 +153,7 @@ test('it can tell whether a swing is clear, from here or from further back', () 
 test('Carbon cannot drive a raised hand through the grid', () => {
   const world = open(chargedUp)
   const spec = rigged(carbon)
-  const { pose } = technique(spec, 'mid', 'cone')!
+  const { pose } = technique(spec, 'mid', 'cube')!
   // Between two lanes and lower than the posts, flat out.
   const robot = world.addRobot(spec, { x: GRID - 1.6, z: 0.5588, yaw: 0 }, pose)
   let x = GRID - 1.6

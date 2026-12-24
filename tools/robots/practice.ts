@@ -722,13 +722,21 @@ function upClose(spec: RobotSpec, row: Row, kind: Kind, drill: Drill) {
 function gather() {
   // Name robots and jobs to leave the rest of the table as it is.
   const some = ids && ids !== 'all'
-  const found: Record<string, Record<string, Drill>> = some ? structuredClone(drills) : {}
+  // Carbon's stops at a wall and its pickups on the move start from the setpoints in
+  // the team's own code, and were tuned by hand from there.
+  const byHand = (id: string, name: string) =>
+    !!(drills[id]?.[name]?.snug || drills[id]?.[name]?.rolling || name.startsWith('over:'))
+  const found: Record<string, Record<string, Drill>> = {}
+  for (const [id, jobs] of Object.entries(drills))
+    for (const [name, drill] of Object.entries(jobs))
+      if (some || byHand(id, name)) (found[id] ??= {})[name] = structuredClone(drill)
   for (const file of readdirSync(folder)
     .filter((f) => f.endsWith('.json'))
     .sort()) {
     const [id, job, kind] = file.slice(0, -5).split(' ')
     if (some && !ids.split(',').includes(id)) continue
     if (some && wanted && !wanted.split(',').includes(`${job}:${kind}`)) continue
+    if (byHand(id, `${job}:${kind}`)) continue
     const { scrape: _, holds: __, ...drill } = JSON.parse(readFileSync(`${folder}/${file}`, 'utf8'))
     const source = designs[id]
     const spec = rigged(source)

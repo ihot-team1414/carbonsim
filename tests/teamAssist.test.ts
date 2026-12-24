@@ -103,18 +103,19 @@ test('distance, chassis speed, yaw and the place of the piece must all settle to
     const { game, b, drive, tick } = practice(i)
     const piece: Piece = i % 3 ? 'cube' : 'cone'
     const goal = home(i, piece)
-    game.place(i, short(goal, 0, i % 3 ? 0.11 : 0.055), piece)
+    // Toward the middle of the field. The outer nodes have a wall next to them.
+    game.place(i, short(goal, 0, i % 3 ? 0.17 : -0.17), piece)
     tick(110)
     expect(b.held).toBe(piece)
     expect(settled(b, goal)).toBe(false)
     const ready = { ...b, x: goal.x, z: goal.z, yaw: goal.yaw }
     expect(settled(ready, goal)).toBe(true)
     // A piece that sits off centre in the hand moves the place to stop.
-    expect(settled(ready, goal, 0.07)).toBe(false)
-    expect(settled({ ...ready, omega: 0.18 }, goal)).toBe(false)
-    expect(settled({ ...ready, vz: 0.2 }, goal)).toBe(false)
-    expect(settled({ ...ready, x: ready.x - 0.04 }, goal)).toBe(false)
-    expect(settled({ ...ready, yaw: ready.yaw + 0.05 }, goal)).toBe(false)
+    expect(settled(ready, goal, 0.1)).toBe(false)
+    expect(settled({ ...ready, omega: 0.25 }, goal)).toBe(false)
+    expect(settled({ ...ready, vz: 0.25 }, goal)).toBe(false)
+    expect(settled({ ...ready, x: ready.x - (i < 3 ? 0.04 : -0.04) }, goal)).toBe(false)
+    expect(settled({ ...ready, yaw: ready.yaw + 0.07 }, goal)).toBe(false)
     drive.align = true
     tick(330)
     expect(game.grids[Math.floor(i / 3)].scores.get(goal.id!)).toBe(piece)

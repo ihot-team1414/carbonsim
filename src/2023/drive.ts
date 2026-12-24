@@ -62,6 +62,8 @@ export class Driver {
     pad?: { forward: number; right: number; turn: number; lock: boolean; fine: boolean },
     /** Steering that lines the robot up, in place of the driver's own. */
     aid?: Twist,
+    /** What the arm makes of where the chassis is going. */
+    ease?: (goal: Twist) => Twist,
   ) {
     const value = (k: string) => Number(keys.has(k))
     const fine = pad?.fine || keys.has('ShiftLeft') || keys.has('ShiftRight')
@@ -69,7 +71,8 @@ export class Driver {
       z = pad?.lock ? 0 : value('KeyS') - value('KeyW') || -(pad?.forward ?? 0),
       turn = pad?.lock ? 0 : value('KeyE') - value('KeyQ') || pad?.turn || 0
     const v = (fine ? 0.4 : DRIVE_SPEED) / max(1, hypot(x, z))
-    const goal = aid ? { ...aid } : { vx: x * v, vz: z * v, omega: (fine ? 0.45 : 3.3) * turn }
+    const asked = aid ?? { vx: x * v, vz: z * v, omega: (fine ? 0.45 : 3.3) * turn }
+    const goal = { ...(ease?.(asked) ?? asked) }
     // Live keeps the arm folded. Releasing the keys, selecting fine
     // control or disabling assist cancels any pending bumper response.
     this.roll =

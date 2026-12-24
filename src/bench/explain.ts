@@ -11,7 +11,7 @@ import {
   type Vec3,
 } from '../../shared/physics/rigid'
 import { add, conjugate, dot, length, rotate } from '../../shared/physics/rigid/math'
-import type { RobotSpec } from '../../shared/robot'
+import { programsOf, type RobotSpec } from '../../shared/robot'
 import type { Gap } from './nearest'
 import { topHeight } from './rest'
 import { rate, type Event, type Reading } from './sim'
@@ -148,7 +148,7 @@ export function explain(
 ): Verdict {
   const verdict = judge(facts, reading, names, time, events, past)
   const { rollers } = names.robot
-  const known = [...new Set(rollers.flatMap((r) => Object.keys(r.strokes ?? {})))]
+  const known = programsOf(rollers)
   const lost = verdict.tone !== 'good' && (facts.wheels.length > 0 || past?.touched)
   // Without a program of its own, a piece gets every shaft pulling inward.
   if (!lost || reading.wheels !== 'in' || reading.program || known.includes(names.kind))
@@ -324,7 +324,7 @@ export function openings(robot: RobotSpec, links: Readonly<Record<string, Pose>>
     }
   })
   // Two shafts work as a pair if some program turns both of them.
-  const programs = ['any', ...new Set(robot.rollers.flatMap((r) => Object.keys(r.strokes ?? {})))]
+  const programs = ['any', ...programsOf(robot.rollers)]
   const together = (a: (typeof shafts)[number], b: (typeof shafts)[number]) =>
     programs.some(
       (p) => (a.strokes ? (a.strokes[p] ?? 0) : 1) * (b.strokes ? (b.strokes[p] ?? 0) : 1) > 0,

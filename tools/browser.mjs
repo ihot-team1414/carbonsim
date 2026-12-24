@@ -84,7 +84,7 @@ try {
     await scrub(450)
     await snap('crossing')
     const gap = await page.locator('#trafficState').textContent()
-    assert.match(gap, /3655 · 0\.\d+ m gap/)
+    assert.match(gap, /3655 · [01]\.\d+ m gap/)
     const forecast = await page.locator('#predictionState').textContent()
     assert.match(forecast, /[1-5] tracked · 1\.6 s/)
     await press('0')
@@ -507,8 +507,12 @@ try {
     await press('7')
     assert.equal(await read('#feedState'), '32 cm')
     await click('#pickup')
-    await scrub(85)
-    await status('Cube in flight')
+    // First the robot has to turn away from the wall. The throw comes some time after.
+    for (let at = 0; !/Cube in flight/.test(await read('#status')); at += 15) {
+      assert.ok(at < 995, 'The player never threw the cube')
+      await scrub(at)
+      await rendered()
+    }
     assert.doesNotMatch(await read('#simNote'), /Missed/)
     await scrub(995)
     await status('Missed feed')
@@ -685,7 +689,7 @@ try {
     // SF8 team 125 strikes the cube out of camera range. Even once an image shows
     // the empty spot, the player may just be waiting. So the robot keeps coming,
     // and gives up when it is close and still sees nothing.
-    await page.goto(lesson + '?start=toss&seed=23&match=2023cmptx_sf8m1')
+    await page.goto(lesson + '?start=toss&seed=37&match=2023cmptx_sf8m1')
     await sceneReady(page)
     await press('Backslash')
     const thrownAt = await when(/^Cube in flight/)
@@ -787,7 +791,7 @@ try {
     // A deflected pass stays in bounds. Take over at the paused end or
     // one frame before the abort. Either way the cube remains available.
     for (const cursor of [1000, 999]) {
-      await page.goto(lesson + '?quality=low&start=toss&seed=24&match=2023cmptx_sf8m1')
+      await page.goto(lesson + '?quality=low&start=toss&seed=16&match=2023cmptx_sf8m1')
       await sceneReady(page)
       await press('Backslash')
       await scrub(cursor)

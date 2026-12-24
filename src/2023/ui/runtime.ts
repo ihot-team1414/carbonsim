@@ -2534,7 +2534,7 @@ function update() {
     metrics.forEach((m, i) => (m.textContent = degrees(actual?.[i] ?? idle.q[i])))
     $('#driving').textContent = onStop
       ? 'Braking…'
-      : solo?.hand.waiting && !solo.hand.exit
+      : solo?.hand.stuck && !solo.hand.exit
         ? 'Back up · no room for the arm'
         : driver.held
           ? 'Holding ' + config.piece
@@ -2774,6 +2774,7 @@ function frame(now: number) {
       },
       pad && !onStop ? { ...pad, lock: gamepad.down(4), fine: gamepad.down(6) } : undefined,
       aid || undefined,
+      solo && ((goal) => solo!.easeIn(ownBody(), goal)),
     )
     const stirring = fieldNews()
     if (

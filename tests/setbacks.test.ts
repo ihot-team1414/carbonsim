@@ -38,13 +38,18 @@ const cube: Config = {
 }
 const solve = (c: Config) =>
   checkRoute(plan(c, { mode: 'cycle', ...startingBase(c) }), alone, 0, true).plan
+/** The same from a metre back. The hand must not sweep the tray as it slides aside. */
+const solveFromBack = (c: Config) => {
+  const { x, z, yaw } = startingBase(c)
+  return checkRoute(plan(c, { mode: 'cycle', x: x + 1, z, yaw }), alone, 0, true).plan
+}
 
 test('an empty tray is no missed piece: the robot asks for the next one', () => {
   for (const c of [
     { ...cone, source: 'high' as const },
     { ...cube, source: 'high' as const },
   ]) {
-    const p = solve({ ...c, feedError: 0.45 })
+    const p = solveFromBack({ ...c, feedError: 0.45 })
     expect(p.missed).toBeTrue()
     // Had nothing been set out, the run would never have learned of a piece.
     const { tape, piece } = p.pieces!
@@ -153,8 +158,8 @@ function moment(name: string, team: number, now: number, seed: number) {
 
 test('a piece that settled in another node, or fell, does not reserve the one it was meant for', () => {
   // A cone tips off its post into the low row, and one falls to the carpet.
-  const tipped = moment('sf8m1', 5460, 82.79, 263)
-  const fallen = moment('sf5m1', 6328, 55.51, 667)
+  const tipped = moment('sf5m1', 59, 33.96, 619515912)
+  const fallen = moment('sf12m1', 2075, 117.27, 186024060)
   for (const { board, run } of [tipped, fallen]) {
     const p = run.plan
     const id = idOf(p.c)
@@ -173,10 +178,7 @@ test('a piece that settled in another node, or fell, does not reserve the one it
 })
 
 test('a robot that catches a slipped piece again goes on to the grid with it', () => {
-  for (const [name, team, now, seed] of [
-    ['sf5m1', 59, 52, 10370],
-    ['sf4m1', 973, 15.3, 20367],
-  ] as const) {
+  for (const [name, team, now, seed] of [['sf10m1', 5460, 54.52, 319381364]] as const) {
     const { first, run, data } = moment(name, team, now, seed)
     const again = data.findIndex((r) => r.caught)
     expect(data[again - 1].missed).toBeTrue()

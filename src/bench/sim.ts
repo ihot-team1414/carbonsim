@@ -15,7 +15,7 @@ import {
   type TrackedRobot,
   type Vec3,
 } from '../../shared/physics/rigid'
-import { drivenJoints, type RobotSpec } from '../../shared/robot'
+import { drivenJoints, wayOut, type RobotSpec } from '../../shared/robot'
 import type { Place } from './fields'
 import { nearestWheel, type Gap } from './nearest'
 
@@ -245,7 +245,7 @@ export class Sim {
     if (mode?.wheels !== wheels || mode.program !== program || mode.output !== output) {
       this.mode = { wheels, program, output }
       if (wheels === 'in') robot.intake(program, output)
-      else if (wheels === 'out') robot.eject(output, program)
+      else if (wheels === 'out') robot.eject(output, wayOut(robot.spec, program))
       else robot.stop()
     }
     robot.aim(command.joints)

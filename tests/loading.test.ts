@@ -476,7 +476,7 @@ test('SF9 keeps the preferred chute if a shelf would close on the loaded turn ou
     gap: 0.02771618860450882,
   }
   const traffic = new Traffic(true, zebraMatches[4], 2075)
-  traffic.now = 89.38867358418385
+  traffic.now = 89
   const board = new Match()
   for (const id of [6, 7, 8, 4, 13, 1]) board.scores.set(id, { ...defaults, ...nodeInfo(id) })
   const initial = { camera: { seed: 11, elapsed: 71.17293508279188, frames: [] }, peers: [] }

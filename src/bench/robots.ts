@@ -1,5 +1,5 @@
 // Every robot with a description, from either season, plus any loaded here.
-import { drivenJoints, mounted, solveLinks, type RobotSpec } from '../../shared/robot'
+import { drivenJoints, mounted, programsOf, solveLinks, type RobotSpec } from '../../shared/robot'
 import { carbon } from '../2023/pieces'
 import { robots as visitors } from '../2023/robots'
 import { robots as crescendo } from '../2024/robots'
@@ -58,8 +58,8 @@ export function reachOf(spec: RobotSpec, pose: string | undefined, piece: string
 }
 /** Wheel programs that are not named after a piece throw instead of releasing. */
 export function programs(spec: RobotSpec, pieces: readonly string[]) {
-  const all = new Set(spec.rollers.flatMap((r) => Object.keys(r.strokes ?? {})))
-  const throws = [...all].filter((n) => !pieces.includes(n) && !spec.handles[n])
-  return { feed: [...all].filter((n) => !throws.includes(n)), throws }
+  const all = programsOf(spec.rollers)
+  const throws = all.filter((n) => !pieces.includes(n) && !spec.handles[n])
+  return { feed: all.filter((n) => !throws.includes(n)), throws }
 }
 export const jointNames = (spec: RobotSpec) => drivenJoints(spec).map((j) => poseName(j.id))

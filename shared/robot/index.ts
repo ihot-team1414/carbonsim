@@ -61,9 +61,18 @@ export type Roller = Mounted & {
   pull?: number
   /** Share of full output in each of the robot's wheel programs, for a shaft
    *  that sometimes turns the other way or stays off. Name a program after a
-   *  piece to have it chosen on contact. Full output when left out. */
+   *  piece to have it chosen on contact. Full output when left out. `cube out` is
+   *  what to run backwards to let a cube go, where that is not `cube` itself. */
   strokes?: Readonly<Record<string, number>>
 }
+/** The wheel programs somebody can choose. */
+export const programsOf = (rollers: readonly Pick<Roller, 'strokes'>[]) =>
+  [...new Set(rollers.flatMap((r) => Object.keys(r.strokes ?? {})))].filter(
+    (name) => !name.endsWith(' out'),
+  )
+/** The program to run backwards after this one, to let a piece go. */
+export const wayOut = (spec: RobotSpec, program: string | undefined) =>
+  spec.rollers.some((r) => r.strokes?.[`${program} out`] !== undefined) ? `${program} out` : program
 
 /** Where one kind of piece likes to sit, as the pose of its own origin. This is
  *  tuning. A robot holds whatever its wheels and surfaces trap, pocket or not. */

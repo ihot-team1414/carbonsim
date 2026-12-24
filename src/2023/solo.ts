@@ -18,6 +18,7 @@ import {
   delta,
   dock,
   floorGoal,
+  funnel,
   gridGoal,
   headings,
   levels,
@@ -133,7 +134,7 @@ export class Solo {
     }
     return {
       ...goal,
-      how: { ...goal.how, reach: goal.how.reach + out },
+      how: { ...goal.how, reach: goal.how.reach + (goal.how.snug ? 0 : out) },
       at: { x: goal.at.x, z: goal.at.z - clamp(this.across, -0.1, 0.1) },
     }
   }
@@ -207,6 +208,17 @@ export class Solo {
       }
     }
     return best
+  }
+  /** Whoever asks for the arm late would run the piece over, so go no faster toward
+   *  it than the hand can come down. */
+  easeIn(b: Body, cmd: Twist): Twist {
+    if (this.hand.parting(this.field.time)) return { vx: 0, vz: 0, omega: 0 }
+    const slot = !this.steered && this.hand.task === 'single' && !this.held && this.nearest(b)
+    if (slot) cmd = funnel(b, slot, cmd)
+    const c = cos(b.yaw),
+      s = sin(b.yaw)
+    const over = cmd.vx * c + cmd.vz * s - this.hand.ease(this.held ? undefined : this.sight(b))
+    return over > 0 ? { ...cmd, vx: cmd.vx - over * c, vz: cmd.vz - over * s } : cmd
   }
   /** Steering that lines the robot up, if the driver asks for it and it is close. */
   assist(b: Body, input: DriverInput, node: number | undefined): Twist | undefined {
@@ -337,9 +349,10 @@ export class Solo {
       this.committed = false
       if (hand.crooked && hand.task !== 'stow') return hand.release(time, true)
       // Folding up right at a tray or a chute would drag the piece into it.
-      if (hand.task === 'shelf' || hand.task === 'single')
+      if (!hand.how?.snug && (hand.task === 'shelf' || hand.task === 'single'))
         this.backOut = { x, z, heading: yaw, since: time }
-      else if (hand.task === 'ground') hand.aim('stow', piece.kind as Piece)
+      else if (!levels.includes(hand.task as (typeof levels)[number]))
+        hand.aim('stow', piece.kind as Piece)
     }
     const { backOut } = this
     if (!backOut) return

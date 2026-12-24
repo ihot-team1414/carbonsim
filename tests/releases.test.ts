@@ -15,7 +15,7 @@ import {
   type Pose,
 } from '../src/2023/motion'
 import { handOver, PieceField, type Wheels } from '../src/2023/pieceField'
-import { nominalExit, releaseHold } from '../src/2023/rollouts'
+import { exitOf, nominalExit, releaseHold } from '../src/2023/rollouts'
 import { regions } from '../src/2023/pieces/field'
 import { nodeRegion } from '../src/2023/pieces'
 
@@ -42,7 +42,7 @@ test('both pieces score on every row across the bumper gap range', () => {
         expect(p.flight.impacts).toBeGreaterThan(0)
         expect(p.flight.duration).toBeLessThan(3.5)
         // The robot and multiplayer let go at the same speed.
-        expect(p.flight.exitSpeed).toBeCloseTo(nominalExit(piece, row), 8)
+        expect(p.flight.exitSpeed).toBeCloseTo(exitOf(p.c) ?? nominalExit(piece, row), 8)
         // And the practice run of the whole command agrees with the prediction.
         const end = p.sample(p.total)
         const height = piece === 'cube' ? grip('cube') : 0.1034

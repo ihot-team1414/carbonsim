@@ -4,7 +4,17 @@ import {
   slew,
   weightedPath,
 } from '../../shared/planning'
-import { release, releaseHold, retreat, throwFor, type Flight, type Release } from './rollouts'
+import {
+  byHand,
+  exitOf,
+  release,
+  releaseHold,
+  retreat,
+  taskOf,
+  throwFor,
+  type Flight,
+  type Release,
+} from './rollouts'
 import {
   carrying,
   pieceAt,
@@ -15,7 +25,8 @@ import {
   turned,
   type Practice,
 } from './practice'
-import { pickup as stroke, placing, tray } from './pieces'
+import { carbon as published, pickup as stroke, placing, tray } from './pieces'
+import { rigged, technique, type Row } from './pieces/technique'
 import { intercept } from './intercept'
 import { draw, offset } from './variation'
 import { joinDrive } from './handoff'
@@ -71,14 +82,22 @@ import {
   HIGH_Z,
   LOW_X,
   LOW_Z,
+  chuteStance,
   FIELD_CENTER_X,
+  FIELD_CENTER_Z,
   FIELD_MAX_Z,
   FIELD_MIN_Z,
 } from './fieldLayout'
 export { GRID, HIGH_X, HIGH_Z, LOW_X, LOW_Z }
 import { retime, dynamics, rollerMotor, swerve, weights } from './physics'
 import { onStation } from './terrain'
+import { mechanismOf } from '../../shared/physics/rigid'
+const carbon = rigged(published)
 export const STATION_X = HIGH_X + 0.962
+/** Stops with the bumper on the wall, but for what a route along it has to keep. */
+const against = BUMPER + 0.006
+const TRAY_STOP_X = HIGH_X + against,
+  CHUTE_STOP_Z = FIELD_MAX_Z - against
 /** Middle of the lane to each tray of the double substation, where its player
  *  sets a piece so that a bumper clears the divider and the rail. */
 export const CONE_Z = traySpot(1, 'cone').at[2],
@@ -93,12 +112,33 @@ export const FLOOR_X = FIELD_CENTER_X
 export const minReach = (p: Piece) => (p === 'cone' ? 0.62 : 0.84)
 // Keep the field and shelf fixed. A cube can be drawn in from closer to
 // the tray, reducing the distance the wrist has to cover on the way out.
-const CONE_STOP_Z = LOW_Z - 0.94
-const CUBE_STOP_X = STATION_X - 0.02
 /** Slope of the chute, degrees. */
 export const CHUTE_PITCH = 35
-/** Where the hand waits for a cone from the chute: out, up and its pitch. */
-const chuteGrip = { reach: 0.85, height: 0.7, pitch: 49 }
+/** Where a cone from the chute meets the hand. */
+const lip = { height: 0.7, z: LOW_Z - 0.09 }
+/** The arm at a substation, as multiplayer uses it: in place, and on the way. */
+function atWall(job: 'shelf' | 'single', p: Piece, bx: number, z: number) {
+  const { pose, via = pose } = technique(carbon, job, p)!
+  const at = ([a, b, w]: readonly number[]): Pose => [a / RAD, b / RAD, w / RAD, bx, z]
+  return { pick: at(pose), over: at(via) }
+}
+/** A move the way the real-time arm makes it, through its waypoints at speed. It
+ *  matters: the wrist is round before the shoulder sweeps the hand onto a cone. */
+function swing(from: Pose, legs: Pose[]) {
+  const joints = (q: Pose) => q.slice(0, 3).map((v) => v * RAD)
+  const step = 1 / 120
+  const all = mechanismOf(carbon).trace(joints(from), legs.map(joints), step)
+  // A spline through every step, so that it starts and ends quite still.
+  const at = cubicSpline(
+    all.map((q): Pose => {
+      // A joint at its stop must not end up past it by the last digit.
+      const [a, b, c] = q.map((v, i) => clamp(v / RAD, limits[i][0] + 1e-6, limits[i][1] - 1e-6))
+      return [a, b, c, from[3], from[4]]
+    }),
+  )
+  // As in `fit`, leave 0.1% so that no sample comes out above a joint's rate.
+  return { at, seconds: 1.001 * (all.length + 1) * step }
+}
 export { tipsIn as tipFirst }
 export const defaults: Config = {
   piece: 'cone',
@@ -144,6 +184,26 @@ export function target(c: Config) {
     (c.row === 2 ? (cone ? 0.205 : 0.154) : cone ? [1.009, 0.577][c.row] : [0.973, 0.582][c.row])
   const y = c.row === 2 ? 0.004 : cone ? [1.166, 0.861][c.row] : [0.827, 0.523][c.row]
   return { x, y, z, rest: cone && c.row !== 2 ? y - 0.306 : y }
+}
+/** How far out on the hand a piece from a substation sits, metres. */
+const held = { cone: 0.46, cube: 0.28 }
+/** What a round part runs into at the double substation, `u` metres past the front
+ *  of the shelf and `v` up. The tray sticks out of an opening, with a panel behind. */
+function shelfHit(u: number, v: number, r: number) {
+  if (u + r > 0 && v - r < 0.945 && v + r > 0.565) return 'Shelf edge'
+  if (u + r > 0.355 && v > 0.9) return 'Double station wall'
+  return ''
+}
+/** The same at the single substation, past the guardrail, in line with the opening. */
+function chuteHit(u: number, v: number, r: number) {
+  const lip = 0.0804 // m from the rail's face to the opening
+  if (u + r < -0.037) return ''
+  // The apron slopes from the rail up to the lip.
+  if (v - r < 0.467 + 1.73 * clamp(u + r + 0.037, 0, 0.104)) return 'Chute wall'
+  const deep = u + r - lip
+  if (deep <= 0) return ''
+  const open = v - r > 0.655 + 0.7 * deep && v + r < 1.145 + 0.69 * deep
+  return open ? '' : 'Chute wall'
 }
 // Conservative segment samples for a planar arm in a 3-D field. The wrist
 // spans 0.54 m. Tall obstacles only matter in lanes touched by that span.
@@ -207,27 +267,31 @@ export function blocked(
   }
   if (low || (base < STATION_X + 0.9 && q[4] > 2.84)) {
     if (inside(q, c.piece, loaded)) return ''
-    const offset = low ? CHUTE_Z - q[4] : base - STATION_X
-    const project = (u: number) => offset - (u - base)
-    const hand = project(mx),
-      wrist = project(wx),
-      piece = project(x)
-    if (low) {
-      const mouth =
-        p === 'cube' && abs(base - LOW_X) < 0.018 && my > 0.763 && my < 1.08 && hand > -1.15
-      if (!mouth && min(hand, wrist) - 0.067 < -1.103) return 'Chute wall'
-      if (loaded && piece < -1.026) return 'Chute clearance'
-    } else {
-      if (min(hand, wrist) - 0.067 < -1.299) return 'Double station wall'
-      for (let i = 0; i <= 8; i++) {
-        const u = wrist + ((hand - wrist) * i) / 8,
-          v = wy + ((my - wy) * i) / 8
-        if (u < -0.901 && v < 1.016) return 'Shelf edge'
-      }
-      if (loaded && (piece < -1.166 || (piece < -0.842 && bottom < 0.9474)))
-        return 'Shelf clearance'
+    // How far past the bumper's wall, and how high, a round part of the hand is.
+    const wall = low ? FIELD_MAX_Z - q[4] : base - HIGH_X
+    const hits = low ? chuteHit : shelfHit
+    const cos1 = cos(tilt * RAD),
+      sin1 = sin(tilt * RAD)
+    for (let i = 0; i <= 8; i++) {
+      const r = i / 8
+      const u = wx + r * (mx - wx) - base - wall,
+        v = wy + r * (my - wy)
+      const why = hits(u, v, 0.05)
+      if (why) return why
     }
-    return ''
+    if (!loaded) return ''
+    if (cone) {
+      // Its base stands across the hand. The rest of it is between the wheels.
+      const [bx, by] = [wx + held.cone * cos1 - base - wall, wy + held.cone * sin1]
+      // On the slide it lies on its own edge, so only the shelf minds that.
+      if (low) return bx > 0.2 ? 'Chute clearance' : ''
+      for (const off of [-0.1, 0, 0.1])
+        if (shelfHit(bx - off * sin1, by + off * cos1, 0.01)) return 'Shelf clearance'
+      return ''
+    }
+    const u = wx + held.cube * cos1 - base - wall,
+      v = wy + held.cube * sin1
+    return hits(u, v, cubeExtent(tilt) - 0.02) ? 'Shelf clearance' : ''
   }
   if (base + BUMPER > GRID + 1e-6) return 'Chassis near grid'
   if (max(mx + 0.08, wx + 0.08, ex + 0.08, loaded ? x + 0.131 : 0) < GRID) return ''
@@ -262,15 +326,19 @@ export function blocked(
   return ''
 }
 const railTop = 0.508
+const substation = 5.6 // m from the middle of the field to where its wall begins
 /** Whether the hand, or a cone in it, would go through the rail on either side of
  *  the field when the robot faces `yaw`. It may go over the top. */
 function overRail(q: Pose, yaw: number, f: ReturnType<typeof fk>, cone: boolean) {
   const n = sin(yaw),
     side = ROLLER_HALF_WIDTH * abs(cos(yaw))
   const through = (u: number, v: number, wide: number) => {
-    if (v > railTop) return false
-    const z = q[4] + (u - q[3]) * n
-    return z + wide > FIELD_MAX_Z || z - wide < FIELD_MIN_Z
+    const z = q[4] + (u - q[3]) * n,
+      x = q[3] + (u - q[3]) * cos(yaw)
+    // The substations stand on the far side, and their wall goes all the way up.
+    const wall = abs(x - FIELD_CENTER_X) + wide > substation
+    if (v > railTop && !wall) return false
+    return z + wide > FIELD_MAX_Z || (v < railTop && z - wide < FIELD_MIN_Z)
   }
   if (abs(n) * (max(f.wx, f.mx, f.x) - q[3] + 0.15) + side + abs(q[4] - 1.26) < 4) return false
   const pitch = f.pitch * RAD,
@@ -524,7 +592,7 @@ export function sourcePoint(c: Config, incoming?: Throw) {
     const inner = (c.piece === 'cone') !== (c.pickupVariant === 'otherShelf')
     return [STATION_X - 1.095, tray.top, inner ? CONE_Z : CUBE_Z]
   }
-  if (tipsIn(c)) return [LOW_X, chuteGrip.height, CONE_STOP_Z + chuteGrip.reach]
+  if (tipsIn(c)) return [LOW_X, lip.height, lip.z]
   return [FLOOR_X + c.side * 1.203, 0, 0]
 }
 export const startingYaw = (c: Config) =>
@@ -548,8 +616,8 @@ export function startingBase(c: Config) {
   }
   if (c.source === 'floor') return { x: FLOOR_X, z: 0, yaw: startingYaw(c) }
   return c.source === 'low'
-    ? { x: LOW_X, z: CONE_STOP_Z, yaw: Math.PI / 2 }
-    : { x: c.piece === 'cube' ? CUBE_STOP_X : STATION_X, z: sourcePoint(c)[2], yaw: Math.PI }
+    ? { x: LOW_X + chuteStance, z: CHUTE_STOP_Z, yaw: Math.PI / 2 }
+    : { x: TRAY_STOP_X, z: sourcePoint(c)[2], yaw: Math.PI }
 }
 /** Room that a cone standing on the carpet needs around it to be folded in. */
 const coneSwing = 0.31
@@ -570,7 +638,10 @@ export function floorApproach(c: Config, x: number, z: number, yaw: number) {
     // The hand comes down beyond the piece and to both sides of it, so next to a
     // rail it only fits square to it. Against the rail it stops a little short, and
     // the wheels draw the piece the rest of the way.
-    const front = c.piece === 'cone' ? 0.085 : HAND + ROLLER_RADIUS - CUBE_REACH + 0.004
+    let front = c.piece === 'cone' ? 0.085 : HAND + ROLLER_RADIUS - CUBE_REACH + 0.004
+    // It also unfolds further out than that. A rail is low enough to do it over the
+    // top, the wall beside a chute is not.
+    if (pz > FIELD_CENTER_Z && abs(px - FIELD_CENTER_X) > substation - 0.3) front += 0.22
     for (let i = 0; i < 180; i++) {
       const yawAt = angle + (2 * Math.PI * i) / 180
       const u = cos(yawAt),
@@ -664,11 +735,12 @@ function pickup(
   const at = (height: number, { dx = 0, pitch = stroke[p].pitch as number } = {}) =>
     ik(x + dx, y + height, pitch, -1, p, bx, z)
   const poses = { initial, yaw: site.yaw, across, tests: 1, feasible: 1 }
-  if (tipsIn(c)) {
-    // The slide and the wheels do all the work. The hand only has to wait.
-    const pick = at(0, { pitch: chuteGrip.pitch })
-    if (!pick || blocked(pick, c, true)) throw Error('Chute grip is obstructed.')
-    return { ...poses, pick, above: pick, lift: pick }
+  if (!floor) {
+    // With the bumper on the wall the hand is where it has to be. The wheels, and at
+    // the chute the slide, do the rest. It folds by the way it came.
+    const { pick, over } = atWall(c.source === 'low' ? 'single' : 'shelf', p, bx, z)
+    if (blocked(pick, c, true)) throw Error('The station is obstructed.')
+    return { ...poses, pick, above: pick, lift: over, over }
   }
   if (tipped(c)) {
     // Just above the carpet, the hand reaches forward over the tip until the wheels
@@ -687,10 +759,8 @@ function pickup(
   const { height, ahead: dx } = stroke[p]
   const rise = min(hover[p], c.limit - 0.062 - y - height - (p === 'cone' ? CONE_REACH : 0.15))
   const pick = at(height, { dx }),
-    above = at(height + min(rise, floor ? Infinity : 0.23), { dx }),
-    lift = floor
-      ? at(p === 'cone' ? 0.3 : 0.45, { dx })
-      : at(height + shelfLift.up, { dx: dx - shelfLift.back })
+    above = at(height + rise, { dx }),
+    lift = at(p === 'cone' ? 0.3 : 0.45, { dx })
   if (!pick || blocked(pick, c, false)) throw Error('No vertical approach for the ' + p + '.')
   if (!above || !lift || !clear(above, pick, c, false)) throw Error('Pickup is obstructed.')
   return { ...poses, pick, above, lift }
@@ -698,8 +768,6 @@ function pickup(
 /** Under a cone that lies on its side. `height` is above the carpet, and `start`
  *  is how far out the hand comes down, which is just clear of the bumper. */
 const fallenStroke = { pitch: -3, height: 0.08, start: 1.1 }
-/** Off a tray: up first, and only then back over its edge. */
-const shelfLift = { up: 0.15, back: 0.1 }
 /** Height of the hand above the bottom of its stroke. It clears a waiting piece
  *  while the robot is still rolling up to it. */
 const hover = { cone: 0.27, cube: 0.128 }
@@ -777,6 +845,13 @@ export function optimizePickup(c: Config) {
   return state.value ?? c.distance
 }
 export { score as scoringMotion }
+/** Where multiplayer lets go of a cube: metres past the grid's front edge, height and
+ *  pitch, as in `placing`. */
+function taught(row: number) {
+  const { pose, reach } = technique(carbon, taskOf(row) as Row, 'cube')!
+  const [a, b, w] = pose
+  return fk([a / RAD, b / RAD, w / RAD, -reach, 0], 'cube')
+}
 const drawnBack = { cone: 0, cube: 0.1 } // m the hand draws back to be clear
 function score(
   c: Config,
@@ -785,7 +860,7 @@ function score(
   speed?: number,
 ): { place: Pose; withdraw: Pose; flight: Release; tests: number; feasible: number } {
   const { piece: p, row } = c
-  const { x, y, pitch } = placing[p][row]
+  const { x, y, pitch } = byHand(c) ? taught(row) : placing[p][row]
   // Where the piece should go from the hand, seen at the measured pitch. A cone
   // aims its tip at the post. A cube leaves through the underside of the hand.
   const toward = p === 'cone' ? 0.3 : 0.25
@@ -816,7 +891,7 @@ function score(
     if (!clear(place, withdraw, c, false, 0.7)) continue
     feasible++
     // Try the launch, not just the arm pose. A tilt can reach and still miss.
-    const flight = release(p, row, place, withdraw, speed)
+    const flight = release(p, row, place, withdraw, speed ?? exitOf(c), c.source)
     if (!flight.scored && speed === undefined) {
       miss = true
       continue
@@ -1042,10 +1117,17 @@ export function plan(
         : approach.initial
     : folded(req.x ?? 0, req.z ?? 0)
   // A piece held off centre has to be let go off centre.
-  const seat = req.mode === 'score' ? (req.across ?? 0) : approach.across
+  // Further off than the hand is wide, there will be no piece.
+  const { across } = approach
+  const seat =
+    req.mode === 'score' ? (req.across ?? 0) : abs(across) < ROLLER_HALF_WIDTH ? across : 0
   const lane = square(goal.z - seat)
   let bearing = auto ? pickupYaw : (req.yaw ?? 0)
-  let bx = saved?.score.bx ?? GRID - BUMPER - c.gap - (placing[p][c.row].stand ?? 0)
+  // As in multiplayer, the bumper is on the grid then.
+  const standoff = byHand(c)
+    ? max(c.gap, [0.004, 0.004, 0.08][c.row])
+    : c.gap + (placing[p][c.row].stand ?? 0)
+  let bx = saved?.score.bx ?? GRID - BUMPER - standoff
   let result: ReturnType<typeof score> | PreparedMotion['score'] | undefined = saved?.score
   // Close excessive standoff in 1 cm steps only if the arm cannot solve at the actual stop.
   while (!result) {
@@ -1059,10 +1141,13 @@ export function plan(
   const dock = folded(bx, lane)
   const { place, withdraw, tests, feasible } = result
   const flight =
-    'flight' in result ? result.flight : release(p, c.row, place, withdraw, req.exitSpeed)
+    'flight' in result
+      ? result.flight
+      : release(p, c.row, place, withdraw, req.exitSpeed ?? exitOf(c), c.source)
   const phases: Phase[] = []
   // On the carpet, the hand has to unfold and fold clear of the rail.
   const carpet = c.source === 'floor' || thrown(c) ? { ...c, facing: pickupYaw } : c
+  const over = 'over' in approach ? approach.over : undefined
   let arena = carpet
   let total = 0
   if (req.brake) {
@@ -1125,24 +1210,35 @@ export function plan(
       c.seed && (name === 'Drive' || name === 'To pickup' || name === 'Return')
         ? (c.seed ^ (loaded ? 0x381ac747 : 0xc3d82359)) >>> 0 || 1
         : 0
+    // The hand is out before the bumper gets to a station, and must not arrive sideways.
+    const runIn: [number, number] | undefined =
+      over && !loaded && to === approach.initial && hypot(to[3] - from[3], to[4] - from[4]) > 0.8
+        ? [to[3] - 0.4 * cos(pickupYaw), to[4] - 0.4 * sin(pickupYaw)]
+        : undefined
     const known = saved?.drives[drives.length]
     const laneCurve = known
       ? known.line && restoreLine(from, known.line)
-      : lanePath(from, to, avoidPiece, lane, line, req.parked, loaded && p === 'cone')
+      : lanePath(from, to, avoidPiece, lane, line, req.parked, loaded && p === 'cone', runIn)
     const path = laneCurve ?? fitDrive(from, to, c, loaded, avoidPiece)
+    // With the bumper flat on a wall, the start of a curve can dip into it by a hair.
+    // Let it, if there is no other way off that wall.
+    let hair = 0
+    const inField = (q: Pose, radius: number, angle: number) => {
+      const near = max(0, 1 - hypot(q[3] - from[3], q[4] - from[4]) / 0.05)
+      return fieldClear(q[3], q[4], radius - (angle === bearing ? near * hair : 0))
+    }
     // A fast bumper can straddle a divider corner between two detour
     // samples even at constant heading. Reserve the travel to the nearest
     // sample, tapering only within the last 30 cm of a precise stop.
     function driveClear(q: Pose, angle: number, guard = 0.01) {
       const radius = extent(angle)
-      if (!fieldClear(q[3], q[4], radius + (line ? guard : 0))) {
+      if (!inField(q, radius + (line ? guard : 0), angle)) {
         if (!line) return false
         const distance = min(
           hypot(q[3] - from[3], q[4] - from[4]),
           hypot(q[3] - to[3], q[4] - to[4]),
         )
-        if (distance >= 0.3 || !fieldClear(q[3], q[4], radius + (guard * distance) / 0.3))
-          return false
+        if (distance >= 0.3 || !inField(q, radius + (guard * distance) / 0.3, angle)) return false
       }
       // Finish a turn before squeezing past a parked robot, or wait
       // until all four corners have passed it on the way back out.
@@ -1191,7 +1287,7 @@ export function plan(
               a = samples[i - 1],
               b = samples[i + 1]
             const angle = bearing + delta * option.turn(i / count)
-            if (!fieldClear(q[3], q[4], extent(angle))) {
+            if (!inField(q, extent(angle), angle)) {
               peak = Infinity
               break
             }
@@ -1235,7 +1331,11 @@ export function plan(
         if (valid) return { span, offset, seconds }
       }
     }
-    const turn = known ? known.turn : chooseTurn()
+    let turn = known ? known.turn : chooseTurn()
+    if (!known && !turn) {
+      hair = 1e-3
+      turn = chooseTurn()
+    }
     drives.push({ line: laneCurve?.data, turn })
     if (!turn) return false
     schedule(
@@ -1323,7 +1423,7 @@ export function plan(
       c,
       drive,
       reach,
-      (q) => !blocked(q, arena, reach.loaded, true, 0.002),
+      (q) => !blocked(q, arena, reach.loaded, true, 0.002) && !(over && sweeps(q)),
       req.predict,
       max(active?.cursor ?? 0, ready > drive.end ? ready - (reach.end - reach.start) : 0),
     )
@@ -1356,6 +1456,25 @@ export function plan(
     throw Error(
       'No clear path for ' + name.toLowerCase() + '. Adjust the approach or height limit.',
     )
+  }
+  /** Whether the hand is already inside a station while the robot still slides over to
+   *  its place. It would hit the panel beside the chute, or push the piece along. */
+  function sweeps(q: Pose) {
+    const { initial } = approach
+    const { mx, wx } = fk(q, p)
+    const reach = max(mx, wx) - q[3] + 0.05
+    if (c.source === 'high') return reach > q[3] - HIGH_X && abs(q[4] - initial[4]) > 0.1
+    // The opening is hardly wider than the hand, and past its panel is only a rail.
+    const off = (x: number) => abs(x - LOW_X - chuteStance)
+    const room = max(0.02, off(initial[3]) + 0.005)
+    return reach > FIELD_MAX_Z + 0.08 - q[4] && off(q[3]) > room && off(q[3]) < 0.65
+  }
+  /** Get the hand ready for the piece. At a wall it goes the way it was taught. */
+  function reachOut() {
+    if (!over) return arm('Approach', above, false)
+    const out = swing(last(), [over, above])
+    schedule('Approach', false, out.at, out.seconds)
+    blend()
   }
   function face(target: number, loaded: boolean) {
     const delta = Math.atan2(sin(target - bearing), cos(target - bearing))
@@ -1541,7 +1660,7 @@ export function plan(
         schedule('Tracking', false, () => stop, throwStart + lead - total)
       }
     }
-    if (!roundTrip) arm('Approach', above, false)
+    if (!roundTrip) reachOut()
     // The wheels are up to speed long before the hand gets there.
     reachStart = phases.at(-1)?.name === 'Approach' ? phases.at(-1)!.start : 0
     const moves = contactMoves(c)
@@ -1562,16 +1681,21 @@ export function plan(
     if (p === 'cone' && c.source === 'floor') clearRail()
     const [, , , x, z] = last()
     const home = folded(x, z)
-    try {
-      // Swinging the arm at once would drag the base over the carpet or tray.
-      if (tipped(c) || c.source === 'high') throw Error('Lift first.')
-      arm('Tuck', home, true)
-    } catch (e) {
-      if (tipsIn(c)) throw e
-      // Keep a verified clearance route when a shelf edge or a low
-      // height ceiling prevents folding in one pass.
-      arm('Lift', [approach.lift[0], approach.lift[1], approach.lift[2], x, z], true)
-      arm('Tuck', home, true)
+    if (over) {
+      // Fold right there, inside the bumper. Nobody has to back out first.
+      const back = swing(last(), [over, home])
+      schedule('Tuck', true, back.at, back.seconds)
+    } else {
+      try {
+        // Swinging the arm at once would drag the base over the carpet.
+        if (tipped(c)) throw Error('Lift first.')
+        arm('Tuck', home, true)
+      } catch {
+        // Keep a verified clearance route when a low height ceiling prevents
+        // folding in one pass.
+        arm('Lift', [approach.lift[0], approach.lift[1], approach.lift[2], x, z], true)
+        arm('Tuck', home, true)
+      }
     }
   }
   // When the player lets go. A piece on the floor or a tray is simply there.
@@ -1630,7 +1754,7 @@ export function plan(
       start: total,
       end: settled,
       loaded: false,
-      at: () => stopped,
+      at: () => [...stopped],
       yaw: () => stoppedYaw,
       peak: 0,
       speed: () => 0,
@@ -1640,7 +1764,7 @@ export function plan(
   if (roundTrip) {
     goToPickup('Return')
     arena = carpet
-    arm('Approach', above, false)
+    reachOut()
   }
   if (p === 'cube' && (incoming || c.source === 'floor')) {
     // Plan the drive against the entire continuous fold. Only then mark

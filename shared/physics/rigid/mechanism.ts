@@ -270,6 +270,31 @@ export class Mechanism {
     })
   }
 
+  /** Every joint position on the way through some waypoints, one per step, as the
+   *  arm makes the move at full speed. It cuts each corner a little rather than
+   *  stop there. */
+  trace(from: readonly number[], legs: readonly (readonly number[])[], dt: number) {
+    const state = this.start({ x: 0, z: 0, yaw: 0 }, from)
+    const { axes } = state
+    const all = [[...from]]
+    for (const [n, goals] of legs.entries()) {
+      axes.forEach((axis, i) => (axis.goal = goals[i]))
+      this.together(axes)
+      const last = n === legs.length - 1
+      const there = () =>
+        last
+          ? axes.every((a) => a.q === a.goal && !a.speed)
+          : axes.every(
+              (a, i) => Math.abs(a.q - a.goal) < Math.min(0.12 * this.driven[i].rate, 0.25),
+            )
+      while (!there() && all.length < 1200) {
+        this.advance(state, dt)
+        all.push(axes.map((a) => a.q))
+      }
+    }
+    return all
+  }
+
   /** The rollers standing still at some link poses. */
   shafts(links: readonly Pose[]): Shaft[] {
     return this.spec.rollers.map((r, i) => {

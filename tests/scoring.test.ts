@@ -242,9 +242,9 @@ test('a parked bumper across the second bay permits a checked route out of the c
 
 test('a shove and a blocked second approach finish at the adjacent opening without backing out', () => {
   const board = new Match()
-  const c = { ...defaults, seed: 1627, toss: true }
-  const field = new Traffic(true, zebraMatches[5], 5460)
-  field.now = 134.5
+  const c = { ...defaults, seed: 522044, toss: true }
+  const field = new Traffic(true, zebraMatches[7], 5460)
+  field.now = 3.23
   const first = field.start(board.auto(c, startingBase(c))!, 0, board)
   let records!: Recording[]
   const {
@@ -252,7 +252,7 @@ test('a shove and a blocked second approach finish at the adjacent opening witho
     stages,
     impacts,
   } = checkRoute(first, field.world(), 0, true, (r) => (records = r), undefined, board)
-  // In SF10 the first bay closes on the way across. A hit on the way to the
+  // In SF13 the first bay closes on the way across. A hit on the way to the
   // second one leaves the robot in front of a third, which is open.
   expect(stages.map((s) => idOf(s.command.c))).toEqual([8, 6, 2])
   expect(impacts!.last!.time).toBeGreaterThan(stages[1].start)
@@ -307,13 +307,13 @@ test('a second blockage at the grid makes one local correction without backing o
   const traffic = new Traffic(true, zebraMatches[0], 2075)
   // Both columns become unavailable on consecutive approaches. By then the
   // first one is open again.
-  traffic.now = 13.15
-  const c = { ...defaults, seed: 1935, toss: true }
+  traffic.now = 54.59
+  const c = { ...defaults, seed: 838692, toss: true }
   const first = traffic.start(board.auto(c, startingBase(c))!, 0, board)
   let records!: Recording[]
   const run = checkRoute(first, traffic.world(), 0, true, (r) => (records = r), undefined, board)
   const p = run.plan
-  expect(run.stages.map((s) => idOf(s.plan.c))).toEqual([8, 5, 8])
+  expect(run.stages.map((s) => idOf(s.plan.c))).toEqual([8, 6, 8])
   const cut = run.stages[2].start
   const s = p.sample(cut)
   expect(s.held).toBeTrue()

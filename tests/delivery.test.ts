@@ -149,5 +149,8 @@ test('with only cone nodes left Auto reacts to traffic on the requested route', 
   const { plan: delivered, impacts } = checkRoute(p, tr.world())
   expect(impacts?.aligned).toBeTrue()
   expect(delivered.flight.scored).toBeTrue()
-  expect(delivered.sample(delivered.drop).q).toEqual(p.sample(p.drop).q)
+  const [done, asked] = [delivered.sample(delivered.drop).q, p.sample(p.drop).q]
+  expect(done.slice(0, 4)).toEqual(asked.slice(0, 4))
+  // A cone that ends up to one side of the hand is let go to the other side.
+  expect(Math.abs(done[4] - asked[4])).toBeLessThan(0.06)
 }, 20000)

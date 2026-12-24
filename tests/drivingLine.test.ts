@@ -118,7 +118,7 @@ test('zero keeps the calibrated drive and independent solves reproduce a seeded 
   const end = dock(0, 2)
   const reference = lanePath(chute, end)!
   expect(reference.minTime).toBeCloseTo(4.2, 8)
-  expect(reference.interpolate(0.44)[4]).toBeCloseTo(3.05992770407, 8)
+  expect(reference.interpolate(0.44)[4]).toBeCloseTo(3.23801620192, 8)
   const sample = (line: Line) =>
     Array.from({ length: 81 }, (_, i) => [
       line.minTime,

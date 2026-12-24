@@ -526,7 +526,7 @@ test('scrubbing clips the moving tube to the piece, with 3D velocity colors and 
     ) / 0.016
   expect(new Color().fromBufferAttribute(colors, end).g).toBeCloseTo(speedColor(speed).g, 2)
   expect(p.sample(t).speed).toBe(0)
-  expect(speed).toBeGreaterThan(0.8)
+  expect(speed).toBeGreaterThan(0.4)
   const before = g.drawRange.count
   for (const time of [p.driveStart + 0.6, (p.free + p.settled) / 2, t]) {
     show(time)

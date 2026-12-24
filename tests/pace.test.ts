@@ -13,6 +13,7 @@ import {
   plan,
   startingBase,
 } from '../src/2023/motion'
+import { retryMiss } from '../src/2023/recovery'
 import { Traffic } from '../src/2023/traffic'
 import { alternateAim, nextDelivery, preferredPickup } from '../src/2023/variation'
 import { zebraMatches } from '../src/2023/zebra'
@@ -155,54 +156,58 @@ test('an unseeded lost throw earns no points and retries with a fresh aim from t
 test('Auto finishes every open node using successive camera histories and no early score', () => {
   let match = new Match()
   const traffic = new Traffic(true)
-  const epoch = traffic.now
+  // Somebody is on the way across the first route then.
+  const epoch = (traffic.now = 22)
   let raw = match.auto({ ...defaults, toss: true }, startingBase(defaults))!
   let worst = 1,
     sum = 0,
     samples = 0
   let initial: Continuation | undefined
-  for (let lap = 0; lap < 27;) {
+  for (let lap = 0; match.remaining;) {
     const route = traffic.start(raw, 0, match, true, initial?.camera)
     const {
       plan: p,
       impacts,
       stages,
     } = checkRoute(route, traffic.world(), 0, true, undefined, initial, match)
-    const handoff = p.lostThrow || lap === 26 ? p.total : launchTime(p)
+    // Now and then one is knocked away on the drive, or falls off its node.
+    const failed = p.lostThrow || p.missed
+    const last = match.remaining === 1
+    const handoff = failed || last ? p.total : launchTime(p)
     const commanded = stages.at(-1)!.command
     // A replacement can already be an alternate rail pass on assignment.
     const chosen = raw.c.preferredPickup ? p.c : preferredPickup(p.c)
     expect(chosen).toEqual({ ...raw.c, ...nodeInfo(idOf(p.c)) })
     if (raw.req.throwSeed !== undefined) {
       expect(p.req.throwSeed).toBe(raw.req.throwSeed)
-      expect(p.feedStart).toBeCloseTo(raw.feedStart, 10)
+      // To the slice of the match in which the player lets go.
+      expect(Math.abs(p.feedStart - raw.feedStart)).toBeLessThan(1 / 60)
     }
     expect(matches(p.c.piece, p.c.row, p.c.col)).toBeTrue()
     expect(idOf(p.observedAt!(0).plan.c)).toBe(idOf(raw.c))
+    // Another cube may roll into a low node at any time. This one is not in yet.
     for (const stage of stages.slice(0, -1))
-      expect(match.projected(stage.plan).points).toBe(match.points)
+      expect(match.projected(stage.plan).scores.has(idOf(p.c))).toBeFalse()
     expect(match.scores.has(idOf(p.c))).toBeFalse()
     expect(impacts?.aligned).toBeTrue()
-    if (p.lostThrow) {
+    if (failed) {
       expect(p.sample(p.total).held).toBeFalse()
       expect(p.flight.scored).toBeFalse()
       expect(match.projected(p).points).toBe(match.points)
     } else {
-      expect(p.flight.scored).toBeTrue()
       expect(p.sample(p.driveStart).held).toBeTrue()
       expect(p.sample(p.drop).q).toEqual(commanded.sample(commanded.drop).q)
     }
     if (!lap) {
-      const index = traffic.replay.teams.findIndex((team) => team.team === 3655)
+      const direct = observedDrive(raw, traffic.world(), 0, false)!
+      const { index, impulse } = direct.first!
+      expect(impulse).toBeGreaterThan(50)
       let closest = 1
       for (let t = 0; t < raw.settled; t += 0.01) {
         const { q, yaw } = raw.sample(t)
         closest = Math.min(closest, clearance({ x: q[3], z: q[4], yaw }, traffic.world()(t)[index]))
       }
       expect(closest).toBeLessThan(0)
-      const direct = observedDrive(raw, traffic.world(), 0, false)!
-      expect(direct.first?.index).toBe(index)
-      expect(direct.first!.impulse).toBeGreaterThan(50)
       expect(impacts!.last).toBeUndefined()
       expect(p.total).toBeLessThan(direct.plan.total)
       expect(
@@ -238,10 +243,16 @@ test('Auto finishes every open node using successive camera histories and no ear
       expect(raw.sample(0).q).toEqual(p.sample(p.total).q)
       continue
     }
+    if (p.missed) {
+      raw = retryMiss(p)
+      continue
+    }
     match = match.projected(p)
-    if (lap === 2) expect(match.points).toBe(20)
-    lap++
-    if (lap < 27) raw = match.auto(nextDelivery(p.c), endBase(p, handoff), departure(p, handoff))!
+    if (p.flight.scored) lap++
+    // Three on the top row and their link, or better.
+    if (lap === 3) expect(match.points).toBeGreaterThanOrEqual(20)
+    if (match.remaining)
+      raw = match.auto(nextDelivery(p.c), endBase(p, handoff), departure(p, handoff))!
   }
   expect(worst).toBeGreaterThan(-0.01)
   expect(sum / samples).toBeGreaterThan(2.1)

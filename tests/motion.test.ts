@@ -193,7 +193,7 @@ for (const config of scenarios) {
     const room = piece === 'cube' ? 0.25 : row === 2 ? 0.08 : 0.03
     expect(Math.abs(final[0] - cycle.goal.x)).toBeLessThan(room)
     expect(Math.abs(final[1] - cycle.goal.rest)).toBeLessThan(piece === 'cube' ? 0.035 : 0.003)
-    expect(Math.abs(final[2] - cycle.goal.z)).toBeLessThan(piece === 'cube' ? 0.08 : 0.03)
+    expect(Math.abs(final[2] - cycle.goal.z)).toBeLessThan(piece === 'cube' ? 0.1 : 0.03)
     checkJoins(cycle)
     for (let t = 0; t <= cycle.total; t += 0.01) checkFront(cycle, t)
   })

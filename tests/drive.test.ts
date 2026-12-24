@@ -105,7 +105,8 @@ test('both loading stations, all twelve piece/node choices, alignment errors and
                   grasp = path.sample(path.grab)
                 const point = sourcePoint(c)
                 // The hand comes down where the piece is, give or take what a
-                // driver is off to one side.
+                // driver is off to one side. At a station it goes past the tip
+                // of a cone, or draws the piece in from the front.
                 const reach = grasp.f.x - grasp.q[3]
                 expect(reach).toBeGreaterThan(0)
                 const off = (x: number, z: number) => Math.hypot(x - point[0], z - point[2])
@@ -113,7 +114,7 @@ test('both loading stations, all twelve piece/node choices, alignment errors and
                   x: grasp.q[3] + reach * Math.cos(grasp.yaw),
                   z: grasp.q[4] + reach * Math.sin(grasp.yaw),
                 }
-                expect(off(x, z)).toBeLessThan(0.05)
+                expect(off(x, z)).toBeLessThan(source === 'floor' ? 0.05 : 0.19)
                 expect(grasp.speed).toBe(0)
                 const held = path.sample(path.driveStart)
                 expect(held.held).toBe(true)
@@ -121,9 +122,10 @@ test('both loading stations, all twelve piece/node choices, alignment errors and
                 expect(inside(after.q, piece, false)).toBe(true)
                 expect(path.flight.scored).toBeTrue()
                 // On its base, its side or against the divider of a shelf.
-                expect(after.cargo[1] - path.goal.rest).toBeWithin(-0.02, row === 2 ? 0.02 : 0.09)
+                expect(after.cargo[1] - path.goal.rest).toBeWithin(-0.02, row === 2 ? 0.04 : 0.09)
                 expect(Math.abs(after.cargo[0] - path.goal.x)).toBeLessThan(0.3)
-                expect(path.sample(path.drop).f.z).toBeCloseTo(path.goal.z, 8)
+                // Give or take how far off the middle of the hand the chute leaves it.
+                expect(Math.abs(path.sample(path.drop).f.z - path.goal.z)).toBeLessThan(0.011)
                 expect(path.phases.find((s) => s.name === 'Strafe')).toBeDefined()
                 for (let t = 0; t < path.total; t += 0.012) {
                   const { phase, held, q, yaw, speed } = path.sample(t)
@@ -153,7 +155,7 @@ test('both loading stations, all twelve piece/node choices, alignment errors and
                     (speed > 1e-7 ||
                       Math.abs(Math.cos(yaw) - 1) > 1e-7 ||
                       Math.abs(q[3] - path.dock[3]) > 1e-6 ||
-                      Math.abs(q[4] - path.goal.z) > 1e-6)
+                      Math.abs(q[4] - path.dock[4]) > 1e-6)
                   )
                     throw Error('The base moved while scoring')
                 }

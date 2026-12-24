@@ -9,8 +9,8 @@ import { gamePiece } from '../../src/2023/renderer/gamePiece'
 import { robotDetails } from '../../src/2023/renderer/model'
 import { CadRobot, seat } from '../../src/2023/renderer/team/cad'
 import { CONE_Z, CUBE_Z, HIGH_X, STEP } from '../../src/2023/motion'
-import { groundReach } from '../../src/2023/robots/reach'
-import { chute, dock, shelfReach } from '../../src/2023/team/alignment'
+import { groundReach, stops } from '../../src/2023/robots/reach'
+import { shelfReach } from '../../src/2023/team/alignment'
 
 export type Shot = {
   robot: string
@@ -163,15 +163,15 @@ window.stage = (id, pose) => {
   if (task === 'single')
     return window.shoot({
       ...common,
-      x: chute.x,
-      z: chute.z,
+      x: stops.chute.x,
+      z: stops.chute.z,
       yaw: Math.PI / 2,
       eye: [-0.6, 1.4, -2.9],
       look: [0.35, 0.65, 0],
     })
   return window.shoot({
     ...common,
-    x: dock,
+    x: stops.grid,
     z: piece === 'cube' ? 0 : STEP,
     eye: [-0.5, 1.7, -3.1],
     look: [0.55, 0.75, 0],

@@ -126,7 +126,8 @@ function checkDock(p: Plan, original: Plan) {
 }
 
 test('a cut during deployment sends 1414 around the parked bumper and the station guard', () => {
-  const raw = preload()
+  // A cone off the carpet sits level, and stays in the hand over the ramp.
+  const raw = plan({ ...defaults, source: 'floor' }, { mode: 'score', x: -5, z: 0, yaw: 0 })
   const crossing: Forecast = (t) => {
     const d = t - raw.deploy - 0.3
     const u = clamp((d + 1.4) / 2.2, 0, 1),
@@ -157,6 +158,7 @@ test('a cut during deployment sends 1414 around the parked bumper and the statio
   let min = 1,
     step = 0
   let before = p.sample(0)
+  expect(p.missed).toBeFalse()
   for (let t = 0.005; t < p.drop; t += 0.005) {
     const s = p.sample(t),
       world = r.sample(t)
@@ -211,7 +213,9 @@ test('a sustained shove delays the entire handoff, including when replay starts 
   expect(p.drop).toBeGreaterThan(raw.free + 3)
   expect(p.sample(raw.free + 1).held).toBeTrue()
   expect(r.sample(raw.free + 1)!.own.mass).toBeGreaterThan(r.sample(p.free)!.own.mass)
-  expect(apart(p.sample(p.free).cargo, raw.sample(raw.free).cargo)).toBeLessThan(0.03)
+  // The cone may slip a little in the hand while the robot is held up.
+  expect(apart(p.sample(p.free).cargo, raw.sample(raw.free).cargo)).toBeLessThan(0.06)
+  expect(p.flight.scored).toBeTrue()
   checkDock(p, raw)
 })
 
@@ -451,7 +455,7 @@ test('SF9 assisted replanning keeps the played prefix and recovers a late grid h
   )
   const raw = new Match().auto(defaults, startingBase(defaults))!
   const cursor = 4
-  traffic.now = 4.32 + cursor
+  traffic.now = 70.3 + cursor
   const routed = traffic.start(raw, cursor)
   const at: Forecast = (t) => traffic.replay.at(traffic.timeAt(t))
   const response = contactReplay(routed, at, cursor)!
@@ -469,7 +473,7 @@ test('switching to an overlapping recording starts the new peer at contact witho
     true,
     zebraMatches.find((m) => m.match === '2023cmptx_sf6m1')!,
   )
-  traffic.now = 4.5
+  traffic.now = 12
   traffic.startPrepared()
   const p = new Match().auto(defaults, startingBase(defaults))!
   const cursor = 3.5,

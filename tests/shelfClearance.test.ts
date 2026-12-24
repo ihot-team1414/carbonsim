@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { Quaternion, Vector3 } from 'three'
 import { Compliance } from '../src/2023/compliance'
 import { departure, endBase, launchTime, nodeInfo } from '../src/2023/match'
 import {
@@ -30,19 +31,29 @@ const config = {
   toss: true,
 }
 
+/** When the wheels first reach the cube that waits on the tray. */
+function firstTouch(p: Plan, start: number) {
+  let t = Math.max(start, 0.15)
+  const waiting = p.sample(t)
+  while (rollerGap(p.sample(t).q, p.sample(t).yaw, waiting) > 0.02) t += 1 / 360
+  return t
+}
+
 // Stationary cubes are visible throughout Approach, including times before
 // feedStart. Measure the complete axles, independently of the intake gates.
 function check(p: Plan, prior?: Plan, handoff = 0) {
-  const start = p.phases.find((phase) => phase.name === 'Approach')!.start
-  const end = p.intakeStart
-  const entry = p.sample(end)
   const high = p.c.source === 'high'
+  const start = p.phases.find((phase) => phase.name === 'Approach')!.start
+  // A cube on the carpet is taken from above. On a tray the hand comes at it from
+  // the front with its wheels turning, and pushes it back against the rail.
+  const end = high ? firstTouch(p, start) : p.intakeStart
+  const entry = p.sample(end)
   const moving = !!prior && p.c.moveArmWhileDriving !== false
   // Set out as the clock starts, it takes a moment to settle on the tray.
   const waiting = p.sample(Math.max(start, 0.15))
   const parked = waiting.cargo
   expect(p.incoming).toBeUndefined()
-  expect(p.feedStart).toBeCloseTo(end, 8)
+  expect(p.feedStart).toBeCloseTo(p.intakeStart, 8)
   expect(parked[1]).toBeCloseTo(high ? 0.948 : 0, 3)
   const flex = new Compliance(config.seed)
   if (prior) {
@@ -59,7 +70,7 @@ function check(p: Plan, prior?: Plan, handoff = 0) {
     const s = p.sample(t)
     expect(s.held).toBeFalse()
     if (t > 0.15) {
-      for (let j = 0; j < 3; j++) expect(s.cargo[j]).toBeCloseTo(parked[j], 4)
+      for (let j = 0; j < 3; j++) expect(s.cargo[j]).toBeCloseTo(parked[j], high ? 3 : 4)
       expect(Math.abs(s.roll) + Math.abs(s.bank)).toBeLessThan(1e-3)
     }
     closest = Math.min(closest, clearance(p, t, flex))
@@ -75,7 +86,7 @@ function check(p: Plan, prior?: Plan, handoff = 0) {
       // A driver lines up to within a centimetre. That is all that is left to do.
       expect(s.speed).toBeLessThan(0.07)
       highest = Math.max(highest, s.f.y)
-    } else if (t >= end - 0.05) {
+    } else if (!high && t >= end - 0.05) {
       // The hand is over the cube now and only has to come down.
       expect(s.f.mx - s.q[3]).toBeCloseTo(entry.f.mx - entry.q[3], 2)
       expect(s.f.pitch).toBeCloseTo(entry.f.pitch, 0)
@@ -84,11 +95,24 @@ function check(p: Plan, prior?: Plan, handoff = 0) {
     }
   }
   expect(closest).toBeGreaterThan(0)
-  if (moving) {
-    const early = p.sample(end - 0.3)
-    expect(early.speed).toBeGreaterThan(0.5)
-    expect(early.f.y - entry.f.y).toBeGreaterThan(0.03)
-  } else if (high) expect(highest - entry.f.y).toBeGreaterThan(0.03)
+  if (moving) expect(p.sample(end - 0.3).speed).toBeGreaterThan(0.5)
+  if (high) {
+    // The hand comes over the lip of the tray and turns down behind it.
+    if (!moving) expect(highest - p.sample(p.grab).f.y).toBeGreaterThan(0.03)
+    expect(p.intakeStart - end).toBeLessThan(0.5)
+    // The cube slides, but does not tip or come off the tray.
+    for (let t = end; t < p.grab; t += 0.01) {
+      const { cargo, rotation, q } = p.sample(t)
+      expect(Math.hypot(cargo[0] - parked[0], cargo[2] - parked[2])).toBeLessThan(0.17)
+      expect(cargo[1]).toBeCloseTo(parked[1], 1)
+      expect(new Vector3(0, 1, 0).applyQuaternion(new Quaternion(...rotation)).y).toBeCloseTo(1, 1)
+      expect(blocked(q, p.c, false)).toBe('')
+    }
+    expect(p.sample(p.grab + 0.2).cargo[1] - parked[1]).toBeGreaterThan(0.02)
+    expect(p.sample(p.driveStart).held).toBeTrue()
+    if (p.req.mode === 'cycle') expect(p.flight.scored).toBeTrue()
+    return
+  }
   expect(rollerGap(entry.q, entry.yaw, waiting)).toBeGreaterThan(0.01)
   // Then straight down into it. The treads touch the vinyl on the way, and
   // before that nothing has moved the cube.
@@ -104,7 +128,7 @@ function check(p: Plan, prior?: Plan, handoff = 0) {
 }
 
 for (const variant of ['moving', 'otherShelf', 'stopped'] as const) {
-  test(`the ${variant} high shelf approach clears the cube before the full powered draw`, () => {
+  test(`the ${variant} high shelf approach leaves the cube alone until the wheels reach it`, () => {
     const base = {
       ...defaults,
       seed: config.seed,
@@ -124,7 +148,7 @@ for (const variant of ['moving', 'otherShelf', 'stopped'] as const) {
   })
 }
 
-test('a parked high shelf pickup reaches over the waiting cube', () => {
+test('a parked high shelf pickup takes the waiting cube from the front', () => {
   check(plan(config, { mode: 'pickup', ...startingBase(config) }))
 })
 

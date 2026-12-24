@@ -8,6 +8,7 @@ import {
   clamp,
   CONE_REACH,
   CUBE_FEED,
+  extent,
   FEED,
   grip,
   ROLLER_RADIUS,
@@ -18,6 +19,7 @@ import {
 } from './kinematics'
 import {
   carbon,
+  gripsOf,
   handOver,
   PieceField,
   slice,
@@ -27,7 +29,9 @@ import {
 } from './pieceField'
 import { feeders } from './pieces/field'
 import { trayOffset } from './pieces/play'
-import { taskOf, type Flight } from './rollouts'
+import { fieldClear } from './navigation'
+import { technique } from './pieces/technique'
+import { exitOf, taskOf, type Flight } from './rollouts'
 
 /** The parts of a plan that decide what its wheels and its piece do. */
 export type Handling = {
@@ -68,8 +72,19 @@ export const runout = 0.12
 export function wheelsAt(p: Handling, t: number): Wheels {
   const { piece, row } = p.c
   if (t >= p.drop)
-    return t < p.free ? { eject: taskOf(row), kind: piece, speed: p.req.exitSpeed } : 'stop'
-  return p.req.mode === 'score' || t >= p.grab || t >= p.reachStart ? piece : 'stop'
+    return t < p.free
+      ? { eject: taskOf(row), kind: piece, speed: p.req.exitSpeed ?? exitOf(p.c) }
+      : 'stop'
+  if (p.req.mode !== 'score' && t < p.grab && t < p.reachStart) return 'stop'
+  const share = p.req.mode === 'score' ? 1 : pull(p.c)
+  return share === 1 ? piece : { intake: piece, share }
+}
+/** Share of full speed at which the wheels take a piece from a substation. Too fast
+ *  and a cone goes in one side and out at the other. */
+function pull(c: Config) {
+  const thrown = c.source === 'low' && c.piece === 'cube'
+  if (c.source === 'floor' || thrown) return 1
+  return technique(carbon, c.source === 'low' ? 'single' : 'shelf', c.piece)!.intake
 }
 
 /** Whether the robot drives as if it has the piece, from the lift to the release. */
@@ -182,14 +197,24 @@ export function bringIn(field: PieceField, p: Handling, from = 0) {
     vz = (next.q[4] - q[4]) / h,
     turn = Math.atan2(Math.sin(next.yaw - yaw), Math.cos(next.yaw - yaw)) / h
   const { piece } = p.c
-  const step = (left: number) => {
+  const before = (left: number) => {
     const t = left * slice
-    const own = { x: q[3] - vx * t, z: q[4] - vz * t, yaw: yaw - turn * t }
-    field.step({ own, q, wheels: piece, peers: field.peers() })
+    return { x: q[3] - vx * t, z: q[4] - vz * t, yaw: yaw - turn * t }
   }
-  step(settling + 1)
-  const id = handOver(field.world, field.robot, piece, p.req.across, [vx, 0, vz])
-  for (let left = settling; left >= 0; left--) step(left)
+  const step = (left: number) =>
+    field.step({ own: before(left), q, wheels: piece, peers: field.peers() })
+  // Not from inside the wall it may just have set off from.
+  let run = settling
+  while (run > 12) {
+    const { x, z, yaw } = before(run + 1)
+    if (fieldClear(x, z, extent(yaw) - 0.01)) break
+    run--
+  }
+  step(run + 1)
+  const [grip] = gripsOf(p.c)
+  const twist = { vx, vz, omega: turn }
+  const id = handOver(field.world, field.robot, piece, p.req.across, twist, grip)
+  for (let left = run; left >= 0; left--) step(left)
   return id
 }
 

@@ -10,16 +10,19 @@ import {
   type RobotSpec,
   type Vec3,
 } from '../../../shared/robot'
-import { GRID } from '../fieldLayout'
-import { RAD, type Piece } from '../kinematics'
-import { chute, dock, shelfReach, type Task } from '../team/alignment'
+import { FIELD_CENTER_Z, GRID, LOW_X } from '../fieldLayout'
+import { BUMPER, RAD, type Piece } from '../kinematics'
+import { shelfReach, type Task } from '../team/alignment'
 
 const { abs, cos, sin, hypot, min, max } = Math
 
 /** Chassis centre to a piece on the carpet before any standoff. */
 export const groundReach = 0.85
+/** Where the chassis stands in these poses: a few centimetres short of the grid, and
+ *  half a metre from the wall of the single substation. */
+export const stops = { grid: GRID - BUMPER - 0.04, chute: { x: LOW_X, z: FIELD_CENTER_Z + 3.15 } }
 /** Chassis centre to the front edge of the grid, with the robot docked. */
-const grid = GRID - dock
+const grid = GRID - stops.grid
 /** Chassis centre to the front of the tray, with the robot at the shelf. */
 const tray = shelfReach - 0.117
 const shelfTop = 0.9477
@@ -50,7 +53,7 @@ export const goals: Record<Piece, Goals> = {
     hybrid: { x: grid + 0.205, y: 0.004, over: 0.004 },
     shelf: { x: shelfReach, y: shelfTop, over: shelfTop },
     single: {
-      x: chuteZ - chute.z,
+      x: chuteZ - stops.chute.z,
       y: chuteY,
       over: 0,
       tip: [-cos(CHUTE_PITCH * RAD), -sin(CHUTE_PITCH * RAD), 0],

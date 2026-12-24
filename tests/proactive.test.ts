@@ -76,8 +76,10 @@ function checkReach(p: Plan, name: 'Deploy' | 'Approach') {
     expect(load.tip).toBeGreaterThan(0.028)
   }
   expect(length).toBeCloseTo(distance, 4)
-  expect(opened).toBeGreaterThan(p.c.passage === 'station' ? 1.4 : 1.75)
-  expect(progress).toBeGreaterThan(0.2)
+  // At a wall the hand stays inside the bumper, and needs a third of a second.
+  if (name === 'Approach') expect(opened).toBeGreaterThan(0.9)
+  else expect(opened).toBeGreaterThan(p.c.passage === 'station' ? 1.4 : 1.75)
+  if (name !== 'Approach') expect(progress).toBeGreaterThan(0.2)
 }
 
 test('Auto opens several metres out and arrives ready to place', () => {
