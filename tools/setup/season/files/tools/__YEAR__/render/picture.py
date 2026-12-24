@@ -25,6 +25,8 @@ args = [a for a in args if not a.startswith("--")]
 MODE = args[0] if args else "studio"
 POSE = args[1] if len(args) > 1 else next(iter(D["poses"]), None)
 
+if not (ROOT / "output/__YEAR__/robot-full.glb").exists():
+    sys.exit("Run cad/robot.py first, without --quick: it makes the model this draws.")
 bpy.ops.wm.read_factory_settings(use_empty=True)
 s = bpy.context.scene
 

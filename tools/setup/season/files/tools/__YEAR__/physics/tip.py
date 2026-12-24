@@ -14,7 +14,10 @@ sys.path.insert(0, str(ROOT / "tools/__YEAR__/cad"))
 from kit import apply  # noqa: E402
 from pose import D, pose_transforms  # noqa: E402
 
-M = json.loads((ROOT / "output/__YEAR__/mass.json").read_text())["bodies"]
+WEIGHTS = ROOT / "output/__YEAR__/mass.json"
+if not WEIGHTS.exists():
+    sys.exit("Run cad/robot.py first: it writes the weights this needs.")
+M = json.loads(WEIGHTS.read_text())["bodies"]
 X, Y = (max(abs(w[i]) for w in D["chassis"]["wheel_centres"]) for i in (0, 1))
 TILES = 1.1  # g the carpet can give four swerve modules, about
 
