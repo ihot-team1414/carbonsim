@@ -2,7 +2,7 @@
 
 [App map](../architecture/app.md) · [Shared modules](../../shared/README.md) · [Robot contract](../../tools/2025/design.json) · [Design references](references.md)
 
-Atoll is a design study. No robot was built, and no 2025 robot was used as a reference. The simulator plays it on the official field with its joint limits, drivetrain and pose error. Points and cycle times come out of that motion. None is entered by hand.
+Atoll is a design study. No robot was built, and no 2025 robot was opened as a reference ([what an audit found](design.md#where-the-ideas-came-from)). The simulator plays it on the official field with its joint limits, drivetrain and pose error. Points and cycle times come out of that motion. None is entered by hand.
 
 ## Run it
 

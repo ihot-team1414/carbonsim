@@ -2,7 +2,7 @@
 
 [Simulator](simulator.md) · [Pre-2025 references](references.md) · [Robot contract](../../tools/2025/design.json) · [CAD source](../../tools/2025/cad)
 
-Atoll is a paper design. Nothing here has been built. It was derived from the 2025 manual, the official field CAD, 1414's 2023 and 2024 robots and other pre-2025 robots. No 2025 robot was used.
+Atoll is a paper design. Nothing here has been built. It was derived from the 2025 manual, the official field CAD, 1414's 2023 and 2024 robots and other pre-2025 robots. No 2025 robot was opened as a reference, but the design was not fully sealed off from them. See [where the ideas came from](#where-the-ideas-came-from).
 
 ![Atoll placing an L4 coral on the official field CAD](atoll.webp)
 
@@ -234,6 +234,14 @@ These are hand calculations with assumed loads. They are not a finite element st
 
 Kraken X44s, the MAXPlanetary, electronics and some WCP hardware are envelope models built from published sizes. Replace them with vendor CAD before trusting a bolt pattern. Wiring, rope, tensioners, ear springs and labels are not modelled.
 
+## Where the ideas came from
+
+A separate agent audited every session transcript on 2026-12-23.
+
+- No 2025 robot CAD, code, binder, video or build thread was opened.
+- While looking up older robots, a research helper was shown search summaries that mentioned 2025 robots about ten times, for example gear ratios and "differential wrist". One official field photo sheet had a small picture of a robot, probably the 2025 KitBot. None of those details appear in the design.
+- An AI designed this robot, and its training data probably includes the 2025 season. The elevator with a pivoting tool, and the four-coral auto, were written down before any source or calculation supported them. The overall layout, a floor intake feeding an arm that swings out to the side, resembles at least one real 2025 robot. Influence cannot be ruled out.
+
 ## Rebuild it
 
 ```sh
@@ -255,6 +263,21 @@ cd tools/2025/physics
 ../../../.venv/bin/python tip.py --publish        # tipping, and the height limits
 ../../../.venv/bin/python record.py               # the runs shown in the films
 cd ../../.. && blender -b -P tools/2025/render/pickup.py -- side && .venv/bin/python tools/2025/render/compose.py side
+```
+
+The reveal film is path-traced on [Modal](https://modal.com) GPUs. It replays two simulated matches and the recorded pickups, algae pull and cage latch on the full CAD. The opening close-ups, the run-up to the first pickup and the last shot are posed by hand. A full 4K render is 2,400 frames.
+
+```sh
+export REVEAL=/tmp/ihot-reveal && mkdir -p $REVEAL/runs && cp output/2025/runs/*.json $REVEAL/runs/
+bun tools/2025/match.ts --seed=3 --traffic=0 --json=$REVEAL/solo.json      # all of L3 and L4 filled
+bun tools/2025/match.ts --seed=4 --json=$REVEAL/traffic.json               # every scoring location in one match
+cd tools/2025/reveal
+blender -b -P build.py                            # field, robot, materials and lights in one scene
+blender -b -P film.py -- list                     # shots and frame numbers. `pick` and `signs` search for clear cameras
+uvx modal run cloud.py --mode test --frames 60,450 --res 960x540 --samples 32 --out look
+uvx modal run cloud.py --mode full --res 3840x2160 --samples 48 --thr 0.02 --chunk 40 --procs 2 --out final
+uv run --no-project --with numpy --with scipy --with numba python score.py $REVEAL/score.wav
+uv run --no-project --with pillow python cut.py $REVEAL/final $REVEAL/score.wav reveal.mp4 --codec=hevc
 ```
 
 `search.py` is how the roller positions were found. Dimensions live in [design.json](../../tools/2025/design.json) and at the top of each module. `output/` is ignored by Git, and so is vendor geometry.
