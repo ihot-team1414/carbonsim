@@ -1,0 +1,59 @@
+{
+  "note": "Files that may not go in this public repository. Keep them in cad-files beside it. setup.sh checks them and links them into place.",
+  "files": [
+    {
+      "file": "2025/A.step",
+      "to": "output/2025/cots/A.step",
+      "what": "SDS MK5n swerve module, layout A",
+      "source": "Swerve Drive Specialties CAD, converted from Parasolid",
+      "required": true,
+      "bytes": 7445874,
+      "sha256": "4afabbab42dd43455dfa0c70c7fabe5faea6c8cee3727cfe0ce9e54a5b8804b0"
+    },
+    {
+      "file": "2025/B.step",
+      "to": "output/2025/cots/B.step",
+      "what": "SDS MK5n swerve module, layout B",
+      "source": "Swerve Drive Specialties CAD, converted from Parasolid",
+      "required": true,
+      "bytes": 7411592,
+      "sha256": "fa4517038e907e03a7bdc810cb2946dfb7b88e27a647f5339ed0fea714924121"
+    },
+    {
+      "file": "2025/x60.brep",
+      "to": "output/2025/cots/x60.brep",
+      "what": "Kraken X60 motor solid",
+      "source": "tools/2025/cad/fetch.py, from 1414's 2024 assembly",
+      "required": true,
+      "bytes": 14854014,
+      "sha256": "f37242bae73f87f61bc0f5a888e8a971190fb746dbed23d839fa98f62e723a43"
+    },
+    {
+      "file": "2025/field.glb",
+      "to": "output/2025/cots/field.glb",
+      "what": "Official 2025 field, triangulated",
+      "source": "tools/2025/cad/step2glb.py, from FIRST field CAD FE-2025",
+      "required": true,
+      "bytes": 23112736,
+      "sha256": "9e9c9b78831e7f5bfa2838e578383a0b7ec2ec01130bd8535875d386c138e1ab"
+    },
+    {
+      "file": "references/1414 2023 robot.step",
+      "to": null,
+      "what": "1414's 2023 robot, design reference",
+      "source": "Team Onshape export",
+      "required": false,
+      "bytes": 63799208,
+      "sha256": "5468f073fedb0cbe8a1b619dfacd77d20a216018ea1ffc5751cd5a62587fc8b1"
+    },
+    {
+      "file": "references/1414 2024 robot.step",
+      "to": null,
+      "what": "1414's 2024 robot, design reference",
+      "source": "Team Onshape export",
+      "required": false,
+      "bytes": 101391759,
+      "sha256": "2ee91ed3ae6992106eab0ad5104afcba72a536544219d278661d21e92dca80b0"
+    }
+  ]
+}

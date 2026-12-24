@@ -13,7 +13,10 @@ from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parents[3]
 FRAMES, OUT, RUNS = ROOT / "output/2025/frames", ROOT / "output/2025/films", ROOT / "output/2025/runs"
-FONT = "/System/Library/Fonts/SFNS.ttf"
+sys.path.insert(0, str(ROOT / "tools"))
+from fonts import face
+
+FONT = "/System/Library/Fonts/SFNS.ttf" if Path("/System/Library/Fonts/SFNS.ttf").exists() else face()
 W, H = 1920, 1080
 
 

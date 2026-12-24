@@ -6,12 +6,13 @@ import os
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "render"))
+sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "render"), str(Path(__file__).resolve().parents[2])]
+from fonts import face
 from scene import *
 
 J, P = D["joints"], D["poses"]
 C = J["climber"]
-HERE = Path(os.environ.get("REVEAL", "/tmp/ihot-reveal"))
+HERE = Path(os.environ.get("REVEAL", ROOT / "output/2025/reveal"))
 
 
 def lerp(a, b, k):
@@ -177,7 +178,7 @@ def dress():
 
 
 
-FONT = str(Path.home() / "Library/Fonts/KMRWaldenburg-CondensedBold.ttf")
+FONT = face("CondensedBold")
 DIGIT = 4.0  # number height, in. R412 asks for 3.75 tall and a 0.5 stroke
 
 

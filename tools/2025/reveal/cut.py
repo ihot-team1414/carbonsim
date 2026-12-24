@@ -12,7 +12,11 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-HERE = Path(os.environ.get("REVEAL", "/tmp/ihot-reveal"))
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "tools"))
+from fonts import face
+
+HERE = Path(os.environ.get("REVEAL", ROOT / "output/2025/reveal"))
 a = [x for x in sys.argv[1:] if not x.startswith("--")]
 o = dict(x[2:].split("=") for x in sys.argv[1:] if x.startswith("--"))
 SRC, WAV, OUT = Path(a[0]), a[1], a[2]
@@ -21,13 +25,12 @@ K = W / 3840
 FPS = 30
 SHOTS = {q["name"]: q for q in json.loads((HERE / "shots.json").read_text())}
 TOTAL = max(q["start"] + q["frames"] for q in SHOTS.values())
-FONTS = Path.home() / "Library/Fonts"
 INK = (244, 246, 246)
 
 
 @lru_cache(None)
 def font(name, size):
-    return ImageFont.truetype(str(FONTS / f"KMRWaldenburg-{name}.ttf"), round(size * K))
+    return ImageFont.truetype(face(name), round(size * K))
 
 
 def at(name, off=0):

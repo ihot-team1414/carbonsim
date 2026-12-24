@@ -12,9 +12,9 @@ from pathlib import Path
 
 import modal
 
-H = os.environ.get("REVEAL", "/tmp/ihot-reveal")
 R = "/repo"
 ROOT = Path(__file__).resolve().parents[3] if modal.is_local() else Path(R)
+H = os.environ.get("REVEAL", str(ROOT / "output/2025/reveal"))
 DRV = "620.70.10"
 URL = "https://download.blender.org/release/Blender4.5/blender-4.5.3-linux-x64.tar.xz"
 image = (
@@ -35,6 +35,7 @@ if modal.is_local():
         image = image.add_local_file(f"{H}/{n}", f"/data/{n}")
     for n in ("speeds", "crooked", "driving", "handover", "slow", "algae", "latch"):
         image = image.add_local_file(ROOT / f"output/2025/runs/{n}.json", f"/data/runs/{n}.json")
+    image = image.add_local_file(ROOT / "tools/fonts.py", f"{R}/tools/fonts.py")
     for n in ("design.json", "render/scene.py", "render/rig.py", "reveal/look.py", "reveal/film.py"):
         image = image.add_local_file(ROOT / f"tools/2025/{n}", f"{R}/tools/2025/{n}")
 app = modal.App("atoll-reveal", image=image)

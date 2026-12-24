@@ -151,7 +151,7 @@ s.view_settings.look = "AgX - Medium High Contrast"
 n = s.world.node_tree
 bg, out = n.nodes["Background"], next(x for x in n.nodes if x.type == "OUTPUT_WORLD")
 env = n.nodes.new("ShaderNodeTexEnvironment")
-env.image = bpy.data.images.load("/Applications/Blender.app/Contents/Resources/4.5/datafiles/studiolights/world/interior.exr")
+env.image = bpy.data.images.load(str(Path(bpy.utils.resource_path("LOCAL")) / "datafiles/studiolights/world/interior.exr"))
 room, lp, mx = n.nodes.new("ShaderNodeBackground"), n.nodes.new("ShaderNodeLightPath"), n.nodes.new("ShaderNodeMixShader")
 room.name = "room"
 bg.name = "dark"
