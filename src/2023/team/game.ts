@@ -1,18 +1,23 @@
 import type { RobotSpec } from '../../../shared/robot'
-import { RigidWorld, type SavedWorld } from '../../../shared/physics/rigid'
+import {
+  Simulation,
+  type Knock,
+  type RigidRobot,
+  type SavedSimulation,
+} from '../../../shared/physics/rigid'
 import { rotate } from '../../../shared/physics/rigid/math'
-import { brace, DriveWorld, stop, swerve, type Body, type Twist } from '../../../shared/physics'
+import { stop, swerve, type Body, type Twist } from '../../../shared/physics'
 import type { Point } from '../../../shared/planning'
 import { Docking, docked, endgame, returnTime } from './balance'
 import { ZebraPilot } from './zebraPilot'
-import { homeLane, route } from './routes'
+import { homeLane, roomToTurn, route, straight } from './routes'
 import { FIELD_CENTER_X as center, FIELD_CENTER_Z, GRID, HIGH_X, stations } from '../fieldLayout'
-import { stationTilts, levelLimit, terrainPose } from '../terrain'
+import { levelLimit } from '../terrain'
 import { STEP, clamp, type Piece, type Pose } from '../kinematics'
 import { Grid, matches, nodeInfo } from './grid'
-import { chargedUp, stationPoses } from '../pieces'
+import { chargedUp, linkages, stationJoint } from '../pieces'
 import { Board, HumanPlayers, preload, stage, standing } from '../pieces/play'
-import { carryPose, rigged, technique, usualHold } from '../pieces/technique'
+import { carryPose, technique, usualHold } from '../pieces/technique'
 import { alliances } from '../pieces/field'
 import { lineup } from '../robots/lineup'
 import { bit, Operator, type DriverInput } from './controls'
@@ -50,7 +55,7 @@ import { DrivePlan } from './strategy'
 import type { OldPiece } from './recording'
 export { side, reflect, dock } from './alignment'
 import { stationRequest, stationContact } from './crossing'
-import { bumperMaterial, bumperRebound, grade, teamDrive, teamLimits as limits } from './drivetrain'
+import { kit, teamDrive, teamLimits as limits } from './drivetrain'
 export { bumperRebound } from './drivetrain'
 
 export const duration = 135
@@ -63,6 +68,11 @@ export type Robot = Body & {
   design: string
   /** Its driven joints as they are, in the order of the description's poses. */
   joints: number[]
+  /** Height of its origin and how it leans. Recordings from before robots could
+   *  tip leave these out. */
+  y?: number
+  pitch?: number
+  roll?: number
   /** Carbon's arm in degrees and base, from a recording of version 1. */
   q?: Pose
   task: Task
@@ -212,6 +222,7 @@ type Control = {
   manned: boolean
   /** Since when the wheels have been working on a piece. */
   biting?: number
+  blows: { robot: Blow; wall: Blow }
   shot?: Shot
   /** Times the piece in the hand has stayed there when it should have left. */
   wedged?: number
@@ -244,26 +255,56 @@ const settle = 0.6 // s for the wheels to take hold of a preload, before kickoff
 // Pose of each robot at kickoff, in front of these nodes.
 const startNodes = [8, 4, 0, 0, 4, 8]
 
-let empty: SavedWorld | undefined
+const equipment = { ...chargedUp, linkages, walls: field, portableMath: true }
+let empty: SavedSimulation | undefined
 /** A field with the staged pieces on it. Building one takes far longer than
  *  copying it, and a server opens rooms while others play. */
-function openWorld() {
+function openField() {
   if (!empty) {
-    const world = new RigidWorld(chargedUp)
-    stage(world)
-    world.advance(0.5)
-    empty = world.save()
-    world.free()
+    const sim = new Simulation(equipment)
+    stage(sim.world)
+    for (let t = 0; t < 0.5; t += sim.world.dt) sim.step([])
+    empty = sim.save()
+    sim.free()
   }
-  return new RigidWorld(chargedUp, empty)
+  return new Simulation(equipment, empty)
 }
+
+/** One knock against a wall or a robot, added up while the bumper gives way. */
+class Blow {
+  private began = -1
+  private last = -1
+  private hardest = 0
+  private dv = 0
+  private told = true
+  /** Takes the speed that contact took off a robot in this tick. Returns how hard the
+   *  knock was, m/s, once: when the bumper is pressed in the furthest and the robot has
+   *  stopped. Leaning on something is none, however hard the wheels push. */
+  feel(now: number, dv: number) {
+    if (now - this.last > 0.06) {
+      this.began = now
+      this.hardest = this.dv = 0
+      this.told = false
+    }
+    this.last = now
+    this.dv += dv
+    const since = now - this.began
+    const over = dv < this.hardest || since > 0.06
+    this.hardest = max(this.hardest, dv)
+    if (this.told || !over) return 0
+    this.told = true
+    return this.dv - lean * since
+  }
+}
+const lean = 11 // m/s² that the tyres can push with
 
 export class TeamGame {
   readonly plays: ScoredPiece[] = []
   readonly losses: LostPiece[] = []
   readonly robots: Robot[]
   /** Every piece of the match, from kickoff to the horn. */
-  readonly world = openWorld()
+  private readonly simulation = openField()
+  readonly world = this.simulation.world
   readonly players: HumanPlayers
   readonly boards: Board[]
   grids = [new Grid(), new Grid()]
@@ -282,24 +323,10 @@ export class TeamGame {
   >()
   private control: Control[]
   private preloads: (number | undefined)[] = []
-  private drive = new DriveWorld(field, limits, teamDrive, {
-    rebound: bumperRebound,
-    material: bumperMaterial,
-    grade: (b) => grade(b, this.tilts),
-    wallHit: (i, dv) => this.impact(i, dv, true),
-    wallScrape: (i, slip, dv) => {
-      const b = this.robots[i]
-      const strength = min(1, slip / 3.6) * min(1, Math.sqrt(dv / 0.035))
-      if (strength < 0.045) return
-      // Keep the strongest sample in this tick for slower network snapshots.
-      if (b.scrape?.time !== this.time || strength > b.scrape.strength)
-        b.scrape = { time: this.time, strength }
-    },
-  })
 
   /** One design for each slot. Dispose of the game when it is over. */
   constructor(designs: readonly RobotSpec[] = lineup()) {
-    this.robots = designs.map((design, i) => this.setUp(rigged(design), i))
+    this.robots = designs.map((design, i) => this.setUp(kit(design), i))
     this.control = this.robots.map((b, i) => ({
       zebra: new ZebraPilot(i),
       plan: new DrivePlan(),
@@ -324,16 +351,31 @@ export class TeamGame {
       stall: 0,
       escape: 0,
       avoid: new Map(),
+      blows: { robot: new Blow(), wall: new Blow() },
     }))
     this.players = new HumanPlayers(this.world, defaultPlayers)
     this.boards = alliances.map((name) => new Board(this.world, name))
-    this.world.advance(settle)
+    this.wait(settle)
     this.robots.forEach((_, i) => this.checkPreload(i))
     this.look()
   }
   /** WebAssembly memory is not garbage collected. Call this when it is over. */
   dispose() {
-    this.world.free()
+    this.simulation.free()
+  }
+  /** Let the wheels and motors settle while everyone stands still. */
+  private wait(seconds: number) {
+    const { world } = this
+    const requests = world.robots.map(() => stop)
+    for (let t = 0; t < seconds; t += world.dt) this.simulation.step(requests)
+    this.robots.forEach((_, i) => this.follow(i))
+  }
+  /** Read back where the physics put a robot. */
+  private follow(i: number) {
+    const b = this.robots[i]
+    const { x, z, yaw, vx, vz, omega } = this.simulation.bodies[i]
+    const { y = 0, pitch = 0, roll = 0 } = this.world.robots[i].chassis
+    Object.assign(b, { x, z, yaw, vx, vz, omega, y, pitch, roll })
   }
 
   // Robots -----------------------------------------------------------------
@@ -357,11 +399,12 @@ export class TeamGame {
   }
   private setUp(spec: RobotSpec, i: number): Robot {
     const { piece, x, z, yaw } = this.start(spec, i)
-    const { world } = this
+    const { world, simulation } = this
     const pose = carryPose(spec, piece)
+    const at = { x, z, yaw }
     const rigid = world.robots[i]
-      ? world.swapRobot(i, spec, pose, { x, z, yaw })
-      : world.addRobot(spec, { x, z, yaw }, pose)
+      ? simulation.replaceRobot(i, spec, at, pose)
+      : simulation.addRobot(spec, at, pose)
     this.preloads[i] = preload(world, rigid, piece, usualHold(spec, piece))
     return {
       ...stop,
@@ -394,7 +437,7 @@ export class TeamGame {
   /** Put another robot in a slot. Before kickoff it starts over with its own
    *  preload. During play it waits until the hand is empty. */
   recast(i: number, design: RobotSpec) {
-    const spec = rigged(design),
+    const spec = kit(design),
       c = this.control[i]
     c.next = undefined
     if (spec.id === this.robots[i].design) return
@@ -406,7 +449,7 @@ export class TeamGame {
     Object.assign(this.robots[i], this.setUp(spec, i))
     c.hand = new Hand(this.world.robots[i], this.robots[i].mode)
     c.had = undefined
-    this.world.advance(settle)
+    this.wait(settle)
     this.checkPreload(i)
   }
   private swap(i: number) {
@@ -415,7 +458,7 @@ export class TeamGame {
       spec = c.next!
     c.next = undefined
     const { x, z, yaw } = b
-    const rigid = this.world.swapRobot(i, spec, 'stow', { x, z, yaw, ...this.ride(b) })
+    const rigid = this.simulation.replaceRobot(i, spec, { x, z, yaw })
     c.hand = new Hand(rigid, b.mode)
     b.design = spec.id
     b.half = spec.half
@@ -428,12 +471,12 @@ export class TeamGame {
       c = this.control[i]
     const spec = this.world.robots[i].spec
     if (c.had !== undefined) this.world.remove(c.had)
-    const rigid = this.world.swapRobot(i, spec, load ? carryPose(spec, load) : 'stow', at)
+    const rigid = this.simulation.replaceRobot(i, spec, at, load ? carryPose(spec, load) : 'stow')
     Object.assign(b, stop, at, { held: load ?? null, task: 'stow', status: 'Stowed' })
     if (load) {
       preload(this.world, rigid, load, usualHold(spec, load))
       b.mode = load
-      this.world.advance(settle)
+      this.wait(settle)
     }
     c.hand = new Hand(rigid, b.mode)
     c.had = c.hand.held?.id
@@ -441,12 +484,6 @@ export class TeamGame {
     c.committed = false
     this.look()
   }
-  /** How the chassis sits on whatever is under its wheels. */
-  private ride({ x, z, yaw }: Robot) {
-    const { height, pitch, roll } = terrainPose(x, z, yaw, this.tilts)
-    return { y: height, pitch, roll }
-  }
-
   // The control frame changes when the driver zeroes heading.
   driverHeading(i: number) {
     return this.control[i].heading
@@ -1054,7 +1091,7 @@ export class TeamGame {
     const back = g.how.reach + runFor(g, gridRun(false))
     const stage = { x: g.at.x - back * cos(g.heading), z: g.at.z - back * sin(g.heading) }
     const targetDistance = hypot(stage.x - b.x, stage.z - b.z)
-    if (c.committed || targetDistance < 0.5) {
+    if (c.committed || (targetDistance < 0.5 && straight(b, stage))) {
       const trimmed = this.trimmed(i, g)
       const ready = c.hand.task === g.task && c.hand.ready
       const run = approach(b, trimmed, c.committed, ready, false, gridRun(false))
@@ -1146,10 +1183,15 @@ export class TeamGame {
       vz -= push * (dz - turn * dx)
     }
     const speed = c.practice ? pace : 1
+    // In a narrow lane its corners would catch on the sides. Go through square, and
+    // turn round where there is room.
+    const ahead = 0.4 * speed
+    const open = roomToTurn(b, b.x, b.z) && roomToTurn(b, b.x + vx * ahead, b.z + vz * ahead)
+    const yaw = open ? g.yaw : Math.round(b.yaw / (PI / 2)) * (PI / 2)
     return {
       vx: vx * speed,
       vz: vz * speed,
-      omega: clamp(delta(g.yaw - b.yaw) * 5, -3, 3) * (c.practice ? 0.75 : 1),
+      omega: clamp(delta(yaw - b.yaw) * 5, -3, 3) * (c.practice ? 0.75 : 1),
     }
   }
   // Share the target between the coach, wrist and terminal drive controller.
@@ -1306,7 +1348,13 @@ export class TeamGame {
     b.mass = hand.spec.mass + (b.held ? chargedUp.pieces[b.held].mass : 0)
     if (seat.driver?.zero) c.heading = b.yaw
     const team = Math.floor(i / 3)
-    const docking = this.docking[team].drive(i, this.robots, this.time, this.tilts[team])
+    const docking = this.docking[team].drive(
+      i,
+      this.robots,
+      this.time,
+      this.tilts[team],
+      this.floor,
+    )
     if (docking || b.docking) {
       c.assist = c.goal = c.retreat = undefined
       c.aligning = c.committed = false
@@ -1390,6 +1438,8 @@ export class TeamGame {
   step(dt: number, seats: readonly Crew[]) {
     dt = min(duration - this.time, dt)
     if (dt <= 0) return
+    const { rate } = this.world
+    const due = Math.round((this.time + dt) * rate) - Math.round(this.time * rate)
     this.time += dt
     const left = duration - this.time
     this.docking.forEach((controller, team) => {
@@ -1397,6 +1447,8 @@ export class TeamGame {
         .map((n) => team * 3 + n)
         .filter((i) => {
           const driver = seats[i]?.driver
+          // Nobody drives up a ramp lying on its side.
+          if (cos(this.robots[i].pitch ?? 0) * cos(this.robots[i].roll ?? 0) < 0.6) return false
           if (!driver)
             return (
               left <= returnTime ||
@@ -1406,6 +1458,7 @@ export class TeamGame {
           return left <= endgame && driver.balance && !driver.lock && !driver.zero
         })
       controller.update(members, this.robots)
+      controller.watch(this.robots, this.time, left, this.tilts[team])
     })
     this.control.forEach((c, i) => {
       if (c.next && !c.hand.exit && !c.hand.held && c.hand.task === 'stow' && c.hand.ready)
@@ -1426,22 +1479,21 @@ export class TeamGame {
       }
       return { contact, speed: hypot(b.vx, b.vz) }
     })
-    this.drive.step(this.robots, requests, dt, (i, j, hit) => {
-      this.impact(i, hit.impulse / this.robots[i].mass)
-      this.impact(j, hit.impulse / this.robots[j].mass)
-    })
-    const tilts = stationTilts(this.robots)
-    alliances.forEach((name, team) => {
-      if (tilts[team] === this.tilts[team]) return
-      for (const { id, pose } of stationPoses(name, tilts[team])) this.world.move(id, pose)
-    })
-    this.tilts = tilts
+    this.players.step()
+    const { world, simulation } = this
+    // The physics ticks twice for each frame of the game.
+    const knocks: Knock[] = []
+    for (let k = 0; k < due; k++) {
+      simulation.step(requests)
+      knocks.push(...world.knocks)
+      world.robots.forEach((robot, i) => this.bump(i, robot))
+    }
+    this.tilts = alliances.map((name) => world.joints.get(stationJoint(name))!.state.position)
     this.robots.forEach((b, i) => {
+      this.follow(i)
       const prior = before[i]
       const contact = stationContact(b, this.tilts)
       b.onStation = !!contact
-      const { x, z, yaw } = b
-      this.world.robots[i].drive({ x, z, yaw, ...this.ride(b) })
       // The ramp foot, pivot and landing are distinct transients. Use the
       // incoming speed for the first hit, before the wheels have braked.
       const pivot = contact && prior.contact && contact.end !== prior.contact.end
@@ -1450,24 +1502,39 @@ export class TeamGame {
       if (speed < 0.22 || (b.stationHit && this.time - b.stationHit.time < 0.2)) return
       b.stationHit = { time: this.time, strength: min(1, (pivot ? 0.42 : 0.24) + speed / 5) }
     })
-    this.players.step()
-    this.world.advance(dt)
-    this.robots.forEach((b, i) => this.brace(b, i, dt))
-    this.hear()
+    this.hear(knocks)
     this.robots.forEach((_, i) => this.feel(i))
     // A piece has to lie still for a quarter of a second to count, so there is no
     // hurry to notice. The horn waits for nobody, and a piece that leaves takes its
     // points along at once.
-    const due = ++this.ticks % 3 === 0 || this.time >= duration
-    if (due || this.boards.some((b) => b.strayed)) this.score()
+    const look = ++this.ticks % 3 === 0 || this.time >= duration
+    if (look || this.boards.some((b) => b.strayed)) this.score()
     this.look()
   }
-  /** An arm that is up against something holds the chassis back. */
-  private brace(b: Robot, i: number, dt: number) {
-    const robot = this.world.robots[i]
-    for (const { other, speed } of robot.clashes)
-      if (other.id !== 'carpet') this.impact(i, speed, true)
-    if (robot.shove) brace(b, robot.shove, dt)
+  /** Turn what the robot ran into this tick into something to feel and hear. */
+  private bump(i: number, { clashes }: RigidRobot) {
+    const b = this.robots[i],
+      { blows } = this.control[i]
+    let robot = 0,
+      wall = 0,
+      slip = 0
+    for (const { other, normal, impulse = 0 } of clashes) {
+      if (other.type === 'robot' && other.id !== i) robot += impulse
+      // The floor and the ramps carry it all the time.
+      if (other.type !== 'fixture' || abs(normal[1]) > 0.6) continue
+      wall += impulse
+      slip = max(slip, abs(b.vz * normal[0] - b.vx * normal[2]))
+    }
+    const now = this.world.time
+    if (robot) this.impact(i, blows.robot.feel(now, robot / b.mass))
+    if (!wall) return
+    const dv = wall / b.mass
+    this.impact(i, blows.wall.feel(now, dv), true)
+    const strength = min(1, slip / 3.6) * min(1, Math.sqrt(dv / 0.035))
+    if (strength < 0.045) return
+    // Keep the strongest sample in this frame for slower network snapshots.
+    if (b.scrape?.time !== this.time || strength > b.scrape.strength)
+      b.scrape = { time: this.time, strength }
   }
   /** Tell the player at each chute when a cone is wanted, and when the hand is
    *  there to take it. */
@@ -1495,8 +1562,8 @@ export class TeamGame {
     })
   }
   /** Pieces that hit a robot hard enough to notice. */
-  private hear() {
-    for (const { piece, other, impulse, fresh } of this.world.knocks) {
+  private hear(knocks: readonly Knock[]) {
+    for (const { piece, other, impulse, fresh } of knocks) {
       if (other.type !== 'robot') continue
       const held = this.world.get(piece)?.holder
       if (held !== undefined) continue
@@ -1646,7 +1713,7 @@ export class TeamGame {
   private advice?: { key: string; time: number; coach: ReturnType<typeof coachGrid>[] }
   // Sampling the recording must never advance the crew's decision state.
   frame(updateCoach = true): Frame {
-    const tilts = stationTilts(this.robots)
+    const { tilts } = this
     const scores = this.grids.map((g, i) => {
       let points = g.points
       if (this.time >= duration) {

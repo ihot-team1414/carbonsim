@@ -7,6 +7,7 @@ import { grip, RAD } from '../src/2023/kinematics'
 import { coast, covers, throwFor, tossFor, type Seen } from '../src/2023/rollouts'
 import { throwClear } from '../src/2023/search'
 import { PieceField, slice } from '../src/2023/pieceField'
+import { stop } from '../src/2023/physics'
 
 const { abs, hypot, max, min } = Math
 const half = grip('cube')
@@ -137,14 +138,13 @@ test('a seed reuses one solved flight and gives the same one after it was forgot
 test('on an empty field a real throw does what the robot expected, to the bit', () => {
   for (const seed of [1, 7, 23]) {
     const flight = throwFor(seed)
-    const field = new PieceField({ staged: false })
-    const away = { x: -2, z: -2, yaw: 0 }
-    const idle = { own: away, q: [106, -157, 142.5, -2, -2] as never, wheels: 'stop' as const }
-    field.step({ ...idle, peers: [], toss: tossFor(seed) })
-    while (!field.tape.events.length) field.step({ ...idle, peers: [] })
+    const field = new PieceField({ staged: false, own: { at: { x: -2, z: -2, yaw: 0 } } })
+    const idle = { drive: stop, wheels: 'stop' as const }
+    field.step({ ...idle, toss: tossFor(seed) })
+    while (!field.tape.events.length) field.step(idle)
     const [{ time, piece }] = field.tape.events
     for (let t = 0; t < flight.duration - slice; t += slice) {
-      field.step({ ...idle, peers: [] })
+      field.step(idle)
     }
     for (const t of [0.1, flight.impact, flight.impact + 0.4, flight.duration - 0.1]) {
       const real = field.tape.track.piece(piece, time + t)!

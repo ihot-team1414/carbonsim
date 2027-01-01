@@ -1,0 +1,963 @@
+/* A live arena lies under both the launch screen and the broadcast controls. */
+.matchPage {
+  --highlight: #ffda38;
+  --glass: rgb(12 16 22 / 90%);
+  --margin: max(18px, 2vw);
+  --gutter: max(28px, 5.4vw);
+  --topInset: max(var(--margin), env(safe-area-inset-top));
+  --bottomInset: max(var(--margin), env(safe-area-inset-bottom));
+  background: #0b0e12;
+  color: #fbfbfa;
+  font-family: Inter, system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  -webkit-user-select: none;
+  isolation: isolate;
+}
+.matchPage button,
+.matchPage a {
+  -webkit-tap-highlight-color: transparent;
+}
+.matchPage :is(a, button):focus-visible {
+  outline-color: var(--highlight);
+}
+.arenaView,
+.matchStart,
+.matchHud,
+.fieldLoad {
+  position: absolute;
+  inset: 0;
+}
+.arenaView canvas.world {
+  width: 100%;
+  height: 100%;
+}
+.matchPage .icon {
+  width: 18px;
+  height: 18px;
+}
+.fieldLoad,
+.matchStart {
+  padding: max(30px, env(safe-area-inset-top)) var(--gutter) max(32px, env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+.fieldLoad {
+  justify-content: center;
+  background: #0b0e12;
+  gap: 18px;
+}
+.fieldLoad p {
+  color: #bcc2ca;
+}
+.fieldLoad button {
+  align-self: flex-start;
+  background: var(--raised);
+  padding: 10px 22px;
+}
+.matchStart {
+  background:
+    linear-gradient(90deg, #05080bf2, #090d13bd 29%, #090d130d 62%, transparent 80%),
+    linear-gradient(180deg, #0009, transparent 20%, transparent 72%, #000a);
+}
+.matchStart > header,
+.matchStart nav,
+.matchBrand,
+.matchEdition,
+.matchSetup,
+.matchStart > footer,
+.playChoices {
+  display: flex;
+  align-items: center;
+}
+.matchStart > header {
+  justify-content: space-between;
+  gap: 14px;
+}
+.matchBrand {
+  gap: 10px;
+}
+.matchBrand b {
+  font-size: 28px;
+  font-weight: 860;
+  letter-spacing: -0.08em;
+  font-style: italic;
+  line-height: 1;
+}
+.matchBrand span {
+  font-size: 15px;
+  font-weight: 540;
+  letter-spacing: -0.025em;
+}
+.matchStart nav {
+  gap: clamp(18px, 3vw, 40px);
+}
+.matchStart nav :is(a, button) {
+  color: #fffffff0;
+  font-size: 15px;
+  text-decoration: none;
+  font-weight: 530;
+  letter-spacing: -0.02em;
+  text-shadow: 0 1px 9px #000;
+}
+.matchStart nav .icon {
+  width: 13px;
+  height: 13px;
+}
+.matchStart nav :is(a, button):hover {
+  color: var(--highlight);
+}
+.matchTitle {
+  margin-block: auto;
+  padding-block: 44px;
+  width: min(55%, 740px);
+}
+.matchEdition {
+  color: var(--highlight);
+  gap: 13px;
+  font-size: clamp(15px, 1.35vw, 21px);
+  font-weight: 660;
+  letter-spacing: 0.015em;
+}
+.matchEdition i {
+  width: 37px;
+  height: 3px;
+  background: currentColor;
+}
+.matchPage h1 {
+  font-weight: 670;
+  font-size: clamp(68px, 8.45vw, 146px);
+  letter-spacing: -0.076em;
+  line-height: 0.96;
+  margin: 18px 0 24px -0.052em;
+  text-wrap: balance;
+}
+.matchPage h1[data-long='true'] {
+  font-size: clamp(54px, 6.75vw, 118px);
+}
+.matchTitle > p {
+  font-size: clamp(16px, 1.45vw, 22px);
+  letter-spacing: -0.023em;
+  line-height: 1.42;
+  max-width: 25em;
+  color: #e1e4e9;
+  text-wrap: pretty;
+}
+.playChoices {
+  margin-top: clamp(24px, 5vh, 50px);
+  gap: 10px;
+}
+.playChoices button {
+  font-size: 17px;
+  font-weight: 590;
+  letter-spacing: -0.035em;
+  height: 55px;
+  padding: 0 23px;
+  border-radius: 5px;
+  gap: 12px;
+}
+.playChoices .startDrive {
+  background: var(--highlight);
+  color: #0a0e11;
+  gap: 24px;
+}
+.playChoices .startDrive:hover:enabled {
+  background: #fff;
+  color: #0a0e11;
+}
+.playChoices .startWatch {
+  background: #212730ce;
+  border: 1px solid #ffffff2b;
+  color: white;
+}
+.playChoices .startWatch:hover:enabled {
+  background: #414951;
+}
+.playChoices .startWatch .icon {
+  width: 14px;
+}
+.matchSetup {
+  margin-top: 23px;
+  gap: 26px;
+  color: #c6ccd3;
+  font-weight: 480;
+}
+.matchSetup label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.matchSetup input {
+  font-variant-numeric: tabular-nums;
+  width: calc(10ch + 12px);
+  border: 0;
+  padding: 4px;
+  background: transparent;
+  color: white;
+  font-weight: 550;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.matchSetup input:is(:hover, :focus-visible) {
+  background: #ffffff1f;
+}
+.matchSetup .openGuide:hover:enabled {
+  background: transparent;
+}
+.matchSetup .openGuide .icon {
+  width: 20px;
+  height: 20px;
+}
+.matchStart > footer {
+  font-size: 14px;
+  font-weight: 450;
+  color: #c4c9cc;
+  gap: 13px;
+}
+.matchStart > footer i {
+  background: #909aa2;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+}
+.matchHud {
+  pointer-events: none;
+}
+.matchHud :is(button, select, input, dialog),
+.transport,
+.driverPoses,
+.fieldTouch > * {
+  pointer-events: auto;
+}
+.matchHud > * {
+  position: absolute;
+}
+.matchHud :is(button, select) {
+  height: 40px;
+  padding: 0 12px;
+  font-size: 14px;
+  letter-spacing: -0.02em;
+}
+.matchHud :is(button, select):hover:enabled {
+  background-color: #41434b;
+}
+.backToGame,
+.matchTools,
+.transport,
+.driverReadout,
+.driverPoses,
+.matchHud .finishMatch,
+.timeMode button {
+  background: var(--glass);
+  box-shadow: 0 2px 10px #0002;
+  border-radius: 5px;
+}
+.backToGame {
+  left: var(--margin);
+  top: var(--topInset);
+}
+.matchTools,
+.transport,
+.driverPoses {
+  display: flex;
+  align-items: center;
+}
+.matchTools {
+  right: var(--margin);
+  top: var(--topInset);
+}
+.matchTools .openGuide span {
+  display: none;
+}
+.scoreStrip {
+  top: var(--topInset);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 2px;
+  text-align: center;
+  border-radius: 5px;
+  overflow: hidden;
+  box-shadow: 0 2px 14px #0003;
+}
+.scoreStrip output,
+.scoreStrip > div {
+  display: grid;
+  align-content: center;
+  height: 60px;
+  width: clamp(72px, 7vw, 112px);
+  font-size: 31px;
+  line-height: 1;
+  letter-spacing: -0.05em;
+  font-weight: 650;
+}
+.scoreStrip .blueScore {
+  background: #175bec;
+}
+.scoreStrip .redScore {
+  background: #d92538;
+}
+.scoreStrip > div {
+  background: #0b0d11;
+  width: 125px;
+  gap: 4px;
+}
+.scoreStrip time {
+  font-size: 23px;
+  font-weight: 590;
+  letter-spacing: -0.04em;
+}
+.scoreStrip small {
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: #c4c9d2;
+}
+.timeMode {
+  top: calc(var(--topInset) + 68px);
+  left: 50%;
+  transform: translateX(-50%);
+}
+.timeMode button {
+  font-size: 13px;
+  height: 34px;
+}
+.driverReadout {
+  bottom: calc(var(--bottomInset) + 52px);
+  left: var(--margin);
+  width: fit-content;
+  max-width: min(420px, 45vw);
+  padding: 12px 16px;
+  line-height: 1.35;
+}
+.driverReadout small {
+  font-size: 13px;
+  font-weight: 520;
+}
+.driverReadout small span {
+  margin-left: 5px;
+  color: #92bffd;
+}
+.driverReadout strong {
+  display: block;
+  font-size: 17px;
+  letter-spacing: -0.034em;
+  margin-top: 4px;
+}
+.driverReadout div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 14px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: #b7bcca;
+}
+.driverReadout b {
+  color: #f7f7fa;
+}
+.driverPoses {
+  right: var(--margin);
+  bottom: var(--bottomInset);
+  display: grid;
+  grid-template-columns: repeat(3, auto);
+}
+.driverPoses button {
+  justify-content: flex-start;
+  padding-inline: 9px;
+  font-size: 13px;
+  text-transform: capitalize;
+}
+.driverPoses button[aria-pressed='true'] {
+  background: #284976;
+}
+.matchPage kbd {
+  display: inline-grid;
+  place-content: center;
+  height: 21px;
+  width: 20px;
+  background: #ffffff20;
+  border-radius: 3px;
+  font:
+    500 12px/1 Inter,
+    sans-serif;
+}
+.transport {
+  left: var(--margin);
+  bottom: var(--bottomInset);
+  gap: 3px;
+}
+.transport time {
+  font-size: 13px;
+  font-weight: 500;
+  padding-right: 7px;
+}
+.transport select {
+  border: 0;
+  background: transparent;
+  font: inherit;
+  padding-inline: 5px 0;
+  cursor: pointer;
+}
+.transport option {
+  background: #141921;
+}
+.transport .goLive {
+  padding-inline: 5px;
+  font-size: 12px;
+  color: var(--highlight);
+}
+.transport input[type='range'] {
+  appearance: none;
+  width: clamp(95px, 19vw, 290px);
+  height: 32px;
+  margin: 0 7px 0 0;
+  border: 0;
+  border-radius: 0;
+  cursor: pointer;
+  background: linear-gradient(90deg, #f7f8fa var(--seen), #ffffff47 var(--seen)) center / 100% 3px
+    no-repeat;
+}
+.transport input::-webkit-slider-thumb {
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: white;
+}
+.transport input::-moz-range-thumb {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: white;
+}
+.matchHud .finishMatch {
+  bottom: var(--bottomInset);
+  right: var(--margin);
+}
+.matchHud .matchResult {
+  inset: 0;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  background: radial-gradient(ellipse, #080b10f2, #080b10a6 41%, #04070d18 80%);
+  z-index: -1;
+}
+.matchHud:has(.matchResult) {
+  isolation: isolate;
+}
+.matchResult .matchEdition {
+  font-size: 16px;
+}
+.matchResult h2 {
+  margin-block: 6px;
+  font-size: clamp(42px, 5vw, 75px);
+  letter-spacing: -0.065em;
+  font-weight: 600;
+}
+.finalNumbers {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  font-size: clamp(48px, 6vw, 85px);
+  letter-spacing: -0.055em;
+  line-height: 1;
+}
+.finalNumbers b:first-child {
+  color: #92baff;
+}
+.finalNumbers b:last-child {
+  color: #ff8895;
+}
+.matchResult .playChoices button {
+  height: 46px;
+  padding-inline: 20px;
+  font-size: 16px;
+}
+.matchPage .matchGuide {
+  position: fixed;
+  margin: auto;
+  padding: 0;
+  width: min(490px, calc(100vw - 32px));
+  max-height: calc(100dvh - 40px);
+  border: 0;
+  border-radius: 6px;
+  box-shadow: var(--lift);
+  color: var(--ink);
+  background: #13171e;
+  overflow: auto;
+}
+.matchGuide::backdrop {
+  background: #060608a1;
+  backdrop-filter: blur(8px);
+}
+.matchGuide section {
+  padding: 24px;
+}
+.matchGuide header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.matchGuide header button {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+}
+.matchGuide h2 {
+  font-size: 25px;
+  font-weight: 560;
+}
+.matchGuide p {
+  color: #bfc6cf;
+  line-height: 1.5;
+  font-weight: 420;
+  font-size: 14px;
+  margin-top: 12px;
+  max-width: none;
+}
+.matchGuide dl {
+  display: grid;
+  grid-template-columns: 72px 1fr;
+  font-size: 14px;
+  gap: 11px 10px;
+  margin: 22px 0;
+}
+.matchGuide dt {
+  font-weight: 580;
+  color: var(--highlight);
+}
+.matchGuide dd {
+  margin: 0;
+}
+.guidePoses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px 16px;
+  padding: 15px 0;
+  border-block: 1px solid #ffffff21;
+}
+.guidePoses span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-transform: capitalize;
+}
+.fieldTouch,
+.matchHud .compactPose {
+  display: none;
+}
+
+@media (max-width: 980px) {
+  .matchPage {
+    --margin: 14px;
+  }
+  .matchTitle {
+    width: 62%;
+  }
+  .playChoices button {
+    font-size: 15px;
+    height: 49px;
+    padding-inline: 16px;
+  }
+  .playChoices .startDrive {
+    gap: 15px;
+  }
+  .matchHud :is(button, select) {
+    padding-inline: 10px;
+  }
+  .matchTools > button > span {
+    display: none;
+  }
+  .driverPoses button {
+    font-size: 12px;
+    padding: 0 6px;
+  }
+  .driverPoses kbd {
+    font-size: 11px;
+    width: 15px;
+  }
+  .driverReadout {
+    max-width: 44vw;
+  }
+  .transport input[type='range'] {
+    width: 16vw;
+  }
+}
+@media (max-width: 755px) {
+  .backToGame span,
+  .matchTools button[aria-label='Recenter'],
+  .driverPoses kbd {
+    display: none;
+  }
+  .matchTools > button,
+  .matchHud .backToGame {
+    height: 36px;
+    width: 36px;
+    padding: 0;
+  }
+  .scoreStrip output,
+  .scoreStrip > div {
+    height: 45px;
+    font-size: 23px;
+    width: 56px;
+  }
+  .scoreStrip > div {
+    width: 110px;
+    gap: 1px;
+  }
+  .scoreStrip small {
+    font-size: 11px;
+  }
+  .scoreStrip time {
+    font-size: 19px;
+  }
+  .timeMode {
+    top: calc(var(--topInset) + 51px);
+  }
+  .driverReadout {
+    padding: 8px 10px;
+  }
+  .driverReadout strong {
+    font-size: 14px;
+  }
+  .driverReadout div {
+    gap: 2px 10px;
+    font-size: 11px;
+  }
+  .driverPoses button {
+    height: 35px;
+    justify-content: center;
+  }
+  .matchGuide section {
+    padding: 18px;
+  }
+  .transport {
+    gap: 0;
+  }
+}
+@media (max-aspect-ratio: 88/100) {
+  .matchPage {
+    --gutter: clamp(20px, 6vw, 60px);
+  }
+  .matchStart {
+    background: linear-gradient(
+      180deg,
+      #05080baa,
+      transparent 20%,
+      transparent 36%,
+      #090d1385 51%,
+      #07090df0 63%,
+      #07090d 85%
+    );
+    padding-block: max(20px, env(safe-area-inset-top)) max(26px, env(safe-area-inset-bottom));
+  }
+  .matchTitle {
+    margin: auto 0 0;
+    width: 100%;
+    padding-block: 52px 0;
+  }
+  .matchPage h1 {
+    font-size: min(14.2vw, 10vh);
+    margin: 11px 0 14px -0.04em;
+  }
+  .matchPage h1[data-long='true'] {
+    font-size: min(10.4vw, 7vh);
+  }
+  .matchTitle > p {
+    font-size: clamp(15px, 3.9vw, 20px);
+  }
+  .matchBrand b {
+    font-size: 24px;
+  }
+  .matchBrand span,
+  .matchStart > footer {
+    display: none;
+  }
+  .matchStart nav :is(a, button) {
+    font-size: 14px;
+  }
+  .playChoices {
+    margin-top: 21px;
+    gap: 8px;
+  }
+  .matchStart .playChoices button {
+    flex: 1;
+    padding-inline: 11px;
+    gap: 8px;
+    font-size: clamp(14px, 3.6vw, 17px);
+  }
+  .matchSetup {
+    margin-top: 14px;
+  }
+  .matchSetup > * {
+    height: 40px;
+  }
+}
+@media (max-width: 600px) {
+  .matchPage {
+    --margin: 10px;
+  }
+  .matchTools {
+    flex-direction: column;
+  }
+  .transport {
+    right: var(--margin);
+  }
+  .transport input[type='range'] {
+    width: auto;
+    flex: 1;
+    min-width: 20px;
+  }
+  .driverPoses {
+    bottom: calc(var(--bottomInset) + 50px);
+    left: var(--margin);
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .driverPoses button {
+    height: 31px;
+  }
+  .driverReadout {
+    top: calc(var(--topInset) + 95px);
+    left: 50%;
+    bottom: auto;
+    transform: translateX(-50%);
+    max-width: calc(100vw - 30px);
+    text-align: center;
+  }
+  .driverReadout small {
+    display: none;
+  }
+  .driverReadout strong {
+    margin: 0;
+  }
+  .driverReadout div {
+    justify-content: center;
+  }
+  .matchHud .finishMatch {
+    bottom: calc(var(--bottomInset) + 50px);
+  }
+  .matchResult .playChoices button {
+    font-size: 14px;
+  }
+}
+@media (max-width: 370px) {
+  .matchStart .startDrive .icon,
+  .matchStart .startWatch .icon {
+    display: none;
+  }
+}
+@media (max-height: 540px) and (orientation: landscape) {
+  .matchPage {
+    --margin: 10px;
+  }
+  .matchStart {
+    padding-block: 12px 14px;
+  }
+  .matchStart > footer,
+  .matchBrand span,
+  .driverReadout small {
+    display: none;
+  }
+  .matchTitle {
+    width: 53%;
+    padding-block: 16px 0;
+  }
+  .matchPage h1,
+  .matchPage h1[data-long='true'] {
+    font-size: min(7.5vw, 13vh);
+    margin-block: 7px 10px;
+  }
+  .matchEdition,
+  .matchTitle p {
+    font-size: 14px;
+  }
+  .playChoices {
+    margin-top: 14px;
+  }
+  .playChoices button {
+    height: 42px;
+    font-size: 14px;
+    padding-inline: 12px;
+  }
+  .matchSetup {
+    margin-top: 7px;
+  }
+  .matchSetup > * {
+    height: 36px;
+  }
+  .matchResult h2 {
+    font-size: 35px;
+  }
+  .finalNumbers {
+    font-size: 42px;
+  }
+  .driverReadout strong {
+    margin: 0;
+  }
+}
+@media (any-pointer: coarse) {
+  .fieldTouch {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    inset: auto var(--margin) calc(var(--bottomInset) + 58px);
+  }
+  .fieldTouch > * {
+    touch-action: none;
+  }
+  .actionPad {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 3px;
+  }
+  .actionPad button {
+    background: #141822c7;
+    font-size: 13px;
+    min-width: 64px;
+    height: 42px;
+  }
+  .actionPad button:active {
+    background: #305c93;
+  }
+  .touchStick {
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    width: 114px;
+    height: 114px;
+    border: 1px solid #ffffff6b;
+    background: #08132788;
+  }
+  .touchStick span {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background: #ffffffcc;
+  }
+  .driverPoses button {
+    justify-content: center;
+  }
+  .driverPoses kbd {
+    display: none;
+  }
+}
+@media (any-pointer: coarse) and (max-width: 600px) and (orientation: portrait) {
+  .fieldTouch {
+    bottom: calc(var(--bottomInset) + 153px);
+  }
+  .fieldTouch:has(~ .driverPoses > button:last-child:nth-child(-n + 3)) {
+    bottom: calc(var(--bottomInset) + 90px);
+  }
+}
+@media (any-pointer: coarse) and (min-width: 601px),
+  (any-pointer: coarse) and (orientation: landscape) {
+  .driverReadout {
+    left: 50%;
+    transform: translateX(-50%);
+    top: calc(var(--topInset) + 81px);
+    bottom: auto;
+    max-width: 42vw;
+    font-size: 12px;
+    text-align: center;
+  }
+  .driverReadout div {
+    justify-content: center;
+  }
+  .timeMode:not(:empty) ~ .driverReadout {
+    display: none;
+  }
+  .driverPoses {
+    grid-template-columns: repeat(3, auto);
+    max-width: 46%;
+  }
+  .driverPoses button {
+    height: 34px;
+    font-size: 12px;
+    padding: 0 6px;
+  }
+  .fieldTouch {
+    bottom: calc(var(--bottomInset) + 112px);
+  }
+  .matchHud .transport {
+    max-width: 47%;
+  }
+  .transport input[type='range'] {
+    min-width: 20px;
+    flex: 1;
+  }
+}
+
+@media (max-width: 360px),
+  (max-width: 880px) and (orientation: landscape),
+  (any-pointer: coarse) and (max-height: 550px) {
+  .driverPoses {
+    display: none;
+  }
+  .matchHud .compactPose {
+    display: block;
+    background: var(--glass);
+    text-transform: capitalize;
+    border: 0;
+    border-radius: 5px;
+    bottom: var(--bottomInset);
+    right: var(--margin);
+    width: min(30vw, 165px);
+  }
+  .matchHud .transport {
+    max-width: 60%;
+    right: auto;
+  }
+  .fieldTouch {
+    bottom: calc(var(--bottomInset) + 50px);
+  }
+  .driverReadout div {
+    display: none;
+  }
+}
+@media (max-width: 360px) {
+  .matchHud .compactPose {
+    width: calc(100% - 2 * var(--margin));
+    bottom: calc(var(--bottomInset) + 50px);
+  }
+  .matchHud .transport {
+    max-width: none;
+    right: var(--margin);
+  }
+  .matchHud .fieldTouch:has(~ .driverPoses) {
+    bottom: calc(var(--bottomInset) + 100px);
+  }
+  .scoreStrip output {
+    width: 48px;
+  }
+  .scoreStrip > div {
+    width: 102px;
+  }
+  .matchResult .playChoices button {
+    padding-inline: 12px;
+  }
+}
+@media (max-height: 400px) and (orientation: landscape) {
+  .matchHud .driverReadout {
+    top: calc(var(--topInset) + 68px);
+    padding: 5px 9px;
+  }
+  .matchTitle {
+    width: 62%;
+    padding-top: 10px;
+  }
+  .matchStart .playChoices button {
+    height: 36px;
+  }
+  .matchStart .matchSetup {
+    margin-top: 4px;
+  }
+  .matchTitle > p {
+    line-height: 1.2;
+  }
+  .matchPage h1,
+  .matchPage h1[data-long='true'] {
+    font-size: 10vh;
+  }
+}

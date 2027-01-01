@@ -51,7 +51,7 @@ test('unattended drivers split up on the way out and back through their own comm
   for (const c of crossings) expect(c.preferred).toBeGreaterThanOrEqual(3)
   // Bumper to bumper with a partner, over all six pairs. Quick cycles meet often.
   expect(closeTime).toBeLessThan(13)
-}, 60000)
+}, 240000)
 
 test('a blocked preferred lane gives way to an open crossing and final balance stays reachable', () => {
   const g = carbonGame(),

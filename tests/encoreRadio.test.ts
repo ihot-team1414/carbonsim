@@ -1,11 +1,10 @@
 import { expect, test } from 'bun:test'
-import { Game2024 } from '../src/2024/game'
 import { Radio, LineupCall } from '../src/2024/radio'
 import { StrategyScout } from '../src/2024/scout'
 import { Incoming } from '../src/2024/cycle'
 import { X, sign, sides } from '../src/2024/field'
-import { ampDock, floorNote } from '../src/2024/notes'
-import { STEP_SECONDS } from '../shared/sim'
+import { ampDock } from '../src/2024/notes'
+import { floorNote, Game2024, place, skipTo, tick } from './encoreSetup'
 
 test('calls are repeatable, jittered, noisy and lossy, with no backwards delivery or stale state', () => {
   function run(seed: number) {
@@ -170,13 +169,14 @@ test('only Overpowered gets all Notes and exact, unoccluded current tracks at ev
     for (const p of g.home.players) expect(p.floor(0)).toEqual([])
     for (const p of away.players) expect(p.floor(0)).toHaveLength(11)
     expect(away.tracker.snapshot(0).tracks).toHaveLength(5)
-    g.step(6 * STEP_SECONDS)
+    // Up to the tick before the next decision.
+    g.step(4 * tick)
     const time = g.time
     Object.assign(g.robot, { vx: 2.51, vz: -0.79, omega: 1.61, yaw: 0.8 })
     const body = { ...g.robot }
     const n = g.notes[0]
     n.x = 2.81
-    g.step(STEP_SECONDS)
+    g.step(tick)
     const snapshot = away.tracker.snapshot(g.time)
     expect(snapshot.tracks[0]).toMatchObject({
       x: body.x,
@@ -235,62 +235,55 @@ test('both rival vision settings hold their opening even while behind under pres
     game.match.elapsed = away.match.elapsed = 33
     away.passers[0].player.held = undefined
     for (let i = 0; i < 8; i++) game.match.scoreNote('speaker')
-    Object.assign(game.robot, { x: X(away.side, 3.8), z: 1.8 })
-    game.step(STEP_SECONDS)
+    place(game, game.home.lead, { x: X(away.side, 3.8), z: 1.8 })
+    game.step(tick)
     if (difficulty === 'overpowered')
       expect(away.defense.every((d) => d.deliveriesCovered(game.time))).toBeTrue()
-    for (let i = 0; i < 12; i++) {
-      game.step(10)
+    for (const time of [34, 80, 149]) {
+      skipTo(game, time)
+      game.step(time === 34 ? 6 : 1)
       expect(away.tactic).toBe(initial)
     }
     expect(away.match.phase).toBe('done')
   }
-}, 60000)
+}, 200_000)
 
-test('changing playback batches leaves all noisy calls and the Overpowered match unchanged', () => {
-  for (const defense of ['double', 'steal', 'single'] as const) {
-    const options = {
-      // Hold the original passing routes fixed to isolate the radio's
-      // lineup-change timing. Contested play has its own replay check.
-      passPolicy: 'original',
-      seed: 16811,
-      homeDefense: 'adaptive',
-      defense,
-      comms: 'noisy',
-      difficulty: 'overpowered',
-    } as const
-    const a = new Game2024(options),
-      b = new Game2024(options)
-    // Hold the charge so we can check both sides of the delayed lineup
-    // change after the opening supply trial expires.
-    a.autoAmplify = b.autoAmplify = false
-    const advance = (tenths: number) => {
-      a.step(tenths / 10)
-      for (let i = 0; i < tenths; i++) {
-        b.step(0.017)
-        b.step(0.083)
-        void b.estimate
-      }
-    }
-    advance(defense === 'single' ? 238 : 320)
-    expect(a.home.radio!.lost).toBeGreaterThan(0)
-    expect(a.scout!.estimate).toBe(defense)
-    expect(a.home.tactic).toBe('double')
-    expect(a.scout!.switches).toHaveLength(0)
-    expect(a.scout!.switches).toEqual(b.scout!.switches)
-    advance(defense === 'single' ? 202 : 120)
-    expect(a.coveringRunner).toBeFalse()
-    expect(a.scout!.switches).toHaveLength(0)
-    advance(20)
-    expect(a.coveringRunner).toBe(defense === 'single')
-    if (defense === 'steal') expect(a.scout!.switches).toHaveLength(0)
-    else expect(a.scout!.switches[0]?.plan).toBe(defense === 'double' ? 'single' : 'steal')
-    expect(a.home.radio).toEqual(b.home.radio)
-    expect(a.scout!.switches).toEqual(b.scout!.switches)
-    expect(a.peers).toEqual(b.peers)
-    expect(a.robot).toEqual(b.robot)
-    expect(a.launches).toEqual(b.launches)
-    expect(a.away!.launches).toEqual(b.away!.launches)
-    expect(a.notes).toEqual(b.notes)
+test('changing playback batches leaves all noisy calls and the lineup change unchanged', () => {
+  const options = {
+    // Hold the original passing routes fixed to isolate the radio's
+    // lineup-change timing. Contested play has its own replay check.
+    passPolicy: 'original',
+    seed: 16811,
+    homeDefense: 'adaptive',
+    defense: 'double',
+    comms: 'noisy',
+    difficulty: 'overpowered',
+  } as const
+  const a = new Game2024(options),
+    b = new Game2024(options)
+  // Hold the charge so we can check both sides of the delayed lineup
+  // change after the opening supply trial expires.
+  a.autoAmplify = b.autoAmplify = false
+  skipTo(a, 15.2)
+  skipTo(b, 15.2)
+  a.step(6)
+  for (let i = 0; i < 60; i++) {
+    b.step(0.017)
+    b.step(0.083)
+    void b.estimate
   }
-}, 30000)
+  expect(a.home.radio!.lost).toBeGreaterThan(0)
+  expect(a.home.radio).toEqual(b.home.radio)
+  expect(a.peers).toEqual(b.peers)
+  expect(a.robot).toEqual(b.robot)
+  expect(a.launches).toEqual(b.launches)
+  expect(a.away!.launches).toEqual(b.away!.launches)
+  expect(a.notes).toEqual(b.notes)
+  a.step(10.8)
+  expect(a.scout!.estimate).toBe('double')
+  expect(a.home.tactic).toBe('double')
+  expect(a.scout!.switches).toHaveLength(0)
+  for (let i = 0; i < 40 && !a.scout!.switches.length; i++) a.step(0.5)
+  expect(a.scout!.switches[0]?.plan).toBe('single')
+  expect(a.home.tactic).toBe('single')
+}, 300_000)

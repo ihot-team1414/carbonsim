@@ -5,9 +5,9 @@ import { mounted, solveLinks, type RobotSpec } from '../../shared/robot'
 import { openings } from './explain'
 import { upright, type Place, type Spot } from './fields'
 import type { Piece } from './pieces'
-import { reach } from './rest'
+import { reach, restHeight } from '../../shared/physics/rigid'
 import { floorPose, reachOf } from './robots'
-import type { Placed, Start } from './sim'
+import type { Placed, Start } from '../../shared/trial'
 
 export const lays = { flat: 'Upright', side: 'On its side', over: 'Upside down' } as const
 export type Lay = keyof typeof lays
@@ -38,6 +38,9 @@ export function inHand(
   joints: readonly number[],
   piece: Piece,
 ): Placed | undefined {
+  const start = robot.preload?.[piece.id]
+  if (start)
+    return { kind: piece.id, ...compose(chassis(base), { position: start, rotation: identity }) }
   const links = solveLinks(robot, joints)
   // The last seat is the one farthest in.
   const seat = robot.pockets.findLast((p) => p.piece === piece.id)
@@ -56,13 +59,17 @@ export function inHand(
       { position: position.toArray(), rotation: rotation.toArray() as unknown as Quat },
     ]),
   )
-  const between = openings(robot, poses)[0]?.between
+  const opening = openings(robot, poses)[0]
+  const between = opening?.between
   const rollers = between
     ? robot.rollers.filter((r) => between.includes(r.id))
     : robot.rollers.slice(0, 2)
   let middle: Vec3 = [0, 0, 0]
-  for (const roller of rollers)
-    middle = add(middle, mounted(links, roller).position.toArray(), 1 / rollers.length)
+  if (opening && rollers.some((r) => r.treads)) middle = opening.middle
+  else {
+    for (const roller of rollers)
+      middle = add(middle, mounted(links, roller).position.toArray(), 1 / rollers.length)
+  }
   return { kind: piece.id, ...compose(chassis(base), { position: middle, rotation: identity }) }
 }
 
@@ -82,17 +89,30 @@ export function startAt(
     (f) => spot.piece && f.id.startsWith(spot.piece) && f.piece === piece.id,
   )
   let first: Placed | undefined
-  if (feeder) first = { kind: piece.id, position: feeder.at, rotation: feeder.rotation ?? identity }
+  if (feeder)
+    first = {
+      kind: piece.id,
+      position: feeder.at,
+      rotation: feeder.rotation ?? identity,
+      ...(feeder.velocity && { velocity: feeder.velocity }),
+      ...(feeder.spin && { spin: feeder.spin }),
+    }
   else if (spot.piece === 'hand') first = inHand(robot, base, joints, piece)
   // Far enough to drive at it, whatever the arm is doing.
+  // Pipes enter a horizontal intake crosswise to the robot's path.
+  const rotation =
+    piece.game?.style === 'coral'
+      ? multiply(upright(spot.yaw), turn([1, 0, 0], Math.PI / 2))
+      : layOf('flat', spot.yaw)
   first ??= {
     kind: piece.id,
     position: ahead(
       base,
-      Math.max(landing(robot, piece.id), robot.half + extent(piece) + 0.1) + 0.45,
-      piece.stand,
+      Math.max(landing(robot, piece.id), (robot.halfLength ?? robot.half) + extent(piece) + 0.1) +
+        0.45,
+      piece.game?.style === 'coral' ? restHeight(piece.spec, rotation) : piece.stand,
     ),
-    rotation: layOf('flat', spot.yaw),
+    rotation,
   }
   return { robot: base, joints: [...joints], pieces: [first] }
 }

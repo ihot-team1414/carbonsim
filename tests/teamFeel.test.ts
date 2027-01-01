@@ -21,7 +21,7 @@ import { idle, readControls } from '../src/2023/team/controls'
 import { bumperRebound, dock, names, side, type Crew } from '../src/2023/team/game'
 import { floorGoal, gridGoal } from '../src/2023/team/alignment'
 import { carbon } from '../src/2023/pieces/carbon'
-import { carbonGame, crewed, short } from './teamSetup'
+import { carbonGame, clearFloor, crewed, short } from './teamSetup'
 import { impactRumble, vibrate } from '../src/2023/ui/team/haptics'
 import { bumperMaterial, grade, teamDrive, teamLimits } from '../src/2023/team/drivetrain'
 
@@ -86,14 +86,15 @@ test('driver inputs alone can run a full floor cycle and score under the preload
   expect(acquired).toBe(true)
   expect(game.floor.some((p) => p.id === f.id)).toBe(false)
   expect(game.plays.map((p) => p.item)).toContain(f.id)
-}, 20000)
+}, 60000)
 
 test('a cone that would miss the post is held until the driver corrects the slide', () => {
   const { game, seats, tick } = practice()
   seats[0].operator = undefined
   const b = game.robots[0]
   const goal = gridGoal(0, 8, 'cone', carbon)!
-  game.place(0, short(goal, 0.06, 0.085, 0.08), 'cone')
+  // On the side away from the barrier, which leaves no room for a chassis there.
+  game.place(0, short(goal, 0.06, -0.085, 0.08), 'cone')
   tick(150)
   expect(b.held).toBe('cone')
   const hint = () => cue(b, 0, game.frame().coach[0].calls[0]!, false)
@@ -106,7 +107,7 @@ test('a cone that would miss the post is held until the driver corrects the slid
   seats[0].driver!.align = true
   tick(330)
   expect(game.grids[0].scores.get(8)).toBe('cone')
-}, 20000)
+}, 60000)
 
 test('each substation pauses at two loose cubes and independently replenishes a cleared lane', () => {
   const { game, tick } = practice()
@@ -138,7 +139,7 @@ test('each substation pauses at two loose cubes and independently replenishes a 
   game.world.remove(lane(0)[0].id)
   tick(720)
   expect([lane(0).length, lane(1).length]).toEqual([2, 2])
-}, 60000)
+}, 180000)
 
 test('delivered cubes are real pickup targets for the AI operator on each alliance', () => {
   const { game, seats, tick } = practice()
@@ -156,7 +157,7 @@ test('delivered cubes are real pickup targets for the AI operator on each allian
     expect(game.robots[i].held).toBe('cube')
     expect(game.world.robots[i].held[0].id).toBe(cube.id)
   }
-}, 20000)
+}, 60000)
 
 test('cubic controls preserve direction, soften aim, swap sticks and still hit full scale', () => {
   const read = (axes: number[], translation: 'right' | 'left' = 'right') =>
@@ -229,27 +230,36 @@ test('full throttle launches on tire grip then tapers as the four modules load t
   expect(maxSupply).toBeLessThanOrEqual(power.supplyLimit)
   expect(minBus).toBeLessThan(11)
 })
-test('one compression under power settles against a rail, with a fresh impact after clearing it', () => {
+test('a hard hit on a rail bounces off once or twice and settles, with a fresh impact after clearing it', () => {
   const { game, seats, tick } = practice()
   const b = game.robots[1]
   const face = FIELD_MIN_Z + b.half
-  Object.assign(b, { x: -5, z: face + 0.001, vz: -4 })
+  game.place(1, { x: -5, z: face + 1.1, yaw: 0 })
   seats[1].driver!.right = 1
+  const hits = new Map<number, number>()
   let clearance = 0
-  for (let j = 0; j < 65; j++) {
-    tick(1)
+  tick(150, () => {
+    if (!b.hit) return
+    hits.set(b.hit.time, b.hit.strength)
     clearance = Math.max(clearance, b.z - face)
-  }
+  })
+  // Pool noodles are flat after 2 cm, so 4 m/s come back at about half that speed, and
+  // the wheels need a moment to turn that round.
   expect(clearance).toBeGreaterThan(0.02)
-  expect(clearance).toBeLessThan(0.06)
-  expect(b.hit?.time).toBeCloseTo(1 / 60)
-  expect(b.z).toBeCloseTo(face, 4)
-  expect(b.vz).toBeCloseTo(0, 4)
+  expect(clearance).toBeLessThan(0.45)
+  const [first, ...rest] = [...hits.values()]
+  expect(first).toBeGreaterThan(0.8)
+  for (const again of rest) expect(again).toBeLessThan(0.6 * first)
+  // Leaning on it is no impact, however hard the wheels push. The foam gives a little.
+  expect(game.time - Math.max(...hits.keys())).toBeGreaterThan(0.6)
+  expect(Math.abs(b.z - face)).toBeLessThan(0.006)
+  expect(Math.abs(b.vz)).toBeLessThan(0.01)
+  const settled = game.time
   seats[1].driver!.right = -1
-  tick(15)
+  tick(50)
   seats[1].driver!.right = 1
-  tick(45)
-  expect(b.hit!.time).toBeGreaterThan(1.3)
+  tick(110)
+  expect(b.hit!.time).toBeGreaterThan(settled)
 })
 test('fast bumpers separate with conserved momentum, sustained slow pushes do not bounce', () => {
   for (const v of [0.15, 2.5]) {
@@ -286,18 +296,32 @@ test('rail friction allows sliding, the bumper shares pressure and genuine corne
   }
 })
 test('host reports peer and grid impacts only on the affected robots', () => {
-  const { game, tick } = practice()
+  const { game, seats, tick } = practice()
   const [a, b, c] = game.robots
-  Object.assign(a, { x: -5, z: 0, vx: 3 })
-  Object.assign(b, { x: a.x + 2 * a.half + 0.01, z: 0, vx: -3 })
-  Object.assign(c, { x: GRID - c.half - 0.01, vx: 3 })
-  tick(1)
-  const { robots } = game.frame()
-  expect(robots.slice(0, 3).every((r) => r.hit && r.hit.strength > 0.5)).toBe(true)
-  expect(robots.slice(3).every((r) => !r.hit)).toBe(true)
-  expect(c.vx).toBeLessThan(0)
-  expect(a.vx).toBeLessThan(0)
-  expect(b.vx).toBeGreaterThan(0)
+  // Two meet head on, and the third runs into the grid.
+  game.place(0, { x: -6.6, z: 0.6, yaw: 0 })
+  game.place(1, { x: -4.4, z: 0.6, yaw: 0 })
+  game.place(2, { x: GRID - 1.6, z: 1.97, yaw: 0 })
+  seats[0].driver!.forward = seats[2].driver!.forward = -0.65
+  seats[1].driver!.forward = 0.65
+  for (const [robot, other] of [
+    [a, b],
+    [b, a],
+    [c, c],
+  ]) {
+    for (let k = 0; k < 90 && !robot.hit; k++) tick(1)
+    if (robot === c) seats[2].driver = idle().drive
+    else seats[0].driver = seats[1].driver = idle().drive
+    tick(4)
+    expect(robot.hit?.strength).toBeGreaterThan(0.3)
+    expect(other.hit).toBeDefined()
+  }
+  expect(a.hit!.wall).toBeFalsy()
+  expect(c.hit!.wall).toBe(true)
+  expect(game.robots.slice(3).every((r) => !r.hit)).toBe(true)
+  // Neither went through the other.
+  expect(b.x - a.x).toBeGreaterThan(a.half + b.half - 0.045)
+  expect(Math.abs(a.vx + b.vx)).toBeLessThan(0.4)
 })
 test('rumble uses the seat, ignores replays, muted hits and late joins, and re-arms on reset', () => {
   const feedback = impactRumble()
@@ -452,20 +476,30 @@ test('the charge station costs uphill wheel force and braking holds the robot on
 })
 test('a fast rail slide does not shake the driver like a direct hit or ring continuously', async () => {
   const effects: { duration: number; strongMagnitude: number }[] = []
-  for (const speed of [0.1, 0.9, 2.4, 4.8]) {
+  for (const speed of [0.1, 0.9, 2.4, 4.5]) {
     const { game, seats, tick } = practice()
     const b = game.robots[1]
-    Object.assign(b, { x: -4, z: FIELD_MIN_Z + b.half + 0.0001, vx: -1.3, vz: -speed })
-    seats[1].driver!.right = 1
-    seats[1].driver!.forward = 0.45
-    tick(1)
+    clearFloor(game)
+    // Far enough away to get up to speed, and along the rail as well.
+    const run = 0.08 + speed ** 2 / 9
+    game.place(1, { x: -4, z: FIELD_MIN_Z + b.half + run, yaw: 0 })
+    seats[1].driver!.right = speed / 4.8
+    seats[1].driver!.forward = 0.27
+    const hits = new Map<number, number>()
+    let met = Infinity
+    tick(170, () => {
+      if (b.z - FIELD_MIN_Z - b.half < 0) met = Math.min(met, game.time)
+      if (met < Infinity) seats[1].driver!.forward = 0.45
+      if (b.hit) hits.set(b.hit.time, b.hit.strength)
+    })
+    expect(met).toBeLessThan(2.5)
     if (speed < 0.3) {
       expect(b.hit).toBeUndefined()
       continue
     }
-    const hit = b.hit!
-    expect(hit.strength).toBeGreaterThanOrEqual(0.12)
-    expect(hit.strength).toBeLessThanOrEqual(1)
+    const [strength, ...rest] = [...hits.values()]
+    expect(strength).toBeGreaterThanOrEqual(0.12)
+    expect(strength).toBeLessThanOrEqual(1)
     await vibrate(
       {
         index: 0,
@@ -477,10 +511,11 @@ test('a fast rail slide does not shake the driver like a direct hit or ring cont
           },
         },
       },
-      hit.strength,
+      strength,
     )
-    tick(70)
-    expect(b.hit!.time).toBeCloseTo(1 / 60)
+    // It may bounce, softer every time, and then slides along in peace.
+    expect(rest.length).toBeLessThan(3)
+    for (const again of rest) expect(again).toBeLessThan(0.7 * strength)
     expect(b.x).toBeLessThan(-4.4)
   }
   expect(effects).toHaveLength(3)

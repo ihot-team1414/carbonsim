@@ -1,10 +1,9 @@
-// The 2024 game piece for the shared physics engine. Encore itself still plays
-// on its own Note solver.
+// The 2024 game piece and field for the shared physics engine.
 import { softRing, type Field, type PieceSpec, type WorldSpec } from '../../../shared/physics/rigid'
 import { NOTE_HEIGHT, NOTE_RADIUS } from '../field'
 import { feeders, fixtures, regions, surfaces } from './field'
 
-export { goalRegion, staging } from './field'
+export { chainId, goalRegion, staging } from './field'
 
 // Measured, from the game manual: 14 in across, 2 in thick, 8.3 oz. That is
 // 121 kg/m³ over the whole ring.

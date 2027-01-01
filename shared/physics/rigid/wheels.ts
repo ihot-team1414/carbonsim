@@ -3,9 +3,10 @@
 // a patch: the squeeze presses, and the moving tread drags within the limit
 // that the pressure allows. The same patches decide whether a robot can hold a
 // piece, so nothing here needs to know what the piece is.
-import type { Vec3 } from '../../robot'
+import type { Vec3, WheelTread } from '../../robot'
 import {
   add,
+  cos,
   dot,
   identity,
   length,
@@ -13,9 +14,20 @@ import {
   normalize,
   relative,
   rotate,
+  sin,
   type Pose,
 } from './math'
 import type { Surface } from './shapes'
+import type { FieldRoller } from './types'
+import { bearingContact, type Bearing, type BearingStates } from './treadMount'
+import { dragAxle, LinkedTreads, tractionShares, type Coupling } from './rollerDrive'
+
+/** A loaded intake cuts its power after this many seconds at low speed.
+ * Command and speed can both be in m/s or fractions of rated speed. */
+export const stallTime = 0.1
+export function treadStalled(load: number, command: number, speed: number, rated = 1) {
+  return load > 0 && Math.abs(command) > 0.1 * rated && Math.abs(speed) < 0.35 * Math.abs(command)
+}
 
 /** One shaft of wheels at the start of a step, with its motion over the step. */
 export type Shaft = {
@@ -23,6 +35,14 @@ export type Shaft = {
   /** Wheel centres along the shaft and the width of each tread, metres. */
   wheels: readonly number[]
   width: number
+  treads?: readonly WheelTread[]
+  /** Drift applies to both common and individual friction coefficients. */
+  treadGrip?: number
+  /** Physical bands before quadrature. A sphere can meet the edge of
+   * a wide tread even if the nearest sample along the axis misses it. */
+  profile?: Pick<FieldRoller, 'wheels' | 'width' | 'crown' | 'treads'> & {
+    firstStrip?: readonly number[]
+  }
   /** Radial stiffness of one wheel, N/m. */
   stiffness: number
   friction: number
@@ -30,10 +50,15 @@ export type Shaft = {
   axis: Vec3
   velocity: Vec3
   axisVelocity: Vec3
+  bearings?: readonly Bearing[]
   /** Tread speed now, and the speed its motor wants, m/s. Positive turns
    *  right-handed about the axis. */
   speed: number
   target: number
+  /** Held motor sample for a local solve. Slew is tread acceleration in m/s². */
+  motor?: { command: number; slew: number }
+  /** Signed rigid transmission to a shared motor, if fitted. */
+  coupling?: Coupling
   /** Most the motor can drag with, or hold back, N. */
   pull: number
 }
@@ -52,6 +77,8 @@ export type Pressed = {
     surface: (x: number, y: number, z: number, out: Surface) => void
     skin: Required<Skin>
   }[]
+  /** Radius when sampling a free sphere at its predicted half-step. */
+  midpointRadius?: number
   /** Middle and reach of each part of a piece that bends. Its parts overlap at
    *  their joints, where a wheel presses the nearest one and not both. */
   joined?: readonly Joined[]
@@ -67,6 +94,10 @@ export type Skin = {
   /** Relaxation time, s. */
   relaxation?: number
 }
+export function resolvedSkin({ stiffness, firm = 0.05, relaxation = 0.008 }: Skin): Required<Skin> {
+  return { stiffness, firm, relaxation }
+}
+
 /** Spring force of a dent, over its linear part. */
 export const rise = (depth: number, firm: number) => 1 + (depth / firm) ** 2
 
@@ -76,11 +107,22 @@ export type Support = {
   normal: Vec3
   friction: number
   velocity: Vec3
+  /** Signed distance from the piece to a backing face in a stopped grip test, m. */
+  gap?: number
+  /** Mass in kg of a loose ball backing another ball at a point. */
+  rollingMass?: number
+  /** Another moving load can separate or recoil during this step. */
+  mobile?: boolean
   /** Part of a piece that bends. */
   solid?: number
 }
 /** A deep contact, and the spring force to add to it. */
-export type Brace = Support & { force: number; stiffness: number }
+export type Brace = Support & {
+  force: number
+  stiffness: number
+  relaxation?: number
+  preload?: boolean
+}
 
 export type Press = {
   impulse: Vec3
@@ -97,11 +139,45 @@ export type Press = {
   /** For a piece that bends, what each part of it adds to the grip. */
   shares?: Share[]
 }
+/** Actual impulse on this shaft, with tread traction included. Only report
+ * the final solve, never a rejected pass with a moving stack as backing. */
+export type TreadReaction = (
+  shaft: number,
+  at: Vec3,
+  impulse: Vec3,
+  normal: Vec3,
+  depth: number,
+  wheel?: number,
+) => void
+export function reportReaction(
+  index: number,
+  center: Vec3,
+  normalImpulse: number,
+  receive: TreadReaction,
+  owner = owners[index],
+) {
+  const i = index * size
+  if (normalImpulse <= 0) return
+  receive(
+    owner,
+    [center[0] + patches[i], center[1] + patches[i + 1], center[2] + patches[i + 2]],
+    [
+      patches[i + 3] * normalImpulse - patches[i + 15],
+      patches[i + 4] * normalImpulse - patches[i + 16],
+      patches[i + 5] * normalImpulse - patches[i + 17],
+    ],
+    [patches[i + 3], patches[i + 4], patches[i + 5]],
+    patches[i + 18],
+    wheelOf[index],
+  )
+}
 /** `shaft` is the one that bears on the part the most. */
 export type Share = { solid: number; traction: number; torsion: number; shaft: number }
 /** Where a wheel dents a piece, in world coordinates, and the spring force, N. */
 export type Patch = {
   shaft: number
+  /** Index of a separately specified tread, in shaft order. */
+  wheel?: number
   at: Vec3
   normal: Vec3
   depth: number
@@ -118,8 +194,11 @@ const samples = [-1 / 3, 0, 1 / 3]
 export const size = 23
 export let patches = new Float64Array(size * 64)
 export const owners: number[] = []
-/** Wheel of its shaft that made each patch on a joined part. */
+/** Index in the sampled shaft. A continuous band uses its first strip. */
 export const wheelOf: number[] = []
+/** A free roller transmits traction on one tangent only. Its parent
+ * shaft still turns and receives torque about the original axle. */
+export const tractionAxes: (Vec3 | undefined)[] = []
 // Inertia of a shaft and its gearbox as felt at the tread. An estimate that
 // only sets how briefly a wheel bogs down before its motor limit takes over.
 export const treadMass = 0.2 // kg
@@ -152,19 +231,42 @@ function weigh(body: Pressed, i: number) {
   return body.inverseMass + turning(body, ry * nz - rz * ny, rz * nx - rx * nz, rx * ny - ry * nx)
 }
 
-function findPatches(shafts: readonly Shaft[], body: Pressed, dt: number) {
-  owners.length = 0
-  if (body.joined) return findJoined(shafts, body.parts, body.joined, () => body, dt)
-  let count = 0
+function findPatches(shafts: readonly Shaft[], body: Pressed, dt: number, count = 0) {
+  const radiusOfBall = body.midpointRadius
+  owners.length = count
+  wheelOf.length = count
+  if (body.joined)
+    return findJoined(shafts, body.parts, body.joined, () => body, dt, undefined, undefined, count)
   for (let s = 0; s < shafts.length; s++) {
     const shaft = shafts[s]
     const [ax, ay, az] = shaft.axis
     const { radius } = shaft
+    let offset = 0
+    if (radiusOfBall) {
+      const x = body.center[0] - shaft.center[0]
+      const y = body.center[1] - shaft.center[1]
+      const z = body.center[2] - shaft.center[2]
+      offset = x * ax + y * ay + z * az
+      if (x * x + y * y + z * z - offset * offset >= (radius + radiusOfBall) ** 2) continue
+      if (shaft.profile) {
+        count = spherePatches(count, s, shaft, shaft.profile, body, dt, radiusOfBall, offset)
+        continue
+      }
+    }
     for (const { surface, skin } of body.parts) {
       // Two springs in series: the wheel's rim and the piece's skin.
       const stiffness = (shaft.stiffness * skin.stiffness) / (shaft.stiffness + skin.stiffness)
-      const rim = stiffness / shaft.stiffness
-      for (const wheel of shaft.wheels) {
+      const defaultShare = stiffness / shaft.stiffness
+      for (let index = 0; index < shaft.wheels.length; index++) {
+        const wheel = shaft.wheels[index]
+        const tread = shaft.treads?.[index]
+        const width = tread?.width ?? shaft.width,
+          r = tread?.radius ?? radius
+        const rim =
+          tread?.stiffness === undefined
+            ? defaultShare
+            : skin.stiffness / (tread.stiffness + skin.stiffness)
+        if (radiusOfBall && Math.abs(wheel - offset) > radiusOfBall + r + width / 2) continue
         let hits = 0,
           depth = 0,
           px = 0,
@@ -175,7 +277,7 @@ function findPatches(shafts: readonly Shaft[], body: Pressed, dt: number) {
           nz = 0,
           along = 0
         for (const f of samples) {
-          const u = wheel + f * shaft.width
+          const u = wheel + f * width
           const cx = shaft.center[0] + ax * u,
             cy = shaft.center[1] + ay * u,
             cz = shaft.center[2] + az * u
@@ -185,9 +287,9 @@ function findPatches(shafts: readonly Shaft[], body: Pressed, dt: number) {
           const axial = near.x * ax + near.y * ay + near.z * az
           const facing = sqrt(Math.max(0, 1 - axial * axial))
           if (facing < 0.35) continue
-          const squeeze = radius - near.d / facing
+          const squeeze = r - near.d / facing
           if (squeeze <= 0) continue
-          const reach = radius - squeeze * rim
+          const reach = r - squeeze * rim
           hits++
           depth += squeeze
           along += u * squeeze
@@ -199,9 +301,108 @@ function findPatches(shafts: readonly Shaft[], body: Pressed, dt: number) {
           nz += near.z * squeeze
         }
         if (!hits) continue
-        if (enter(count, s, shaft, body, skin, dt, hits, depth, along, px, py, pz, nx, ny, nz))
+        if (
+          enter(
+            count,
+            s,
+            shaft,
+            body,
+            skin,
+            dt,
+            hits,
+            depth,
+            along,
+            px,
+            py,
+            pz,
+            nx,
+            ny,
+            nz,
+            r / radius,
+            tread,
+          )
+        ) {
+          if (tread) wheelOf[count] = index
           count++
+        }
       }
+    }
+  }
+  return count
+}
+
+// Project the sphere centre onto the axial section of the tread, including
+// its two edges. Each physical band contributes one normal spring. Keep
+// adjoining quadrature cells of a continuous drum out of the contact count.
+function spherePatches(
+  count: number,
+  s: number,
+  shaft: Shaft,
+  { wheels, width, crown = 0, treads, firstStrip }: NonNullable<Shaft['profile']>,
+  body: Pressed,
+  dt: number,
+  radius: number,
+  offset: number,
+) {
+  const [ax, ay, az] = shaft.axis
+  const x = body.center[0] - shaft.center[0] - ax * offset
+  const y = body.center[1] - shaft.center[1] - ay * offset
+  const z = body.center[2] - shaft.center[2] - az * offset
+  const d = sqrt(x * x + y * y + z * z)
+  if (d < 1e-9) return count
+  const { skin } = body.parts[0]
+  for (let band = 0; band < wheels.length; band++) {
+    const wheel = wheels[band]
+    const tread = treads?.[band]
+    const half = (tread?.width ?? width) / 2
+    const slope = (tread?.crown ?? crown) / half
+    const crest = tread?.radius ?? shaft.radius
+    const radialGap = d - crest
+    const off = offset - wheel
+    if (Math.abs(off) >= half + radius) continue
+    const u = Math.min(half, Math.max(0, (Math.abs(off) - slope * radialGap) / (1 + slope * slope)))
+    const along = wheel + u * Math.sign(off)
+    const axial = off - u * Math.sign(off)
+    const radial = radialGap + slope * u
+    // The flat side of a wheel is not a powered tread. A rigid hub or
+    // spacer can still meet the ball there through the fixture solids.
+    if (radial < 0 && Math.abs(off) > half) continue
+    const gap = axial === 0 ? radial : sqrt(axial * axial + radial * radial)
+    if (gap >= radius) continue
+    const away = axial === 0 ? 1 : radial / gap
+    if (away < 0.35) continue
+    const side = axial === 0 ? 0 : axial / gap
+    const nx = (-away * x) / d - side * ax,
+      ny = (-away * y) / d - side * ay,
+      nz = (-away * z) / d - side * az
+    const depth = radius - gap
+    const stiffness = tread?.stiffness ?? shaft.stiffness
+    const reach = radius - (depth * stiffness) / (stiffness + skin.stiffness)
+    const weight = depth * samples.length
+    if (
+      enter(
+        count,
+        s,
+        shaft,
+        body,
+        skin,
+        dt,
+        samples.length,
+        weight,
+        along * weight,
+        (body.center[0] + nx * reach) * weight,
+        (body.center[1] + ny * reach) * weight,
+        (body.center[2] + nz * reach) * weight,
+        nx * weight,
+        ny * weight,
+        nz * weight,
+        crest / shaft.radius - (slope * u) / shaft.radius,
+        tread,
+      )
+    ) {
+      // Pressure reporting looks up each band's skin in the sampled
+      // shaft. A sphere loads the whole band once, even on a long tube.
+      wheelOf[count++] = firstStrip?.[band] ?? band
     }
   }
   return count
@@ -224,6 +425,8 @@ function enter(
   nx: number,
   ny: number,
   nz: number,
+  radiusRatio = 1,
+  tread?: WheelTread,
 ) {
   const l = sqrt(nx * nx + ny * ny + nz * nz)
   if (l < 1e-9 * depth) return false
@@ -242,7 +445,11 @@ function enter(
   patches[i + 5] = nz
   // Tread runs square to the axle and to the direction of the patch.
   const axial = nx * ax + ny * ay + nz * az
-  const facing = sqrt(1 - axial * axial)
+  // Samples on opposite faces of a corner can cancel radially, even though
+  // each passed the sidewall check. There is then no direction for the tread.
+  const radial = 1 - axial * axial
+  if (radial < 1e-12) return false
+  const facing = sqrt(radial)
   const ox = -(nx - axial * ax) / facing,
     oy = -(ny - axial * ay) / facing,
     oz = -(nz - axial * az) / facing
@@ -252,16 +459,49 @@ function enter(
   patches[i + 6] = vx
   patches[i + 7] = vy
   patches[i + 8] = vz
-  patches[i + 19] = ay * oz - az * oy
-  patches[i + 20] = az * ox - ax * oz
-  patches[i + 21] = ax * oy - ay * ox
+  // The shaft speed is specified at the crest. Use the same radius ratio
+  // for local surface speed and for the torque returned by friction.
+  patches[i + 19] = (ay * oz - az * oy) * radiusRatio
+  patches[i + 20] = (az * ox - ax * oz) * radiusRatio
+  patches[i + 21] = (ax * oy - ay * ox) * radiusRatio
+  const angle = tread?.tractionAngle
+  if (angle !== undefined) {
+    // Project the axle into the contact plane before rotating it.
+    // The tread velocity is at the local radius, but this is a unit vector.
+    const u = cos(angle) / facing,
+      v = sin(angle) / radiusRatio
+    tractionAxes[count] = [
+      (ax - axial * nx) * u + patches[i + 19] * v,
+      (ay - axial * ny) * u + patches[i + 20] * v,
+      (az - axial * nz) * u + patches[i + 21] * v,
+    ]
+  } else if (count < tractionAxes.length) tractionAxes[count] = undefined
   patches[i + 9] = vx * nx + vy * ny + vz * nz
-  const stiffness = (shaft.stiffness * skin.stiffness) / (shaft.stiffness + skin.stiffness)
+  const tire = tread?.stiffness ?? shaft.stiffness
+  const stiffness = (tire * skin.stiffness) / (tire + skin.stiffness)
   const mean = depth / hits
   const share = (stiffness * hits) / samples.length
   patches[i + 10] = dt * share * mean * rise(mean, skin.firm)
   patches[i + 11] = dt * share * (skin.relaxation + dt * (1 + 3 * (mean / skin.firm) ** 2))
-  patches[i + 12] = shaft.friction
+  if (body.midpointRadius) {
+    // Geometry is at the free half-step. Linearize the spring about
+    // d_free + dt/4 (closing_end - closing_start), damping at mid-speed.
+    const [vx, vy, vz] = body.velocity
+    const [sx, sy, sz] = body.spin
+    const rx = patches[i],
+      ry = patches[i + 1],
+      rz = patches[i + 2]
+    const closing =
+      (vx + sy * rz - sz * ry) * nx +
+      (vy + sz * rx - sx * rz) * ny +
+      (vz + sx * ry - sy * rx) * nz -
+      patches[i + 9]
+    const slope = dt * 0.25 * (1 + 3 * (mean / skin.firm) ** 2)
+    patches[i + 10] += dt * share * (0.5 * skin.relaxation - slope) * closing
+    patches[i + 11] = dt * share * (0.5 * skin.relaxation + slope)
+  }
+  patches[i + 12] =
+    tread?.friction === undefined ? shaft.friction : tread.friction * (shaft.treadGrip ?? 1)
   patches[i + 13] = weigh(body, i)
   patches[i + 18] = mean
   owners.push(s)
@@ -298,15 +538,16 @@ export function findJoined(
   skip?: (shaft: number, part: number) => boolean,
   /** Parts worth looking at, by shaft and wheel, from `reachable`. */
   only?: readonly (readonly (readonly number[])[])[],
+  count = 0,
 ) {
-  let count = 0
-  wheelOf.length = 0
+  wheelOf.length = count
   if (sums.length < 9 * parts.length) sums = new Float64Array(9 * parts.length)
   for (let s = 0; s < shafts.length; s++) {
     const shaft = shafts[s]
     const [ax, ay, az] = shaft.axis
-    const { radius, width } = shaft
     for (let index = 0; index < shaft.wheels.length; index++) {
+      const tread = shaft.treads?.[index]
+      const { radius, width } = tread ?? shaft
       const likely = only?.[s][index]
       if (likely && !likely.length) continue
       const wheel = shaft.wheels[index]
@@ -350,7 +591,7 @@ export function findJoined(
         }
         if (best < 0) continue
         const k = parts[best].skin.stiffness
-        const reach = radius - (squeeze * k) / (shaft.stiffness + k)
+        const reach = radius - (squeeze * k) / ((tread?.stiffness ?? shaft.stiffness) + k)
         const i = 9 * best
         sums[i]++
         sums[i + 1] += squeeze
@@ -366,7 +607,27 @@ export function findJoined(
         const [hits, depth, along, px, py, pz, nx, ny, nz] = sums.subarray(9 * p, 9 * p + 9)
         const { skin } = parts[p]
         if (!hits) continue
-        if (enter(count, s, shaft, body(p), skin, dt, hits, depth, along, px, py, pz, nx, ny, nz)) {
+        if (
+          enter(
+            count,
+            s,
+            shaft,
+            body(p),
+            skin,
+            dt,
+            hits,
+            depth,
+            along,
+            px,
+            py,
+            pz,
+            nx,
+            ny,
+            nz,
+            radius / shaft.radius,
+            tread,
+          )
+        ) {
           patches[count++ * size + 22] = p
           wheelOf.push(index)
         }
@@ -376,10 +637,11 @@ export function findJoined(
   return count
 }
 
-// Surfaces that stop the piece dead instead of springing back.
+// Normal reactions from surfaces touching the piece.
 export function addSupports(supports: readonly Support[], body: Pressed, count: number) {
-  for (const { at, normal, friction, velocity, solid = 0 } of supports) {
+  for (const { at, normal, friction, velocity, rollingMass, solid = 0 } of supports) {
     room(count + 1)
+    if (count < tractionAxes.length) tractionAxes[count] = undefined
     const i = count++ * size
     patches.fill(0, i, i + size)
     for (let k = 0; k < 3; k++) {
@@ -388,7 +650,9 @@ export function addSupports(supports: readonly Support[], body: Pressed, count: 
       patches[i + 6 + k] = velocity[k]
     }
     patches[i + 9] = velocity[0] * normal[0] + velocity[1] * normal[1] + velocity[2] * normal[2]
-    patches[i + 11] = Infinity
+    // A loose ball recoils. With zero preload, give = m yields the
+    // two-body normal impulse closing / (inverse + 1/m).
+    patches[i + 11] = rollingMass ?? Infinity
     patches[i + 22] = solid
     patches[i + 12] = friction
     patches[i + 13] = weigh(body, i)
@@ -401,10 +665,10 @@ export function addSupports(supports: readonly Support[], body: Pressed, count: 
 function addBraces(braces: readonly Brace[], body: Pressed, count: number, dt: number) {
   const first = count
   count = addSupports(braces, body, count)
-  braces.forEach(({ force, stiffness }, n) => {
+  braces.forEach(({ force, stiffness, relaxation = 0.01 }, n) => {
     const i = (first + n) * size
     patches[i + 10] = dt * force
-    patches[i + 11] = dt * stiffness * (0.01 + dt)
+    patches[i + 11] = dt * stiffness * (relaxation + dt)
   })
   return count
 }
@@ -412,14 +676,14 @@ function addBraces(braces: readonly Brace[], body: Pressed, count: number, dt: n
 type Motion = { velocity: Vec3; spin: Vec3 }
 // Sequential impulses over every patch. The springs are solved together with
 // the body's own motion, so stiff wheels on a 70 g piece stay stable.
-function solve(
+function rows(
+  first: number,
   count: number,
-  shafts: readonly Shaft[],
   body: Pressed,
   start: Vec3,
-  dt: number,
-  passes: number,
-): Motion {
+  braces?: readonly Brace[],
+  wheels = 0,
+) {
   const { inverseMass: w, inverseInertia: m } = body
   let [vx, vy, vz] = start
   let [sx, sy, sz] = body.spin
@@ -434,25 +698,40 @@ function solve(
     sy += m[1] * a + m[3] * b + m[4] * c
     sz += m[2] * a + m[4] * b + m[5] * c
   }
-  for (let n = 0; n < count; n++) patches.fill(0, n * size + 14, n * size + 18)
-  if (shafts.length > treads.length) {
-    treads = new Float64Array(2 * shafts.length)
-    motors = new Float64Array(2 * shafts.length)
-  }
-  shafts.forEach((shaft, k) => {
-    treads[k] = shaft.speed
-    motors[k] = 0
-  })
-  for (let pass = 0; pass < passes; pass++) {
-    // Each motor pulls its tread back to speed until it stalls.
-    for (let k = 0; k < shafts.length; k++) {
-      const most = shafts[k].pull * dt
-      const push = motors[k] + treadMass * (shafts[k].target - treads[k])
-      const now = Math.max(-most, Math.min(most, push))
-      treads[k] += (now - motors[k]) / treadMass
-      motors[k] = now
+  for (let n = first; n < count; n++) patches.fill(0, n * size + 14, n * size + 18)
+  // An enclosed ball can start with large balancing pressures.
+  // Start from their common result, without a first-face impulse bias.
+  if (braces)
+    for (let b = 0; b < braces.length; b++) {
+      if (!braces[b].preload) continue
+      const i = (b + wheels) * size
+      const j = patches[i + 10]
+      patches[i + 14] = j
+      kick(
+        patches[i],
+        patches[i + 1],
+        patches[i + 2],
+        -j * patches[i + 3],
+        -j * patches[i + 4],
+        -j * patches[i + 5],
+      )
     }
-    for (let n = 0; n < count; n++) {
+  let mounts: (ReturnType<typeof bearingContact> | undefined)[] | undefined
+  function prepare(shafts: readonly Shaft[], states: BearingStates, dt: number) {
+    // Free sphere microsteps have their own pressure integration. The
+    // structural step spans the entire transit, so its preload is due once.
+    if (body.midpointRadius) return
+    for (let n = first; n < count; n++) {
+      const bearings = shafts[owners[n]]?.bearings
+      if (!bearings?.length) continue
+      const i = n * size
+      const point = add(body.center, [patches[i], patches[i + 1], patches[i + 2]])
+      mounts ??= []
+      mounts[n - first] = bearingContact(bearings, states, point, dt)
+    }
+  }
+  function advance(linked?: LinkedTreads) {
+    for (let n = first; n < count; n++) {
       const i = n * size
       const rx = patches[i],
         ry = patches[i + 1],
@@ -460,14 +739,17 @@ function solve(
       const nx = patches[i + 3],
         ny = patches[i + 4],
         nz = patches[i + 5]
-      // Spring and damper at the end of the step, pushing into the piece only.
+      const mount = mounts?.[n - first]
+      const recoil = mount?.velocity()
+      // Solve the linearized spring and damper, pushing into the piece only.
       const closing =
         (vx + sy * rz - sz * ry) * nx +
         (vy + sz * rx - sx * rz) * ny +
         (vz + sx * ry - sy * rx) * nz -
-        patches[i + 9]
+        patches[i + 9] -
+        (recoil ? recoil[0] * nx + recoil[1] * ny + recoil[2] * nz : 0)
       const give = patches[i + 11],
-        inverse = patches[i + 13],
+        inverse = patches[i + 13] + (mount?.inverse(nx, ny, nz) ?? 0),
         old = patches[i + 14]
       const free = closing + old * inverse
       const load = Math.max(
@@ -477,19 +759,34 @@ function solve(
       patches[i + 14] = load
       const d = old - load
       kick(rx, ry, rz, d * nx, d * ny, d * nz)
+      if (mount && d) mount.push(-d * nx, -d * ny, -d * nz)
       // Drag the surface toward the tread until the rubber slips.
       const shaft = owners[n]
-      const run = shaft < 0 ? 0 : treads[shaft]
+      const axle = linked?.axles[shaft]
+      const run = shaft < 0 ? 0 : axle ? axle.lever * axle.motor.speed : treads[shaft]
       const ex = patches[i + 19],
         ey = patches[i + 20],
         ez = patches[i + 21]
       let ux = patches[i + 6] + run * ex - (vx + sy * rz - sz * ry),
         uy = patches[i + 7] + run * ey - (vy + sz * rx - sx * rz),
         uz = patches[i + 8] + run * ez - (vz + sx * ry - sy * rx)
+      if (mount) {
+        const [mx, my, mz] = mount.velocity()
+        ux += mx
+        uy += my
+        uz += mz
+      }
       const off = ux * nx + uy * ny + uz * nz
       ux -= off * nx
       uy -= off * ny
       uz -= off * nz
+      const axis = tractionAxes[n]
+      if (axis) {
+        const speed = ux * axis[0] + uy * axis[1] + uz * axis[2]
+        ux = speed * axis[0]
+        uy = speed * axis[1]
+        uz = speed * axis[2]
+      }
       const slip = sqrt(ux * ux + uy * uy + uz * uz)
       const px = patches[i + 15],
         py = patches[i + 16],
@@ -501,7 +798,8 @@ function solve(
         const along = (ux * ex + uy * ey + uz * ez) / slip
         const heavy =
           w +
-          (along * along) / treadMass +
+          (along * along) / (axle?.mass ?? treadMass) +
+          (mount?.inverse(ux / slip, uy / slip, uz / slip) ?? 0) +
           turning(
             body,
             (ry * uz - rz * uy) / slip,
@@ -523,23 +821,91 @@ function solve(
       patches[i + 15] = fx
       patches[i + 16] = fy
       patches[i + 17] = fz
-      if (shaft >= 0)
-        treads[shaft] -= ((fx - px) * ex + (fy - py) * ey + (fz - pz) * ez) / treadMass
+      if (shaft >= 0) {
+        const drag = (fx - px) * ex + (fy - py) * ey + (fz - pz) * ez
+        if (axle) dragAxle(axle, drag)
+        else treads[shaft] -= drag / treadMass
+      }
       kick(rx, ry, rz, fx - px, fy - py, fz - pz)
+      if (mount) mount.push(px - fx, py - fy, pz - fz)
     }
   }
-  return { velocity: [vx, vy, vz], spin: [sx, sy, sz] }
+  return { advance, prepare, read: (): Motion => ({ velocity: [vx, vy, vz], spin: [sx, sy, sz] }) }
 }
 
-function measure(count: number, shafts: readonly Shaft[], dt: number): Press {
+// A motor has one torque budget, even if different tires on the same shaft
+// are pressing several pieces. Visit all their patches between motor passes.
+function drive(
+  shafts: readonly Shaft[],
+  dt: number,
+  passes: number,
+  blocks: ReturnType<typeof rows>[],
+  sweep?: LinkedTreads,
+) {
+  if (shafts.length > treads.length) {
+    treads = new Float64Array(2 * shafts.length)
+    motors = new Float64Array(2 * shafts.length)
+  }
+  shafts.forEach((shaft, k) => {
+    treads[k] = shaft.speed
+    motors[k] = 0
+  })
+  if (shafts.some((s) => s.bearings?.length)) {
+    const states: BearingStates = new Map()
+    for (const block of blocks) block.prepare(shafts, states, dt)
+  }
+  sweep?.reloadSpeeds()
+  const linked = sweep ?? (shafts.some((s) => s.coupling) ? new LinkedTreads(shafts) : undefined)
+  for (let pass = 0; pass < passes; pass++) {
+    // Each motor pulls its tread back to speed until it stalls.
+    linked?.drive(dt, pass === 0)
+    for (let k = 0; k < shafts.length; k++) {
+      if (shafts[k].coupling) continue
+      const most = shafts[k].pull * dt
+      const push = motors[k] + treadMass * (shafts[k].target - treads[k])
+      const now = Math.max(-most, Math.min(most, push))
+      treads[k] += (now - motors[k]) / treadMass
+      motors[k] = now
+    }
+    for (let i = 0; i < blocks.length; i++) blocks[i].advance(linked)
+  }
+  linked?.write(treads)
+}
+
+function solve(
+  count: number,
+  shafts: readonly Shaft[],
+  body: Pressed,
+  start: Vec3,
+  dt: number,
+  passes: number,
+  braces?: readonly Brace[],
+  wheels = 0,
+): Motion {
+  const block = rows(0, count, body, start, braces, wheels)
+  drive(shafts, dt, passes, [block])
+  return block.read()
+}
+
+function measure(
+  count: number,
+  shafts: readonly Shaft[],
+  dt: number,
+  first = 0,
+  batch?: number[],
+): Press {
   const impulse = [0, 0, 0],
     twist = [0, 0, 0]
   let force = 0,
     traction = 0,
     torsion = 0
-  const loads = shafts.map(() => 0)
-  const grips = shafts.map(() => 0)
-  for (let n = 0; n < count; n++) {
+  const loads = new Array<number>(shafts.length)
+  const speeds = new Array<number>(shafts.length)
+  for (let k = 0; k < shafts.length; k++) {
+    loads[k] = 0
+    speeds[k] = treads[k]
+  }
+  for (let n = first; n < count; n++) {
     const i = n * size
     const load = patches[i + 14] / dt
     const x = patches[i + 15] - patches[i + 3] * patches[i + 14],
@@ -554,21 +920,21 @@ function measure(count: number, shafts: readonly Shaft[], dt: number): Press {
     force += load
     if (owners[n] < 0) continue
     loads[owners[n]] += load
-    grips[owners[n]] += load * patches[n * size + 12]
   }
   // A shaft holds no more than its motor does, however hard it is squeezed.
+  const shares = batch ?? availablePull(shafts, count, dt, first)
   const drag = (n: number) => {
     const s = owners[n]
     const friction = (patches[n * size + 14] / dt) * patches[n * size + 12]
-    return s < 0 ? friction : friction * Math.min(1, shafts[s].pull / Math.max(grips[s], 1e-9))
+    return s < 0 ? friction : friction * shares[s]
   }
   const middle = [0, 0, 0]
-  for (let n = 0; n < count; n++) {
+  for (let n = first; n < count; n++) {
     const share = drag(n)
     traction += share
     for (let k = 0; k < 3; k++) middle[k] += share * patches[n * size + k]
   }
-  for (let n = 0; n < count && traction; n++) {
+  for (let n = first; n < count && traction; n++) {
     const i = n * size
     const x = patches[i] - middle[0] / traction,
       y = patches[i + 1] - middle[1] / traction,
@@ -582,16 +948,55 @@ function measure(count: number, shafts: readonly Shaft[], dt: number): Press {
     traction,
     torsion,
     shafts: loads,
-    speeds: Array.from(treads.subarray(0, shafts.length)),
+    speeds,
   }
+}
+
+/** One short step on spheres without backing. All share the motor solve.
+ * Speeds carry into the next slice even when a ball leaves partway through.
+ * A shared transmission belongs to one sweep of these exact shafts and commands. */
+export function pressBalls(
+  shafts: Shaft[],
+  balls: readonly { body: Pressed; react?: TreadReaction }[],
+  dt: number,
+  gravity: number,
+  sweep?: LinkedTreads,
+) {
+  let count = 0
+  const blocks = balls.map(({ body }) => {
+    const first = count
+    count = findPatches(shafts, body, dt, first)
+    const [x, y, z] = body.velocity
+    return { first, count, ...rows(first, count, body, [x, y - gravity * dt, z]) }
+  })
+  drive(shafts, dt, count ? 16 : 1, blocks, sweep)
+  shafts.forEach((s, k) => (s.speed = treads[k]))
+  const batch = count ? availablePull(shafts, count, dt) : undefined
+  return blocks.map(({ first, count, read }, i) => {
+    const { body, react } = balls[i]
+    if (react)
+      for (let n = first; n < count; n++)
+        reportReaction(n, body.center, patches[n * size + 14], react)
+    return {
+      ...read(),
+      press: count > first ? measure(count, shafts, dt, first, batch) : undefined,
+    }
+  })
+}
+
+// Divide the available motor torque once over every loaded tread, even
+// across bodies. Braces and passive backing draw no torque from a shaft.
+function availablePull(shafts: readonly Shaft[], count: number, dt: number, first = 0) {
+  const grips = shafts.map(() => 0)
+  for (let n = first; n < count; n++)
+    if (owners[n] >= 0) grips[owners[n]] += (patches[n * size + 14] / dt) * patches[n * size + 12]
+  return tractionShares(shafts, grips)
 }
 
 // What the wheels alone can hold each part of a piece that bends with. The rigid
 // solver has the friction of the surfaces already.
 function sharesOf(count: number, shafts: readonly Shaft[], dt: number, parts: number) {
-  const grips = shafts.map(() => 0)
-  for (let n = 0; n < count; n++)
-    if (owners[n] >= 0) grips[owners[n]] += (patches[n * size + 14] / dt) * patches[n * size + 12]
+  const shares = availablePull(shafts, count, dt)
   const found: Share[] = []
   for (let solid = 0; solid < parts; solid++) {
     const mine: { drag: number; at: Vec3 }[] = []
@@ -601,7 +1006,7 @@ function sharesOf(count: number, shafts: readonly Shaft[], dt: number, parts: nu
         s = owners[n]
       if (s < 0 || patches[i + 22] !== solid) continue
       const load = patches[i + 14] / dt
-      const slip = Math.min(1, shafts[s].pull / Math.max(grips[s], 1e-9))
+      const slip = shares[s]
       loads[s] += load
       mine.push({
         drag: load * patches[i + 12] * slip,
@@ -618,11 +1023,100 @@ function sharesOf(count: number, shafts: readonly Shaft[], dt: number, parts: nu
   return found
 }
 
-/**
- * Impulse of every wheel and brace on one body over a step. The supports are
- * solved along with them, so a piece squeezed against something feels the whole
- * spring, but what they give back is left for the rigid solver to apply.
- */
+export type PressLoad = {
+  body: Pressed
+  braces: readonly Brace[]
+  supports: readonly Support[]
+  supportContact?: 'tread' | 'shaft'
+  react?: TreadReaction
+}
+
+/** One tick of motor effort, shared by all the pieces on a feeder.
+ * Contact rows use disjoint ranges in the same scratch buffer. Only
+ * the wheel and brace loads go back to Rapier. The other rows estimate
+ * support while the tread is pressing, without charging it twice.
+ * A local integration can advance its private bodies and shafts through
+ * this slice. No predicted backing impulse goes into the returned Press. */
+export function pressTogether(
+  shafts: readonly Shaft[],
+  loads: readonly PressLoad[],
+  dt: number,
+  gravity: number,
+  advance = false,
+): (Press | undefined)[] {
+  let count = 0
+  let passes = 16
+  const groups = loads.map(({ body, braces, supports, supportContact }) => {
+    const first = count
+    const wheels = findPatches(shafts, body, dt, first)
+    const ours = addBraces(braces, body, wheels, dt)
+    // A shaft can span a gap between treads. Without a wheel patch,
+    // leave the hard reactions to the rigid solver.
+    const backed = advance || (ours > first && (wheels > first || supportContact === 'shaft'))
+    count = backed ? addSupports(supports, body, ours) : ours
+    if (braces.some((b) => b.preload)) passes = 48
+    const mobile = count > ours && supports.some((s) => s.rollingMass !== undefined || s.mobile)
+    const [x, y, z] = body.velocity
+    const start: Vec3 = [x, y - gravity * dt, z]
+    return { first, wheels, ours, end: count, start, mobile }
+  })
+  if (!count && !advance) return loads.map(() => undefined)
+  function solveGroup() {
+    const blocks = groups.map(({ first, end, start, wheels }, i) =>
+      rows(first, end, loads[i].body, start, loads[i].braces, wheels),
+    )
+    drive(shafts, dt, count ? passes : 1, blocks)
+    return blocks
+  }
+  let blocks = solveGroup()
+  function measureGroups() {
+    const batch = availablePull(shafts, count, dt)
+    return groups.map(({ first, ours }) =>
+      ours === first ? undefined : measure(ours, shafts, dt, first, batch),
+    )
+  }
+  let found = measureGroups()
+  // If the extra backing reaction would span a firm dent this tick, a
+  // moving link or loose pile isn't a dependable support. Re-solve without
+  // that support, including the other balls that feel the changed motor.
+  let retry = false
+  groups.forEach((group, i) => {
+    const press = found[i]
+    if (!group.mobile || !press) return
+    const { body } = loads[i]
+    const free = add(group.start, press.impulse, body.inverseMass)
+    const reaction = add(blocks[i].read().velocity, free, -1)
+    if (dt * length(...reaction) > body.parts[0].skin.firm) {
+      group.end = group.ours
+      retry = true
+    }
+  })
+  if (retry) {
+    blocks = solveGroup()
+    found = measureGroups()
+  }
+  if (advance) {
+    shafts.forEach((shaft, i) => (shaft.speed = treads[i]))
+    blocks.forEach((block, i) => Object.assign(loads[i].body, block.read()))
+  }
+  return found.map((press, i) => {
+    if (!press || press.force < 1e-9) return
+    const { body, react } = loads[i]
+    const { first, wheels, ours } = groups[i]
+    if (react)
+      for (let n = first; n < ours; n++)
+        // A brace is an extra material spring. Encode brace i as -1-i.
+        reportReaction(
+          n,
+          body.center,
+          patches[n * size + 14],
+          react,
+          n < wheels ? owners[n] : wheels - n - 1,
+        )
+    return press
+  })
+}
+
 export function press(
   shafts: readonly Shaft[],
   braces: readonly Brace[],
@@ -630,14 +1124,10 @@ export function press(
   body: Pressed,
   dt: number,
   gravity: number,
+  supportContact: 'tread' | 'shaft' = 'tread',
+  react?: TreadReaction,
 ): Press | undefined {
-  const ours = addBraces(braces, body, findPatches(shafts, body, dt), dt)
-  if (!ours) return
-  const count = addSupports(supports, body, ours)
-  const [x, y, z] = body.velocity
-  solve(count, shafts, body, [x, y - gravity * dt, z], dt, 16)
-  const found = measure(ours, shafts, dt)
-  return found.force < 1e-9 ? undefined : found
+  return pressTogether(shafts, [{ body, braces, supports, supportContact, react }], dt, gravity)[0]
 }
 
 const patience = 30 // steps to watch a piece settle in the hand
@@ -675,7 +1165,9 @@ export function trapped(
     const near = supports.flatMap((s, i): Support[] => {
       const point = add(now.position, rotate(now.rotation, points[i]))
       const inward = dot(add(point, s.at, -1), s.normal)
-      return inward > -0.001 ? [{ ...s, at: point, velocity: [0, 0, 0] }] : []
+      // A nearby face can only react once the settling piece reaches it.
+      const touching = s.gap === undefined ? inward > -0.001 : inward >= s.gap
+      return touching ? [{ ...s, at: point, velocity: [0, 0, 0] }] : []
     })
     const count = addSupports(near, body, wheels)
     const { velocity: v } = motion
@@ -683,6 +1175,8 @@ export function trapped(
     // passes to balance.
     const passes = body.joined ? 120 : 16
     motion = solve(count, still, body, [v[0], v[1] - gravity * dt, v[2]], dt, passes)
+    // Do not erase a backdriven train's momentum while testing a static grip.
+    for (let i = 0; i < still.length; i++) if (still[i].coupling) still[i].speed = treads[i]
     const speed = length(...motion.velocity) + 0.1 * length(...motion.spin)
     // At rest, or by the end no more than creeping where friction would set.
     if (speed < (step < patience - 1 ? 0.3 * gravity * dt : 0.1)) {
@@ -714,6 +1208,7 @@ export function wheelDents(shafts: readonly Shaft[], body: Pressed): Patch[] {
     const normal: Vec3 = [patches[i + 3], patches[i + 4], patches[i + 5]]
     return {
       shaft: owners[n],
+      ...(shafts[owners[n]].treads && { wheel: wheelOf[n] }),
       at: [
         patches[i] + body.center[0],
         patches[i + 1] + body.center[1],

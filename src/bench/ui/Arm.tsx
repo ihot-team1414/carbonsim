@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Button, Slider } from '../../../shared/ui/components'
 import { Arm as ArmIcon, ChevronDown, Close } from '../../../shared/ui/icons'
 import { drivenJoints } from '../../../shared/robot'
-import { places } from '../fields'
+import { fieldOf } from '../fields'
 import { lays, type Lay } from '../placing'
 import { poseName, posesFor, programs } from '../robots'
 import type { Bench, Config, Tool } from './bench'
@@ -15,7 +15,7 @@ export function Arm({ bench, config }: { bench: Bench; config: Config }) {
   const { throws } = programs(robot.spec, kinds)
   const { known, general, rest } = posesFor(robot.spec, piece.id)
   const hasPoses = known.length + general.length + rest.length > 0
-  const run = (next: 'in' | 'out', name?: string) =>
+  const run = (next: 'in' | 'out' | 'run', name?: string) =>
     bench.setWheels(wheels === next && program === name ? 'stop' : next, name)
   if (tool) return <Placing bench={bench} config={config} tool={tool} />
   return (
@@ -150,6 +150,24 @@ function Joints({ bench, config }: { bench: Bench; config: Config }) {
           onValueChange={([v]) => bench.setOutput(v)}
         />
       </label>
+      {robot.spec.manualStrokes?.length ? (
+        <div className="programs" role="group" aria-label="Run rollers">
+          <span>Run rollers</span>
+          {robot.spec.manualStrokes.map((name) => (
+            <Button
+              key={name}
+              aria-pressed={config.wheels === 'run' && program === name}
+              onClick={() =>
+                config.wheels === 'run' && program === name
+                  ? bench.setWheels('stop')
+                  : bench.setWheels('run', name)
+              }
+            >
+              {poseName(name)}
+            </Button>
+          ))}
+        </div>
+      ) : null}
       {feed.length > 1 && (
         <div className="programs" role="group" aria-label="Wheel program">
           <span>Wheel program</span>
@@ -175,7 +193,15 @@ const hints: Record<Tool['how'], string> = {
 }
 function Placing({ bench, config, tool }: { bench: Bench; config: Config; tool: Tool }) {
   const { piece, place } = config
-  const feeders = places[place].physics.feeders ?? []
+  // A match may also use internal carriers and many slots in one chute.
+  const seen = new Set<string>()
+  const feeders = (fieldOf(place).physics.feeders ?? []).filter((f) => {
+    if (f.supply === 0) return false
+    const group = f.gate ? f.id.replace(/-\d+$/, '') : f.id
+    if (seen.has(group)) return false
+    seen.add(group)
+    return true
+  })
   const set = (change: Partial<Tool>) => bench.setTool({ ...tool, ...change })
   return (
     <div className="arm placing">

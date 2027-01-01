@@ -126,7 +126,7 @@ test('host telemetry survives frame skips and pause, validates and scrubs withou
   expect(tampered((t) => t.frames.splice(10, 1))).toThrow('Missing frame')
   expect(tampered((t) => (t.frames[5] = { robots: { '~': { 9: 1 } } }))).toThrow()
   expect(tampered((t) => (t.version = 3))).toThrow()
-}, 60000)
+}, 240000)
 
 test('the node volumes of the validator are the regions of the field', () => {
   for (const [side, name] of (['blue', 'red'] as const).entries())
@@ -159,7 +159,7 @@ test('changes rebuild every update exactly, and cost far less than the whole', (
   const frame = unpack(seen as Parameters<typeof unpack>[0])
   expect(frame.pieces.map((p) => p.id)).toEqual(game.world.pieces.map((p) => p.id))
   expect(() => patch({}, JSON.parse('{"__proto__":{"a":1}}'))).toThrow()
-}, 30000)
+}, 90000)
 
 test('a client that misses an update asks for everything and carries on', () => {
   let asked = 0
@@ -229,7 +229,7 @@ test('recordings of version 1 still open, validate and play', () => {
   expect(summarize(tape).duration).toBe(135)
   old.plays[0].points = 3
   expect(() => validate(gzipSync(JSON.stringify(old)))).toThrow('Invalid points')
-}, 30000)
+}, 90000)
 
 test('archive rejects foreign origins, incomplete recordings and unrelated blob keys before storage', async () => {
   const url = 'https://example.com/api/matches'

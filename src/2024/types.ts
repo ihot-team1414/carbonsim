@@ -1,6 +1,7 @@
 import type { Policy, Strategy, Variant } from './strategy'
 import type { fieldZone } from './zones'
 import type { Body, Twist } from '../../shared/physics'
+import type { Quat } from '../../shared/physics/rigid'
 import type { Alliance, XZ } from './field'
 import type { Match2024 } from './rules'
 
@@ -65,25 +66,26 @@ export type Launch = XZ & {
   receivedBy?: Launch['player']
 }
 
+/** A Note as it is in the physics world. Nothing outside notes.ts writes to it. */
 export type Note = XZ & {
   id: number
-  state: 'floor' | 'intake' | 'held' | 'feed' | 'flight' | 'scored'
+  /** Piece in the physics world. */
+  piece: number
+  /** `out` left the field and was picked up by the people beside it. */
+  state: 'floor' | 'intake' | 'held' | 'feed' | 'flight' | 'scored' | 'out'
   y: number
   vx: number
   vy: number
   vz: number
-  yaw: number
-  pitch: number
+  rotation: Quat
+  /** How each segment of the foam is turned from the frame above. */
+  bend?: readonly number[]
+  asleep?: boolean
   scoredFor?: Alliance
-  caught?: { x: number; z: number }
-  spin: number
-  progress: number
-  /** Drawn elevation while a ring falls flat after touchdown. Never a game input. */
-  tilt?: number
 }
 
-// Desired chassis heading and elevation above the rearward (-X) axis,
-// exit speed relative to the chassis and seconds from exit to aperture.
+// Desired chassis heading, elevation above the rearward (-X) axis, tread speed of
+// the flywheels and seconds in the air.
 export type ShotSolution = {
   yaw: number
   pitch: number

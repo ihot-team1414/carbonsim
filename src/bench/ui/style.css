@@ -56,10 +56,19 @@
 .subject nav {
   display: flex;
   align-self: flex-start;
-  gap: 18px;
+  gap: 14px;
   margin: 0 0 14px 3px;
 }
-.subject nav a {
+.subject nav > :is(.seasonSwitch, .trialSwitch, a) {
+  width: auto;
+  height: auto;
+  gap: 5px;
+}
+.subject nav > button .icon {
+  width: 13px;
+  height: 13px;
+}
+.subject nav > :is(.seasonSwitch, .trialSwitch, a) {
   padding: 10px 0;
   margin: -10px 0;
   font-size: 14px;
@@ -69,7 +78,8 @@
   text-shadow: 0 1px 10px #000c;
   color: var(--mist-200);
 }
-.subject nav a:is(:hover, [aria-current]) {
+.subject nav button[aria-expanded='true'],
+.subject nav > :is(a, button):is(:hover, [aria-current]) {
   color: var(--ink);
 }
 .choice {
@@ -167,6 +177,21 @@
   background: var(--raised);
   margin-top: 1px;
 }
+.fromFiles .testRevision {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px 0;
+  cursor: pointer;
+  font-size: 13px;
+}
+.testRevision input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex: none;
+  cursor: pointer;
+}
 .fromFiles p,
 .fromFiles ul {
   padding: 10px 14px 12px;
@@ -196,6 +221,79 @@
 }
 .spots button[aria-pressed='true'] {
   color: var(--ink);
+}
+
+.subject .trialList {
+  position: absolute;
+  top: 26px;
+  z-index: 4;
+  width: min(282px, 100%);
+  max-height: calc(100dvh - 105px);
+  padding: 7px;
+}
+.sampleControl {
+  margin: 12px 8px 4px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+.sampleControl legend {
+  padding: 0 0 7px;
+  color: var(--ink);
+  font-size: 14px;
+}
+.sampleControl > div {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+.sampleControl > select {
+  margin-bottom: 6px;
+}
+.sampleControl :is(input, select, button) {
+  min-width: 0;
+  width: 100%;
+  background: var(--raised);
+  color: var(--ink);
+  font-size: 14px;
+  padding: 6px;
+  border-radius: 6px;
+  height: 34px;
+  border: 0;
+}
+.sampleControl p,
+.specimen {
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--secondary);
+  margin: 6px 0 9px;
+}
+.specimen summary {
+  cursor: pointer;
+  color: var(--ink);
+}
+.trialList h3 {
+  padding: 10px 8px 7px;
+}
+.trialList .pick {
+  padding: 0 8px;
+  font-size: 15px;
+}
+.branchList {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+  margin-bottom: 6px;
+}
+.branchList button {
+  height: 39px;
+  background: var(--raised);
+  font-size: 15px;
+}
+@media (max-width: 590px) {
+  .subject nav > a {
+    display: none;
+  }
 }
 
 /* Piece editor -------------------------------------------------------------- */

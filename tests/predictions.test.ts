@@ -6,6 +6,7 @@ import { forecast, horizon, framePeriod, Perception, type Track } from '../src/2
 import { Predictions } from '../src/2023/renderer/predictions'
 import { packContact, unpackContact } from '../src/2023/trafficWorker'
 import { switchField } from '../src/2023/switching'
+import { slice } from '../src/2023/physics'
 
 const p = plan(
   { ...defaults, seed: 1414, row: 0, section: 1, col: 2 },
@@ -25,8 +26,8 @@ test('scrubbing reconstructs the pilot camera at decision time, including histor
   }
   const snapshots = []
   for (let i = 0; i < data.frames.length; i++) {
-    const time = i * (1 / 180)
-    if (i % 18 === 0) snapshots.push(vision.snapshot(time))
+    const time = i * slice
+    if (i % 6 === 0) snapshots.push(vision.snapshot(time))
     vision.record(time, data.frames[i])
   }
   expect(snapshots[0].tracks[0].vz).toBeLessThan(-0.4)
@@ -54,8 +55,8 @@ test('a future turn is hidden from the overlay and a new recording has to acquir
   expect(snapshot(a, 0.499)).toEqual(snapshot(b, 0.499))
   expect(snapshot(a, 0.85)).not.toEqual(snapshot(b, 0.85))
   expect(snapshot(a, 0.499)).toEqual(snapshot(b, 0.499))
-  const rebased = switchField(a.plan, 0.455, peer, true, false, a)
-  expect(rebased.plan.estimateAt!(0.45)!.tracks).toEqual(snapshot(a, 0.45))
+  const rebased = switchField(a.plan, 0.45, peer, true, false, a)
+  expect(rebased.plan.estimateAt!(0.44)!.tracks).toEqual(snapshot(a, 0.44))
   expect(rebased.plan.estimateAt!(0.5)!.tracks).toEqual([])
   expect(rebased.plan.estimateAt!(0.7)!.tracks).toHaveLength(1)
 })
@@ -148,6 +149,6 @@ test('display smoothing bridges camera ticks, respects seeks and never sees a fu
   }
   expect(peak(true)).toBeLessThan(0.25 * peak(false))
   expect(tip(a, 0.5, false)).toEqual(tip(a, 0.599, false))
-  const switched = switchField(a, 0.455, peer, true, false)
+  const switched = switchField(a, 0.45, peer, true, false)
   expect(switched.plan.estimateAt!(0.5, true)!.tracks).toEqual([])
 })

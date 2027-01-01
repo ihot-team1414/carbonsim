@@ -17,10 +17,10 @@ import {
   type BaseId,
 } from '../src/bench/pieces'
 import { inHand, layOf, lays, startAt, type Lay } from '../src/bench/placing'
-import { restHeight } from '../src/bench/rest'
+import { restHeight } from '../shared/physics/rigid'
 import { floorPose, programs, reachOf, restPose, robots } from '../src/bench/robots'
 import { describe as pack, fromFragment, restore, toFragment, type Setup } from '../src/bench/setup'
-import { rate, Sim, type Command, type Start } from '../src/bench/sim'
+import { rate, Trial as Sim, type Command, type Start } from '../shared/trial'
 
 beforeAll(loadPhysics)
 
@@ -128,7 +128,7 @@ describe('pieces', () => {
       }
       sim.free()
     }
-  }, 60_000)
+  }, 120_000)
 
   test('every shape rests on the carpet whichever way it is put down', () => {
     for (const piece of [...seasonPieces, ...mine])
@@ -252,7 +252,7 @@ describe('a run', () => {
     while (sim.repeat());
     expect(sim.hash()).toBe(end)
     sim.free()
-  }, 60_000)
+  }, 120_000)
 })
 
 describe('explanations', () => {
@@ -262,8 +262,9 @@ describe('explanations', () => {
     const { title, reason, facts } = say()
     expect(title).toBe('Under the robot')
     // Carbon's bumpers are 62 mm up and a Note is 51 mm thick.
-    expect(facts.under).toBeCloseTo(0.0112, 3)
-    expect(reason).toContain('11 mm')
+    // Its tyres give a millimetre of that.
+    expect(facts.under).toBeCloseTo(0.0102, 3)
+    expect(reason).toContain('10 mm')
     expect(reason).toMatch(/nearest wheel, front lower, passed \d+ mm above it/)
     sim.free()
   })
@@ -314,7 +315,7 @@ describe('explanations', () => {
         {
           robot: { x: 0, z: 0, yaw: 0 },
           joints: poses.stow,
-          pieces: [{ kind: ball.id, position: [0.87, ball.stand, 0], rotation: [0, 0, 0, 1] }],
+          pieces: [{ kind: ball.id, position: [0.83, ball.stand, 0], rotation: [0, 0, 0, 1] }],
         },
       )
       const hints = new Set<string>()
@@ -432,7 +433,7 @@ describe('sharing', () => {
     // Only the invented piece that was used comes along.
     expect(after.invented.map((p) => p.id)).toEqual(['mine-ball'])
     expect(after.invented[0].spec).toEqual(pieceOf('mine-ball').spec)
-    expect(after.start.robot.x).toBeCloseTo(1.2346, 6)
+    expect(after.start.robot.x).toBe(before.start.robot.x)
     expect(after.start.pieces).toEqual(start.pieces as typeof after.start.pieces)
     expect(after.pose).toBe('floor cone')
     expect(after.run!.length).toBe(240)

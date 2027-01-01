@@ -6,19 +6,18 @@ import {
   type XYZ,
   type TrafficKit,
 } from '../../../shared/view/traffic'
-import { MathUtils, Vector3 } from 'three'
-import type { RobotSpec } from '../../../shared/robot'
-import { FIELD_CENTER_X, HIGH_X } from '../fieldLayout'
-import { CONE_Z, CUBE_Z, STEP, type Piece } from '../motion'
+import { Vector3 } from 'three'
+import type { TrackedRobot } from '../../../shared/physics/rigid'
+import type { Piece } from '../kinematics'
 import { standIns } from '../robots/lineup'
-import { dock, reflect, shelfReach, type Task } from '../team/alignment'
 import { fieldMaterial } from './fieldMaterials'
 import { CadRobot, seat } from './team/cad'
 import { terrainPose } from '../terrain'
 
 type Extension = (x: number, y: number, amount: number) => void
 type Teams = Parameters<typeof practiceTraffic>[1]
-type Poses = Parameters<ReturnType<typeof practiceTraffic>['update']>[0]
+/** A robot as measured: its chassis, how that stands, and its joints. */
+type Measured = Pick<TrackedRobot, 'chassis' | 'joints'>
 
 export function trafficModel(
   scene: Parameters<typeof practiceTraffic>[0],
@@ -26,15 +25,22 @@ export function trafficModel(
   articulated = false,
 ) {
   const extensions: Extension[] = []
+  let measured: readonly Measured[] = []
+  const level = { height: 0, pitch: 0, roll: 0, tilts: [] }
+  /** How the robot at this spot stands. */
+  const ground = (x: number, z: number, yaw: number) => {
+    const at = measured.find(({ chassis: c }) => c.x === x && c.z === z && c.yaw === yaw)?.chassis
+    return at ? { ...level, height: at.y ?? 0, pitch: at.pitch ?? 0, roll: at.roll ?? 0 } : level
+  }
   const traffic = practiceTraffic(
     scene,
     teams,
     fieldMaterial,
     (kit) => chargedUp(kit, articulated ? extensions : undefined),
-    terrainPose,
+    articulated ? terrainPose : ground,
   )
   // The live match drives these models itself.
-  if (articulated) return { ...traffic, extensions, carry: () => undefined }
+  if (articulated) return { ...traffic, extensions, carry: () => undefined, update: undefined }
 
   let roster = teams
   let cast = standIns(teams.map(({ team }) => Number(team)))
@@ -43,18 +49,16 @@ export function trafficModel(
   return {
     ...traffic,
     extensions,
-    update(poses: Poses) {
+    update(robotsNow: readonly Measured[]) {
+      measured = robotsNow
       // The stand-ins make the first picture. Fetch the CAD behind it.
       if (++frames > 1)
         robots.forEach((robot, i) => {
           robot.show(cast[i], roster[i])
           const { model, spec } = robot
-          if (!model || !spec || !poses[i]) return
-          const { q, turned } = recordedPose(spec, poses[i], Number(roster[i].team))
-          robot.pose(q)
-          model.group.rotation.y = turned
+          if (model && spec && measured[i]) robot.pose(measured[i].joints)
         })
-      return traffic.update(poses)
+      traffic.update(measured.map(({ chassis: { x, z, yaw } }) => ({ x, z, yaw, vx: 0, vz: 0 })))
     },
     roster(next: Teams) {
       traffic.roster(next)
@@ -71,42 +75,9 @@ export function trafficModel(
         piece,
       )
       if (!at) return
-      model.group.rotation.y = 0
       if (piece === 'cube') at.position.sub(new Vector3(0, 0.121, 0).applyQuaternion(at.rotation))
       return at
     },
-  }
-}
-
-// A recording has positions only. Raise the arm as a robot settles at a grid
-// lane or a shelf that it faces, and fold it on the way out. The pose depends
-// on the position alone, so pausing and rewinding give the same picture.
-function recordedPose(spec: RobotSpec, { x, z, yaw }: Poses[number], team: number) {
-  const { stow } = spec.poses
-  const rest = { q: stow, turned: 0 }
-  const end = x > FIELD_CENTER_X ? 1 : -1
-  if (Math.cos(yaw) * end < 0.85) return rest
-  const along = end > 0 ? x : reflect(x, 3)
-  let task: Task
-  let piece: Piece
-  let distance: number
-  if (z < 1.9) {
-    const node = Math.round(z / STEP) + 4
-    piece = node % 3 === 1 ? 'cube' : 'cone'
-    task = (['high', 'mid', 'high', 'hybrid'] as const)[(team + node) % 4]
-    distance = Math.abs(along - dock)
-  } else if (z > 2.9) {
-    piece = z < (CONE_Z + CUBE_Z) / 2 ? 'cone' : 'cube'
-    task = 'shelf'
-    distance = Math.abs(along - reflect(HIGH_X - 0.133 + shelfReach, 3))
-  } else return rest
-  const amount = 1 - MathUtils.smoothstep(distance, 0.1, 0.8)
-  const name = `${task}:${piece}`
-  const goal = spec.poses[name]
-  if (!goal || !amount) return rest
-  return {
-    q: goal.map((v, i) => MathUtils.lerp(stow[i], v, amount)),
-    turned: spec.rear?.includes(name) ? Math.PI * MathUtils.smoothstep(amount, 0, 0.75) : 0,
   }
 }
 

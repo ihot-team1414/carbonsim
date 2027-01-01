@@ -16,7 +16,8 @@ test('a sustained shove can warrant rail braking even on a slide, but separate t
     const own = { ...chassis, x: -4.02, z: rail - side * 1.95, vx: 3.32, vz: side * 3.1 }
     const pulse = { x: BUMPER, z: 0, yaw: 0, vx: 1, vz: own.vz, impulse: 2, dx: 0.04, dz: 0 }
     const roll = new BumperRoll()
-    const held = new ContactEscape(), taps = new ContactEscape()
+    const held = new ContactEscape(),
+      taps = new ContactEscape()
     for (let i = 0; i <= 18; i++) {
       held.record(i * dt, pulse)
       taps.record(i * dt, i % 9 === 0 ? pulse : undefined)
@@ -29,7 +30,9 @@ test('a sustained shove can warrant rail braking even on a slide, but separate t
     const wanted = { vx: 3.5, vz: side * 3.5 }
     const motor = guide.steer(own, wanted)
     expect(side * (motor.vz - own.vz)).toBeLessThan(0)
-    expect(Math.hypot(motor.vx - own.vx, motor.vz - own.vz)).toBeLessThanOrEqual(PATH_ACCEL * dt + 1e-9)
+    expect(Math.hypot(motor.vx - own.vx, motor.vz - own.vz)).toBeLessThanOrEqual(
+      PATH_ACCEL * dt + 1e-9,
+    )
     expect(guide.steer(own, wanted)).toEqual(motor)
     expect(guide.steer(own, { vx: own.vx, vz: -side }).vz).toBe(-side)
     expect(held.guide(now + dt, undefined, dt, roll)).toBe(roll)
@@ -37,8 +40,10 @@ test('a sustained shove can warrant rail braking even on a slide, but separate t
 })
 
 test('a blocked offset may reuse a clear turn only when measured motion alone misses the guard', () => {
-  const escape = new ContactEscape(), tracker = new DockTracker()
-  const s = stations[0], now = 5 * decisionPeriod
+  const escape = new ContactEscape(),
+    tracker = new DockTracker()
+  const s = stations[0],
+    now = 5 * decisionPeriod
   const own = { ...chassis, x: -2.205, z: 0.628, vx: 3.5, vz: 0.075 }
   const drift = { ...own, x: -2.553, z: 1.264, vx: 1.705, vz: 2.5 }
   const via = { x: 0.303, z: 0.643 }

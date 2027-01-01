@@ -23,6 +23,11 @@ export {
 } from '../../shared/physics/drive'
 
 const { sin, cos, hypot, abs, max, min } = Math
+/** Seconds between two rounds of orders to the robots and readings back, as in
+ *  multiplayer. The engine ticks twice in between. */
+export const slice = 1 / 60
+/** The nearest round to a time. A solved run can only be taken over between two. */
+export const onSlice = (t: number) => Math.round(t / slice) * slice
 const g = 9.80665
 export const gearing = [(64 / 10) * (64 / 16) ** 2 * 4, (56 / 12) * (56 / 24) ** 2 * 4, 90]
 export function weights(c: Config, held: boolean) {

@@ -1,0 +1,39 @@
+key,hub,event,frame_1,u1_px,v1_px,frame_2,u2_px,v2_px,comment
+S,red,arrival,1692,1354,318,1696,1330,333,Last incoming arc reaches the rim about f1693–96. The lower-right inset follows it to f1696.
+S,red,quiet_top,1698,,,1859,,,No fresh incoming arc or exposed ball in the opening during the count.
+S,red,exit,1706,1255,423,1710,1239,430,
+S,red,exit,1710,1240,406,1716,1216,416,Two partly touching silhouettes separate. Higher of the pair.
+S,red,exit,1710,1249,412,1716,1234,415,Lower of the pair.
+S,red,exit,1718,1232,396,1722,1218,404,
+S,red,exit,1720,1240,406,1724,1227,413,
+S,red,exit,1724,1249,415,1728,1235,420,
+S,red,exit,1730,1256,422,1734,1240,433,
+S,red,exit,1730,1241,405,1734,1228,410,
+S,red,exit,1738,1247,414,1742,1229,421,
+S,red,exit,1742,1241,406,1746,1227,411,
+S,red,exit,1744,1254,424,1748,1239,432,
+S,red,exit,1752,1233,395,1756,1219,399,
+S,red,exit,1756,1247,413,1762,1234,418,Slower passage through the white shelf.
+S,red,exit,1762,1255,423,1766,1240,431,
+S,red,exit,1768,1230,397,1772,1210,406,
+S,red,exit,1768,1248,414,1772,1234,419,
+S,red,exit,1776,1247,415,1780,1229,425,
+S,red,exit,1786,1252,427,1790,1237,437,Last crossing of this burst.
+S,red,quiet_shelf,1790,,,1859,,,No new departures. Last ball is already outside.
+B,red,arrival,1620,1448,271,1622,1430,291,Penultimate incoming arc.
+B,red,arrival,1632,1485,253,1634,1475,283,Last visible incoming arc reaches the rim and rebounds toward the right.
+B,red,funnel,1668,1494,277,1688,1486,312,One moves back over the rim then drops out of sight. See also the lower-right view.
+B,red,quiet_top,1692,,,1799,,,No new arrivals visible.
+B,red,exit,1660,1360,386,1664,1350,392,Selected paths only. I skipped the overlapping earlier volley.
+B,red,exit,1676,1377,396,1680,1358,403,
+B,red,exit,1684,1356,379,1688,1343,386,
+B,red,quiet_shelf,1688,,,1747,,,No fresh outward crossings. Yellow under the shelf includes stationary reflections.
+B,red,exit,1752,1365,384,1756,1350,398,One late fresh departure.
+B,red,quiet_shelf,1758,,,1829,,,No new departures through the end of the shelf check.
+O,blue,exit,629,1287,331,633,1272,340,OB3 closest port.
+O,blue,exit,631,1275,299,633,1270,301,Third port from the camera.
+O,blue,exit,633,1280,315,635,1272,317,Second port. All three visible at f633. The upper pair partly merges by f635.
+O,red,exit,651,651,303,663,697,327,OR1.
+O,red,exit,665,652,303,675,699,328,OR2 same port.
+T,red,exit,1312,677,406,1316,685,410,TR7 in the wide view. Inset f1311 at (535 954) then f1317 at (542 964).
+T,red,exit,1320,679,406,1324,698,416,TR8 same port. Inset f1319 at (535 954) then f1324 at (542 966).

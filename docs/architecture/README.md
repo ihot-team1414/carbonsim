@@ -1,6 +1,6 @@
 # How Carbon drives a cycle
 
-This guide follows the 2023 game. For the code shared by both seasons, start with [the library](../../shared/README.md) and [the Encore case study](../2024.md).
+This guide follows the 2023 game. For the code shared across seasons, start with [the library](../../shared/README.md) and [the Encore case study](../2024.md).
 
 A replay robot clips a thrown cube. You see it bounce away. Why does 1414 keep driving toward the old landing spot? The simulator has already resolved the hit. The robot is still waiting for a camera frame. That gap is worth preserving in every game.
 
@@ -15,7 +15,7 @@ Carbon models Team 1414 playing CHARGED UP. Reuse individual functions carefully
 | Decision | Start here | What to carry forward |
 | --- | --- | --- |
 | Keep the experiment repeatable | [variation.ts](../../src/2023/variation.ts) | `draw(seed, channel)` gives the same result on every call with those inputs. Keep one seed through a replan. Rewrite the feed choices and error ranges for the new piece. |
-| Keep square bumper contact | [bumperContact.ts](../../src/2023/bumperContact.ts) | `collide(a, b)` updates both bodies. Supply each body’s mass in kilograms and bumper half-width in metres. [Contact resolution](../../shared/physics/bumpers.ts) accepts equal widths. Carbon passes roles explicitly to `follow` and `walls` in [contacts.ts](../../src/2023/contacts.ts). |
+| Keep square bumper contact | [bumperContact.ts](../../src/2023/bumperContact.ts) | `collide(a, b)` updates both bodies. Supply each body’s mass in kilograms and bumper half-width in metres. [Contact resolution](../../shared/physics/bumpers.ts) accepts equal widths. Carbon itself runs on the [rigid engine](physics.md) in every mode. |
 | Adapt the drivetrain | [physics.ts](../../src/2023/physics.ts) | Reuse `swerve` and `driveDemand` for a similar four-module base. Measure module spacing, gearing, wheel radius and current limits. Recalculate mass distribution under load. |
 | Adapt sensing and routing | [perception.ts](../../src/2023/perception.ts), [navigation.ts](../../src/2023/navigation.ts) | Keep delayed readings and short forecasts. Recalibrate range, delay and error. Even `forecast` depends on field geometry. It calls `fitField`, which clamps predictions to the 2023 shelf and grid limits (`HIGH_X` and `GRID`). Update those bounds along with the barriers and lanes. |
 | Replace game knowledge | [match.ts](../../src/2023/match.ts), [agreement.ts](../../src/2023/agreement.ts), [alliance.ts](../../src/2023/alliance.ts) | Replace node legality, link bonuses, assigned columns and inferred deliveries. Keep the [2023 tracks](../../src/2023/zebraData.ts) for regression tests on the original field. Collect new traffic for a new layout. |
@@ -35,7 +35,7 @@ Handoff    frame → finish → commitDelivery → next attempt or retry
 
 1. **Pick a goal.** `Match.choices` ranks legal openings by extra points per estimated second. `Match.auto` tries candidates in order. [`plan`](../../src/2023/motion.ts) builds a timed `Plan` for pickup, drive, placement and withdrawal. `openField` chooses a common starting instant for the five replay robots. [Traffic.start](../../src/2023/traffic.ts) can revise the pickup and departure lane using a camera estimate.
 2. **Drive the attempt.** [checkRoute](../../src/2023/rejoin.ts) calls [observedDrive](../../src/2023/contacts.ts) for each stage and joins the results with `playback`. Passing corrections can stay within a stage. A new pickup or scoring target starts a new stage. Inspect `Run.stages` when a route surprises you. Each stage keeps the requested `command` and the resulting `plan`. Both use the `Plan` type. A [background worker](../../src/2023/trafficWorker.ts) can prepare another attempt. [Lookahead](../../src/2023/lookahead.ts) checks the handoff time, recording clock and board before reuse.
-3. **Show the result.** At playback time `t`, [scene.ts](../../src/2023/renderer/scene.ts) uses `plan.sample(t)` for physical motion and `plan.observedAt?.(t)` for the command in effect. The prediction overlay can smooth estimates independently of steering. Live drive takes a separate path through [Driver.step](../../src/2023/drive.ts) and `LiveContact`.
+3. **Show the result.** At playback time `t`, [scene.ts](../../src/2023/renderer/scene.ts) uses `plan.sample(t)` for physical motion and `plan.observedAt?.(t)` for the command in effect. The prediction overlay can smooth estimates independently of steering. Live drive takes a separate path through [Driver.ask](../../src/2023/drive.ts), [Solo](../../src/2023/solo.ts) and `LiveContact`.
 4. **Carry the result forward.** The next drive can begin during a rebound. `nextBoard()` reserves the outgoing node for planning. `commit()` counts each piece as playback crosses the moment it comes to rest. [GameClock](../../src/2023/game.ts) counts 1414’s successful settlements in consecutive 135-second periods, even as each new command starts at zero.
 
 ## Who can know what

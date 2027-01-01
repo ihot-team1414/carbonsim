@@ -57,7 +57,7 @@ function check(p: Plan, prior?: Plan, handoff = 0) {
   expect(parked[1]).toBeCloseTo(high ? 0.948 : 0, 3)
   const flex = new Compliance(config.seed)
   if (prior) {
-    expect(p.sample(0).q).toEqual(prior.sample(handoff).q)
+    expect(p.robot(0).q).toEqual(prior.robot(handoff).q)
     flex.at(prior, handoff)
     flex.handoff(prior, handoff, p)
   }

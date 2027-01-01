@@ -1,32 +1,33 @@
-// What happens to pieces while a command runs. The drive solver reports where
-// the robot is, this steps the world to the same moment, and the robot gets back
-// only what its wrist and its camera could tell it. Times on the field clock run
-// through every stage and every delivery, so nothing has to be rebased.
+// What happens to pieces while a command runs. This passes the robot's orders on to
+// the field, and the robot gets back only what its wrist and its camera could tell
+// it. Times on the field clock run through every stage and every delivery, so nothing
+// has to be rebased.
 import type { Body as Chassis } from '../../shared/physics'
-import type { RobotSpec } from '../../shared/robot'
-import { clamp, grip, RAD, thrown, type Piece, type Pose } from './kinematics'
-import { windUp } from './motion'
+import { grip, thrown, type Piece, type Pose } from './kinematics'
+import { type Config, windUp } from './motion'
 import { framePeriod, latency, visible } from './perception'
 import {
-  handOver,
   PieceField,
   slice,
   type FieldSave,
   type Order,
+  type Setup,
   type Tape,
   type Wheels,
 } from './pieceField'
-import { bringIn, runout, supply, tipsIn, wheelsAt, type Handling } from './practice'
+import { runout, startOf, supply, tipsIn, wheelsAt, type Handling } from './practice'
+export { startOf }
 import { GRID } from './fieldLayout'
 import { regions } from './pieces/field'
 import { nodeRegion, type Alliance } from './pieces'
 import { coast, covers, tossFor, throwFor, type Flight, type Seen } from './rollouts'
 import { draw } from './variation'
 
-const { abs, cos, sin, hypot, max } = Math
+const { abs, hypot, max, min } = Math
 /** Seconds of pull on both sides of a piece before the arm may move on. Leave
- *  sooner, and a cube that lies on its side is flung out of the wheels. */
-const firmBite = 0.1
+ *  sooner, and a cube that lies on its side is flung out of the wheels. A cone from a
+ *  tray has its whole length to go, and the arm swings up hard from there. */
+const firmBite = ({ source, piece }: Config) => (source === 'high' && piece === 'cone' ? 0.25 : 0.1)
 /** Seconds the player needs before another throw. */
 export const reloadInterval = (seed: number) => 1.35 + 0.3 * draw(seed, 89)
 
@@ -55,12 +56,12 @@ export type Pass = {
 }
 export type FieldMemory = {
   save: FieldSave
-  /** Time since the world's last slice. */
-  behind: number
   /** Field time from which the player can throw again. */
   reload: number
   pass?: Pass
   letting?: Letting
+  /** The piece that the last command was for. */
+  piece?: number
 }
 /** Wheels still running out after a release, and until when on the field clock. */
 type Letting = { wheels: Wheels; until: number }
@@ -75,37 +76,26 @@ export type PieceRecord = {
   ended?: 'missed' | 'dropped' | 'fell' | 'caught'
   /** When the hand pressed down harder on a piece that would not go in. */
   press?: { from: number; to: number }
-  /** Slices in which the arm was up against something solid, and how far that kept
-   *  each joint from where it was sent, degrees. */
-  bent?: [time: number, by: readonly number[]][]
   notes: [number, Pick<FieldMemory, 'pass' | 'reload' | 'letting'>][]
 }
 
-/** The arm where it really was: as commanded, or held back by what it ran into. */
-export function resisted(q: Pose, { bent }: PieceRecord, t: number): Pose {
-  if (!bent) return q
-  const after = bent.find(([at]) => at >= t - 1e-9)
-  if (!after || after[0] > t + slice) return q
-  const before = bent[bent.indexOf(after) - 1]
-  const u = clamp(1 - (after[0] - t) / slice, 0, 1)
-  const near = before && after[0] - before[0] < 1.5 * slice ? before[1] : [0, 0, 0]
-  const by = after[1].map((v, i) => near[i] + (v - near[i]) * u)
-  return [q[0] + by[0], q[1] + by[1], q[2] + by[2], q[3], q[4]]
-}
 /** The arm with any extra press that a run needed, up to 3 degrees. */
 export function pressed(q: Pose, { press }: PieceRecord, t: number): Pose {
   if (!press || t <= press.from) return q
-  const by = max(0, Math.min(3, 15 * (t - press.from), 3 - 15 * (t - press.to)))
+  const by = max(0, min(3, 15 * (t - press.from), 3 - 15 * (t - press.to)))
   return [q[0] - by, q[1], q[2], q[3], q[4]]
 }
 
+/** How a run comes onto the field: carrying on from a memory, or set down afresh. */
+export type Enter = Pick<Setup, 'own' | 'peers' | 'seed'> & { memory?: FieldMemory }
 /** The pieces' side of a run. Every stage of the run shares it. */
 export class Pieces {
   readonly field: PieceField
-  behind: number
   reload: number
   pass?: Pass
   letting?: Letting
+  /** The piece that the last command was for. */
+  readonly last?: number
   /** Nothing has moved yet, so a robot may still be handed its first piece. */
   fresh: boolean
   /** Changes to the field that come with the next slice. */
@@ -113,16 +103,17 @@ export class Pieces {
   readonly remove: number[] = []
   /** What the players should set out from now on, inner tray first. */
   trays?: readonly Piece[]
-  constructor(memory?: FieldMemory, peers?: readonly RobotSpec[], seed?: number) {
-    this.field = new PieceField({ from: memory?.save, peers, seed })
-    this.behind = memory?.behind ?? 0
+  constructor({ memory, own, peers, seed }: Enter = {}) {
+    this.field = new PieceField({ from: memory?.save, own, peers, seed })
     this.reload = memory?.reload ?? 0
     this.pass = memory?.pass
     this.letting = memory?.letting
+    this.last = memory?.piece
     this.fresh = !memory
+    if (memory && !own && this.field.fallen) this.field.right()
   }
   get now() {
-    return this.field.time + this.behind
+    return this.field.time
   }
   /** Hand over the changes for the next slice. */
   changes(): Pick<Order, 'add' | 'remove' | 'trays'> {
@@ -156,12 +147,11 @@ export class Pieces {
 }
 /** Everything needed to carry on from some moment of a recorded stage. */
 export function memoryAt(tape: Tape, piece: PieceRecord, t: number): FieldMemory {
-  const time = piece.origin + t
-  const field = PieceField.at(tape, time)
+  const field = PieceField.at(tape, piece.origin + t)
   const save = field.save()
   field.free()
-  const note = piece.notes.findLast(([at]) => at <= t + 1e-9)?.[1]
-  return { save, behind: max(0, time - save.time), reload: 0, ...note }
+  const note = piece.notes.findLast(([at]) => at <= t + slice / 2)?.[1]
+  return { save, reload: 0, ...note, piece: piece.id }
 }
 
 /** `counts` is false when a piece stopped counting. */
@@ -202,7 +192,17 @@ export function passAt(p: { pieces?: { piece: PieceRecord } }, t: number) {
 /** A piece between the wheels loads more than one pair of them. */
 const gripped = (rollers: readonly number[]) => rollers.filter((load) => load > 4).length > 2
 
-type Instant = { t: number; own: Chassis; q: Pose; progress: number; peers: readonly Chassis[] }
+/** What a slice is to bring, by the end of it at `t`. */
+type Instant = {
+  t: number
+  /** Where everybody was seen at the start of it. */
+  own: Chassis
+  peers: readonly Chassis[]
+  q: Pose
+  progress: number
+  drive: Order['drive']
+  others: Order['others']
+}
 const nodeVolume = (side: Alliance, node: number) => {
   const { volume } = regions.find((r) => r.id === nodeRegion(side, node))!
   if (volume.shape.type !== 'box') throw Error('Nodes are boxes')
@@ -215,11 +215,10 @@ export class Handler {
   readonly record: PieceRecord
   private readonly field: PieceField
   private readonly notes: PieceRecord['notes'] = []
-  private last?: Instant
   private tick?: number
   private events: number
   private readonly kind: Piece
-  private readonly first: Order
+  private readonly first: Pick<Order, 'trays' | 'add'>
   private readonly started: number
   /** Set when the camera has shown something the plan did not allow for. */
   news?: News
@@ -236,17 +235,15 @@ export class Handler {
     this.events = field.tape.events.length
     const origin = match.now - from
     this.record = { origin, notes: this.notes }
-    this.first = { own: { x: 0, z: 0, yaw: 0 }, q: [0, 0, 0, 0, 0], wheels: 'stop', peers: [] }
+    this.first = {}
     const swap = c.source === 'high' && c.pickupVariant === 'otherShelf'
     const trays: Piece[] = swap ? ['cube', 'cone'] : ['cone', 'cube']
     const offered = field.players.state.sides[0].trays.map((tray) => tray.offer)
     if (offered.length && trays.some((kind, i) => kind !== offered[i])) this.first.trays = trays
-    // Nothing has happened on this field yet, but the command may begin loaded.
-    if (match.fresh && (req.mode === 'score' || p.robot(from).held)) this.load(from)
-    else if (c.source === 'floor') this.standing()
+    if (c.source === 'floor' && req.mode !== 'score' && !p.robot(from).held) this.standing()
     // Another pickup leaves an earlier pass behind on the carpet.
     if (!thrown(c) || req.mode === 'score' || !p.incoming) match.pass = undefined
-    else this.call(origin)
+    else if (from < p.grab) this.call(origin, from)
     this.started = field.tape.orders.length
     const carried = () =>
       req.mode === 'score'
@@ -254,18 +251,18 @@ export class Handler {
         : undefined
     this.record.id =
       p.follow ?? match.pass?.id ?? this.record.id ?? field.held?.id ?? carried()?.piece
+    // Taken up around the release, it only has to see what becomes of the piece.
+    if (from > 0 && from >= p.grab) {
+      const id = (this.record.id ??= match.last)
+      const node = field.board.nodes.find((n) => n !== undefined && n.piece === id)?.node
+      if (id !== undefined && node !== undefined)
+        this.record.scored = { time: from, node, piece: id }
+    }
+    if (p.robot(from).held && this.between) this.bite = firmBite(p.c) + slice
     match.fresh = false
     this.note(from)
   }
 
-  /** A robot that starts with a piece has had it since before the clock began. */
-  private load(from: number) {
-    const { field, p } = this
-    if (field.held) return
-    bringIn(field, p, from)
-    this.record.origin = this.match.now - from
-    field.restart()
-  }
   // A practice piece is set out again once the last one has gone.
   private standing() {
     const { c } = this.p
@@ -283,7 +280,7 @@ export class Handler {
         kind === this.kind && hypot(position[0] - x, position[1] - y, position[2] - z) < 0.05,
     )?.id
   }
-  private call(origin: number) {
+  private call(origin: number, from: number) {
     const { c, req, feedStart } = this.p
     const seed = req.throwSeed ?? c.seed ?? 0
     const expected = { call: { seed, rail: c.pickupVariant === 'railPass' } }
@@ -292,7 +289,9 @@ export class Handler {
     // A robot that is only looking has not called for another one.
     if (pass && !Number.isFinite(feedStart)) return
     // Nor has one that changed its mind about something else during the wind-up.
-    const same = pass?.asked && (req.winding || abs(pass.cue - cue) < 1e-6)
+    // And a command that is taken up halfway has its cube on the way.
+    const late = from > max(0, feedStart - windUp)
+    const same = pass?.asked && (req.winding || late || abs(pass.cue - cue) < 1e-6)
     if (pass && (req.throwElapsed !== undefined || same)) return
     this.match.pass = { cue, expected, base: cue, images: [], trail: [] }
   }
@@ -308,58 +307,38 @@ export class Handler {
   /** The wheels have pulled a piece in between them. Their currents show it: a
    *  piece that is only resting against the lower pair leaves the upper idle. */
   get bitten() {
-    return this.holding || this.bite > firmBite
+    return this.holding || this.bite > firmBite(this.p.c)
   }
   private bite = 0
+  private get between() {
+    return this.field.robot.gripping.some(({ rollers }) => gripped(rollers))
+  }
   /** Lean on the piece until the wheels bite. */
   press(now: number) {
     this.record.press ??= { from: now, to: Infinity }
   }
 
-  /** Bring the world up to the drive solver. Returns how far an arm against
-   *  something solid held the chassis back. */
+  /** Pass on the orders for one slice, and feel what the hand has after it. */
   advance(now: Instant, cone?: Order['cone']) {
-    const { field, record, p } = this
-    const last = this.last ?? now
-    let shove: typeof field.robot.shove
-    for (;;) {
-      const due = field.time + slice - record.origin
-      if (due > now.t + 1e-9) break
-      const u = now.t - last.t > 1e-9 ? clamp((due - last.t) / (now.t - last.t), 0, 1) : 1
-      const mix = (a: number, b: number) => (u > 1 - 1e-6 ? b : a + (b - a) * u)
-      const pose = (a: Chassis, b: Chassis) => {
-        const turn = Math.atan2(sin(b.yaw - a.yaw), cos(b.yaw - a.yaw))
-        return { x: mix(a.x, b.x), z: mix(a.z, b.z), yaw: u > 1 - 1e-6 ? b.yaw : a.yaw + turn * u }
-      }
-      const { toss, ...rest } = this.player(field.time, now)
-      const first = field.tape.orders.length === this.started ? this.first : undefined
-      if (first?.add) this.match.add.unshift(...first.add)
-      const q = now.q.map((v, i) => mix(last.q[i], v)) as Pose
-      field.step({
-        ...first,
-        ...this.match.changes(),
-        own: pose(last.own, now.own),
-        q,
-        wheels: this.wheels(mix(last.progress, now.progress), due),
-        peers: now.peers.map((b, i) => pose(last.peers[i] ?? b, b)),
-        ...(toss && { toss }),
-        ...(cone && !this.holding && { cone }),
-        ...rest,
-      })
-      const { robot } = field
-      const by = robot.joints.map((v, i) => v / RAD - q[i])
-      if (by.some((v) => abs(v) > 0.01)) (record.bent ??= []).push([due, by])
-      shove = robot.shove ?? shove
-      if (first?.add) record.id ??= this.waiting()
-      const between = field.robot.gripping.some(({ rollers }) => gripped(rollers))
-      this.bite = between ? this.bite + slice : 0
-      const { press } = record
-      if (press?.to === Infinity && this.bitten) press.to = due
-      this.notice()
-    }
-    this.match.behind = now.t + record.origin - field.time
-    this.last = now
-    return shove
+    const { field, record } = this
+    const { toss } = this.player(field.time, now)
+    const first = field.tape.orders.length === this.started ? this.first : undefined
+    if (first?.add) this.match.add.unshift(...first.add)
+    field.step({
+      ...first,
+      ...this.match.changes(),
+      drive: now.drive,
+      others: now.others,
+      q: now.q,
+      wheels: this.wheels(now.progress, now.t),
+      ...(toss && { toss }),
+      ...(cone && !this.holding && { cone }),
+    })
+    if (first?.add) record.id ??= this.waiting()
+    this.bite = this.between ? this.bite + slice : 0
+    const { press } = record
+    if (press?.to === Infinity && this.bitten) press.to = now.t
+    this.notice()
   }
   // A robot that has just let go keeps its wheels turning, even into the next
   // drive. Stopped wheels would take hold of the piece again.

@@ -1,13 +1,12 @@
 // Driving by hand. The arm, the wheels and the alignment are multiplayer's, on
-// the robot of a field that Auto can carry on with. The chassis stays with
-// whoever steps it, so this only hears where it went.
-import { brace, type Body, type Twist } from '../../shared/physics'
+// the robot of a field that Auto can carry on with. Whoever has the sticks says how
+// fast the chassis should go. The field says where that took it.
+import type { Body, Twist } from '../../shared/physics'
 import { rotate } from '../../shared/physics/rigid/math'
-import type { RobotSpec } from '../../shared/robot'
-import { GRID } from './fieldLayout'
 import { Pieces, type FieldMemory } from './handling'
 import { clamp, RAD, thrown, type Config, type Piece, type Pose } from './kinematics'
-import { slice, type FieldEvent } from './pieceField'
+import type { Line } from './opponents'
+import { slice, type FieldEvent, type Setup } from './pieceField'
 import type { Base } from './physics'
 import { preload, standing } from './pieces/play'
 import { usualHold } from './pieces/technique'
@@ -56,19 +55,15 @@ export class Solo {
   private steered = false
   private speed: [number, number] = [0, 0]
   private seen: number
+  /** Time since the last slice. */
+  private behind = 0
 
-  constructor(
-    c: Config,
-    own: Base,
-    memory?: FieldMemory,
-    peers?: readonly RobotSpec[],
-    traffic: readonly Base[] = [],
-  ) {
-    this.pieces = new Pieces(memory, peers, c.seed)
+  constructor(c: Config, own: Base, memory?: FieldMemory, peers?: Setup['peers']) {
+    this.pieces = new Pieces({ memory, own: { at: own }, peers, seed: c.seed })
     const { field } = this.pieces
-    // Set the robot down before the hand takes hold of its controls.
+    // A driver who starts over starts somewhere else.
     const { x, z } = field.robot.chassis
-    if (hypot(own.x - x, own.z - z) > 0.4) field.step({ own, peers: [...traffic] })
+    if (hypot(own.x - x, own.z - z) > 0.4) field.place(own)
     this.hand = new Hand(field.robot, (field.held?.kind as Piece | undefined) ?? c.piece)
     this.had = field.held?.id
     this.seen = field.tape.events.length
@@ -77,6 +72,12 @@ export class Solo {
   }
   get field() {
     return this.pieces.field
+  }
+  /** Interpolate one slice behind the physics. At launch or after the history
+   *  rolls over there is only the first frame until the next solved slice. */
+  get displayTime() {
+    const { field } = this
+    return Math.max(field.tape.saves[0].save.time, field.time - slice + this.behind)
   }
   get held() {
     return this.hand.held?.kind as Piece | undefined
@@ -101,16 +102,21 @@ export class Solo {
     })
   }
   /** Arm in degrees, as the planner writes it. */
-  joints(x: number, z: number): Pose {
-    const [a, b, c] = this.field.robot.joints
-    return [a / RAD, b / RAD, c / RAD, x, z]
+  get joints() {
+    return this.field.robot.joints.map((v) => v / RAD)
+  }
+  /** Chassis and arm as a screen draws them, at the display time. */
+  get shown(): { q: Pose; yaw: number } {
+    const { joints, chassis } = this.field.tape.track.robot(0, this.displayTime)
+    const [a, b, c] = joints
+    return { q: [a / RAD, b / RAD, c / RAD, chassis.x, chassis.z], yaw: chassis.yaw }
   }
   /** The field for a planned run to carry on with. It starts on a whole slice, so
    *  the same command from the same place always goes the same way, however long
    *  the last frame took. */
   memory(): FieldMemory {
     const { field, reload } = this.pieces
-    return { save: field.save(), behind: 0, reload }
+    return { save: field.save(), reload }
   }
   /** How far to its right the hand holds the piece, metres. */
   get across() {
@@ -287,21 +293,31 @@ export class Solo {
     return hand.ready && settled({ x, z, yaw, vx, vz, omega: 0, mass: 0, half: 0 }, aimed)
   }
 
-  /** Bring arm, wheels and pieces up to where the robots are now. An arm against
-   *  something solid holds `own` back, which is changed in place. True if so. */
-  advance(dt: number, own: Body, peers: readonly Base[]) {
-    let held = false
+  /** Our chassis as odometry and the gyro have it. */
+  get body(): Readonly<Body> {
+    return this.field.bodies[0]
+  }
+  /** Let time pass. `ask` says for each slice how fast the driver wants to go, `others`
+   *  where the recording has the rest `ago` seconds before the end of `dt`, and `after`
+   *  hears when such a slice is over. */
+  advance(
+    dt: number,
+    ask: (own: Readonly<Body>) => Twist,
+    others?: (ago: number) => readonly Line[],
+    after?: (ago: number) => void,
+  ) {
     const { pieces, hand, field } = this
-    pieces.behind += dt
-    this.speed = [own.vx, own.vz]
-    while (pieces.behind > slice - 1e-6) {
-      pieces.behind -= slice
+    this.behind += dt
+    while (this.behind > slice - 1e-6) {
+      this.behind -= slice
+      const own = this.body
+      this.speed = [own.vx, own.vz]
       if (this.letGo && hand.ready) {
         hand.release(field.time)
         this.letGo = false
       }
       // The hand goes by where the robot stands now, before this slice moves it.
-      const sight = this.held ? undefined : this.sight(field.robot.chassis)
+      const sight = this.held ? undefined : this.sight(own)
       hand.update(field.time, sight, standing([field.board], field.world, field.robot.chassis))
       const chute = hand.task === 'single' && !this.held && sight
       const { reach = 0, past = 0 } = hand.how ?? {}
@@ -315,21 +331,14 @@ export class Solo {
         hypot(own.vx, own.vz) < 0.65
       field.step({
         ...pieces.changes(),
-        own: { x: own.x, z: own.z, yaw: own.yaw },
-        peers: peers.map(({ x, z, yaw }) => ({ x, z, yaw })),
+        drive: ask(own),
+        ...(others && { others: others(this.behind) }),
         ...(chute && sight.gap < 2.4 && { cone: there ? 'ready' : 'coming' }),
       })
-      const { shove } = field.robot
-      if (shove) {
-        brace(own, shove, slice)
-        held = true
-      }
-      // A robot that was put down somewhere else is a new one to the world.
-      hand.rigid = field.robot
       hand.feel(field.time)
       this.take()
+      after?.(this.behind)
     }
-    return held
   }
   /** Carry a new piece off once the wheels have a firm hold of it. */
   private take() {

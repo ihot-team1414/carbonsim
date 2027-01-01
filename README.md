@@ -1,5 +1,26 @@
 # Team 1414 simulators
 
+Run `bun install --frozen-lockfile`, then `bun run dev`. Pick **Seasons** or use one of these paths on the local server.
+
+| Path | What to try |
+| --- | --- |
+| [2018 · Power Up](docs/2018/game.md) at `/2018/` | Place cubes on a switch or scale, fill the vault and climb |
+| [2019 · Destination Deep Space](docs/2019/game.md) at `/2019/` | Drive in the Sandstorm, seal a bay with a hatch panel, load cargo and climb the HAB |
+| [2022 · Rapid React](docs/2022/game.md) at `/2022/` | Shoot felt Cargo through the upper or lower Hub, watch it return and climb the Hangar |
+| [2023 · Carbon](#carbon--charged-up) at `/` | Solo, Auto, teaching labs and multiplayer |
+| [2024 · Encore](docs/2024.md) at `/2024/` | Plan a match, drive and review a replay |
+| [2025 · Atoll](docs/2025/atoll.md) at `/bench/?trial=atoll-l4` | Pick up Algae, place Coral, shoot into the Net or feed the Processor. Rewind to inspect wheel lift and roller loads. |
+| [2026 · REBUILT](docs/2026/game.md) at `/2026/` | Intake foam FUEL, shoot during active shifts and climb the tower |
+| [Robot bench](docs/architecture/bench.md) at `/bench/` | Mix seasons, replay a run on new CAD or choose **Trials → Compare rebounds** |
+
+For 2018, 2019, 2022 and 2026, choose **Drive** or **Watch match**. Use WASD to drive relative to the camera, Q/E to turn, F/V to intake or release, Space for assist, number keys to change pose and X for the season action. Open **Controls** for the gamepad bindings. Touch controls appear on touch screens. Try `/2022/?mode=drive&seed=37&paused=1` to start with a repeatable setup. The games simulate selected competition rules for practice. Each season guide describes its scoring model and estimates.
+
+**Preparing for kickoff?** Follow the [kickoff guide](docs/kickoff/README.md) to import a STEP field, make a robot, and replay a measured shot through a moving target. Use `bun run kickoff:example -o output/practice` with [uv](https://docs.astral.sh/uv/) installed. Open the resulting `shot.bench.json` in the Bench.
+
+[Add a season](docs/architecture/new-season.md) · [Check a robot](docs/architecture/new-robot.md) · [Materials and calibration](docs/architecture/materials.md) · [Ball flight](docs/architecture/ball-flight.md)
+
+## Carbon and Encore
+
 Choose [Carbon · 2023](https://carbon.ihot1414.com/) or [Encore · 2024](https://carbon.ihot1414.com/2024/). Select **Solo drive**, **Watch auto** or a lab. Expand **Match settings** to pick a setup and seed. Carbon also offers **Multiplayer**. The season switch is on the start screen. During play, select the robot wordmark to return to the menu. Existing seeded links go straight to the simulator.
 
 The [Bench](https://carbon.ihot1414.com/bench/) puts any robot, game piece and field together, so you can test a new piece or a new CAD model and see why it works or fails. [How to use it](docs/architecture/bench.md).
@@ -113,7 +134,7 @@ Under **Seats → Controller settings → Controllers**, choose your translation
 
 **Station crossings** limit requested speed to about 1.9–2.1 m/s while the wheels are on the ramps or deck. The motors still have to brake incoming momentum. The ramp foot, pivot and landing produce distinct clanks and controller pulses. The adjacent clear and cable lanes keep their usual speed.
 
-**Contact model** — First impacts use a pressure strip with an estimated 24 mm of foam give. Wall friction resists slip, and an off-center strike can turn the chassis. Estimated restitution rises from zero below 0.45 m/s to 0.225 at 2.3 m/s of normal approach. A pair of bumpers or a bumper and wall must separate by 11 cm before another rebound or rumble. Inclines load the drivetrain through the wheel-based terrain model.
+**Contact model** — [Motors, tyres, contacts and gravity](docs/kickoff/tipping.md) are all that moves a robot. Bumpers give like foam for about 2 cm and then like a frame, and friction acts along every surface. An off-center strike can turn a robot, and a hard one can tip it over. The ramps and the tilting deck of the charge station are solid parts that the tyres stand on. Foam stiffness, grip and masses are estimates.
 
 **Wired Xbox Series on Mac** — Some wired controllers report successful Gamepad API vibration without any motor movement. For a Microsoft Series X|S USB pad (045e:0b12), run `sh tools/build-xbox.sh` from this checkout with Apple's command line tools installed. Open `output/Carbon Xbox Rumble.app`. In [hosted multiplayer](https://carbon.ihot1414.com/?mode=team), press A, choose **Xbox USB** for that pad under **Seats → Controller settings → Controllers**, allow local network access and press **Test**. If the helper closes, Carbon makes a few automatic reconnect attempts. Reopen it and press **Test** again if needed. Quit with the gamepad icon in the menu bar. The app has no login item. Only one wired Xbox Series pad can be connected to this helper at once. Other pads still use browser feedback.
 
@@ -121,7 +142,7 @@ The helper listens on 127.0.0.1 port 31414 and checks the browser origin and sub
 
 **Multiplayer drivetrain** — All six robots use [SDS MK5i](https://www.swervedrivespecialties.com/products/mk5i-swerve-module) R2 gearing with a 14-tooth pinion, 6.027∶1 overall and 4″ tires. The [Kraken X60 FOC dyno table](https://motors.ctr-electronics.com/assets/motor_data/data_Kraken%20X60%20FOC.csv) gives the torque and current lines at 12 V, from 9.362 Nm stall to 5,785 rpm free. Each physics step computes wheel torque, stator current and back EMF, then scales the requested acceleration to fit the available voltage, current and grip. The four modules share one simulated battery. The [CTRE example](https://v6.docs.ctr-electronics.com/en/stable/docs/hardware-reference/talonfx/improving-performance-with-current-limits.html) supplies 120 A stator and 70 A supply limits per drive motor. The 12.6 V battery with 15 mΩ resistance, 88% gear efficiency, evenly loaded tires and 1.15 grip coefficient are estimates. The solo planner and 2024 game retain their existing drives.
 
-The opponents' wheel grip, arm speed and torque are estimates from their CAD. Misses can be picked up again if they reach the carpet in front of the grid. The AI and station balance controller are practice approximations. The deck angle is a quasi-static estimate from all wheel loads. At the buzzer, a robot with all four wheel centers over its own station earns 6 points, or 10 when the shared tilt is within 2.5°. Autonomous, parking and referee penalties are outside this mode.
+The opponents' wheel grip, arm speed and torque are estimates from their CAD. Misses can be picked up again if they reach the carpet in front of the grid. The AI and station balance controller are practice approximations. The deck turns on its hinge under the weight of the robots on it. At the buzzer, a robot with all four wheel centers over its own station earns 6 points, or 10 when the shared tilt is within 2.5°. Autonomous, parking and referee penalties are outside this mode.
 
 Open the **signal badge** to see the server region, WebSocket round trip, jitter, age of the last game update and time left in the room. Automatic selection uses the creator’s approximate location. For a team spread across regions, pick a meeting point. The match continues if the captain leaves. Disconnected players have eight seconds to reclaim seats automatically in the same tab. After that, AI fills vacant seats and the first remaining player becomes captain if needed. Empty rooms pause after eight seconds and close after 90. Rooms last 15–45 minutes. Create a fresh lobby and share a new link when the old one expires. Portable files and static builds support local practice.
 
@@ -233,7 +254,7 @@ The tool samples at 180 Hz. It counts overlap when the front roller axle moves f
 
 Open `?mode=live&traffic=0&seed=1414` and press **P** to preload. Accelerate, reverse, and release the keys. Watch the tall elbow keep moving after the base brakes. Rotate with **Q/E**, cross the cable cover, then repeat empty. A steady speed on level carpet gives a much smaller response than a change of momentum.
 
-The arm uses five damped springs. Shoulder, elbow and wrist flex by up to 2° each, with gear play at reversals. The mount can lean sideways by 1.45° and twist by 1.05°. The solver uses link inertia, payload, chassis acceleration and rotation, and the ground under each wheel. The response fades at precise roller contact while the springs keep moving. Auto samples at 180 Hz, preserves the swing through handoffs and reuses the same motion on rewind. Live drive follows measured steps and settles at rest. The stiffness, damping and road profile are estimates.
+In solo and Auto every joint is a motor, a gearbox and a control loop on the same engine as the chassis, so the arm trails its setpoint, sags and swings with the robot. Rewind plays back what was measured. Multiplayer draws some extra flex on top with five damped springs of up to 2° each. Motor sizes, masses and damping are estimates.
 
 ## Controls
 
@@ -274,6 +295,9 @@ Vite ignores changes under `output/`, `cad/` and `.venv/` during development. So
 ```sh
 bun install --frozen-lockfile
 bun run dev
+bun run check:season 2022 --seed 37 --seconds 10 --repeat
+bun run check:robot src/2025/robots/atoll.ts
+bun run typecheck
 bun test --timeout 100000 tests
 bun tools/benchmark.ts 1414
 bun run build
@@ -281,9 +305,11 @@ bun run test:ui
 python3 tools/package.py
 ```
 
-The build writes **output/Arm Lab.html**, **output/Arm Lab 2024.html** and **dist**. Keep the two HTML files together if you want the season links to work offline. To deploy on a static HTTPS host, upload the contents of **dist**. Relative paths work under subdirectories. Serve **assembly.bin** and **2024/robot.bin** as opaque binary files. The application decodes its internal gzip stream. The supplied CARBON wordmark identifies the simulator. The social images in `public/og-carbon.png` and `public/2024/og-encore.png` use each season’s robot assembly. The React interface uses KMR Waldenburg, its own [icon set](shared/ui/icons.tsx) and a neutral dark theme, so color on screen always belongs to an alliance or a game piece. Solo play needs no backend, tokens, hosted assets or user accounts. Remote multiplayer needs the [Vercel directory and regional servers](docs/architecture/app.md#multiplayer-authority-and-results). The public archive needs the [server function and storage](docs/architecture/app.md#public-match-archive). Distributing either build shares the simplified robot geometry with recipients.
+The build writes the site in **dist** and seven standalone files in **output**. Carbon opens from **Arm Lab.html**, each other full match from **Arm Lab YEAR.html**, and the robot trials from **Arm Lab Bench.html**. Keep them in one folder for offline navigation. `python3 tools/package.py` bundles these in **output/Arm Lab - Offline.zip** alongside separate static and source archives.
 
-**Typography.** Both seasons load installed KMR Waldenburg faces and include an offline Inter fallback. The licensed website at `carbon.ihot1414.com` also self-hosts the original WOFF2 files. During a production deployment, [the font build](tools/website-fonts.mjs) reads these from `fonts/waldenburg/` in the project’s private Vercel Blob store and writes them to `dist/fonts/`. Keep the font files out of Git, ZIPs and portable HTML. Local development, tests and packaging need no storage token.
+To deploy on a static HTTPS host, upload the contents of **dist**. Relative paths work under subdirectories. Serve **assembly.bin** and **2024/robot.bin** as opaque binary files. The application decodes its internal gzip stream. The supplied CARBON wordmark identifies the simulator. The social images in `public/og-carbon.png` and `public/2024/og-encore.png` use each season’s robot assembly. The React interface uses KMR Waldenburg, its own [icon set](shared/ui/icons.tsx) and a neutral dark theme, so color on screen always belongs to an alliance or a game piece. Solo play needs no backend, tokens, hosted assets or user accounts. Remote multiplayer needs the [Vercel directory and regional servers](docs/architecture/app.md#multiplayer-authority-and-results). The public archive needs the [server function and storage](docs/architecture/app.md#public-match-archive). Distributing either build shares the simplified robot geometry with recipients.
+
+**Typography.** Carbon and Encore load installed KMR Waldenburg faces and include an offline Inter fallback. The licensed website at `carbon.ihot1414.com` also self-hosts the original WOFF2 files. During a production deployment, [the font build](tools/website-fonts.mjs) reads these from `fonts/waldenburg/` in the project’s private Vercel Blob store and writes them to `dist/fonts/`. Keep the font files out of Git, ZIPs and portable HTML. Local development, tests and packaging need no storage token.
 
 The optional demo generator uses Chrome to capture the actual app at 24 frames per second. Run it with an empty **output/frames** directory. The opening cycle plays at normal speed. The remaining footage shows a thrown cube, the first link, bumper contact, the teaching workspaces and recovery after a miss.
 
@@ -303,9 +329,9 @@ The [app guide](docs/architecture/app.md) covers React, rendering, multiplayer a
 - [Agreement](src/2023/agreement.ts) assigns columns before play. [Match](src/2023/match.ts) tracks grid occupancy, links and interrupted requests. [Alliance](src/2023/alliance.ts) infers teammate deliveries. [Game clock](src/2023/game.ts) measures 1414's periods and [loading](src/2023/loading.ts) checks alternate pickups.
 - [Robot](src/2023/renderer/model.ts), [field](src/2023/renderer/field.ts), [layout](src/2023/fieldLayout.ts), [terrain response](src/2023/terrain.ts), [station meshes](src/2023/renderer/terrainModel.ts) and [lighting](shared/view/stage.ts) feed the [scene](src/2023/renderer/scene.ts). [Trails](src/2023/renderer/trails.ts) draws a rounded 32 cm wide ribbon and a 1.55 s fading piece trace. Colors show simulated speed. The width is a display choice. A Gaussian filter smooths the hand-driven trace without changing the physical path.
 - [Controls](src/2023/ui/runtime.ts), [speed chart](src/2023/ui/profile.tsx) and [camera and playback tools](shared/ui/Tools.tsx) implement the classroom interface. [Tests](tests) exercise the planner and model. [Chrome checks](tools/browser.mjs) cover both builds, all 27 scores, replanning, reduced motion, mobile layout and interactive lessons.
-- [Joint compliance](src/2023/compliance.ts) uses the same link loads as the motor model. [Road input](src/2023/roadInput.ts) samples carpet and tape at four wheel contacts. [Variation](src/2023/variation.ts) separates per-delivery draws from run-wide conditions.
-- [Piece field](src/2023/pieceField.ts) steps every cone and cube of a run in one [rigid world](docs/architecture/physics.md), with the setup, feeds and scoring that multiplayer uses. [Handling](src/2023/handling.ts) moves it along with the robot and collects what the wheels, the camera and the player know. [Rollouts](src/2023/rollouts.ts) predict throws and releases in an empty field. [Solo](src/2023/solo.ts) works the arm by hand. [Search](src/2023/search.ts) and [recovery](src/2023/recovery.ts) go after a cube that was knocked away or a piece that was missed.
-- [Traffic](src/2023/traffic.ts) maintains the world clock. [Perception](src/2023/perception.ts) turns camera samples into short-term forecasts. [Passing](src/2023/passing.ts) compares steering commands, [passage selection](src/2023/passage.ts) checks alternate crossings, [the reach guard](src/2023/reachGuard.ts) coordinates the arm and drive and [avoidance](src/2023/avoidance.ts) assists Live driving. [Contacts](src/2023/contacts.ts) applies [bumper impulses](src/2023/bumperContact.ts) to both chassis. [Scoring](src/2023/scoring.ts) compares open nodes while loaded. [Recovery](src/2023/rejoin.ts) joins successive attempts. [Lookahead](src/2023/lookahead.ts) prepares playback in a worker and [course projection](src/2023/course.ts) draws the driver's current intent.
+- [Joint compliance](src/2023/compliance.ts) and [road input](src/2023/roadInput.ts) shake the arms that multiplayer draws. [Variation](src/2023/variation.ts) separates per-delivery draws from run-wide conditions.
+- [Piece field](src/2023/pieceField.ts) steps all six robots, both charge stations and every cone and cube of a run in one [engine](docs/architecture/physics.md), with the setup, feeds and scoring that multiplayer uses. [Chassis](src/2023/chassis.ts) and [arm drive](src/2023/armDrive.ts) turn a plan into wheel and joint requests, and [opponents](src/2023/opponents.ts) drive the other five robots along their recordings. [Handling](src/2023/handling.ts) moves it along with the robot and collects what the wheels, the camera and the player know. [Rollouts](src/2023/rollouts.ts) predict throws and releases in an empty field. [Solo](src/2023/solo.ts) works the arm by hand. [Search](src/2023/search.ts) and [recovery](src/2023/recovery.ts) go after a cube that was knocked away or a piece that was missed.
+- [Traffic](src/2023/traffic.ts) maintains the world clock. [Perception](src/2023/perception.ts) turns camera samples into short-term forecasts. [Passing](src/2023/passing.ts) compares steering commands, [passage selection](src/2023/passage.ts) checks alternate crossings, [the reach guard](src/2023/reachGuard.ts) coordinates the arm and drive and [avoidance](src/2023/avoidance.ts) assists Live driving. [Contacts](src/2023/contacts.ts) closes the loop: it reads the field, steers and records what happened. [Scoring](src/2023/scoring.ts) compares open nodes while loaded. [Recovery](src/2023/rejoin.ts) joins successive attempts. [Lookahead](src/2023/lookahead.ts) prepares playback in a worker and [course projection](src/2023/course.ts) draws the driver's current intent.
 
 ## Driving reference
 
@@ -329,9 +355,9 @@ The player lets a cone go in the chute once the robot waits below it. The spot, 
 
 The cube leaves the single side chute with its center 0.90–0.96 m above the carpet. Compare the [side feed in Einstein Final 1](https://www.youtube.com/watch?v=yovTwDUIJI4&t=33s), [successive rebounds from the other camera](https://www.youtube.com/watch?v=bsm9PXHaclw&t=30s) and a [deflection in Final 2](https://www.youtube.com/watch?v=PFW2Sc3shaA&t=37s). Initial aims favor the loading lane. The inflatable can tumble, skid, rebound from the guardrail or get knocked away after it stops. Air drag slows it as much as gravity pulls it down.
 
-The visible CAD retains its original REV modules. The solo speed model assumes an [SDS MK5i R2](https://www.swervedrivespecialties.com/products/mk5i-swerve-module) upgrade with a NEO, 6.03∶1 gearing and a 4″ wheel. Free speed is 16.9 ft/s (5.15 m/s). Commanded acceleration is limited to 6.15 m/s². Actual acceleration depends on mass, voltage, current, steering, traction and stability. See the [lesson](TEACHING.md) for arm reductions and masses.
+The visible CAD retains its original REV modules. The solo speed model assumes an [SDS MK5i R2](https://www.swervedrivespecialties.com/products/mk5i-swerve-module) upgrade with a NEO, 6.03∶1 gearing and a 4″ wheel. Free speed is 16.9 ft/s (5.15 m/s). Every mode drives at up to 4.8 m/s, and plans allow for 6.15 m/s². Actual acceleration depends on mass, voltage, current, steering, traction and stability. See the [lesson](TEACHING.md) for arm reductions and masses.
 
-**Simulation limits.** Chassis localization and rolling are idealized. Square bumpers exchange momentum and yaw using estimated friction and restitution. Pieces collide with robots, the field and one another. In Auto and solo they do not push a robot back. Cube observations use delayed physical states, with added measurement noise only on the other robots. Tread grip, friction and launch variability are estimates. Full match rules, electrical transients and motion after wheel lift are outside the model. Timing and stability predictions need hardware validation. See [notices](public/NOTICES.txt).
+**Simulation limits.** Chassis localization is idealized. Robots, arms, pieces and charge stations collide as rigid bodies with estimated friction, restitution and mass centres. The other robots’ arms stay folded in Auto and solo, because recordings only hold their paths. Cube observations use delayed physical states, with added measurement noise only on the other robots. Tread grip, friction and launch variability are estimates. Full match rules and electrical transients are outside the model. Timing and stability predictions need hardware validation. See [notices](public/NOTICES.txt).
 
 ## Rebuild meshes
 
@@ -342,7 +368,7 @@ The prebuilt mesh in **public** is sufficient to edit, run and deploy the applic
 ```sh
 mkdir -p cad
 uv venv --python 3.12
-uv pip install cadquery-ocp==8.0.1.1.0 numpy==2.5.5 scipy==1.18.1 embreex==4.4.0.post1
+uv pip install cadquery-ocp==8.0.1.2.0 numpy==2.5.5 scipy==1.18.1 embreex==4.4.0.post1
 .venv/bin/python tools/extract.py > cad/robot.txt
 .venv/bin/python tools/extract.py field > cad/field.txt
 .venv/bin/python tools/pack.py

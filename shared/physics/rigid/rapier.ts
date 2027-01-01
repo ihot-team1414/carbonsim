@@ -102,6 +102,8 @@ export function gap(a: Placed, frameA: Pose, b: Placed, frameB: Pose, room = 0) 
   )
   if (!hit) return
   const { distance, point2: at, normal2: n } = hit
+  // Two centres that coincide leave no direction to part them in.
+  if (!(n.x * n.x + n.y * n.y + n.z * n.z > 0.5) || !Number.isFinite(distance)) return
   return { distance, at: [at.x, at.y, at.z] as Vec3, normal: [n.x, n.y, n.z] as Vec3 }
 }
 /** Join two bodies so that they bend and twist against a spring. `armA` and

@@ -1,0 +1,105 @@
+.seasonSwitch {
+  padding: 10px 0;
+  margin: -10px 0;
+  font-size: inherit;
+  letter-spacing: -0.015em;
+  gap: 5px;
+  color: inherit;
+}
+.seasonPicker .seasonSwitch {
+  color: var(--secondary);
+  font-size: 17px;
+}
+.seasonSwitch:hover:enabled {
+  color: var(--ink);
+  background: transparent;
+}
+.seasonDirectory {
+  max-height: calc(100dvh - 40px);
+  width: min(460px, calc(100vw - 32px));
+  margin: auto;
+  padding: 0;
+  border: 0;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--lift);
+  border-radius: var(--corner);
+  overflow: auto;
+}
+.seasonDirectory::backdrop {
+  background: #03060b99;
+  backdrop-filter: blur(8px);
+}
+.seasonDirectory section > div,
+.seasonDirectory a {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 22px;
+}
+.seasonDirectory section > div {
+  height: 76px;
+  justify-content: space-between;
+}
+.seasonDirectory h2 {
+  font-size: 30px;
+  font-weight: 500;
+  letter-spacing: -0.05em;
+}
+.seasonDirectory button {
+  width: 36px;
+  height: 36px;
+  margin-right: -8px;
+}
+.seasonDirectory a {
+  min-height: 52px;
+  border-top: 1px solid var(--line);
+  color: inherit;
+  font-size: 17px;
+  font-weight: 500;
+  letter-spacing: -0.026em;
+  text-decoration: none;
+}
+.seasonDirectory span,
+.seasonDirectory small {
+  font-size: 14px;
+  color: var(--mist-300);
+}
+.seasonDirectory svg {
+  margin-left: auto;
+}
+.seasonDirectory button svg {
+  margin-left: 0;
+}
+.seasonDirectory footer {
+  background: var(--well);
+}
+.seasonDirectory a[aria-current] {
+  color: #a6cbff;
+}
+.seasonDirectory a:is(:hover, :focus-visible) {
+  background: var(--raised);
+}
+@media (max-width: 850px) {
+  .seasonPicker:has(.seasonSwitch) {
+    gap: clamp(10px, 4vw, 20px);
+  }
+  .seasonPicker:has(.seasonSwitch) :is(a, .seasonSwitch) {
+    font-size: 15px;
+  }
+  .seasonDirectory small {
+    display: none;
+  }
+}
+@media (max-width: 420px) {
+  .seasonPicker:has(.seasonSwitch) {
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .seasonPicker a span {
+    display: none;
+  }
+  .subject nav:has(.seasonSwitch) {
+    gap: 13px;
+  }
+}

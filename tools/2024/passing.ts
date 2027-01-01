@@ -1,9 +1,11 @@
 // Keep each roster fixed for the full match. Measure loaded trips on the
 // rail from acquisition to release, counting a Note once per possession.
-import { Game2024 } from '../../src/2024/game'
+import { loadPhysics } from '../../shared/physics/rigid'
+import { Game2024, tickSeconds } from '../../src/2024/game'
 import { sides } from '../../src/2024/field'
 import { AUTO_SECONDS, MATCH_SECONDS } from '../../src/2024/rules'
-import { STEP_SECONDS } from '../../shared/sim'
+
+await loadPhysics()
 
 for (const seed of [16811, 1414, 57839])
   for (const side of sides)
@@ -52,7 +54,7 @@ for (const seed of [16811, 1414, 57839])
           passes: passes.length,
           received: delivered.length,
           hitTrips: hit.size,
-          seconds: +(last.size * STEP_SECONDS).toFixed(3),
+          seconds: +(last.size * tickSeconds).toFixed(3),
           score: game.match.score,
           conceded: game.away!.match.foulPoints,
           actions,

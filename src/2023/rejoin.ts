@@ -1,6 +1,12 @@
 import type { Forecast } from './avoidance'
 import type { AllianceWorld } from './alliance'
-import { observedDrive, restoreContact, type ContactData, type Continuation } from './contacts'
+import {
+  enter,
+  observedDrive,
+  restoreContact,
+  type ContactData,
+  type Continuation,
+} from './contacts'
 import { endBase, idOf, nodeInfo, sameAgreement, type AutoTargets, Match } from './match'
 import { Loading, pickupRequest } from './loading'
 import { Scoring, scoreOptions, scoreRequest } from './scoring'
@@ -10,6 +16,7 @@ import { measuredBrake } from './braking'
 import {
   brakeTail,
   extent,
+  standing,
   plan,
   thrown,
   withdrawFrom,
@@ -316,7 +323,7 @@ export function checkRoute(
   const assignment = played ?? board ?? (p.agreement && new Match(p.agreement))
   const recording: Recording[] = []
   const stages: Stage[] = []
-  const pieces = new Pieces(initial?.field, worldAt.robots, p.c.seed)
+  const pieces = new Pieces(enter(p, worldAt, cursor, initial))
   if (initial?.clearGrid) pieces.clearGrid()
   let switches = 0
   let command = p,
@@ -457,7 +464,7 @@ function retryCube(p: Plan): Plan {
 }
 
 export function rejoin(p: Plan, board?: Match) {
-  const end = p.sample(p.total)
+  const end = standing(p)
   const x = end.q[3],
     z = end.q[4],
     yaw = end.yaw

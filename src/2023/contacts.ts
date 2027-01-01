@@ -1,5 +1,4 @@
-import { trackTranslation } from '../../shared/planning/tracking'
-import { clearance, otherHalf, type Robot, type Forecast } from './avoidance'
+import { otherHalf, type Forecast } from './avoidance'
 import {
   Alliance,
   allianceHistory,
@@ -9,23 +8,34 @@ import {
 } from './alliance'
 import { Match, fixedAgreement, idOf, type Placement, type TeammateScore } from './match'
 import type { Traffic } from './traffic'
-import {
-  brace,
-  defaultLimits,
-  integrate,
-  limitedTwist,
-  resolveContacts,
-  type Body,
-  type Shove,
-} from '../../shared/physics'
-import { STEP_SECONDS as step, odometry } from '../../shared/sim'
+import { defaultLimits, type Body } from '../../shared/physics'
+import { bumperClearance } from '../../shared/physics/bumpers'
+import { odometry } from '../../shared/sim'
+import { ArmDrive } from './armDrive'
+import { offDeck, ontoRamp, reference, Steer, turn, type Goal } from './chassis'
 import { BumperRoll, type Pressure } from './glance'
-import { ContactEscape, DockTracker, startAtContact, type Point } from './contactTracking'
-import { BUMPER, PATH_ACCEL, clamp, extent, fk, inside, type Config, type Pose } from './kinematics'
-import { constrainField } from './fieldContact'
+import { ContactEscape, DockTracker, Unhook, startAtContact, type Point } from './contactTracking'
+import {
+  BUMPER,
+  PATH_ACCEL,
+  RAD,
+  clamp,
+  extent,
+  fk,
+  inside,
+  type Config,
+  type Pose,
+} from './kinematics'
 import { GRID, stations } from './fieldLayout'
-import { clearSegment, fieldClear, rampSpeed } from './navigation'
-import { dynamics, swerve, weights, type Twist } from './physics'
+import {
+  bumpSpeed,
+  clearSegment,
+  crossingSpeed,
+  fieldClear,
+  fitField,
+  rampSpeed,
+} from './navigation'
+import { weights } from './physics'
 import {
   blendEstimate,
   decisionPeriod,
@@ -40,24 +50,37 @@ import { approachingRamp, ReachGuard, type ReachClocks } from './reachGuard'
 import type { Scoring } from './scoring'
 import type { Loading } from './loading'
 import { revise } from './rolling'
-import { tipFirst, type Plan } from './motion'
-import type { Driver } from './drive'
+import { inverseLoads, tipFirst, type Plan } from './motion'
 import {
   pressed,
-  resisted,
   Handler,
   memoryAt,
   Pieces,
+  startOf,
   type FieldMemory,
   type PieceRecord,
 } from './handling'
-import { slice, type Tape } from './pieceField'
+import { attention } from './opponents'
+import {
+  boxBot,
+  rowsAt,
+  slice,
+  type Bump,
+  type PieceField,
+  type Setup,
+  type Tape,
+} from './pieceField'
 import { carrying, chute, pieceAt, turned } from './practice'
 
-const { abs, atan2, cos, sin, hypot, min, max } = Math
-const turn = (a: number) => atan2(sin(a), cos(a))
+const { abs, hypot, min, max } = Math
+/** One round of orders and readings. The engine ticks twice in between. */
+const step = slice
+/** How far motors and tyres let a robot that is doing well stray from its line. Only
+ *  beyond that has something gone wrong. */
+const usual = { offset: 0.05, angle: 0.05, speed: 0.35, spin: 0.6 }
+/** Close enough to a dock, and slow enough, for the hand to do its work. */
+const docked = { offset: 0.022, angle: 0.03, speed: 0.12, spin: 0.25 }
 
-type Motion = Robot & { omega: number }
 export type Impact = {
   time: number
   index: number
@@ -67,14 +90,7 @@ export type Impact = {
   z: number
 }
 const massOf = (c: Config, held: boolean) => weights(c, held).reduce((sum, m) => sum + m, 0)
-function body(r: Motion, mass = 54, half = otherHalf): Body {
-  return { ...r, mass, half }
-}
-function reference(at: Forecast, t: number) {
-  const before = at(t - step)
-  return at(t).map((r, i) => ({ ...r, omega: before[i] ? turn(r.yaw - before[i].yaw) / step : 0 }))
-}
-function robot(p: Plan, t: number, mass: number) {
+function robot(p: Plan, t: number): Goal {
   const { q, yaw, speed } = p.robot(t),
     a = p.robot(t - step / 2),
     b = p.robot(t + step / 2)
@@ -82,98 +98,99 @@ function robot(p: Plan, t: number, mass: number) {
   // one more push into the wall. Keep the incoming twist at a handoff
   // and the centred estimate through departures and moving joins.
   const stopped = t > 0 && speed === 0 && b.q[3] === q[3] && b.q[4] === q[4]
-  return body(
-    {
-      x: q[3],
-      z: q[4],
-      yaw,
-      vx: stopped ? 0 : (b.q[3] - a.q[3]) / step,
-      vz: stopped ? 0 : (b.q[4] - a.q[4]) / step,
-      omega: turn(b.yaw - a.yaw) / step,
-    },
-    mass,
-    BUMPER,
-  )
+  return {
+    x: q[3],
+    z: q[4],
+    yaw,
+    vx: stopped ? 0 : (b.q[3] - a.q[3]) / step,
+    vz: stopped ? 0 : (b.q[4] - a.q[4]) / step,
+    omega: turn(b.yaw - a.yaw) / step,
+  }
 }
 
-// Track error relative to the unmodified Zebra data. Exact tracking requires
-// no integration until contact. The perturbed robot uses limited traction to
-// recover its line instead of snapping back to a recorded pose on the next tick.
-function follow(
-  previous: Body,
-  goal: Body,
-  dt: number,
-  own: boolean,
-  dock = false,
-  roll?: Pick<BumperRoll, 'steer'>,
-  slide = false,
-  record?: (v: WheelRequest) => void,
-) {
-  const da = turn(goal.yaw - previous.yaw - (own ? (goal.omega + previous.omega) * dt * 0.5 : 0))
-  let { vx, vz } = trackTranslation(previous, goal, own ? dt : 0, dock, slide)
-  const wantX = vx,
-    wantZ = vz
-  if (roll) ({ vx, vz } = roll.steer(previous, { vx, vz }))
-  const limit = min(1, defaultLimits.maxSpeed / max(0.001, hypot(vx, vz)))
-  // Preview only the resolved request, after local steering and before
-  // acceleration limits. A later contact may change the measured velocity.
-  record?.({ vx: vx * limit, vz: vz * limit, override: wantX !== vx || wantZ !== vz })
-  const ax = vx * limit - previous.vx,
-    az = vz * limit - previous.vz
-  const gain = min(1, (5.7 * dt) / max(0.001, hypot(ax, az)))
-  const out = body(previous, goal.mass, goal.half)
-  out.vx += ax * gain
-  out.vz += az * gain
-  const turnLimit = min(defaultLimits.maxOmega, Math.sqrt(13 * abs(da)))
-  const turnRate = own
-    ? clamp(da * (dock ? 12 : 5), -turnLimit, turnLimit)
-    : dock
-      ? clamp(da * 12, -Math.sqrt(20 * abs(da)), Math.sqrt(20 * abs(da)))
-      : da * 5
-  out.omega += clamp(goal.omega + turnRate - out.omega, -12 * dt, 12 * dt)
-  out.x += (own ? (previous.vx + out.vx) * 0.5 : out.vx) * dt
-  out.z += (own ? (previous.vz + out.vz) * 0.5 : out.vz) * dt
-  out.yaw += (own ? (previous.omega + out.omega) * 0.5 : out.omega) * dt
-  if (
-    hypot(goal.x - out.x, goal.z - out.z) < 0.001 &&
-    abs(turn(goal.yaw - out.yaw)) < 0.001 &&
-    hypot(goal.vx - out.vx, goal.vz - out.vz) < 0.05 &&
-    abs(out.omega - goal.omega) < 0.05
-  )
-    return { ...goal }
-  return out
-}
-function walls(b: Body, peer: boolean, prior?: Body, exposed = false) {
-  // A gyro wrap is still a short turn. Preserve unwrapped angles in the
-  // recording and sweep from the equivalent heading beside this sample.
-  const start =
-    prior && abs(b.yaw - prior.yaw) > Math.PI
-      ? { x: prior.x, z: prior.z, yaw: b.yaw - turn(b.yaw - prior.yaw) }
-      : prior
-  constrainField(b, start, exposed, peer ? 'peer' : 'own')
+/** The other robots as they set off: on the line of their recording and at its speed. */
+export function lineup(at: AllianceWorld, t: number, own?: Body): Setup['peers'] {
+  return reference(at, t).map((r, i) => {
+    const spec = at.robots?.[i] ?? boxBot
+    const start: Body = { ...r, mass: spec.mass, half: spec.half }
+    // A newly selected recording may already have somebody where we stand.
+    if (own && bumperClearance(own, start, own.half, start.half) < 0) startAtContact(own, start)
+    return { spec, at: start }
+  })
 }
 
-type WheelRequest = Pick<Twist, 'vx' | 'vz'> & { override: boolean }
+// Contact comes in over several slices. Add up what one blow delivers, so that the
+// reading does not depend on how finely the engine looks at it.
+const blow = 0.1 // s
+const separate = 0.25 // s without contact before the next one counts as new
+class Blows {
+  /** As far as it is known by now. What a blow still adds makes a new reading. */
+  last?: Impact
+  private shown?: Impact
+  private readonly open = new Map<number, { hit: Impact; seen: number; counted: boolean }>()
+  constructor(private readonly strikes?: Impact[]) {}
+  record(time: number, bumps: readonly Bump[]) {
+    for (const { index, impulse, closing, x, z } of bumps) {
+      let entry = this.open.get(index)
+      if (!entry || time - entry.seen > separate) {
+        entry = { hit: { time, index, impulse: 0, closing, x, z }, seen: time, counted: false }
+        this.open.set(index, entry)
+      }
+      entry.seen = time
+      const { hit } = entry
+      // What follows is a push.
+      if (time - hit.time > blow) continue
+      hit.impulse += impulse
+      hit.closing = max(hit.closing, closing)
+      if (hit.impulse <= 4) continue
+      if (!entry.counted) this.strikes?.push(hit)
+      entry.counted = true
+      const { shown } = this
+      if (!shown || shown === hit || time - shown.time > 0.65 || hit.impulse > shown.impulse) {
+        this.shown = hit
+        this.last = { ...hit }
+      }
+    }
+    return this.last
+  }
+}
+/** What the bumper feels: where it is pressed hardest, and the speed that cost us. */
+export function pressureOf(before: Body, bumps: readonly Bump[]): Pressure | undefined {
+  let most: Bump | undefined
+  for (const b of bumps) if (b.impulse > (most?.impulse ?? 0.15)) most = b
+  if (!most) return
+  const { impulse, x, z, jx, jz } = most
+  return {
+    impulse,
+    x: x - before.x,
+    z: z - before.z,
+    dx: -jx / before.mass,
+    dz: -jz / before.mass,
+    vx: before.vx,
+    vz: before.vz,
+    yaw: before.yaw,
+  }
+}
+
+/** Everybody as measured at the end of a slice. */
 type Frame = {
   own: Body
   reach?: ReachClocks
-  // Largest tracking error measured up to this tick, before any later
+  // Largest tracking error measured up to this slice, before any later
   // re-aim or assist switch discards the unplayed part of the drive.
   maxOffset: number
-  motor?: Twist
   peers: Body[]
   last?: Impact
-  split?: { fraction: number; frame: Frame }
 }
 export type Continuation = {
   camera: CameraMemory
+  /** Empty for a new lineup, which then sets off from its own recording. */
   peers: Body[]
   allies?: AllianceMemory
-  // A change to assist or the active field preserves wheel odometry.
   own?: Body
   lead?: number
   armRate?: number
-  /** The world itself, with the players and any pass in it. */
+  /** The field itself, with the robots, the players and any pass in it. */
   field?: FieldMemory
   /** Start on an empty grid. */
   clearGrid?: boolean
@@ -209,255 +226,16 @@ export type ContactData = {
   last?: Impact
 }
 
-// At a fast corner strike, the nearest bumper face can change within
-// one step. Both solved endpoints can be clear while the interpolated
-// corners overlap. Split just that step to resolve the incoming face.
-function clippedCorner(prior: Body[], bodies: Body[]) {
-  const a = bodies[0]
-  for (let i = 1; i < bodies.length; i++) {
-    const b = bodies[i]
-    if (!prior[i] || abs(a.x - b.x) > 1.4 || abs(a.z - b.z) > 1.4 || clearance(a, b) > 0.06)
-      continue
-    for (const u of [0.5, 0.25, 0.75]) {
-      if (clearance(interpolate(prior[0], a, u), interpolate(prior[i], b, u, true)) < -0.0015)
-        return u
-    }
-  }
-  return 0
-}
-
-// Inverse dynamics along the current arm command. Separate motor thrust
-// from velocity discontinuities caused by a bumper or a field boundary.
-function motorLoad({ p, t, rate, history }: Support, prior: Body, next: Twist, dt: number) {
-  const ax = (next.vx - prior.vx) / dt,
-    az = (next.vz - prior.vz) / dt,
-    alpha = (next.omega - prior.omega) / dt
-  const s = p.robot(history?.[1] ?? t),
-    h = history ? step : 0.01
-  const span = clamp(rate, 0, 1) * h
-  function side(sign: number): Pose {
-    let q = p.robot(history ? (sign < 0 ? history[0] : t) : t + span * sign).q
-    if (sign < 0 && t < span && p.req.brake) {
-      const a = p.robot(0).q,
-        b = p.robot(0.001).q
-      q = a.map((v, i) => v + ((b[i] - v) * (t - span)) / 0.001) as Pose
-    }
-    return [
-      q[0],
-      q[1],
-      q[2],
-      s.q[3] + sign * h * next.vx + 0.5 * h * h * ax,
-      s.q[4] + sign * h * next.vz + 0.5 * h * h * az,
-    ]
-  }
-  return dynamics(p.c, s.held, side(-1), s.q, side(1), h, prior.yaw, next.omega, alpha)
-}
-
-type Support = { p: Plan; t: number; rate: number; history?: [number, number] }
-function supportAt(
-  p: Plan,
-  frames: Frame[],
-  times: number[],
-  i: number,
-  arm: number,
-  split: boolean,
-): Support {
-  const previous = frames[i - 1]?.reach,
-    last = frames[i - 2]?.reach
-  const t = previous?.arm ?? times[i - 1]
-  return {
-    p,
-    t: arm,
-    rate: i ? Math.abs(arm - t) / step : 1,
-    history: i > 1 && (split || previous || last) ? [last?.arm ?? times[i - 2], t] : undefined,
-  }
-}
-
-function limitMotion(prior: Body, driven: Body, dt: number, support?: Support) {
-  const usage = support ? (next: Twist) => motorLoad(support, prior, next, dt).usage : undefined
-  const twist = limitedTwist(prior, driven, dt, driven.mass, undefined, undefined, usage)
-  if (twist !== driven) integrate(driven, prior, twist, dt)
-}
-
-class World {
-  pressure?: Pressure
-  wheelRequest?: WheelRequest
-  private poses?: Body[]
-  private lastGoal?: Point
-  private previous: (Body | undefined)[] = []
-  last?: Impact
-  constructor(
-    private readonly initial?: Body[],
-    private readonly own?: Body,
-    private readonly strikes?: Impact[],
-    private readonly recordRequests = false,
-  ) {}
-  /** An arm up against something solid holds the chassis back. */
-  brace(shove: Shove) {
-    const own = this.poses?.[0]
-    if (!own) return
-    // The frame of this tick holds the same body, so the recording agrees.
-    brace(own, shove, slice)
-    this.previous[0] = own
-  }
-  advance(
-    own: Body,
-    peers: Motion[],
-    time: number,
-    dt: number,
-    live = false,
-    waypoint?: Point & { slide?: boolean },
-    support?: Support & { exposed: boolean },
-    roll?: Pick<BumperRoll, 'steer'>,
-    // An approach can end at zero speed while its target still moved
-    // this tick. Switch gains only after a full interval at the same
-    // position, even when contact splits the tick into two solves.
-    fixedTarget = this.lastGoal?.x === own.x && this.lastGoal.z === own.z,
-  ): Frame {
-    const goals = [own, ...peers.map((p) => body(p))]
-    this.wheelRequest = undefined
-    const bodies = goals.map((g, i) => {
-      if (!this.poses && !i && this.own) return { ...this.own }
-      if (!this.poses && i && this.initial?.[i - 1]) return { ...this.initial[i - 1] }
-      const prior = i === 0 && waypoint?.slide ? this.poses?.[0] : this.previous[i]
-      if (!prior || (live && i === 0)) return { ...g }
-      return follow(
-        prior,
-        i === 0 && waypoint ? { ...g, ...waypoint, vx: 0, vz: 0 } : g,
-        dt,
-        i === 0,
-        i === 0 && fixedTarget && !g.vx && !g.vz,
-        i ? undefined : roll,
-        !i && waypoint?.slide,
-        !i && this.recordRequests ? (v) => (this.wheelRequest = v) : undefined,
-      )
-    })
-    // Only chassis motion commanded before a collision is drive torque.
-    // A bumper or a rail is then free to impart a separate impulse.
-    const prior = this.poses?.[0]
-    const driven = bodies[0]
-    if (!live && prior) limitMotion(prior, driven, dt, support)
-    const { vx, vz, omega } = driven
-    // A newly selected tape may already intersect the measured chassis.
-    // Initialize it at contact without moving the starting pose of 1414.
-    if (!live && !this.previous.length && !this.initial?.length)
-      for (let i = 1; i < bodies.length; i++) {
-        const peer = bodies[i]
-        if (clearance(driven, peer) < 0) startAtContact(driven, peer)
-      }
-    let last = this.last
-    const mark = this.strikes?.length
-    let pressure: Pressure | undefined
-    // A switch begins at the measured instant, with no elapsed time.
-    // Resolve a newly introduced crossing on the first forward step.
-    if (!this.own || this.poses) {
-      resolveContacts(
-        bodies,
-        (b, i) => walls(b, !!i, this.poses?.[i], !i && support?.exposed),
-        (i, j, hit, motorX, motorZ) => {
-          const a = bodies[i]
-          if (!i && hit.impulse > 4) {
-            const { impulse, closing, x, z } = hit
-            const strike = { impulse, closing, x, z, time, index: j - 1 }
-            this.strikes?.push(strike)
-            if (!last || time - last.time > 0.65 || hit.impulse > last.impulse) last = strike
-          }
-          // Sample this tick's bumper load separately from the HUD peak.
-          // Even a gentle sustained push can keep us pinned after a hit.
-          if (!i && hit.impulse > (pressure?.impulse ?? 0.05))
-            pressure = {
-              impulse: hit.impulse,
-              x: hit.x - a.x,
-              z: hit.z - a.z,
-              dx: motorX - a.vx,
-              dz: motorZ - a.vz,
-              vx: motorX,
-              vz: motorZ,
-              yaw: a.yaw,
-            }
-        },
-        0,
-      )
-    }
-    // Defer committing the trial contacts until the interval is clear.
-    const before = this.poses
-    const u = !live && before && dt === step && clippedCorner(before, bodies)
-    if (before && u) {
-      if (this.strikes && mark !== undefined) this.strikes.length = mark
-      const [mid, ...others] = goals.map((g, i) =>
-        before[i] && !this.previous[i] ? interpolate(before[i], g, u, !!i) : g,
-      )
-      const frame = this.advance(
-        mid,
-        others,
-        time - dt * (1 - u),
-        dt * u,
-        false,
-        waypoint,
-        support,
-        roll,
-        fixedTarget,
-      )
-      const first = this.pressure
-      const end = this.advance(
-        own,
-        peers,
-        time,
-        dt * (1 - u),
-        false,
-        waypoint,
-        support,
-        roll,
-        fixedTarget,
-      )
-      if (first && first.impulse > (this.pressure?.impulse ?? 0)) this.pressure = first
-      end.split = { fraction: u, frame }
-      return end
-    }
-    this.pressure = pressure
-    this.last = last
-    this.lastGoal = own
-    this.poses = bodies
-    this.previous = bodies.map((b, i) => {
-      const g = goals[i]
-      // Sampling a handoff between integration ticks may differ from
-      // the unperturbed tape by a few micrometres.
-      if (
-        i &&
-        this.initial &&
-        !before &&
-        hypot(g.x - b.x, g.z - b.z) < 1e-4 &&
-        abs(turn(g.yaw - b.yaw)) < 1e-4 &&
-        hypot(g.vx - b.vx, g.vz - b.vz) < 0.005
-      )
-        return
-      return b.x !== g.x ||
-        b.z !== g.z ||
-        b.yaw !== g.yaw ||
-        b.vx !== g.vx ||
-        b.vz !== g.vz ||
-        b.omega !== g.omega
-        ? b
-        : undefined
-    })
-    const frame: Frame = { own: driven, peers: bodies.slice(1), last: this.last, maxOffset: 0 }
-    if (vx !== driven.vx || vz !== driven.vz || omega !== driven.omega)
-      frame.motor = { vx, vz, omega }
-    return frame
-  }
-}
-
-// Manual control feeds impulses back into the next motor solve, including
-// when 1414 is stationary and a crossing robot is the one that hits it.
+/** What the robot and the crew can see while a driver has the sticks: the other
+ *  robots through the camera, partners at work, and the last hit. */
 export class LiveContact {
-  private world: World
+  private readonly blows = new Blows()
   private current?: Frame
   private vision: Perception
   private allies?: Alliance
   private pendingAllies?: AllianceMemory
   private origin?: number
   constructor(private readonly initial?: Continuation) {
-    this.world = new World(initial?.peers)
     this.vision = new Perception(0, initial?.camera)
     this.pendingAllies = initial?.allies
     if (!initial) this.origin = 0
@@ -504,33 +282,18 @@ export class LiveContact {
   get peers() {
     return this.current?.peers
   }
-  advance(driver: Driver, c: Config, at: Forecast, t: number, dt: number) {
-    this.origin ??= t - dt
-    const incoming = body({ ...driver.pose, ...driver.twist }, massOf(c, driver.held), BUMPER)
-    this.current = this.world.advance(incoming, reference(at, t), t, dt, true)
-    driver.roll?.record(dt, this.world.pressure)
+  /** Look at the field as it is at the end of a slice. */
+  see(field: PieceField, t: number) {
+    this.origin ??= t - step
+    const [own, ...peers] = field.bodies.map((b) => ({ ...b }))
+    const last = this.blows.record(t, field.bumps)
+    this.current = { own, peers, last, maxOffset: 0 }
     this.vision.record(this.local(t), this.current)
-    const { x, z, yaw, vx, vz, omega } = this.current.own
-    if (
-      x === incoming.x &&
-      z === incoming.z &&
-      yaw === incoming.yaw &&
-      vx === incoming.vx &&
-      vz === incoming.vz &&
-      omega === incoming.omega
-    )
-      return
-    driver.moved = true
-    driver.pose = { x, z, yaw }
-    driver.twist = { vx, vz, omega }
-    driver.wheels = swerve(driver.twist, yaw)
   }
 }
 
-function interpolate(a: Body, b: Body, u: number, peer = false): Body {
-  // At a handoff the measured pose and twist own the entire first tick.
-  if (!u) return { ...a }
-  const result = {
+function interpolate(a: Body, b: Body, u: number): Body {
+  return {
     x: a.x + u * (b.x - a.x),
     z: a.z + u * (b.z - a.z),
     yaw: a.yaw + u * turn(b.yaw - a.yaw),
@@ -540,15 +303,6 @@ function interpolate(a: Body, b: Body, u: number, peer = false): Body {
     mass: a.mass,
     half: a.half,
   }
-  // The support radius is nonlinear in yaw. A straight interpolation
-  // between two wall contacts can put a rotating corner outside the rail.
-  const { vx, vz, omega } = result
-  walls(result, peer)
-  // Position projection is not a second velocity impulse.
-  result.vx = vx
-  result.vz = vz
-  result.omega = omega
-  return result
 }
 
 // Only the arm and its roller feed need a clear window. The chassis can
@@ -661,27 +415,16 @@ export function restoreContact(original: Plan, data: ContactData) {
     if (t < start) return
     const f = clamp((t - start) / step, 0, frames.length - 1),
       i = Math.floor(f)
-    let a = frames[i],
+    const a = frames[i],
       b = frames[min(i + 1, frames.length - 1)],
       u = f - i
-    // Interpolate through the actual contact point on split steps.
-    if (a !== b && b.split) {
-      const { fraction, frame } = b.split
-      if (u < fraction) {
-        b = frame
-        u /= fraction
-      } else {
-        a = frame
-        u = (u - fraction) / (1 - fraction)
-      }
-    }
     const own = interpolate(a.own, b.own, u)
     // A late impact defers the transfer itself. Only an uninterrupted
     // reach can change mass, and only at its actual handoff instant.
     own.mass = mass[+(!missed && t >= grab && t < drop)]
     return {
       own,
-      peers: a.peers.map((v, j) => interpolate(v, b.peers[j] ?? v, u, true)),
+      peers: a.peers.map((v, j) => interpolate(v, b.peers[j] ?? v, u)),
       last: a.last,
     }
   }
@@ -722,6 +465,8 @@ export function restoreContact(original: Plan, data: ContactData) {
       end: min(first.start, total),
       approach: undefined,
     })
+  // What the drive team's software goes by: the setpoints of the arm, and the chassis
+  // as odometry has it. Nobody believes to be a few millimetres inside a wall.
   function robotAt(t: number): ReturnType<Plan['robot']> {
     const nominal = clock(t),
       s = p.robot(nominal),
@@ -731,7 +476,10 @@ export function restoreContact(original: Plan, data: ContactData) {
     const b = physical.own
     const arm = reachClock(t, 'arm', nominal)
     const joints = arm === nominal ? s.q : p.robot(arm).q
-    const q = resisted(pressed([joints[0], joints[1], joints[2], b.x, b.z], piece, t), piece, t)
+    const at = { x: b.x, z: b.z }
+    fitField(at, extent(b.yaw))
+    const { x, z } = hypot(at.x - b.x, at.z - b.z) < 0.02 ? at : b
+    const q = pressed([joints[0], joints[1], joints[2], x, z], piece, t)
     return {
       ...s,
       q,
@@ -741,14 +489,24 @@ export function restoreContact(original: Plan, data: ContactData) {
       held: !missed && s.held,
     }
   }
+  const onTape = (t: number) => piece.origin + clamp(t, start, total)
+  // Everything as the engine had it.
   function resolved(t: number): ReturnType<Plan['sample']> {
-    const time = piece.origin + clamp(t, start, total)
+    // A run that began on the way there has no tape of what came before.
+    if (t < start)
+      return { ...p.sample(t), phase: phases.find((ph) => t < ph.end) ?? phases.at(-1)! }
+    const time = onTape(t)
     const found = pieceAt(tape, p.c.piece, piece.id, time, !missed && carrying(plan, t))
     // Before a player brings it out, only the plan says where to expect it.
     const here = found ?? p.expected(min(t, p.intakeStart))
+    const { joints, chassis } = tape.track.robot(0, time)
+    const [a, b, c] = joints
+    const q: Pose = [a / RAD, b / RAD, c / RAD, chassis.x, chassis.z]
     return {
       ...robotAt(t),
       ...here,
+      q,
+      f: fk(q, p.c.piece),
       held: !!found?.held,
       insertion: found?.insertion ?? 0,
       grasp: found?.grasp,
@@ -837,14 +595,14 @@ export function restoreContact(original: Plan, data: ContactData) {
         peers: current.peers,
         allies: field,
         get field() {
-          return memoryAt(tape, piece, min(t, total))
+          return memoryAt(tape, piece, clamp(t, start, total))
         },
       }
     },
     robot: robotAt,
     sample: resolved,
     pieces: { tape, piece },
-    recorded: (t) => ({ tape, time: piece.origin + clamp(t, start, total) }),
+    recorded: (t) => ({ tape, time: onTape(t) }),
     cue: called && called.cue - piece.origin,
     sightedAt:
       called?.sightedAt === undefined || called.sightedAt > piece.origin + total + 1e-9
@@ -867,30 +625,35 @@ export function restoreContact(original: Plan, data: ContactData) {
     grab,
     driveStart: elapsed(p.driveStart),
     forces: (t) => {
-      const nominal = clock(t)
-      const original = p.forces(nominal)
-      const i = Math.min(frames.length - 1, Math.ceil((t - start) / step))
-      if (i <= 0) return original
-      const end = frames[i],
-        mid = end.split,
-        beforeHit = mid && t < start + (i - 1 + mid.fraction) * step
-      const frame = beforeHit ? mid.frame : end
-      const prior = !mid || beforeHit ? frames[i - 1].own : mid.frame.own
-      const next = frame.motor ?? frame.own
-      const dt = !mid ? step : (beforeHit ? mid.fraction : 1 - mid.fraction) * step
-      const arm = end.reach?.arm ?? times[i]
-      const load = motorLoad(supportAt(p, frames, times, i, arm, !!end.reach), prior, next, dt)
-      const s = robotAt(t)
-      return {
-        ...load,
-        roller: original.roller,
-        usage: max(original.roller.usage, load.usage),
-        speed: s.speed,
-      }
+      const loads = inverseLoads(p.c, {
+        robot: (at) => {
+          const s = robotAt(clamp(at, start, total))
+          const { joints } = tape.track.robot(0, onTape(at))
+          return { ...s, q: [...joints.map((v) => v / RAD), s.q[3], s.q[4]] as Pose }
+        },
+        roller: (at) => turned(tape, onTape(at)),
+        twist: (at) => sample(clamp(at, start, total))?.own,
+        idle: t >= plan.free || t < plan.intakeStart,
+        dt: 2 * step,
+        t,
+      })
+      // The engine knows what each wheel motor really drew.
+      const { a, b, u } = rowsAt(tape, tape.motors, onTape(t))
+      const wheels = loads.wheels.map((w, i) => {
+        const [angle, speed, amps, volts] = [0, 1, 2, 3].map((k) => {
+          const v = a[4 * i + k]
+          return k ? v + (b[4 * i + k] - v) * u : v + turn(b[4 * i] - v) * u
+        })
+        return { ...w, angle, speed, current: amps, volts }
+      })
+      return { ...loads, wheels, speed: robotAt(t).speed }
     },
   }
-  const hit = frames.find((f) => f.last)
-  const firstHit = hit?.split?.frame.last ?? hit?.last
+  const struck = frames.find((f) => f.last)?.last
+  // With all that the blow delivered, which takes a few slices.
+  const firstHit =
+    struck &&
+    frames.findLast((f) => f.last?.time === struck.time && f.last.index === struck.index)!.last
   return {
     sample,
     plan,
@@ -909,28 +672,21 @@ export function restoreContact(original: Plan, data: ContactData) {
   }
 }
 
-// Local steering can lead anywhere. With a cone in the hand, take a charge
-// station slowly, or its ramp throws the cone out.
-function gently(guide?: Pick<BumperRoll, 'steer'>): Pick<BumperRoll, 'steer'> {
+// Local steering can lead anywhere. With a cone in the hand, take a charge station and
+// its cable slowly, or they throw the cone out.
+function gently(cone: boolean, guide?: Pick<BumperRoll, 'steer'>): Pick<BumperRoll, 'steer'> {
+  const [easy, bump] = cone ? [rampSpeed, bumpSpeed] : [crossingSpeed]
   return {
-    steer(b, goal) {
-      const v = guide?.steer(b, goal) ?? goal
-      const speed = hypot(v.vx, v.vz)
-      if (speed <= rampSpeed) return v
-      for (const s of stations) {
-        const x = max(0, abs(b.x - s.x) - s.halfLength - BUMPER),
-          z = max(0, abs(b.z - s.z) - s.halfWidth)
-        const toward = (s.x - b.x) * v.vx + (s.z - b.z) * v.vz > 0
-        const room = hypot(x, z)
-        if ((!toward && room) || room > 1.5) continue
-        const limit = Math.sqrt(rampSpeed ** 2 + 2 * 4.5 * room)
-        if (speed > limit) return { ...v, vx: (v.vx * limit) / speed, vz: (v.vz * limit) / speed }
-      }
-      return v
-    },
+    steer: (b, goal) => ({
+      ...goal,
+      ...ontoRamp(b as Body, guide?.steer(b, goal) ?? goal, easy, BUMPER, bump),
+    }),
   }
 }
 
+// How long the wheels take to answer a request. One that is `acceleration * answer` off
+// the measured speed gets about that acceleration out of them.
+const answer = 0.06 // s
 // Reserve enough of the acceleration circle to brake at the measured
 // bumper clearance. A sideways correction can otherwise use all of it.
 function brakeToDock(x: number, mass: number, roll?: BumperRoll): Pick<BumperRoll, 'steer'> {
@@ -939,13 +695,13 @@ function brakeToDock(x: number, mass: number, roll?: BumperRoll): Pick<BumperRol
     steer(b, goal) {
       const v = roll?.steer(b, goal) ?? goal
       if (v !== goal) return v
-      // Reserve one tick of travel and 10% braking margin for wheel
-      // load. Ease off over the last few cm as the bumper turns in.
-      const room = max(0, min(x, GRID - extent(b.yaw)) - b.x - max(0, b.vx) * step)
+      // Reserve the travel until the wheels answer and 10% braking margin for
+      // wheel load. Ease off over the last few cm as the bumper turns in.
+      const room = max(0, min(x, GRID - extent(b.yaw)) - b.x - max(0, b.vx) * (step + answer))
       const limit = min(12 * room, Math.sqrt(2 * 0.9 * accel * room))
       // Test the next attainable speed. Even a request below the
       // limit can overshoot it when most of the thrust goes sideways.
-      const dv = accel * step
+      const dv = accel * answer
       const scale = min(1, dv / max(0.001, hypot(v.vx - b.vx, v.vz - b.vz)))
       if (b.vx + (v.vx - b.vx) * scale <= limit) return v
       const vx = max(b.vx - dv, limit)
@@ -955,10 +711,45 @@ function brakeToDock(x: number, mass: number, roll?: BumperRoll): Pick<BumperRol
   }
 }
 
-// Replay is the simulated world. Decisions run in timestamp order, past
-// observations go to the controller, and only physics sees the current
-// exact robots. The worker may integrate ahead for smooth playback, but
-// no action can depend on a later frame or overwrite a previous one.
+/** The field as a run finds it, and the robots on it. A new lineup sets off along its
+ *  recording. Everybody else carries on from wherever they are. */
+export function enter(p: Plan, worldAt: AllianceWorld, from = 0, initial?: Continuation) {
+  if (from > 0 && !initial?.field && !initial?.own) initial = soFar(p, from) ?? initial
+  const fresh = !initial?.field || !initial.peers.length
+  const start = initial?.field ? undefined : startOf(p, from)
+  // Without a field there may still be a measured pose and twist to set off from.
+  const own = start && { ...start, at: { ...start.at, ...initial?.own } }
+  const at = initial?.own ?? (own && { ...own.at, mass: 0, half: BUMPER })
+  return {
+    memory: initial?.field,
+    own,
+    peers: fresh ? lineup(worldAt, from, at as Body | undefined) : undefined,
+    seed: p.c.seed,
+  }
+}
+
+/** Traffic can join in the middle of a command, with a cube in the air or a hand half
+ *  closed. Carry out the part before that alone on the field, and go on from there. */
+function soFar(p: Plan, from: number): Continuation | undefined {
+  let times: number[] = []
+  const alone = observedDrive(
+    p,
+    () => [],
+    0,
+    false,
+    (data) => (times = data.times),
+    undefined,
+    from + 1,
+  )
+  const i = times.findIndex((t) => t >= from - 1e-6)
+  const then = i > 0 ? alone.plan.historyAt!(i * step) : undefined
+  return then && { ...then, peers: [], own: alone.sample(i * step)!.own }
+}
+
+// The worker may integrate ahead for smooth playback, but decisions run in
+// timestamp order. Past observations go to the controller, it asks for wheel speeds
+// and arm positions, and the engine moves everybody. No action can depend on a later
+// frame or overwrite a previous one.
 export function observedDrive(
   base: Plan,
   worldAt: AllianceWorld,
@@ -976,7 +767,7 @@ export function observedDrive(
   // Every stage of a run moves the same pieces. Alone, a drive brings its own.
   shares?: Pieces,
 ) {
-  const pieces = shares ?? new Pieces(initial?.field, worldAt.robots, base.c.seed)
+  const pieces = shares ?? new Pieces(enter(base, worldAt, from, initial))
   if (!shares && initial?.clearGrid) pieces.clearGrid()
   try {
     return drive()
@@ -990,7 +781,12 @@ export function observedDrive(
     const strikes: Impact[] = []
     const requests: number[] = []
     const errors: number[] = []
-    const world = new World(initial?.peers, initial?.own, strikes, assist)
+    const { field } = pieces
+    const blows = new Blows(strikes)
+    const steer = new Steer()
+    const hand = new ArmDrive()
+    let pose: Pose | undefined
+    let pressure: Pressure | undefined
     const sensor = new Perception(base.c.seed, initial?.camera)
     const pilot = assist ? new Passing(base, from) : undefined
     const reach = new ReachGuard(initial?.lead, initial?.armRate)
@@ -998,10 +794,12 @@ export function observedDrive(
     const hands = new Handler(pieces, base, from)
     // Only an unloaded robot with a pickup ahead of it has anything to wait for.
     const collecting = base.req.mode !== 'score' && Number.isFinite(base.grab)
+    let linedUp = false
     let waited = 0,
       leant = 0,
       loose = 0,
       over = 0,
+      down = 0,
       left = false
     const mass = [massOf(base.c, false), massOf(base.c, true)]
     const frames: Frame[] = [],
@@ -1020,6 +818,7 @@ export function observedDrive(
     let paused = 0,
       changed = false,
       tracker = new DockTracker()
+    const unhook = new Unhook()
     let lastVia: Point | undefined
     let roll: BumperRoll | undefined
     const escape =
@@ -1034,7 +833,7 @@ export function observedDrive(
         roster: shared?.roster,
         teammateScores: shared && teammateScores,
         opening,
-        tape: pieces.field.tape,
+        tape: field.tape,
         piece: hands.record,
         from,
         start: from,
@@ -1045,7 +844,7 @@ export function observedDrive(
         unaligned,
         maxOffset,
         strikes,
-        last: world.last,
+        last: blows.last,
       }
     }
     for (let i = 0; ; i++) {
@@ -1058,17 +857,17 @@ export function observedDrive(
       const drive = reach.clocks?.drive ?? progress
       const arm = reach.clocks?.arm ?? progress
       const target =
-        pilot?.update(now, drive, rate, observe, odom ? odometry(odom, step) : initial?.own) ?? 1
+        pilot?.update(now, drive, rate, observe, odom ? odometry(odom, step) : field.bodies[0]) ?? 1
       const p = pilot?.plan ?? base
       const dock = windows.find((d) => drive >= d.stop && progress < d.commit)
       const s = p.robot(progress)
-      const command = robot(p, drive, mass[+s.held])
+      const command: Body = { ...robot(p, drive), mass: mass[+s.held], half: BUMPER }
       // A retry clamps negative time, halving the centred difference.
       // A redirected throw can supply the actual preceding encoder sample.
       if (!i && !from && !initial?.own && p.req.brake) {
         const { vx, vz, omega } = p.req.brake
-        const before = p.robot(-step / 2)
-        if (before.q[3] === command.x && before.q[4] === command.z && before.yaw === command.yaw)
+        const start = p.robot(-step / 2)
+        if (start.q[3] === command.x && start.q[4] === command.z && start.yaw === command.yaw)
           Object.assign(command, { vx, vz, omega })
       }
       command.vx *= rate
@@ -1083,7 +882,8 @@ export function observedDrive(
         if (abs(d.x) + abs(d.z) > 1e-8) changed = true
       }
       const previous = frames.at(-1)
-      const exposed = !inside(arm === progress ? s.q : p.robot(arm).q, p.c.piece, s.held)
+      const q = (arm === progress ? s : p.robot(arm)).q
+      const exposed = !inside(q, p.c.piece, s.held)
       const correcting =
         previous && (paused || hypot(previous.own.x - command.x, previous.own.z - command.z) > 0.32)
       // Only back out to turn if the arm is already tucked. A displaced
@@ -1145,7 +945,10 @@ export function observedDrive(
         escape.finishSlide()
       }
       lastVia = via
-      const waypoint =
+      const waypoint: (Point & { slide?: boolean; yaw?: number }) | undefined =
+        (previous && pilot && transit && !exposed && !dock
+          ? unhook.steer(now, previous.own, steer.request)
+          : undefined) ??
         (via && { ...via, slide: s.held }) ??
         retreat ??
         (correcting && pilot && exposed && approachingRamp(previous.own)
@@ -1154,15 +957,16 @@ export function observedDrive(
             ? tracker.steer(
                 now,
                 previous.own,
-                observe().tracks.map((b) => body(b)),
+                observe().tracks.map((b) => ({
+                  ...b,
+                  omega: 0,
+                  mass: boxBot.mass,
+                  half: boxBot.half,
+                })),
                 command,
                 paused > 0.55,
               )
             : undefined)
-      const support =
-        exposed || (s.phase.name !== 'Drive' && s.phase.name !== 'To pickup')
-          ? { ...supportAt(p, frames, times, i, arm, !!reach.clocks), exposed }
-          : undefined
       // Only an assisted, tucked chassis on a driving leg may roll off a
       // bumper. Leave the approach to an incoming cube on its catch line.
       const cruise =
@@ -1173,7 +977,7 @@ export function observedDrive(
       // Leave close-in turns, reverse legs and active avoidance to their
       // existing controllers. Only a clear forward approach can keep rolling.
       const guide =
-        escape?.guide(now, odom && !exposed && transit ? odom : undefined, step, roll) ?? roll
+        escape?.guide(now, odom && !exposed && transit ? odom : undefined, answer, roll) ?? roll
       const approach =
         pilot &&
         odom &&
@@ -1184,7 +988,7 @@ export function observedDrive(
         !waypoint &&
         guide === roll &&
         !escape?.bypass(now) &&
-        !world.pressure &&
+        !pressure &&
         command.vx >= 0 &&
         odom.x < goal[3] &&
         s.phase.at(s.phase.start)[3] + BUMPER < goal[3] &&
@@ -1195,28 +999,63 @@ export function observedDrive(
       // Keep braking there if the wheels have already lost the reference.
       const brake =
         approach &&
-        (fieldClear(odom.x, odom.z, extent(odom.yaw)) ||
-          abs(odom.vx - command.vx) > PATH_ACCEL * step)
+        (fieldClear(odom.x, odom.z, extent(odom.yaw)) || abs(odom.vx - command.vx) > usual.speed)
       const clear =
         brake &&
         !exposed &&
         clearSegment(odom.x, odom.z, extent(odom.yaw) - 1e-6, goal[3], goal[4], BUMPER - 1e-6)
-      const frame = world.advance(
-        command,
-        reference(worldAt, now),
-        now,
-        step,
-        false,
-        waypoint,
-        support,
-        s.held && p.c.piece === 'cone' && !brake
-          ? gently(guide)
-          : brake
-            ? brakeToDock(goal[3], command.mass, roll)
-            : guide,
-      )
-      escape?.record(now, world.pressure)
-      roll?.record(step, world.pressure)
+      // Ask for wheel speeds, arm positions and treads, and see what comes of it. The
+      // first frame is how the last command left everybody.
+      const incoming = p.req.mode !== 'score' && progress < p.grab
+      if (previous) {
+        const aim = waypoint ? { ...command, ...waypoint, vx: 0, vz: 0 } : command
+        const ours = steer.ask({ ...previous.own, mass: mass[+s.held] }, aim, {
+          dock: !waypoint && !command.vx && !command.vz,
+          slide: waypoint?.slide,
+          guide: brake
+            ? brakeToDock(goal[3], mass[+s.held], roll)
+            : gently(s.held && p.c.piece === 'cone', guide),
+        })
+        // Nobody can see over the edge of a charge station but the camera.
+        const seen =
+          pilot && stations.some((s) => abs(previous.own.x - s.x) < s.halfLength + 1)
+            ? observe().tracks.map((b) => ({ ...b, half: otherHalf }))
+            : []
+        // The pose due one slice from now, at the pace of the last one.
+        const aimed = pressed(q, hands.record, now)
+        const pace = arm - (previous.reach?.arm ?? times.at(-1)!)
+        const next = pace > 0 ? pressed(p.robot(arm + pace).q, hands.record, now + step) : aimed
+        const setpoint = hand.aim(p.c, s.held, [pose ?? aimed, aimed, next])
+        pose = aimed
+        const coming = collecting && tipFirst(p.c) && incoming && progress > p.feedStart - 1.6
+        hands.advance(
+          {
+            t: now,
+            own: previous.own,
+            peers: previous.peers,
+            q: setpoint,
+            progress,
+            drive: offDeck(previous.own, ours, seen),
+            others: reference(worldAt, now, i % attention === 1),
+          },
+          coming
+            ? linedUp && progress >= p.feedStart - chute.wait
+              ? 'ready'
+              : 'coming'
+            : undefined,
+        )
+        pressure = pressureOf(previous.own, field.bumps)
+      }
+      const last = blows.record(now, previous ? field.bumps : [])
+      const [own, ...peers] = field.bodies
+      const frame: Frame = {
+        own: { ...own, mass: mass[+s.held] },
+        peers: peers.map((peer) => ({ ...peer })),
+        last,
+        maxOffset: 0,
+      }
+      escape?.record(now, pressure)
+      roll?.record(step, pressure)
       sensor.record(now, frame)
       if (allies) {
         // The observer runs on the field clock after contact. Steering
@@ -1236,17 +1075,17 @@ export function observedDrive(
       times.push(progress)
       const b = frame.own
       const delta = hypot(b.x - command.x, b.z - command.z)
-      // Record only the committed step. At a displaced handoff or first
-      // impact the drive goal is still the only request issued.
-      if (pilot && (world.wheelRequest || delta)) {
-        const v = world.wheelRequest ?? command
-        while (errors.length < i) {
+      // At a displaced handoff the drive goal is the only request issued so far.
+      if (pilot && previous && steer.request) {
+        const v = steer.request
+        // It was issued at the start of the slice that has just passed.
+        while (errors.length < i - 1) {
           requests.push(NaN, NaN)
           errors.push(Infinity)
         }
         requests.push(v.vx, v.vz)
         errors.push(
-          waypoint || world.wheelRequest?.override
+          waypoint || v.override
             ? Infinity
             : max(
                 hypot(v.vx - command.vx, v.vz - command.vz),
@@ -1255,34 +1094,22 @@ export function observedDrive(
         )
       }
       const angle = abs(turn(b.yaw - command.yaw))
-      const displaced =
-        delta > 1e-8 ||
-        angle > 1e-8 ||
-        hypot(b.vx - command.vx, b.vz - command.vz) > 1e-6 ||
-        abs(b.omega - command.omega) > 1e-6
+      const strayed = (limits: typeof usual) =>
+        delta > limits.offset ||
+        angle > limits.angle ||
+        hypot(b.vx - command.vx, b.vz - command.vz) > limits.speed ||
+        abs(b.omega - command.omega) > limits.spin
+      const displaced = strayed(dock ? docked : usual)
       frame.maxOffset = maxOffset = max(maxOffset, delta)
-      // Bring the pieces up to this tick. A cone is let go early enough to meet
-      // the hand, once the player can see that the robot is nearly lined up.
-      const linedUp =
+      // A cone is let go early enough to meet the hand, once the player can see that
+      // the robot is nearly lined up.
+      linedUp =
         delta < 0.035 &&
         angle < 0.03 &&
-        (rate > 0.84 || (dock?.pickup && !displaced)) &&
+        (rate > 0.84 || (!!dock?.pickup && !displaced)) &&
         abs(arm - progress) < 0.015 &&
         hypot(b.x - p.pick[3], b.z - p.pick[4]) < 0.19 &&
         (!frame.last || now - frame.last.time > 0.35)
-      const coming =
-        collecting && tipFirst(p.c) && progress < p.grab && progress > p.feedStart - 1.6
-      const shove = hands.advance(
-        {
-          t: now,
-          own: b,
-          q: pressed((arm === progress ? s : p.robot(arm)).q, hands.record, now),
-          progress,
-          peers: frame.peers,
-        },
-        coming ? (linedUp && progress >= p.feedStart - chute.wait ? 'ready' : 'coming') : undefined,
-      )
-      if (shove) world.brace(shove)
       // Once the wheels have closed on it, the wrist knows more than an old image.
       if (progress < p.grab) {
         const clock = (initial?.camera.elapsed ?? 0) + now
@@ -1355,7 +1182,9 @@ export function observedDrive(
             break
         }
       }
-      if (now > base.total + 45 || paused > 20) {
+      // On its side it goes nowhere. The crew has to come out for it.
+      down = field.fallen ? down + step : 0
+      if (now > base.total + 45 || paused > 20 || down > 1) {
         unaligned = now
         break
       }
@@ -1384,8 +1213,9 @@ export function observedDrive(
       if (!gripping && ((dock && displaced) || (unstable && !clear))) {
         // A hand that is up against the station itself keeps the chassis off line.
         // Waiting does not change that, so it is a miss like any other.
-        if (collecting && shove && progress >= p.reachStart && progress < p.grab) leant += step
-        if (leant > 1.5 * patience) {
+        if (collecting && field.blocked && progress >= p.reachStart && progress < p.grab)
+          leant += step
+        if (leant > patience) {
           hands.record.ended = 'missed'
           break
         }
@@ -1420,8 +1250,9 @@ export function observedDrive(
         : ['Drive', 'To pickup', 'Strafe', 'Return'].includes(s.phase.name) ||
           (s.phase.name === 'Tuck' && pilot?.rateAt(now) !== undefined)
       const lag = pilot ? delta : max(delta, 0.3 * angle)
-      const followRate = displaced ? 1 - clamp((lag - 0.01) * 1.8, 0, 0.86) : 1
-      const scheduled = (!displaced || delta <= 0.01) && pilot?.rateAt(now + step)
+      const followRate = displaced ? 1 - clamp((lag - usual.offset) * 1.8, 0, 0.86) : 1
+      const scheduled =
+        (!displaced || delta <= (pilot?.slack(usual.offset) ?? 0)) && pilot?.rateAt(now + step)
       const next = driving
         ? typeof scheduled === 'number'
           ? scheduled
@@ -1481,5 +1312,6 @@ export function observedDrive(
     return { ...result, news: hands.news }
   }
 }
-/** Seconds past the usual moment before a robot gives up on an empty hand. */
-const patience = 0.8
+/** Seconds past the usual moment before a robot gives up on an empty hand. A cube that lies
+ *  at an angle can take the wheels a full second to turn and pull in. */
+const patience = 1.2

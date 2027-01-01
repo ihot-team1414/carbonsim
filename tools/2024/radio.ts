@@ -1,9 +1,12 @@
 // Print one matched row for each opening. Run with blue and red separately
 // or omit the color to run the complete set in one process.
+import { loadPhysics } from '../../shared/physics/rigid'
 import { Game2024 } from '../../src/2024/game'
 import { sides } from '../../src/2024/field'
 import { MATCH_SECONDS } from '../../src/2024/rules'
 import { rolesFor, strategies } from '../../src/2024/strategy'
+
+await loadPhysics()
 
 const color = process.argv[2]
 if (color && !sides.some((s) => s === color)) throw Error('Expected blue or red')

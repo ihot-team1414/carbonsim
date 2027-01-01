@@ -202,12 +202,13 @@ export function DetailsGuide() {
             coordination where dedicated passers leave cleanup to spot deliveries on camera. The
             scoreboard, charge and referee signals are public.
           </p>
-          <h3>Practice handicaps</h3>
+          <h3>Drives and aim</h3>
           <p>
-            1414 and P1 use the reference drivetrain. P2 has 80% drive capability and precision. All
-            three rivals have 12% more drive capability and 25% less release spread. Standard rivals
-            use the selected call mode. Overpowered rivals get instant calls and current field-wide
-            motion and possession at each decision. They still have to drive, collect and score.
+            1414 and P1 use the reference drivetrain. P2 has smaller motors, geared down, and its
+            software aims less precisely. All three rivals have taller gearing and aim more
+            precisely. Every robot has the same shooter. Standard rivals use the selected call mode.
+            Overpowered rivals get instant calls and current field-wide motion and possession at
+            each decision. They still have to drive, collect and score.
           </p>
         </section>
         <section id="guidePhysics" hidden={topic !== 'Physics'}>
@@ -217,7 +218,7 @@ export function DetailsGuide() {
               <strong>30 Hz</strong>Decisions
             </div>
             <div>
-              <strong>180 Hz</strong>Physics
+              <strong>120 Hz</strong>Physics
             </div>
             <div>
               <strong id="guideSpeed">{defaultLimits.maxSpeed} m/s</strong>Drive limit
@@ -232,10 +233,10 @@ export function DetailsGuide() {
           </p>
           <h3>Swerve and contact</h3>
           <p>
-            The drive model shares the 2023 robot’s limits. Motor torque, available traction, walls
-            and other bumpers determine actual movement. The home offense can change lanes before a
-            predicted block or break away after a hit. It can feint along the rail, cut underneath
-            the Stage or roll around a moving guard.
+            Motor torque, battery voltage, the grip of each tyre, walls and other bumpers determine
+            actual movement. A robot can lean, tip and fall. The home offense can change lanes
+            before a predicted block or break away after a hit. It can feint along the rail, cut
+            underneath the Stage or roll around a moving guard.
           </p>
           <p>
             High wheel torque with little forward motion builds a stall timer. After 0.34 s of
@@ -244,22 +245,21 @@ export function DetailsGuide() {
           </p>
           <h3>Shooting on the move</h3>
           <p>
-            Encore intakes at the front and shoots from the rear. The solver accounts for chassis
-            velocity, rotation, the moving exit, the feed delay and gravity. The ring has to fit
-            through the opening at its actual angle. The robot checks eight variations before
-            committing. Seven or eight clear paths give a Clear look, five or six give Tight, and
-            fewer give Risky. Range, rotation and contact can increase the error at release. The
-            preview shows the intended flight. The simulator draws the actual error when the Note
-            leaves the shooter.
+            Encore intakes at the front and shoots from the rear. Rollers fold the soft Note up into
+            the shooter, and four spinning shafts throw it. How it leaves depends on how it sat. The
+            robot only predicts that. Its solver accounts for chassis velocity, rotation, the feed
+            delay, drag and gravity. It checks eight variations before committing. Seven or eight
+            clear paths give a Clear look, five or six give Tight, and fewer give Risky. The preview
+            shows the intended flight.
           </p>
           <h3>Measured geometry and estimates</h3>
           <p>
             The robot mesh, wheel positions and sector-gear pivot come from Team 1414’s CAD. Field
             dimensions and truss locations come from FIRST drawings. Simplified collision shapes
-            keep the simulation fast. The bumper padding, mass, grip, foam losses, shooter speeds
-            and timing are practice estimates.
+            keep the simulation fast. Bumper padding, mass, grip, foam stiffness, motors, gearing,
+            the claws on the hook and the shape of a loaded chain are estimates.
           </p>
-          <p id="guideMechanism">{`The intake takes ${SHOOTER.intakeSeconds * 1000} ms and the feed takes ${SHOOTER.feedSeconds * 1000} ms. The modeled exit speed ranges from ${SHOOTER.minSpeed} to ${SHOOTER.maxSpeed} m/s. The robot steers the shooter by turning its chassis and tilting the arm about the sector gear.`}</p>
+          <p id="guideMechanism">{`A pickup takes about ${SHOOTER.intakeSeconds * 1000} ms and a feed about ${SHOOTER.feedSeconds * 1000} ms, measured in the engine. The flywheels run at up to ${SHOOTER.maxSpeed} m/s, and a Note leaves at no more than 12 m/s. The robot steers the shooter by turning its chassis and tilting the arm about the sector gear.`}</p>
           <a
             href="https://firstfrc.blob.core.windows.net/frc2024/FieldAssets/2024FieldDrawings.pdf"
             target="_blank"
@@ -300,15 +300,16 @@ export function DetailsGuide() {
           </Table>
           <p>
             Two Amp goals bank a charge. In Teleop, activation lasts ten seconds or four Speaker
-            goals, whichever comes first. A goal counts at the opening. Amp goals during a burst
-            earn points without charging the next one.
+            goals, whichever comes first. A Speaker goal counts once all of the Note is through the
+            opening, and an Amp goal once it lies in the pocket. Amp goals during a burst earn
+            points without charging the next one.
           </p>
           <h3>Where the Notes come from</h3>
           <p>
-            Each practice Source has two feed spots against the diagonal wall. Notes roll out toward
-            approaching robots in Teleop. If a robot or a Note blocks one opening, the human player
-            uses the other. Both share 45 Notes and at least 1.25 seconds between feeds. Scored
-            Notes take 12 seconds to return. A crowded Wing can slow the supply.
+            Each Source has a chute with three bays in the diagonal wall. In Teleop a human player
+            lets go of a Note as a robot approaches, and it slides down onto the carpet. If a robot
+            or a Note is in the way, the player waits or uses another bay. A Source shares 45 Notes
+            with at least 1.5 seconds between them. Scored Notes take about 12 seconds to return.
           </p>
           <h3>Three zones</h3>
           <p>
@@ -332,9 +333,9 @@ export function DetailsGuide() {
           <h3>Finish and limitations</h3>
           <p>
             Leaving the starting area in Auto earns two points. At the horn a park earns one and a
-            modeled climb earns three. Climbing uses a timed hold underneath the Stage. The
-            simulator omits Trap, Harmony, Spotlight, Coopertition, ranking points, cards and
-            subjective intent or damage calls.
+            climb earns three while the chain alone carries the robot. Encore hooks the chain and
+            its shooter motors pull it up. The simulator omits Trap, Harmony, Spotlight,
+            Coopertition, ranking points, cards and subjective intent or damage calls.
           </p>
           <a
             href="https://firstfrc.blob.core.windows.net/frc2024/Manual/2024GameManual.pdf"
@@ -349,8 +350,9 @@ export function DetailsGuide() {
           <p>
             We ran 48 starting setups under four policies for a total of 192 simulated games. Each
             setup kept the same seed, alliance color, starting job and rival strategy. Scores
-            include penalties, with 1414’s alliance first. These runs predate the two Source feeds
-            and guard supply runs.
+            include penalties, with 1414’s alliance first. These runs used the older model with
+            scripted intakes and a much faster shooter. Scores are lower on the physics engine, and
+            nobody has rerun the comparison.
           </p>
           <div className="heading">
             <h3>Matched starts</h3>

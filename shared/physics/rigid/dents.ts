@@ -8,6 +8,7 @@ import {
   add,
   compose,
   conjugate,
+  dot,
   identity,
   multiply,
   relative,
@@ -18,7 +19,7 @@ import {
 import { Mechanism } from './mechanism'
 import { field, halfThickness, reachOf, surfaceOf, type Solid, type Surface } from './shapes'
 import type { PieceSpec } from './types'
-import { wheelDents, type Pressed, type Skin } from './wheels'
+import { resolvedSkin, wheelDents, type Pressed, type Skin } from './wheels'
 
 export type Compiled = Omit<PieceSpec, 'center'> & {
   center: Vec3
@@ -54,9 +55,12 @@ export function compile(spec: PieceSpec): Compiled {
     reach: reachOf(spec.body),
     surface: surfaceOf(spec.body),
     parts: spec.body.map((part) => {
-      const skin = { firm: 0.05, relaxation: 0.008, ...(part.skin ?? spec.skin) }
-      const firm = Math.min(skin.firm, halfThickness(part.shape))
-      return { surface: surfaceOf([part]), skin, firm }
+      const skin = resolvedSkin(part.skin ?? spec.skin)
+      return {
+        surface: surfaceOf([part], spec.rollerBore),
+        skin,
+        firm: Math.min(skin.firm, halfThickness(part.shape)),
+      }
     }),
     partOf: spec.body.flatMap((part, i) =>
       Array(part.shape.type === 'torus' ? ringSides : 1).fill(i),
@@ -100,35 +104,33 @@ export function pressedBody(piece: Compiled, at: BentPose, motion = still): Pres
       joined: frames.map((frame, i) => ({ at: frame.position, reach: piece.solids[i].reach })),
     }
   }
-  const inverse = conjugate(rotation)
   return {
     center: add(position, rotate(rotation, piece.center)),
     velocity: motion.velocity,
     spin: motion.spin,
     inverseMass: 1 / piece.mass,
     inverseInertia: spread(rotation, piece.inertia),
-    parts: piece.parts.map(({ surface, skin }) => ({
-      skin,
-      surface(x, y, z, out: Surface) {
-        const [u, v, w] = rotate(inverse, [x - position[0], y - position[1], z - position[2]])
-        surface(u, v, w, out)
-        const n = rotate(rotation, [out.x, out.y, out.z])
-        out.x = n[0]
-        out.y = n[1]
-        out.z = n[2]
-      },
-    })),
+    parts: piece.parts.map(({ surface, skin }) =>
+      contactSurface(surface, skin, position, rotation),
+    ),
   }
 }
 
 /** The surface of one solid of a piece that bends, where it is now. */
 export function pressedSolid(piece: Compiled, i: number, { position, rotation }: Pose) {
   const { shape, turned } = piece.solids[i]
-  const [ax, ay, az] = position
-  // This runs for every tread of every wheel nearby, several times a step.
-  const [x, y, z, w] = multiply(rotation, turned)
+  return contactSurface(shape, piece.parts[i].skin, position, multiply(rotation, turned))
+}
+
+// Transform each tread sample and its normal without temporary vectors.
+function contactSurface(
+  shape: ReturnType<typeof field>,
+  skin: Required<Skin>,
+  [ax, ay, az]: Vec3,
+  [x, y, z, w]: Quat,
+) {
   return {
-    skin: piece.parts[i].skin,
+    skin,
     surface(px: number, py: number, pz: number, out: Surface) {
       const u = px - ax,
         v = py - ay,
@@ -168,6 +170,8 @@ export type Dent = {
   /** Axle and tread radius of a roller, for drawing the groove it leaves. */
   axis?: Vec3
   radius?: number
+  /** Mixed shaft. Centre is measured along the axle from the piece origin. */
+  band?: { index: number; center: number; width: number }
 }
 
 /** Dents a robot makes in a piece. `links` holds world poses by link name, as
@@ -185,15 +189,28 @@ export function dents(
   const turn = (v: Vec3) => rotate(conjugate(at.rotation), v)
   const mechanism = mechanismFor(robot)
   const shafts = mechanism.shafts(mechanism.links.map((id) => links[id]))
-  const found: Dent[] = wheelDents(shafts, pressedBody(piece, at)).map((patch) => ({
-    at: local(patch.at),
-    normal: turn(patch.normal),
-    depth: patch.depth,
-    roller: patch.shaft,
-    force: patch.force,
-    axis: turn(shafts[patch.shaft].axis),
-    radius: shafts[patch.shaft].radius,
-  }))
+  const found: Dent[] = wheelDents(shafts, pressedBody(piece, at)).map((patch) => {
+    const shaft = shafts[patch.shaft]
+    const wheel = patch.wheel
+    const tread = wheel === undefined ? undefined : shaft.treads?.[wheel]
+    return {
+      at: local(patch.at),
+      normal: turn(patch.normal),
+      depth: patch.depth,
+      roller: patch.shaft,
+      force: patch.force,
+      axis: turn(shaft.axis),
+      radius: tread?.radius ?? shaft.radius,
+      ...(tread &&
+        wheel !== undefined && {
+          band: {
+            index: wheel,
+            center: dot(add(shaft.center, at.position, -1), shaft.axis) + shaft.wheels[wheel],
+            width: tread.width,
+          },
+        }),
+    }
+  })
   const bodies = bodiesOf(piece, at)
   robot.colliders.forEach((part, collider) => {
     for (const { body, pose } of bodies) {

@@ -1,5 +1,5 @@
 import { clearance, trafficRisk, type Robot, type Forecast } from './avoidance'
-import { detour } from './passage'
+import { catchUp, detour } from './passage'
 import { FIELD_MAX_Z, FIELD_MIN_Z } from './fieldLayout'
 import { inside, DRIVE_ACCEL, clamp, extent, thrown, type Pose } from './kinematics'
 import { blocked, floorClear, type Plan } from './motion'
@@ -526,6 +526,17 @@ export class Passing {
     const dt = now - current.time - i * interval
     return advance(a, (b.vx - a.vx) / interval, (b.vz - a.vz) / interval, dt)
   }
+  /** Whether the robot is still where the route has it by now. Held up on the way, it
+   *  would cut a corner that the route went around. */
+  private fits(now: number, progress: number) {
+    const cursor = (now - this.current!.time) / interval
+    const knot = this.current!.knots[Math.round(cursor)]
+    return cursor < this.current!.knots.length - 1 && !!knot && abs(knot.t - progress) < 0.15
+  }
+  /** How far off the command the wheels may be before its clock has to wait. */
+  slack(usual: number) {
+    return this.current?.passage === undefined ? usual : catchUp
+  }
   rateAt(now: number) {
     if (!this.current) return
     const cursor = (now - this.current.time) / interval
@@ -610,8 +621,7 @@ export class Passing {
         this.patience = clamp(this.patience + (chosen.goal < 0.34 ? 0.05 : -0.035), 0, maxPatience)
         return chosen.goal
       }
-      if (this.current && now < this.current.time + (this.current.knots.length - 1) * interval)
-        return this.current.goal
+      if (this.current && this.fits(now, progress)) return this.current.goal
     }
     // A cut can cancel the tail of a longer route. Record that decision
     // too, so scrubbing stops drawing the old bend at the same instant.

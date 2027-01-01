@@ -1,8 +1,11 @@
 // Matched Teleop diagnostics. Duration measures proximity and motion, not
 // whether the referee declared a pin or whether a particular play was useful.
+import { loadPhysics } from '../../shared/physics/rigid'
 import { Game2024 } from '../../src/2024/game'
 import { AUTO_SECONDS, MATCH_SECONDS } from '../../src/2024/rules'
 import { X } from '../../src/2024/field'
+
+await loadPhysics()
 
 const fixtures = [
   [16811, 'cleanup', 'adaptive', 'double'],

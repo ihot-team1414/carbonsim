@@ -1,0 +1,8 @@
+[
+  {"year": 2018, "name": "Power Up"},
+  {"year": 2019, "name": "Destination Deep Space"},
+  {"year": 2022, "name": "Rapid React"},
+  {"year": 2023, "name": "Charged Up", "robot": "Carbon"},
+  {"year": 2024, "name": "Crescendo", "robot": "Encore"},
+  {"year": 2026, "name": "REBUILT"}
+]

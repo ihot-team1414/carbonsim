@@ -1,10 +1,12 @@
 // Switch only the stealing alliance's opportunity policy. Keep opposing
 // strategy, seed, color, hardware, calls and other pilots paired.
-import { STEP_SECONDS } from '../../shared/sim'
-import { Game2024 } from '../../src/2024/game'
+import { loadPhysics } from '../../shared/physics/rigid'
+import { Game2024, tickSeconds } from '../../src/2024/game'
 import { sides } from '../../src/2024/field'
 import { MATCH_SECONDS, AUTO_SECONDS } from '../../src/2024/rules'
 import { trained, strategies, rolesFor, type Strategy, type Variant } from '../../src/2024/strategy'
+
+await loadPhysics()
 
 const holdout = [
   [29677, 23039, 30047, 36643],
@@ -58,9 +60,9 @@ function series(away: Strategy, challenge: Variant) {
           )
             return
           last = game.time
-          contact += STEP_SECONDS
+          contact += tickSeconds
           if (!scorer.held || scorer.target !== 'speaker') return
-          if (scorer.command.aim) aim += STEP_SECONDS
+          if (scorer.command.aim) aim += tickSeconds
           if (scorer.held.state === 'feed' && scorer.releases !== lastFeed) {
             lastFeed = scorer.releases
             shots++

@@ -17,6 +17,7 @@ import {
   type Piece,
 } from '../kinematics'
 import { REAR_HALF_SPACING } from '../intake'
+import { gearing } from '../physics'
 import { tray } from './field'
 
 const box = (link: string, from: Vec3, to: Vec3): LinkCollider => ({
@@ -125,11 +126,26 @@ export const carbon: RobotSpec = {
   credit: { url: 'https://www.thebluealliance.com/team/1414/2023', terms: 'Team 1414' },
   half: BUMPER,
   mass: 52,
+  // The same estimated masses and gear trains as physics.ts.
+  balance: {
+    base: [0, 0.103, 0],
+    height: 0.24,
+    moving: [
+      { link: 'shoulder', mass: 3.4, at: [L1 / 2, 0, 0] },
+      { link: 'elbow', mass: 2.45, at: [L2 / 2, 0, 0] },
+      { link: 'wrist', mass: 2.1, at: [0.55 * HAND, 0, 0] },
+    ],
+  },
+  motors: {
+    shoulder: { motor: 'neo', ratio: gearing[0], count: 2, efficiency: 0.78, currentLimit: 60 },
+    elbow: { motor: 'neo', ratio: gearing[1], count: 2, efficiency: 0.78, currentLimit: 60 },
+    wrist: { motor: 'neo550', ratio: gearing[2], count: 2, efficiency: 0.78, currentLimit: 30 },
+  },
   joints: [
-    // Rates from kinematics.ts. Accelerations are estimates.
+    // Rates from kinematics.ts. Accelerations are estimates that the motors can keep up.
     joint('shoulder', 0, [0, H, 0], 78, 8),
     joint('elbow', 1, [L1, 0, 0], 290, 40, 'shoulder'),
-    joint('wrist', 2, [L2, 0, 0], 510, 90, 'elbow'),
+    joint('wrist', 2, [L2, 0, 0], 510, 32, 'elbow'),
   ],
   colliders: [
     box('base', [-BUMPER, 0.062, -BUMPER], [BUMPER, 0.189, BUMPER]),

@@ -16,6 +16,7 @@ docs/architecture/new-robot.md. Nothing here knows about a season or a piece.
 """
 
 import argparse
+import hashlib
 import json
 import pickle
 import re
@@ -81,16 +82,31 @@ def matrices(pose):
 
 def load(file):
     """Tessellated occurrences, cached because a STEP file takes minutes."""
-    source = root / file
-    cache = CACHE / f"{source.stem}.pkl"
-    if not cache.exists() or cache.stat().st_mtime < source.stat().st_mtime:
-        from shared.cad.coloured import read
+    source = (root / file).resolve()
+    # Teams often keep several robot.step exports. Keep just one entry per path
+    # and check its actual content even if a replacement kept the old timestamp.
+    key = hashlib.sha256(bytes(source)).hexdigest()
+    cache = CACHE / "robot-v1" / f"{key}.pkl"
+    with source.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").digest()
+    if cache.is_file():
+        with cache.open("rb") as stream:
+            if stream.read(len(digest)) == digest:
+                return pickle.load(stream)
 
-        CACHE.mkdir(parents=True, exist_ok=True)
-        print("reading", file, flush=True)
-        robot = read(source, linear=0.45, angular=0.5, holes=55, skip=FASTENER)
-        cache.write_bytes(pickle.dumps(robot, protocol=5))
-    return pickle.loads(cache.read_bytes())
+    from shared.cad.coloured import read
+
+    print("reading", file, flush=True)
+    robot = read(source, linear=0.45, angular=0.5, holes=55, skip=FASTENER)
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    # A concurrent box measurement must never see half a mesh.
+    with tempfile.TemporaryDirectory(dir=cache.parent) as staging:
+        pending = Path(staging) / cache.name
+        with pending.open("wb") as stream:
+            stream.write(digest)
+            pickle.dump(robot, stream, protocol=5)
+        pending.replace(cache)
+    return robot
 
 
 def axes(cad):

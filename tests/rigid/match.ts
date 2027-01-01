@@ -1,5 +1,6 @@
 // A busy half minute for comparing runtimes. Everything it commands comes from
 // arithmetic every JavaScript engine rounds the same way.
+import { replayChecks } from './replay'
 import { loadPhysics, RigidWorld, sin } from '../../shared/physics/rigid'
 import { carbon, chargedUp, staging } from '../../src/2023/pieces'
 import { FIELD_CENTER_X, FIELD_CENTER_Z, LOW_X, LOW_Z } from '../../src/2023/fieldLayout'
@@ -86,7 +87,7 @@ function path(i: number, t: number) {
 declare const PRINT_RESULT: boolean | undefined
 if (typeof PRINT_RESULT !== 'undefined')
   void loadPhysics().then(() => {
-    const text = JSON.stringify({ match: match(), notes: notesMatch() })
+    const text = JSON.stringify({ match: match(), notes: notesMatch(), replay: replayChecks() })
     if (typeof document === 'undefined') console.log(text)
     else document.title = text
   })

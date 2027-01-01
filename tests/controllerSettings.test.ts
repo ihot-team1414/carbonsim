@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { afterEach, expect, test } from 'bun:test'
 import {
   assign,
   automaticPads,
@@ -6,10 +6,11 @@ import {
   reconnect,
 } from '../src/2023/ui/team/controllerSettings'
 import { bit, readControls } from '../src/2023/team/controls'
-import { Driver } from '../src/2023/drive'
 import { defaults } from '../src/2023/motion'
+import { live, release } from './soloDrive'
 import { sticks } from '../shared/sim/gamepad'
 
+afterEach(release)
 const pad = (index: number, id = 'Xbox') => ({ index, id })
 const assigned = () => controllers.read().assigned
 
@@ -62,17 +63,25 @@ test('one pad in both seats can operate and drive without double-bound buttons',
 })
 
 test('solo uses the same analog stick response and stops on lock', () => {
-  const driver = new Driver()
-  driver.pose = { x: -6, z: 1, yaw: 0 }
+  const { driver, solo } = live({ x: -6.5, z: 2, yaw: 0 })
   const controls = {
     ...sticks([0, 0, 0.7, 0], { translation: 'right', curve: 'linear' }),
     lock: false,
     fine: false,
   }
-  const step = () => driver.step(defaults, new Set(), 0.4, undefined, undefined, controls)
+  const step = () =>
+    solo.advance(
+      0.4,
+      () => driver.ask(defaults, new Set(), { pad: controls }),
+      undefined,
+      () => driver.read(solo.body),
+    )
   step()
-  expect(driver.pose.x).toBeGreaterThan(-5.9)
+  expect(driver.pose.x).toBeGreaterThan(-6.4)
+  const { vx } = driver.twist
+  expect(vx).toBeGreaterThan(1)
   controls.lock = true
-  for (let i = 0; i < 4; i++) step()
+  for (let i = 0; i < 5; i++) step()
+  // The motors brake it, and then the encoders read nothing.
   expect(driver.twist.vx).toBe(0)
 })

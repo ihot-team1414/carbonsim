@@ -1,9 +1,11 @@
 import { zebraMatches } from '../../src/2023/zebra'
 import { FIELD_CENTER_X as cx, FIELD_CENTER_Z as cz } from '../../src/2023/fieldLayout'
+import { loadPhysics } from '../../shared/physics/rigid'
 import { Game2024 } from '../../src/2024/game'
 import { LENGTH, WIDTH } from '../../src/2024/field'
 // Where robots drive: recorded 2023 matches and simulated 2024 ones.
 import { writeFileSync } from 'node:fs'
+await loadPhysics()
 const r = (v: number) => Math.round(v * 1000) / 1000
 const a: number[][] = []
 for (const m of zebraMatches)

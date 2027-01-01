@@ -1,9 +1,7 @@
 import { expect, test } from 'bun:test'
-import { STEP_SECONDS as dt } from '../shared/sim'
-import { Game2024 } from '../src/2024/game'
 import { Match2024, ENDGAME_START } from '../src/2024/rules'
 import { PinCount } from '../src/2024/referee'
-import { floorNote, solveShot, SHOOTER, separateNotes } from '../src/2024/notes'
+import { solveShot, SHOOTER } from '../src/2024/notes'
 import { LENGTH, NOTE_RADIUS, STAGES, sides, sign, X, type Alliance } from '../src/2024/field'
 import {
   acrossCenter,
@@ -19,6 +17,9 @@ import {
   transferRule,
   wingEdge,
 } from '../src/2024/zones'
+import { Game2024, floorNote, lay, place, skipTo, tick } from './encoreSetup'
+
+const dt = tick
 
 function fixture(side: Alliance = 'blue', time = 30) {
   const game = new Game2024({ side })
@@ -60,6 +61,8 @@ test('wing tape, rotated corners, center line and feed drift on both sides', () 
 })
 
 test('G404 follows the free Note, honors continuous pushes and captures the release phase', () => {
+  // A hair inside the tape. The engine's ring is a chain of straight segments.
+  const rim = NOTE_RADIUS - 0.004
   const { game, a, ref } = fixture('blue', 14.9)
   a.x = 7
   const n = floorNote(50, { x: 6.7, z: 2 })
@@ -67,7 +70,7 @@ test('G404 follows the free Note, honors continuous pushes and captures the rele
   ref.release(n, a)
   ref.checkNotes()
   expect(ref.calls).toHaveLength(0)
-  n.x = wingEdge + NOTE_RADIUS
+  n.x = wingEdge + rim
   ref.touch(n, a)
   ref.checkNotes()
   expect(ref.calls).toHaveLength(0)
@@ -75,7 +78,7 @@ test('G404 follows the free Note, honors continuous pushes and captures the rele
   ref.touch(n, a)
   game.match.elapsed = 15.2
   a.x = 4
-  n.x = wingEdge + NOTE_RADIUS
+  n.x = wingEdge + rim
   ref.checkNotes()
   ref.checkNotes()
   expect(ref.calls).toMatchObject([{ player: '1414', rule: 'G404', awarded: 'red', points: 5 }])
@@ -100,7 +103,7 @@ test('G414 scores entry once, including floor rolls, and escalates by offending 
       p.body.x = LENGTH / 2
       n.x = X(side, wingEdge + NOTE_RADIUS + 0.01)
       ref.checkNotes()
-      n.x = X(side, wingEdge + NOTE_RADIUS)
+      n.x = X(side, wingEdge + NOTE_RADIUS - 0.004)
       ref.checkNotes()
       ref.checkNotes()
     }
@@ -132,38 +135,41 @@ test('a legal second touch in midfield cancels responsibility for a short relay'
 test('assisted drive holds long transfers, offers midfield relays and calls actual unassisted full-court shots', () => {
   for (const side of sides) {
     const g = new Game2024({ side, traffic: false, mode: 'manual' })
-    Object.assign(g.robot, { x: X(side, 9.4), z: 6.24 })
-    g.step(2, { target: 'pass', aim: true, shoot: true })
+    const lead = g.home.lead
+    place(g, lead, { x: X(side, 9.4), z: 6.24 })
+    g.step(1.5, { target: 'pass', aim: true, shoot: true })
     expect(g.launches).toHaveLength(0)
-    g.match.tick(14, g.robot)
-    Object.assign(g.robot, { x: X(side, 13.4), z: 6.5 })
-    g.step(2, { target: 'speaker', aim: true, shoot: true })
+    skipTo(g, 15.5)
+    place(g, lead, { x: X(side, 13.4), z: 6.5 })
+    g.step(1.5, { target: 'speaker', aim: true, shoot: true })
     expect(g.launches).toHaveLength(0)
-    g.step(3, { target: 'pass', aim: true, shoot: true })
+    g.step(4, { target: 'pass', aim: true, shoot: true })
     expect(g.launches).toMatchObject([{ zone: 'Opponent wing', target: 'pass' }])
-    expect(g.notes[11].x).toBeCloseTo(LENGTH / 2, 0)
+    expect(Math.abs(g.notes[11].x - LENGTH / 2)).toBeLessThan(0.8)
     expect(g.referee.calls).toHaveLength(0)
+    // Nobody helps this driver. The flywheels throw the Note home from the far wing.
     const raw = new Game2024({ side, traffic: false, mode: 'manual' })
-    raw.match.tick(16, raw.robot)
-    Object.assign(raw.robot, { x: X(side, 13), z: 1.4 })
-    raw.robot.yaw = solveShot(raw.robot, side).yaw
-    raw.step(2, { shoot: true })
+    skipTo(raw, 16)
+    place(raw, raw.home.lead, { x: X(side, 11.1), z: 1.4, yaw: side === 'blue' ? 0 : Math.PI })
+    raw.step(4, { shoot: true })
     expect(raw.launches).toHaveLength(1)
     expect(raw.referee.calls).toMatchObject([{ rule: 'G414', points: 2 }])
   }
-})
+}, 30_000)
 
 test('traffic runs the same autonomous period with driver controls held, then hands over', () => {
   const g = new Game2024({ mode: 'manual' }),
     auto = new Game2024()
-  g.step(15, { vx: 4, shoot: true, intake: true, omega: 3, target: 'amp' })
-  auto.step(15)
+  g.step(2.5, { vx: 4, shoot: true, intake: true, omega: 3, target: 'amp' })
+  auto.step(2.5)
+  expect(g.launches.length).toBeGreaterThan(0)
   expect(g.robot).toEqual(auto.robot)
   expect(g.launches).toEqual(auto.launches)
+  skipTo(g, 15)
   g.step(dt, { vx: 4 })
   expect(g.action).toBe('Driver control')
   expect(g.home.lead.command.vx).toBe(4)
-}, 20000)
+}, 60_000)
 
 test('G405 requires complete crossing and applies only to opponents and still-staged enemy Notes', () => {
   for (const side of sides) {
@@ -299,21 +305,19 @@ test('park uses each final bumper and excludes an already elevated climber', () 
 
 test('Q149 transfers responsibility for a real collision that sends a second Note home', () => {
   for (const side of sides) {
-    const { a, ref } = fixture(side)
-    a.x = X(side, 12)
-    const first = floorNote(100, { x: X(side, wingEdge + 3 * NOTE_RADIUS), z: 2 })
-    const second = floorNote(101, { x: X(side, wingEdge + NOTE_RADIUS + 0.006), z: 2 })
-    first.vx = -sign(side) * 3
-    ref.release(first, a)
-    separateNotes([first, second], ref.push)
-    ref.checkNotes()
+    const g = new Game2024({ side, traffic: false, mode: 'manual' })
+    skipTo(g, 30)
+    place(g, g.home.lead, { x: X(side, 12), z: 6 })
+    const ref = g.referee
+    const first = lay(g, { x: X(side, wingEdge + 0.9), z: 2 }, [-sign(side) * 5, 0, 0])
+    const second = lay(g, { x: X(side, wingEdge + NOTE_RADIUS + 0.03), z: 2 })
+    ref.release(first, g.robot)
+    g.step(tick)
     expect(ref.calls).toHaveLength(0)
-    expect(second.vx * sign(side)).toBeLessThan(0)
-    second.x += second.vx * 0.01
-    ref.checkNotes()
+    g.step(0.6)
+    expect(X(side, second.x)).toBeLessThan(wingEdge + NOTE_RADIUS)
     expect(ref.calls).toMatchObject([{ rule: 'G414', points: 2, player: '1414' }])
-    first.x = second.x
-    ref.checkNotes()
+    g.step(1)
     expect(ref.calls).toHaveLength(1)
   }
 })

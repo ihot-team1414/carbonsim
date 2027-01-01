@@ -19,6 +19,7 @@ type State<Q> = { q: Q; g: number; f: number; prev?: State<Q> }
 // Keep the neighbor order deterministic for equal-cost alternatives.
 export function weightedPath<Q, Key>(a: Q, b: Q, model: SearchModel<Q, Key>): Q[] | undefined {
   const { distance, clear, weight = 1, connectWithin = Infinity, tolerance = 0 } = model
+  if (model.blocked(a) || model.blocked(b)) return
   if (clear(a, b, 'direct')) return [a, b]
   const heap: State<Q>[] = [],
     seen = new Map<Key, number>()
@@ -48,12 +49,16 @@ export function weightedPath<Q, Key>(a: Q, b: Q, model: SearchModel<Q, Key>): Q[
     }
     return first
   }
+  seen.set(model.key(a), 0)
   push({ q: a, g: 0, f: 0 })
   let expanded = 0
-  while (heap.length && expanded++ < model.maxExpansions) {
+  while (heap.length && expanded < model.maxExpansions) {
     const s = pop()
-    if (distance(s.q, b) < connectWithin && clear(s.q, b, 'direct')) {
-      const path = [b]
+    // A cheaper path may have replaced this entry while it was queued.
+    if (s.g !== seen.get(model.key(s.q))) continue
+    expanded++
+    if (distance(s.q, b) <= connectWithin && clear(s.q, b, 'direct')) {
+      const path: Q[] = s.q === b ? [] : [b]
       for (let j: State<Q> | undefined = s; j; j = j.prev) path.unshift(j.q)
       const direct = [path[0]]
       for (let i = 0; i < path.length - 1;) {
@@ -66,7 +71,7 @@ export function weightedPath<Q, Key>(a: Q, b: Q, model: SearchModel<Q, Key>): Q[
     }
     for (const q of model.neighbors(s.q)) {
       const key = model.key(q)
-      const g = s.g + distance(q, s.q)
+      const g = s.g + distance(s.q, q)
       if ((seen.get(key) ?? Infinity) <= g + tolerance) continue
       if (model.blocked(q)) {
         seen.set(key, -1)

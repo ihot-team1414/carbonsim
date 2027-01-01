@@ -38,7 +38,8 @@ export type Seat = {
 export type Drill = {
   /** Joints with the piece in reach, or over its node. */
   pose: readonly number[]
-  /** Joints on the way in, if the arm has to come down onto the piece. */
+  /** Joints on the way in, if the arm has to come down onto the piece. At a tray the
+   *  hand waits there until the bumper is nearly at the wall, and folds back that way. */
   ready?: readonly number[]
   /** Joints to pass on the way out and back, where the straight way would take
    *  the arm or its piece through the robot's own chassis. In a snug drill, through

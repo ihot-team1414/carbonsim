@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import * as T from 'three'
-import { stations, terrainPose } from '../src/2023/terrain'
+import { stations } from '../src/2023/terrain'
 import { trafficModel } from '../src/2023/renderer/trafficModel'
 import { BUMPER, folded, grip, ik, RAD } from '../src/2023/kinematics'
 import { practiceModels } from '../src/2023/renderer/team/fleet'
@@ -136,24 +136,29 @@ test('roster changes rewrap only the affected bumpers and retain the mechanical 
   })
 })
 
-test('roster order, positive yaw toward +Z and terrain orientation survive scrubbing', () => {
+test('roster order, positive yaw toward +Z and how a robot stands survive scrubbing', () => {
   const { group, update } = trafficModel(new T.Scene(), teams.slice(0, 2))
   const [first, second] = group.children
-  const flat = { x: -5, z: 1, yaw: Math.PI / 2, vx: -1, vz: 0 }
-  const slope = { ...flat, x: stations[0].x + 0.25, z: stations[0].z, yaw: 0.6 }
-  update([flat, slope])
+  const at = (x: number, z: number, yaw: number, y = 0, pitch = 0, roll = 0) => ({
+    chassis: { x, z, yaw, y, pitch, roll },
+    joints: [],
+  })
+  const flat = at(-5, 1, Math.PI / 2)
+  // Up on two wheels, as only the engine can have it.
+  const slope = at(stations[0].x + 0.25, stations[0].z, 0.6, 0.21, 0.3, -0.12)
+  update!([flat, slope])
   expect(group.visible).toBe(false)
-  expect(first.position.toArray()).toEqual([flat.x, 0, flat.z])
+  expect(first.position.toArray()).toEqual([-5, 0, 1])
   expect(new T.Vector3(1, 0, 0).applyQuaternion(first.quaternion).z).toBeCloseTo(1)
-  const ground = terrainPose(slope.x, slope.z, slope.yaw)
-  expect(second.position.toArray()).toEqual([slope.x, ground.height, slope.z])
-  const orientation = new T.Euler(ground.roll, -slope.yaw, ground.pitch, 'YZX')
+  const { x, z, yaw, y, pitch, roll } = slope.chassis
+  expect(second.position.toArray()).toEqual([x, y, z])
+  const orientation = new T.Euler(roll, -yaw, pitch, 'YZX')
   expect(second.quaternion.angleTo(new T.Quaternion().setFromEuler(orientation))).toBeCloseTo(0, 6)
   group.visible = true
-  update([slope])
+  update!([slope])
   expect(group.visible).toBe(true)
   expect(second.visible).toBe(false)
-  update([slope, flat])
+  update!([slope, flat])
   expect(second.visible).toBe(true)
   expect(second.position.y).toBe(0)
 })
@@ -192,7 +197,7 @@ test('CAD robots skin every link to the described joints in two draws and a shad
     at += source.count
   }
   // The number reads on the closed sides and never crosses the intake opening.
-  const { uv, position } = mesh.bumper.attributes
+  const { uv, position } = mesh.bumper!.attributes
   let printed = 0
   for (let i = 0; i < uv.count; i++) {
     const inside = Math.abs(uv.getX(i) - 0.5) < 0.2 && uv.getY(i) > clothPrint.band + 0.1

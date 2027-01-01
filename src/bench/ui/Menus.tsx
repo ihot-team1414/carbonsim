@@ -32,7 +32,7 @@ export function Menus({ bench, config }: { bench: Bench; config: Config }) {
         {() => <Controls />}
       </Popover>
       <Popover label="Save and share" className="shareMenu" trigger={<Share />}>
-        {() => <SharePanel bench={bench} />}
+        {(close) => <SharePanel bench={bench} close={close} />}
       </Popover>
     </div>
   )
@@ -130,28 +130,40 @@ function Controls() {
   )
 }
 
-function SharePanel({ bench }: { bench: Bench }) {
+function SharePanel({ bench, close }: { bench: Bench; close: () => void }) {
   const [note, setNote] = useState('')
   const [copied, setCopied] = useState(false)
   const input = useRef<HTMLInputElement>(null)
   async function copy() {
-    const { url, whole, run } = await bench.link()
+    setCopied(false)
+    const link = await bench.link().catch((error: Error) => {
+      setNote(error.message)
+    })
+    if (!link) return
+    const { url, whole, run, mesh } = link
     try {
       await navigator.clipboard.writeText(url)
       setCopied(true)
       setNote(
-        !whole
-          ? 'The run is too long for a link, so this one holds only the start. Save a file to keep the run.'
+        (!whole
+          ? 'This link keeps the start. Save a file to keep the full run.'
           : run
             ? 'It opens this start and plays your run.'
-            : 'It opens this start.',
+            : 'It opens this start.') +
+          (mesh ? ' The link uses collision shapes. Save a file to include the field CAD.' : ''),
       )
     } catch {
       setNote(url)
     }
   }
   function save() {
-    const file = bench.file()
+    let file: File
+    try {
+      file = bench.file()
+    } catch (error) {
+      setNote((error as Error).message)
+      return
+    }
     const link = document.createElement('a')
     link.href = URL.createObjectURL(file)
     link.download = file.name
@@ -172,7 +184,10 @@ function SharePanel({ bench }: { bench: Bench }) {
         onChange={async (e) => {
           const [file] = e.currentTarget.files ?? []
           e.currentTarget.value = ''
-          if (file) setNote((await bench.openFile(file)) || `Opened ${file.name}.`)
+          if (!file) return
+          const problem = await bench.openFile(file)
+          if (problem) setNote(problem)
+          else close()
         }}
       />
       <p role="status">

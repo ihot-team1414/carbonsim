@@ -14,8 +14,9 @@ import {
   HIGH_Z,
   LOW_X,
   chuteStance,
+  stations,
 } from '../fieldLayout'
-import { createField } from '../../../shared/planning'
+import { createField, type Box } from '../../../shared/planning'
 import { fieldBarriers, oppositeBay } from '../navigation'
 import { BUMPER, clamp, type Piece } from '../kinematics'
 import { matches, nodeInfo, nodeZ, type Grid } from './grid'
@@ -39,9 +40,18 @@ export const reflect = (x: number, i: number) => (i < 3 ? x : 2 * FIELD_CENTER_X
 export const delta = (a: number) => atan2(sin(a), cos(a))
 /** With the bumper up against the grid. */
 export const dock = GRID - BUMPER
+/** A ramp is tall enough at its sides to stop a bumper out to here, metres from the
+ *  middle of its station. */
+const rampSide = 0.92
+const ramps = stations.flatMap(({ x, z, halfWidth }) =>
+  [-1, 1].map((end): Box => {
+    const edge = z + end * (halfWidth - 0.01)
+    return [x - rampSide, x + rampSide, edge - 0.01, edge + 0.01]
+  }),
+)
 export const field = {
   bounds: [HIGH_X, reflect(HIGH_X, 3), FIELD_MIN_Z, FIELD_MAX_Z] as const,
-  obstacles: [...fieldBarriers, oppositeBay],
+  obstacles: [...fieldBarriers, ...ramps, oppositeBay],
 }
 const { fieldClear, clearSegment } = createField(field.bounds, field.obstacles)
 /** Usual distance from the chassis to a piece on the carpet or on a tray. */
@@ -356,13 +366,21 @@ function pushIn(
     s = sin(heading)
   const off = abs(across)
   const left = gap - how.reach + (how.past ?? 0)
-  // On the carpet the hand sees to it itself that it gets there first.
-  const need = ready || how.rolling ? 0 : id === undefined ? 0.3 : 0.25
+  // On the carpet and at a tray the hand sees to it itself that it is there in time.
+  const need = ready || how.rolling || how.ready ? 0 : id === undefined ? 0.3 : 0.25
   const wide = how.rolling ? 0.08 : 0.05
   const hold = max(back, need, off > wide || abs(turn) > 0.14 ? min(0.35, 0.12 + off) : 0)
   // Press on a little, so that the bumper really is against the wall.
   const way = left - (hold || (how.snug ? -0.03 : 0))
-  const along = sign(way) * min(2.4, 6 * abs(way), 0.35 + sqrt(6 * abs(way)))
+  // The tyres cannot turn the robot and push it into a wall at the same time.
+  const askew = clamp(1.6 - 4 * abs(turn), 0.1, 1)
+  // Braking while the wheels pull a piece in lets it run on out of the hand, so come
+  // in at a speed they can follow and keep it up.
+  const roll = how.rolling && !hold && way > 0
+  const speed = roll
+    ? min(6 * (way + 0.05), sqrt(how.close ** 2 + 6 * max(0, way - 0.27)))
+    : min(6 * abs(way), 0.35 + sqrt(6 * abs(way)))
+  const along = sign(way) * min(2.4, speed) * askew
   const sideways = clamp(across * 7, -1.6, 1.6)
   return {
     vx: along * c - sideways * s,

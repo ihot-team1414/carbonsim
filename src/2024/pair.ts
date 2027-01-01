@@ -48,7 +48,8 @@ export class AmpQueue {
     const feeding = players.find((p) =>
       reports ? reports.get(p)?.depositing : p.held?.state === 'feed' && p.target === 'amp',
     )
-    if (this.feeding && !feeding) this.inFlight = match.elapsed + 0.28
+    // A deposit counts once the Note lies still in the pocket.
+    if (this.feeding && !feeding) this.inFlight = match.elapsed + 2
     this.feeding = !!feeding
     if (match.counts.amp !== this.deposits) this.inFlight = 0
     this.deposits = match.counts.amp

@@ -9,14 +9,22 @@ export const SHADOW_ONLY = BAKED
 
 const roots = new WeakMap<T.Scene, T.Object3D[]>()
 
-/** Mark fixtures whose shadows can be reused between frames. Moving, hiding or
- * showing one rebakes the map. Anything that moves continuously, or deforms,
- * does not belong here. Call once, after the fixtures are complete. */
+/** Replace the scene's fixed fixtures after loading them. Pass none to clear.
+ * Moving or hiding a fixture rebakes the map. Leave continuously moving or
+ * deforming objects in the live pass. */
 export function staticShadows(scene: T.Scene, ...fixtures: T.Object3D[]) {
-  roots.set(scene, fixtures)
+  if (fixtures.length) roots.set(scene, fixtures)
+  else roots.delete(scene)
 }
 
-type Caster = { mesh: T.Mesh; chain: T.Object3D[]; matrix: T.Matrix4; shown: boolean }
+type Caster = { mesh: T.Mesh; matrix: T.Matrix4; shown: boolean; mask: number }
+
+function visibleIn(scene: T.Scene, mesh: T.Mesh) {
+  for (let o: T.Object3D | null = mesh; o?.visible; o = o.parent) {
+    if (o === scene) return true
+  }
+  return false
+}
 
 // The CAD field casts most of the triangles in the shadow map and never moves.
 // Keep its depth in a second map of the same size. Every frame starts from that
@@ -29,26 +37,39 @@ export function createShadowCache(
 ) {
   const { shadow } = light
   const lens = shadow.camera.layers
-  const everyFrame = lens.mask | (1 << BAKED)
+  // Robot stand-ins use this layer even before a field has been loaded.
+  lens.enable(SHADOW_ONLY)
   const eye = new T.Camera()
   eye.layers.set(BAKE)
-  let casters: Caster[] | undefined
+  let bound: T.Object3D[] | undefined
+  const casters: Caster[] = []
+  let sheet: T.Mesh | undefined
   let baked: T.WebGLRenderTarget
   let blank: T.WebGLRenderTarget
-  let stale = true
+  let stale = false
   renderer.domElement.addEventListener('webglcontextrestored', () => (stale = true))
 
-  function prepare(fixtures: T.Object3D[]) {
-    const list: Caster[] = []
-    for (const root of fixtures)
+  function bind(fixtures: T.Object3D[] | undefined) {
+    // A field can return later, or a previous caster can become dynamic.
+    for (const { mesh } of casters) mesh.castShadow = true
+    // A loader can add meshes before registering the same root again.
+    let count = 0
+    for (const root of fixtures ?? [])
       root.traverse((mesh) => {
-        if (!(mesh instanceof T.Mesh) || !mesh.castShadow) return
-        const chain: T.Object3D[] = []
-        for (let o: T.Object3D | null = mesh; o; o = o.parent) chain.push(o)
-        mesh.layers.enable(STATIC)
+        if (!(mesh instanceof T.Mesh) || !mesh.castShadow || mesh === sheet) return
         mesh.castShadow = false
-        list.push({ mesh, chain, matrix: new T.Matrix4(), shown: false })
+        const previous = casters[count++]
+        if (previous?.mesh === mesh) return
+        if (previous) previous.mesh = mesh
+        else casters.push({ mesh, matrix: new T.Matrix4(), shown: false, mask: mesh.layers.mask })
+        stale = true
       })
+    stale ||= count !== casters.length
+    casters.length = count
+    bound = fixtures
+  }
+
+  function prepare() {
     const { x, y } = shadow.mapSize
     // No comparison function, so the sheet can read the raw depth.
     baked = new T.WebGLRenderTarget(x, y, {
@@ -77,24 +98,33 @@ export function createShadowCache(
     })
     scene.add(sheet)
     light.layers.enable(BAKE)
-    return list
+    return sheet
   }
 
-  function bake(list: Caster[]) {
+  function bake() {
     const live = shadow.map
     const target = renderer.getRenderTarget()
     const background = scene.background
+    const layers = lens.mask
     try {
-      for (const { mesh } of list) mesh.castShadow = true
+      for (const caster of casters) {
+        const { mesh } = caster
+        caster.mask = mesh.layers.mask
+        mesh.layers.set(STATIC)
+        mesh.castShadow = true
+      }
       shadow.map = baked
       lens.set(STATIC)
       scene.background = null
       renderer.setRenderTarget(blank)
       renderer.render(scene, eye)
     } finally {
-      for (const { mesh } of list) mesh.castShadow = false
+      for (const { mesh, mask } of casters) {
+        mesh.castShadow = false
+        mesh.layers.mask = mask
+      }
       shadow.map = live
-      lens.mask = everyFrame
+      lens.mask = layers
       scene.background = background
       renderer.setRenderTarget(target)
     }
@@ -102,21 +132,24 @@ export function createShadowCache(
 
   // World matrices must be current.
   return () => {
-    if (!casters) {
-      const fixtures = roots.get(scene)
-      if (!fixtures) return
-      casters = prepare(fixtures)
-    }
+    const fixtures = roots.get(scene)
+    if (bound !== fixtures) bind(fixtures)
+    let anyShown = false
     for (const caster of casters) {
-      const shown = caster.chain.every((o) => o.visible)
+      const shown = visibleIn(scene, caster.mesh)
+      anyShown ||= shown
       const moved = shown && !caster.matrix.equals(caster.mesh.matrixWorld)
       if (shown === caster.shown && !moved) continue
       caster.shown = shown
       caster.matrix.copy(caster.mesh.matrixWorld)
       stale = true
     }
-    if (!stale) return
-    bake(casters)
+    if (!stale || (!sheet && !anyShown)) return
+    // The lamp pass keeps sampling this same texture. Bake once with no
+    // casters to clear its depth when the last fixture leaves the scene.
+    sheet ??= prepare()
+    sheet.visible = anyShown
+    bake()
     stale = false
   }
 }

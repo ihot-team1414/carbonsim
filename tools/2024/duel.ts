@@ -1,9 +1,13 @@
 // Repeat a single Source cycle with a live rail guard. The other four
 // jerseys stay at their starts, outside both routes. Stop at the release.
 // Use passing.ts to measure actual receptions with all six pilots active.
-import { Game2024 } from '../../src/2024/game'
+import { loadPhysics } from '../../shared/physics/rigid'
+import { Game2024, tickSeconds } from '../../src/2024/game'
 import { sides, X, sign } from '../../src/2024/field'
-import { draw, STEP_SECONDS } from '../../shared/sim'
+import { draw } from '../../shared/sim'
+import { clearFloor, place } from '../../tests/encoreStage'
+
+await loadPhysics()
 
 const [batch = 'first', count = '6', guardMode = 'rail'] = process.argv.slice(2)
 if (
@@ -35,26 +39,24 @@ for (const defense of guards)
         const split = homeDefense === 'double'
         const start = i % 3 === 2 ? 131 : 40
         home.match.elapsed = away.match.elapsed = start
-        for (const note of g.notes) if (note.state === 'floor') note.state = 'scored'
-        for (const p of [home.lead, guard]) {
-          p.held!.state = 'scored'
-          p.held = undefined
-        }
+        clearFloor(g)
         // Vary both edges, initial closing speed and lateral momentum. Both
         // colors see the same relative poses with X and heading reflected.
         const dir = sign(side)
         const z = 6.33 + 1.15 * draw(seed, 2)
-        Object.assign(robot, {
+        const start1414 = {
           x: X(side, 9.65),
           z: 6.35 + 1.1 * draw(seed, 0),
           yaw: robot.yaw + dir * 0.62,
-        })
-        Object.assign(guard.body, {
+        }
+        place(g, home.lead, start1414, false)
+        const startGuard = {
           x: X(side, 11.12 + 1.28 * draw(seed, 1)),
           z,
           vx: -dir * 2 * draw(seed, 3),
           vz: (z > 6.9 ? -1 : 1) * 2.7 * draw(seed, 4),
-        })
+        }
+        place(g, guard, startGuard, false)
         home.decide = () => {
           home.lead.command = runner.command(
             g.time,
@@ -78,7 +80,7 @@ for (const defense of guards)
             g.time !== stamp &&
             ((a === guard && b === home.lead) || (b === guard && a === home.lead))
           ) {
-            contact += STEP_SECONDS
+            contact += tickSeconds
             stamp = g.time
           }
         }

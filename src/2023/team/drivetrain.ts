@@ -1,10 +1,12 @@
-import { swerveDrive, type Base, type DriveLimits } from '../../../shared/physics'
+import { swerveDrive, type Base, type DriveLimits, type DriveSpec } from '../../../shared/physics'
+import type { RobotSpec } from '../../../shared/robot'
+import { rigged } from '../pieces/technique'
 import { terrainPose, stations } from '../terrain'
 
 // SDS MK5i R2, 14T pinion and 4-inch tire. Use the unrounded endpoints
 // of CTR's Kraken X60 FOC dyno CSV. See README for the links and assumptions.
 const power = { grip: 1.15, supplyLimit: 70, openVolts: 12.6, resistance: 0.015 }
-export const teamDrive = swerveDrive({
+const hardware = {
   driveRatio: (54 / 14) * (25 / 32) * (30 / 15),
   wheelRadius: 0.0508,
   driveMotor: {
@@ -16,7 +18,8 @@ export const teamDrive = swerveDrive({
   currentLimit: 120,
   voltageLimit: 12,
   power,
-})
+}
+export const teamDrive = swerveDrive(hardware)
 
 // The joystick retains the team's software speed limits. Force, voltage
 // and tire saturation are evaluated for each twist at each physics substep.
@@ -29,6 +32,19 @@ export const teamLimits: DriveLimits = {
   acceleration: traction,
   angularAcceleration: traction / (Math.SQRT2 * teamDrive.wheelbase),
   maxForce: (4 * launchTorque * driveRatio * efficiency) / wheelRadius,
+}
+
+/** The same modules under every robot, whatever its arm. */
+const teamDrivetrain: DriveSpec = { hardware, limits: teamLimits }
+const kitted = new WeakMap<RobotSpec, RobotSpec>()
+export function kit(design: RobotSpec) {
+  const rig = rigged(design)
+  let spec = kitted.get(rig)
+  if (!spec) {
+    spec = rig.drivetrain ? rig : { ...rig, drivetrain: teamDrivetrain }
+    kitted.set(rig, spec).set(spec, spec)
+  }
+  return spec
 }
 
 // Recover only a fraction of the normal approach speed on fresh impacts.

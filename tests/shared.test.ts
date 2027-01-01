@@ -15,12 +15,15 @@ import { rankByRate, firstFeasible, shortestPath, expandBox, timedPath } from '.
 import * as carbon from '../src/2023/physics'
 
 // Check TS and TSX edges, including dynamic imports and inlined workers.
-// The bench mixes both seasons, so nothing else may lean on it.
+// The bench mixes seasons, so nothing else may lean on it.
 test('core, season logic, renderers and React surfaces stay independent', () => {
   const scan = new Bun.Transpiler({ loader: 'ts' })
   const jsx = new Bun.Transpiler({ loader: 'tsx' })
   const shared = resolve(import.meta.dir, '../shared') + sep
-  const seasons = ['2023', '2024'].map((year) => resolve(import.meta.dir, '../src', year) + sep)
+  const src = resolve(import.meta.dir, '../src')
+  const seasons = readdirSync(src, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && /^\d{4}$/.test(entry.name))
+    .map(({ name }) => resolve(src, name) + sep)
   const bench = resolve(import.meta.dir, '../src/bench') + sep
   function layer(file: string, root: string) {
     const part = file.slice(root.length).split(sep)[0]
@@ -49,7 +52,8 @@ test('core, season logic, renderers and React surfaces stay independent', () => 
         )
       }
     }
-    expect(checked, root).toBeGreaterThan(5)
+    // A season can begin with just one robot or field.
+    expect(checked, root).toBeGreaterThan(seasons.includes(root) ? 0 : 5)
   }
 })
 
@@ -145,4 +149,45 @@ test('a path slows down where its place asks for it, and nowhere else', () => {
   expect(fastest(slow, (x) => x < 3)).toBeGreaterThan(2.8)
   expect(slow.minTime).toBeGreaterThan(free.minTime)
   expect(slow.at(1)[0]).toBeCloseTo(9, 5)
+})
+
+test('a future team can build and step a prototype through the library package exports', () => {
+  const run = Bun.spawnSync(
+    [
+      process.execPath,
+      '-e',
+      `
+    import {strict as assert} from 'node:assert'
+    import {loadPhysics, Simulation, emptyField, checkField, softRing, samplePiece} from '@ihot/sim/physics/rigid'
+    import {stop} from '@ihot/sim/physics'
+    import {makePrototype} from '@ihot/sim/robot/prototype'
+    import {balanceFromAssembly} from '@ihot/sim/robot/balance'
+    import {checkClearance} from '@ihot/sim/robot/clearance'
+    import {jointLoads} from '@ihot/sim/robot/jointLoads'
+    import {materials} from '@ihot/sim/materials'
+    import {frcTubes} from '@ihot/sim/materials/structure'
+    import {FlexFrame} from '@ihot/sim/physics/structure'
+    import {robotStability} from '@ihot/sim/physics/stability'
+    import {powertrain} from '@ihot/sim/physics/powertrain'
+    import {Trial} from '@ihot/sim/trial'
+    import {ScoringSensors,readFieldPackage,makeSimulation} from '@ihot/sim/game'
+    for (const member of [checkField,softRing,samplePiece,checkClearance,jointLoads,FlexFrame,powertrain,Trial,ScoringSensors,readFieldPackage,makeSimulation])assert.equal(typeof member,'function')
+    assert.ok(materials.polycarbonate && Object.keys(frcTubes).length)
+    const spec=makePrototype()
+    const balance=balanceFromAssembly(spec,'floor',{center:[0,.25,0],height:.95,moving:[{link:'lift',mass:4,center:[.1,.38,0]}]})
+    assert.ok(robotStability(spec,'high',balance).center[1]>.25)
+    await loadPhysics()
+    const sim=new Simulation({...emptyField,walls:{bounds:[-4,4,-4,4]},pieces:{}})
+    try{
+      const machine=sim.addRobot({...spec,balance},{x:0,z:0,yaw:0},'floor')
+      machine.aim('high')
+      for(let i=0;i<180;i++)sim.step([stop])
+      assert.ok(sim.rig(0).loaded.center[1]>.25)
+      assert.equal(sim.support(0).phase,'grounded')
+    }finally{sim.free()}
+  `,
+    ],
+    { cwd: resolve(import.meta.dir, '../shared') },
+  )
+  expect(run.exitCode, run.stderr.toString()).toBe(0)
 })

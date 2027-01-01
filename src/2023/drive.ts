@@ -1,7 +1,6 @@
 import { defaultLimits } from '../../shared/physics/drive'
 import { BumperRoll } from './glance'
 import { steer, type Forecast } from './avoidance'
-import { constrainField } from './fieldContact'
 import {
   DRIVE_SPEED,
   DRIVE_ACCEL,
@@ -14,16 +13,8 @@ import {
   type Config,
   type Pose,
 } from './motion'
-import {
-  swerve,
-  driveDemand,
-  chassis,
-  stop,
-  origin,
-  weights,
-  type Base,
-  type Twist,
-} from './physics'
+import { fitField } from './navigation'
+import { swerve, slice, stop, origin, weights, type Base, type Twist } from './physics'
 const { abs, sin, cos, min, max, hypot } = Math
 export const INCH = 0.0254
 export { extent }
@@ -45,6 +36,7 @@ export class Driver {
     this.halt()
   }
   halt() {
+    this.asked = { ...stop }
     this.roll = undefined
     this.heading = undefined
     this.twist = { ...stop }
@@ -53,18 +45,25 @@ export class Driver {
   get gap() {
     return GRID - this.pose.x - BUMPER
   }
-  step(
+  /** What the sticks ask of the chassis for the next slice, field axes. */
+  ask(
     c: Config,
     keys: Set<string>,
-    seconds: number,
-    traffic?: Forecast,
-    contact?: (elapsed: number, dt: number) => void,
-    pad?: { forward: number; right: number; turn: number; lock: boolean; fine: boolean },
-    /** Steering that lines the robot up, in place of the driver's own. */
-    aid?: Twist,
-    /** What the arm makes of where the chassis is going. */
-    ease?: (goal: Twist) => Twist,
-  ) {
+    {
+      traffic,
+      pad,
+      aid,
+      ease,
+    }: {
+      /** Where the camera expects the others, if the driver wants help around them. */
+      traffic?: Forecast
+      pad?: { forward: number; right: number; turn: number; lock: boolean; fine: boolean }
+      /** Steering that lines the robot up, in place of the driver's own. */
+      aid?: Twist
+      /** What the arm makes of where the chassis is going. */
+      ease?: (goal: Twist) => Twist
+    } = {},
+  ): Twist {
     const value = (k: string) => Number(keys.has(k))
     const fine = pad?.fine || keys.has('ShiftLeft') || keys.has('ShiftRight')
     const x = pad?.lock ? 0 : value('KeyD') - value('KeyA') || pad?.right || 0,
@@ -75,73 +74,56 @@ export class Driver {
     const goal = { ...(ease?.(asked) ?? asked) }
     // Live keeps the arm folded. Releasing the keys, selecting fine
     // control or disabling assist cancels any pending bumper response.
-    this.roll =
-      traffic && contact && !fine && (x || z) ? (this.roll ?? new BumperRoll()) : undefined
+    this.roll = traffic && !fine && (x || z) ? (this.roll ?? new BumperRoll()) : undefined
     // Keep the driver's field heading through a side impact. A deliberate
     // turn takes over until the wheels finish decelerating from that turn.
     if (!this.roll || goal.omega) this.heading = undefined
-    else if (this.heading === undefined && !this.twist.omega) this.heading = this.pose.yaw
+    else if (this.heading === undefined && abs(this.twist.omega) < 0.05)
+      this.heading = this.pose.yaw
     if (this.heading !== undefined) {
       const delta = this.heading - this.pose.yaw
       const error = Math.atan2(sin(delta), cos(delta))
       const limit = min(3.3, Math.sqrt(13 * abs(error)))
       goal.omega = clamp(5 * error, -limit, limit)
     }
-    const resting = !this.twist.vx && !this.twist.vz && !this.twist.omega
-    if (!contact && resting && !traffic && !x && !z && !goal.omega) return false
     const mass = weights(c, this.held).reduce((a, b) => a + b)
     // About 31 A per module at full thrust. Heavier setups stay force-limited.
     const accel = min(DRIVE_ACCEL, defaultLimits.maxForce / mass)
     const target = traffic ? steer(this.pose, this.twist, goal, traffic, accel) : goal
-    const commanded = target.vx || target.vz || target.omega
-    if (resting && !commanded && !contact) return false
-    const count = Math.ceil(seconds * (contact ? 180 : 100))
-    const start = this.pose
-    for (let i = 0; i < count; i++) {
-      const dt = seconds / count
-      if (commanded || this.twist.vx || this.twist.vz || this.twist.omega) {
-        const aim = this.roll?.steer({ ...this.pose, ...this.twist }, target, DRIVE_SPEED)
-        this.integrate(c, aim ?? target, dt, mass, accel)
-      }
-      contact?.((i + 1) * dt, dt)
-    }
-    return this.pose !== start
+    if (target.vx || target.vz || target.omega) this.moved = true
+    const { vx, vz, omega } =
+      this.roll?.steer({ ...this.pose, ...this.twist }, target, DRIVE_SPEED) ?? target
+    // Ramp the request, or an arm that is out would throw the robot over. Folded, the
+    // tyres have grip to spare, which makes up for the moment the wheels take to answer.
+    const last = this.asked
+    const most = (this.out ? 1 : 1.5) * accel * slice
+    const gain = min(1, most / max(1e-9, hypot(vx - last.vx, vz - last.vz)))
+    this.asked = { vx: last.vx + (vx - last.vx) * gain, vz: last.vz + (vz - last.vz) * gain, omega }
+    return this.asked
   }
-  private integrate(c: Config, goal: Twist, dt: number, mass: number, accel: number) {
-    const { x, z, yaw } = this.pose,
-      old = this.twist
-    const { motors } = driveDemand(old, goal, yaw, dt, mass, accel)
-    const actual = chassis(motors, yaw)
-    const move = (vx: number, vz: number) => {
-      const b = {
-        x: x + vx * dt,
-        z: z + vz * dt,
-        yaw: yaw + actual.omega * dt,
-        vx,
-        vz,
-        omega: actual.omega,
-        half: BUMPER,
-      }
-      constrainField(b, this.pose, false, 'own')
-      return b
-    }
-    const b = move(actual.vx, actual.vz)
-    const clean = (d: number) => (abs(d) < 1e-6 ? 0 : d)
-    this.twist = { vx: clean(b.vx), vz: clean(b.vz), omega: clean(b.omega) }
-    // A field impulse is independent of motor torque, as in LiveContact.
-    this.wheels =
-      b.vx === actual.vx && b.vz === actual.vz && b.omega === actual.omega
-        ? motors
-        : swerve(this.twist, b.yaw)
-    this.moved = true
-    this.pose = { x: b.x, z: b.z, yaw: Math.atan2(sin(b.yaw), cos(b.yaw)) }
-  }
-  /** Take over where a contact left the chassis, and how fast. */
-  bump({ x, z, yaw, vx, vz, omega }: Base & Twist) {
-    this.moved = true
-    this.pose = { x, z, yaw: Math.atan2(sin(yaw), cos(yaw)) }
-    this.twist = { vx, vz, omega }
-    this.wheels = swerve(this.twist, yaw)
+  private asked: Twist = { ...stop }
+  /** Some of the arm hangs over the bumpers. */
+  out = false
+  /** Read odometry and the gyro, and what the modules are doing. */
+  read(
+    { x, z, yaw, vx, vz, omega }: Base & Twist,
+    modules?: readonly { angle: number; speed: number }[],
+  ) {
+    if (hypot(x - this.pose.x, z - this.pose.z) > 0.02) this.moved = true
+    // A bumper that leans on a wall gives a little. No driver believes to be in the wall.
+    const at = { x, z }
+    fitField(at, extent(yaw))
+    const near = hypot(at.x - x, at.z - z) < 0.02 ? at : { x, z }
+    this.pose = { ...near, yaw: Math.atan2(sin(yaw), cos(yaw)) }
+    // The encoders of a robot that stands read nothing, however its springs still move.
+    const still = hypot(vx, vz) < 0.015 && abs(omega) < 0.02
+    this.twist = still ? { ...stop } : { vx, vz, omega }
+    this.wheels = swerve(this.twist, yaw).map((w, i) => ({ ...w, ...modules?.[i] }))
+    // Whatever holds the robot up, the request must not run away from it.
+    const { asked } = this
+    const off = hypot(asked.vx - vx, asked.vz - vz)
+    const keep = min(1, 1.2 / max(1e-9, off))
+    this.asked = { ...asked, vx: vx + (asked.vx - vx) * keep, vz: vz + (asked.vz - vz) * keep }
   }
   /** The robot as it stands, folded unless the operator has it reaching. */
   sample(joints: readonly number[] = folded()) {

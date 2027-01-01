@@ -18,6 +18,9 @@ const digits: Partial<Record<keyof Robot, number>> = {
   vz: 1e3,
   omega: 1e3,
   mass: 1e2,
+  y: 1e3,
+  pitch: 1e3,
+  roll: 1e3,
   rollerAngle: 1e2,
 }
 function tidy(value: unknown, places: number): unknown {

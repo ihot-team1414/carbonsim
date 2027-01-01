@@ -1,3 +1,4 @@
+import { bumperGive } from './calibration'
 import { FieldContacts, type Body } from '../../shared/physics'
 import { WIDTH, FIELD, X, SPEAKERS, SUBWOOFER, type Alliance, type XZ } from './field'
 import { AUTO_SECONDS, ENDGAME_START } from './rules'
@@ -181,7 +182,7 @@ export class Evasion {
             (rail && z < min(b.z, 7.32)) ||
             pocket(enemy, p) ||
             (time >= ENDGAME_START && overlaps(p, markingsFor[enemy].stage)) ||
-            !walls.clearExit(b, x, z, b.half)
+            !walls.clearExit(b, x, z, b.half - bumperGive)
           )
             continue
           const sourceRisk =

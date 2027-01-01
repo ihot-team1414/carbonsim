@@ -3,7 +3,7 @@
 import { afterEach, expect, test } from 'bun:test'
 import { Driver } from '../src/2023/drive'
 import { idOf, nodeInfo } from '../src/2023/match'
-import { BUMPER, defaults, LOW_X, plan, startingBase, type Config } from '../src/2023/motion'
+import { BUMPER, GRID, defaults, extent, plan, startingBase, type Config } from '../src/2023/motion'
 import { viewAt } from '../src/2023/pieceView'
 import { lying } from '../src/2023/recovery'
 import { checkRoute } from '../src/2023/rejoin'
@@ -13,7 +13,7 @@ import { carbon, slice } from '../src/2023/pieceField'
 import { rigged } from '../src/2023/pieces/technique'
 import { bodyOf, type Piece } from '../src/2023/kinematics'
 import { FIELD_MAX_Z, FIELD_MIN_Z } from '../src/2023/fieldLayout'
-import type { Base } from '../src/2023/physics'
+import { stop, type Base } from '../src/2023/physics'
 import type { Quat, Vec3 } from '../shared/physics/rigid'
 
 const { cos, hypot, PI, sin } = Math
@@ -34,31 +34,35 @@ type Spot = { x: number; z: number; yaw: number }
 /** A driver on an empty field, `back` metres before a spot and a little off. */
 function at(c: Config, spot: Spot, back = 0.5, off = 0.1) {
   const driver = new Driver()
-  driver.reset(c)
-  driver.pose = {
+  const base = {
     x: spot.x - back * cos(spot.yaw) - off * sin(spot.yaw),
     z: spot.z - back * sin(spot.yaw) + off * cos(spot.yaw),
     yaw: spot.yaw + 0.08,
   }
-  driver.halt()
-  const solo = new Solo(c, driver.pose)
+  const solo = new Solo(c, base)
   made.push(solo)
-  const body = () => ({ ...driver.pose, ...driver.twist, mass: 52, half: BUMPER })
+  driver.read(solo.body)
   let now = 0
   /** Hold the align key until something is so, at most this long. */
   function until(done: () => boolean, most: number, { align = true, vx = 0, node = 0 } = {}) {
     const end = now + most
     while (now < end && !done()) {
-      const aid = align ? solo.assist(body(), { ...input, align }, node) : undefined
-      const step = (_: number, h: number) => {
-        const own = body()
-        if (solo.advance(h, own, [])) driver.bump(own)
-      }
-      driver.step(c, new Set(), 1 / 60, undefined, step, undefined, aid ?? { vx, vz: 0, omega: 0 })
-      now += 1 / 60
+      const aid = align ? solo.assist(solo.body, { ...input, align }, node) : undefined
+      solo.advance(
+        slice,
+        (own) =>
+          driver.ask(c, new Set(), {
+            aid: aid ?? { vx, vz: 0, omega: 0 },
+            ease: (goal) => solo.easeIn(own, goal),
+          }),
+        undefined,
+        () => driver.read(solo.body, field.modules),
+      )
+      now += slice
     }
     return done()
   }
+  const { field } = solo
   return { solo, driver, until, time: () => now }
 }
 const config = (piece: Piece, source: Config['source'], node = piece === 'cone' ? 0 : 1) => ({
@@ -68,6 +72,23 @@ const config = (piece: Piece, source: Config['source'], node = piece === 'cone' 
   toss: true,
   seed: 7,
   ...nodeInfo(node),
+})
+
+test('the live camera holds the first solved pose when its rolling tape restarts', () => {
+  const { solo } = at(config('cone', 'floor'), { x: -4, z: 1, yaw: 0 })
+  const { field } = solo
+  const still = () => ({ vx: 0, vz: 0, omega: 0 })
+  field.restart()
+  const start = field.time
+  for (const fraction of [0, 0.5, 0.49]) {
+    solo.advance(fraction * slice, still)
+    expect(field.time).toBe(start)
+    expect(solo.displayTime).toBe(start)
+    expect(viewAt(field.tape, solo.displayTime)).toEqual(viewAt(field.tape, start))
+  }
+  solo.advance(0.51 * slice, still)
+  expect(field.time).toBeCloseTo(start + slice, 10)
+  expect(solo.displayTime).toBeCloseTo(start + slice * 0.5, 10)
 })
 
 test('one press and the align key collect a piece from every place', () => {
@@ -157,8 +178,7 @@ test('a second press before the piece is in folds the arm again', () => {
 
 test('driving through a row of cones shoves them, and they come to rest', () => {
   const c = config('cube', 'high')
-  const { solo, driver, until } = at(c, { x: -9, z: 0, yaw: 0 }, 0, 0)
-  driver.pose.yaw = 0
+  const { solo, driver, until } = at(c, { x: -9, z: 0, yaw: -0.08 }, 0, 0)
   const row = [-0.25, 0, 0.25].map((z, i) => ({ x: -7.4 + 0.2 * i, z }))
   for (const { x, z } of row) solo.pieces.add.push({ kind: 'cone', position: [x, 0, z] })
   until(() => false, 0.1, { align: false })
@@ -177,7 +197,6 @@ test('driving through a row of cones shoves them, and they come to rest', () => 
     expect(ahead || Math.abs(position[2] - driver.pose.z) > BUMPER - 0.02).toBeTrue()
     expect(position[0]).toBeGreaterThan(-7.4)
   }
-  driver.halt()
   until(() => false, 3, { align: false })
   for (const id of ids) {
     const { velocity, position } = solo.field.world.get(id)!
@@ -197,8 +216,7 @@ function fetched(piece: Piece, position: Vec3, rotation: Quat, base: Base) {
   for (const p of world.pieces)
     if (p.holder === undefined && p.gate === undefined) world.remove(p.id)
   const id = world.add(piece, { position, rotation })
-  const body = { ...base, vx: 0, vz: 0, omega: 0, mass: 52, half: BUMPER }
-  for (let t = 0; t < 2; t += slice) solo.advance(slice, body, [])
+  for (let t = 0; t < 2; t += slice) solo.advance(slice, () => stop)
   const goal = lying(c, bodyOf(piece, world.get(id)!), id)
   const camera = { seed: 0, frames: [], elapsed: 0 }
   const memory = { camera, peers: [], field: solo.memory() }
@@ -268,6 +286,28 @@ test('Auto carries on with the field a driver leaves, and hands it back', () => 
   made.push(taken)
   expect(taken.held).toBeUndefined()
   expect(taken.field.world.get(id)!.position[0]).toBeGreaterThan(1.5)
-  taken.advance(slice, { ...base, vx: 0, vz: 0, omega: 0, mass: 52, half: BUMPER }, [])
+  taken.advance(slice, () => stop)
   expect(taken.news().some((e) => e.type === 'lost')).toBeFalse()
+})
+
+test('a robot whose bumper is pressed against the grid can still plan its way out', () => {
+  // Another robot pushed it there, a little askew, and the foam has given way.
+  for (const [x, yaw] of [
+    [1.1262, -0.0508],
+    [1.126, 0],
+    [1.1, 0.05],
+  ])
+    for (const source of ['low', 'high'] as const)
+      for (const moveArmWhileDriving of [true, false]) {
+        const c: Config = { ...defaults, source, seed: 2162952, moveArmWhileDriving }
+        expect(x + extent(yaw)).toBeGreaterThan(GRID)
+        const p = plan(c, { mode: 'cycle', x, z: 1.1027, yaw })
+        // Straight out first, and only then any turn.
+        const [first] = p.phases
+        expect(first.name).toBe('Turn space')
+        const clear = p.robot(first.end)
+        expect(clear.q[3] + extent(clear.yaw)).toBeLessThan(GRID)
+        expect(clear.yaw).toBeCloseTo(yaw, 6)
+        expect(p.flight.scored).toBeTrue()
+      }
 })

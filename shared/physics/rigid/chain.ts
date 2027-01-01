@@ -1,13 +1,14 @@
 // Moves a piece that bends while something has hold of it: wheels, a grip that
-// has set, or a hard squeeze. Its solids weigh a few grams and what presses on
-// them is stiff, so everything has to be solved together: joints, wheels,
-// surfaces and the piece against itself. The rigid solver only says what it
-// touches until this lets go. Two solvers that share a body of 20 g disagree by a
-// little every step, and it never comes to rest.
+// has set, or a hard squeeze. It also carries one that flies fast past a wall. Its
+// solids weigh a few grams and what presses on them is stiff, so everything has to
+// be solved together: joints, wheels, surfaces and the piece against itself. The
+// rigid solver only says what it touches until this lets go. Two solvers that share
+// a body of 20 g disagree by a little every step, and it never comes to rest.
 import type { Vec3 } from '../../robot'
 import { firmness, type Chain } from './flexible'
 import { add, dot, multiply, normalize, rotate, turnBetween, type Quat } from './math'
 import type { Surface } from './shapes'
+import { dragAxle, LinkedTreads } from './rollerDrive'
 import {
   addSupports,
   findJoined,
@@ -17,8 +18,11 @@ import {
   rise,
   size,
   treadMass,
+  tractionAxes,
   wheelOf,
   type Pressed,
+  type TreadReaction,
+  reportReaction,
   type Shaft,
   type Skin,
   type Support,
@@ -54,7 +58,13 @@ export type Wall = Support & {
   against?: number
   /** The robot it belongs to. */
   robot?: number
+  /** Where a quick solid will meet the wall, from where it is after `time` and at
+   *  the speed it has then. Within one step it can pass a thin bar, which until then
+   *  is straight ahead of it. */
+  look?: (at: Placed, velocity: Vec3, time: number, span: number) => Spot | undefined
 }
+/** Where two solids are nearest, and how deep. */
+export type Spot = { at: Vec3; normal: Vec3; depth: number }
 /** Friction that has set: the motion it holds a solid to, and its limits. */
 export type Clamp = { solid: number; velocity: Vec3; spin: Vec3; limit: number; torsion: number }
 
@@ -83,6 +93,7 @@ export type ChainPress = {
   gave: (number | undefined)[]
 }
 export type ChainStep = {
+  react?: TreadReaction
   chain: Chain
   solids: readonly Link[]
   shafts: readonly Shaft[]
@@ -93,6 +104,8 @@ export type ChainStep = {
   clamps: readonly Clamp[]
   dt: number
   gravity: number
+  /** Share of its speed that the air leaves it in this step. */
+  glide: number
   /** Wheels that a solid gives way to. */
   skip: (shaft: number, solid: number) => boolean
   /** Wheels whose friction has set on a solid. They press, and a clamp holds. */
@@ -157,6 +170,7 @@ export function pressChain(step: ChainStep): ChainPress {
       v.set(velocity, 6 * i)
       v.set(spin, 6 * i + 3)
     })
+  for (let i = 0; i < 6 * n; i++) if (i % 6 < 3) v[i] *= step.glide
   // What each solid does with an impulse and a twist, 6 by 6. The springs that
   // press on it count as part of its mass. They are far too stiff for its weight
   // to be worked out by passes.
@@ -199,9 +213,13 @@ export function pressChain(step: ChainStep): ChainPress {
     system: new Float64Array(9),
   }))
   const treads = shafts.map((s) => s.speed)
-  const motors = shafts.map((_, k) => (last?.motors.get(ids[k]) ?? 0) * dt)
+  const linked = shafts.some((s) => s.coupling) ? new LinkedTreads(shafts) : undefined
+  // Linked motors start each substep from the actual common speed. Never
+  // warm-start a second motor impulse from one of their individual shafts.
+  const motors = shafts.map((s, k) => (s.coupling ? 0 : (last?.motors.get(ids[k]) ?? 0) * dt))
   let drags = last?.drags ?? new Map<number, Vec3>()
   const depths = walls.map((w) => w.depth)
+  const normals = walls.map((w) => w.normal)
   const arms = walls.map((w) => add(w.at, solids[w.solid].center, -1))
   const wallLoads = walls.map(() => 0)
   const loads = shafts.map(() => 0)
@@ -232,6 +250,7 @@ export function pressChain(step: ChainStep): ChainPress {
     // Drags are kept as forces between steps, and as impulses within one.
     begin(sub ? 1 : dt)
     for (let pass = 0; pass < passes; pass++) {
+      linked?.drive(dt, pass === 0)
       drive()
       for (let k = 0; k < count; k++) contact(k)
       for (const c of held) clamp(c)
@@ -241,6 +260,7 @@ export function pressChain(step: ChainStep): ChainPress {
     end()
   }
 
+  linked?.write(treads)
   const rate = 1 / dt
   return {
     memory: {
@@ -286,10 +306,20 @@ export function pressChain(step: ChainStep): ChainPress {
     for (let k = 0; k < ours; k++)
       if (set(owners[k], patches[k * size + 22])) patches[k * size + 12] = 0
     walls.forEach((wall, w) => {
-      const { solid, points, normal, velocity } = wall
-      const depth = depths[w]
+      const { solid, points, velocity, look } = wall
+      if (look && (time || depths[w] < 0)) {
+        const position = add(center[solid], rotate(turned[solid], offsets[solid]), -1)
+        const spot = look({ position, rotation: turned[solid] }, vec(v, 6 * solid), time, dt)
+        depths[w] = spot?.depth ?? -Infinity
+        if (spot) {
+          normals[w] = spot.normal
+          arms[w] = add(spot.at, center[solid], -1)
+        }
+      }
+      const normal = normals[w]
+      const depth = Math.max(-1, depths[w])
       const at = add(center[solid], arms[w])
-      count = addSupports([{ ...wall, at }], bodies[solid], count)
+      count = addSupports([{ ...wall, normal, at }], bodies[solid], count)
       const i = (count - 1) * size
       patches[i + 9] = dot(velocity, normal)
       if (depth <= 0) {
@@ -533,12 +563,18 @@ export function pressChain(step: ChainStep): ChainPress {
       // The drag of friction that has since set is up to the clamp.
       const drag = patches[i + 12] ? past.get(keyOf(k)) : undefined
       if (!drag) continue
+      const axis = tractionAxes[k]
+      const previous = axis ? dot(axis, drag) * scale : 0
       const [x, y, z] = shorten(
-        [drag[0] * scale, drag[1] * scale, drag[2] * scale],
+        axis
+          ? [axis[0] * previous, axis[1] * previous, axis[2] * previous]
+          : [drag[0] * scale, drag[1] * scale, drag[2] * scale],
         patches[i + 12] * max(0, loadOf(k)),
       )
-      treads[owners[k]] -=
-        (x * patches[i + 19] + y * patches[i + 20] + z * patches[i + 21]) / treadMass
+      const impulse = x * patches[i + 19] + y * patches[i + 20] + z * patches[i + 21]
+      const axle = linked?.axles[owners[k]]
+      if (axle) dragAxle(axle, impulse)
+      else treads[owners[k]] -= impulse / treadMass
       patches[i + 15] = x
       patches[i + 16] = y
       patches[i + 17] = z
@@ -562,16 +598,17 @@ export function pressChain(step: ChainStep): ChainPress {
       if (!(load > 0)) continue
       const shaft = owners[k],
         solid = patches[i + 22]
+      if (step.react) reportReaction(k, center[solid], load * step.dt, step.react)
       loads[shaft] += load
       const key = shaft * n + solid
       const entry = bearing.get(key) ?? { solid, shaft, load: 0 }
       entry.load += load
       bearing.set(key, entry)
     }
-    walls.forEach(({ solid, normal, velocity, against }, w) => {
+    walls.forEach(({ solid, velocity, against }, w) => {
       // The point nearest the wall stays the nearest as a round solid rolls.
       const other = against === undefined ? velocity : pointOf(against, across(w))
-      depths[w] += dot(add(pointOf(solid, arms[w]), other, -1), normal) * dt
+      depths[w] += dot(add(pointOf(solid, arms[w]), other, -1), normals[w]) * dt
     })
     for (let i = 0; i < n; i++) {
       const k = 6 * i,
@@ -628,6 +665,7 @@ export function pressChain(step: ChainStep): ChainPress {
   // Each motor pulls its tread back to speed until it stalls.
   function drive() {
     for (let k = 0; k < shafts.length; k++) {
+      if (shafts[k].coupling) continue
       const most = shafts[k].pull * dt
       const push = motors[k] + treadMass * (shafts[k].target - treads[k])
       const now = max(-most, min(most, push))
@@ -682,7 +720,8 @@ export function pressChain(step: ChainStep): ChainPress {
     const limit = patches[i + 12] * load
     if (!limit && !px && !py && !pz) return
     // Drag the surface toward the tread until the rubber slips.
-    const run = shaft < 0 ? 0 : treads[shaft]
+    const axle = linked?.axles[shaft]
+    const run = shaft < 0 ? 0 : axle ? axle.lever * axle.motor.speed : treads[shaft]
     const ex = patches[i + 19],
       ey = patches[i + 20],
       ez = patches[i + 21]
@@ -694,6 +733,13 @@ export function pressChain(step: ChainStep): ChainPress {
     ux -= off * nx
     uy -= off * ny
     uz -= off * nz
+    const axis = tractionAxes[k]
+    if (axis) {
+      const speed = ux * axis[0] + uy * axis[1] + uz * axis[2]
+      ux = speed * axis[0]
+      uy = speed * axis[1]
+      uz = speed * axis[2]
+    }
     const slip = sqrt(ux * ux + uy * uy + uz * uz)
     let fx = px,
       fy = py,
@@ -707,7 +753,7 @@ export function pressChain(step: ChainStep): ChainPress {
         x * (gives[g] * x + gives[g + 1] * y + gives[g + 2] * z) +
         y * (gives[g + 3] * x + gives[g + 4] * y + gives[g + 5] * z) +
         z * (gives[g + 6] * x + gives[g + 7] * y + gives[g + 8] * z) +
-        (along * along) / treadMass
+        (along * along) / (axle?.mass ?? treadMass)
       fx += ux / heavy
       fy += uy / heavy
       fz += uz / heavy
@@ -719,7 +765,11 @@ export function pressChain(step: ChainStep): ChainPress {
       fy *= s
       fz *= s
     }
-    if (shaft >= 0) treads[shaft] -= ((fx - px) * ex + (fy - py) * ey + (fz - pz) * ez) / treadMass
+    if (shaft >= 0) {
+      const impulse = (fx - px) * ex + (fy - py) * ey + (fz - pz) * ez
+      if (axle) dragAxle(axle, impulse)
+      else treads[shaft] -= impulse / treadMass
+    }
     patches[i + 15] = fx
     patches[i + 16] = fy
     patches[i + 17] = fz

@@ -8,7 +8,6 @@ import {
   clamp,
   CONE_REACH,
   CUBE_FEED,
-  extent,
   FEED,
   grip,
   ROLLER_RADIUS,
@@ -17,19 +16,21 @@ import {
   type Piece,
   type Pose,
 } from './kinematics'
+import { ArmDrive } from './armDrive'
+import { Steer, turn, type Goal } from './chassis'
 import {
   carbon,
+  carbonFor,
   gripsOf,
-  handOver,
   PieceField,
   slice,
   type Order,
+  type Setup,
   type Tape,
   type Wheels,
 } from './pieceField'
 import { feeders } from './pieces/field'
 import { trayOffset } from './pieces/play'
-import { fieldClear } from './navigation'
 import { technique } from './pieces/technique'
 import { exitOf, taskOf, type Flight } from './rollouts'
 
@@ -57,6 +58,7 @@ export type Handling = {
   /** The robot alone at some time. */
   robot(t: number): { q: Pose; yaw: number; held?: boolean }
 }
+const { max, min } = Math
 export type PieceSample = Body & {
   held: boolean
   /** Depth of a cone in the wheels, as a share of its seat. */
@@ -185,57 +187,49 @@ export function turned(tape: Tape, time: number) {
   return sums[i] + ((sums[i + 1] ?? sums[i]) - sums[i]) * (f - i)
 }
 
-/** Slices for a piece to settle in the hand before the clock starts. */
-const settling = 40
-/** A command that begins loaded has had its piece for a while. Bring the robot in
- *  along its first motion, so that nothing jerks the piece as the clock starts. */
-export function bringIn(field: PieceField, p: Handling, from = 0) {
+/** A robot as a command finds it, set down and at rest before its clock starts. One
+ *  that begins with a piece has had it for a while. */
+export function startOf(p: Handling, from = 0): NonNullable<Setup['own']> {
+  const { q, yaw, held } = p.robot(from)
   const h = 1e-3
-  const { q, yaw } = p.robot(from),
-    next = p.robot(from + h)
+  const next = p.robot(from + h)
   const vx = (next.q[3] - q[3]) / h,
-    vz = (next.q[4] - q[4]) / h,
-    turn = Math.atan2(Math.sin(next.yaw - yaw), Math.cos(next.yaw - yaw)) / h
-  const { piece } = p.c
-  const before = (left: number) => {
-    const t = left * slice
-    return { x: q[3] - vx * t, z: q[4] - vz * t, yaw: yaw - turn * t }
-  }
-  const step = (left: number) =>
-    field.step({ own: before(left), q, wheels: piece, peers: field.peers() })
-  // Not from inside the wall it may just have set off from.
-  let run = settling
-  while (run > 12) {
-    const { x, z, yaw } = before(run + 1)
-    if (fieldClear(x, z, extent(yaw) - 0.01)) break
-    run--
-  }
-  step(run + 1)
+    vz = (next.q[4] - q[4]) / h
+  const at = { x: q[3], z: q[4], yaw, vx, vz, omega: turn(next.yaw - yaw) / h }
+  const own = { at, arm: q, spec: carbonFor(p.c) }
+  if (p.req.mode !== 'score' && !held) return own
   const [grip] = gripsOf(p.c)
-  const twist = { vx, vz, omega: turn }
-  const id = handOver(field.world, field.robot, piece, p.req.across, twist, grip)
-  for (let left = run; left >= 0; left--) step(left)
-  return id
+  return { ...own, load: { kind: p.c.piece, across: p.req.across, grip } }
 }
 
 export type Practice = { tape: Tape; origin: number; id?: number; until: number }
-/** Carry a command out on an empty field, from its first instant to its last. */
+/** Carry a command out with nobody else on the field, from its first instant to its
+ *  last. The drive software only ever sees its own odometry. */
 export function practise(p: Handling): Practice {
-  const field = new PieceField({ staged: false })
+  const field = new PieceField({ staged: false, own: startOf(p) })
   const { c, incoming } = p
-  const order = (t: number): Order => {
+  const steer = new Steer()
+  const arm = new ArmDrive()
+  const at = (t: number): Goal => {
     const { q, yaw } = p.robot(t)
+    const a = p.robot(max(0, t - slice / 2)),
+      b = p.robot(min(p.total, t + slice / 2))
+    const vx = (b.q[3] - a.q[3]) / slice,
+      vz = (b.q[4] - a.q[4]) / slice
+    return { x: q[3], z: q[4], yaw, vx, vz, omega: turn(b.yaw - a.yaw) / slice }
+  }
+  const pose = (t: number) => p.robot(min(p.total, max(0, t))).q
+  const loaded = (t: number) => (p.req.mode === 'score' || t >= p.grab) && t < p.drop
+  const order = (t: number): Order => {
+    const goal = at(t)
     const letting = t >= p.free && t < p.free + runout
-    const wheels = wheelsAt(p, letting ? p.free - 1e-6 : t)
-    return { own: { x: q[3], z: q[4], yaw }, q, wheels, peers: [] }
+    return {
+      drive: steer.ask(field.bodies[0], goal, { dock: !goal.vx && !goal.vz }),
+      q: arm.aim(c, loaded(t), [pose(t - slice), pose(t), pose(t + slice)]),
+      wheels: wheelsAt(p, letting ? p.free - 1e-6 : t),
+    }
   }
-  let id: number | undefined
-  if (p.req.mode === 'score') id = bringIn(field, p)
-  else {
-    // Take up the starting pose before the clock starts.
-    field.step(order(0))
-    field.step(order(0))
-  }
+  let id: number | undefined = field.held?.id ?? field.robot.gripping[0]?.piece
   // A thrown cube follows the flight it was planned for, and is there to be
   // picked up once it lies still.
   const landed = incoming ? p.feedStart + incoming.duration : 0

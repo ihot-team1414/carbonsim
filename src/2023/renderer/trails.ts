@@ -296,7 +296,8 @@ export class Trails {
   private planTime = 0
   private projected?: Projection
   private liveTime = 0
-  private liveTilts = [0, 0]
+  /** How far the charge stations lean under the lines. */
+  tilts: number[] = [0, 0]
   private liveVisible = false
   private finished = false
   constructor(parent: T.Scene) {
@@ -318,7 +319,6 @@ export class Trails {
   }
   record(f: Frame & { speed: number }, p: Piece, now: number) {
     this.driven.point(f.q[3], f.q[4], f.speed)
-    this.liveTilts = terrainPose(f.q[3], f.q[4], f.yaw).tilts
     if (this.finished) {
       for (const knot of this.live) knot.t += now - this.liveTime
       this.finished = false
@@ -543,7 +543,7 @@ export class Trails {
     const s = planned && (ground || piece) && this.current?.sample(t)
     if (ground && s && !this.comparison && this.current?.observedAt) this.project(t, s)
     else if (ground && planned) this.ease(animate ? t : Infinity)
-    const tilts = s ? terrainPose(s.q[3], s.q[4], s.yaw).tilts : this.liveTilts
+    const { tilts } = this
     const route = returning ? this.returning : this.ground
     const other = returning ? this.ground : this.returning
     const second = t >= this.handoff

@@ -23,3 +23,29 @@ export const robot2024 = {
   // Approximate parked note centre in the feeder.
   held: [0.17, 0.241, 0],
 } as const
+
+const degree = Math.PI / 180
+/** How the robot's own software runs the shooter. The STEP fixes the pivots and
+ *  wheel positions, but not the stops, motor settings or flywheel speed. */
+export const SHOOTER = {
+  low: 10 * degree,
+  high: 68 * degree,
+  ampHigh: 113 * degree,
+  slew: 110 * degree,
+  /** Flywheel tread speeds the pilot uses, m/s. Measured up to there by
+   *  tools/2024/shots.ts. */
+  minSpeed: 3,
+  maxSpeed: 12,
+  /** m/s², an estimate for two Krakens and the wheels they turn. */
+  spinUp: 28,
+  /** Seconds from the feed command until the Note leaves the last flywheels, and
+   *  from the front roller to the seat. Both are measured, not enforced. */
+  feedSeconds: 0.13,
+  /** Until a slow pass is out of the robot, where a referee sees it leave. */
+  clearSeconds: 0.2,
+  intakeSeconds: 0.38,
+}
+
+/** m to take off the square that planners use for a robot when they look for a way
+ *  out. Encore's nose is 4 cm shorter than that, and a bumper gives. */
+export const bumperGive = 0.065

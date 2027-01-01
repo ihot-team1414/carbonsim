@@ -2,9 +2,9 @@ import { expect, test } from 'bun:test'
 import * as T from 'three'
 import { DriveRibbon, speedColor } from '../shared/view/trails'
 import { robot2024 as cad } from '../src/2024/calibration'
-import { Game2024 } from '../src/2024/game'
 import { capture, Recording } from '../src/2024/replay'
 import { FieldInk, sweep, thoughts } from '../src/2024/renderer/thoughts'
+import { Game2024 } from './encoreSetup'
 
 const track = { x: 4, z: 4, vx: 2, vz: 0, yaw: 0, omega: 0, index: 0, seen: 1, uncertainty: 0 }
 

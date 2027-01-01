@@ -16,7 +16,7 @@ Run
 
 ## One world under every delivery
 
-Every piece in Auto and solo lives in one [`RigidWorld`](./physics.md), set up by the same [play.ts](../../src/2023/pieces/play.ts) as multiplayer. It holds the staged pieces, both substations, the pieces already scored and the five replay robots. [`PieceField`](../../src/2023/pieceField.ts) steps it in slices of 1/60 s, which is what multiplayer does and exactly three ticks of the 180 Hz contact solver.
+Auto and solo run in one [`Simulation`](./physics.md), set up by the same [play.ts](../../src/2023/pieces/play.ts) as multiplayer. It holds all six robots with their swerve modules and arm motors, the staged pieces, both substations, the pieces already scored and two charge stations that tilt. [`PieceField`](../../src/2023/pieceField.ts) steps it in slices of 1/60 s, which is two ticks of the engine. Each slice takes one `Order`: wheel velocities, arm setpoints and roller commands. Nothing sets the position of a robot, an arm or a piece while it runs.
 
 Auto plans a whole delivery ahead, samples it at any time and solves the next one in a worker. Four rules keep that working:
 
@@ -42,7 +42,7 @@ A rollout starts from one of these and nothing else. It has no other robots and 
 | --- | --- |
 | `main.ts` → `frame` | Browser frame intervals vary. Convert milliseconds to seconds, cap at 0.1, multiply by playback speed and add to cursor `t`. A seek sets `t` directly. Extra time at a handoff carries into the next attempt. |
 | `checkRoute` | Each new stage starts its command clock at zero. `playback` joins stages at their actual start times so one slider covers the attempt. |
-| [`observedDrive`](../../src/2023/contacts.ts) | Steps the traffic simulation at 180 Hz. Each physics frame records the bodies and the corresponding progress through the command. [`ReachGuard`](../../src/2023/reachGuard.ts) can pause or reverse the reach while the wheels keep advancing. A released cube keeps going during a wait. |
+| [`observedDrive`](../../src/2023/contacts.ts) | Runs one round of control for each 1/60 s slice: read the measured bodies, choose wheel, arm and roller requests, step the field. It records what came of them and the corresponding progress through the command. [`ReachGuard`](../../src/2023/reachGuard.ts) can pause or reverse the reach while the wheels keep advancing. A released cube keeps going during a wait. |
 | `Traffic` | `timeAt(t)` adds the attempt’s recording origin to its cursor. `world()` captures that origin so solving ahead leaves the displayed recording time alone. `sample(t)` moves the replay cursor. |
 | [`GameClock`](../../src/2023/game.ts) | Adds the current cursor to elapsed simulation time across attempts. A handoff advances the origin by the time actually played. Each period lasts 135 seconds. A settlement exactly at the horn counts in the ending period. |
 
@@ -54,11 +54,11 @@ Open `?start=toss&seed=1414&match=2023cmptx_sf8m1`. It asks for a cube through `
 
 **1. Call for the pass.** [`throwFor`](../../src/2023/rollouts.ts) rolls the announced throw out in an empty field. That gives the plan a flight and a place to stop. The player in [`Handler`](../../src/2023/handling.ts) hears the call, takes 0.45 s to wind up and lets go. They hold on to the cube while a robot covers the opening or while they are still picking up the next one.
 
-**2. Drive toward the expected landing.** [`Passing.update`](../../src/2023/passing.ts) revisits steering every 100 ms using a 1.6-second forecast. In `contacts.ts`, `World.advance` applies `limitMotion` to 1414’s requested motion. [`driveDemand`](../../src/2023/physics.ts) limits changes in chassis velocity using four swerve modules. The linear acceleration limit is the smaller of 6.15 m/s² and 324 N divided by the current mass in kilograms. The motor model checks 11.5 V and 50 A per drive motor.
+**2. Drive toward the expected landing.** [`Passing.update`](../../src/2023/passing.ts) revisits steering every 100 ms using a 1.6-second forecast. In [`chassis.ts`](../../src/2023/chassis.ts), `Steer` turns the planned line and the measured pose into a velocity request. The engine’s motors and tyres decide what the chassis does with it. Plans allow for the smaller of 6.15 m/s² and 324 N divided by the current mass in kilograms, slow down to 2.1 m/s over a charge station, and to 1.2 m/s there with a cone.
 
 Arm joints follow timed poses. During planning, `retime` uses `dynamics` to check joint loads, traction and a 28 mm support margin. Slowing the motion cannot fix a static overload.
 
-The contact solver enforces [field boundaries](../../src/2023/fieldContact.ts) and applies [bumper impulses](../../src/2023/bumperContact.ts) to both square chassis. A shove can [spin a wheel above free speed](../../tests/wheelAuthority.test.ts) and leave the voltage above the model limit even under maximum braking. The next motor command starts from measured velocity. `observedDrive` records `World.pressure` after the contact solve for use on subsequent steps. [`BumperRoll`](../../src/2023/glance.ts) can use sustained pressure to steer along and away from a bumper before a camera image arrives.
+The engine resolves every contact between bumpers, arms, pieces and the field. The other five robots are driven too: [`Opponents`](../../src/2023/opponents.ts) steers each one along its recording, and a shove can push it off. `observedDrive` turns the contacts of our bumper into the pressure a robot could feel, for use on subsequent slices. [`BumperRoll`](../../src/2023/glance.ts) can use sustained pressure to steer along and away from a bumper before a camera image arrives.
 
 **3. Separate the hit from the reaction.** [The Zebra packer](../../tools/packZebra.py) filters 10 Hz position data from real matches and estimates headings. [`zebra.ts`](../../src/2023/zebra.ts) interpolates the packed 5 Hz control points forward and backward. Five robots follow those references after 1414 replaces the sixth. Contact can displace them, and they steer back toward the unchanged tracks.
 
@@ -82,7 +82,7 @@ Auto can solve the whole attempt before the first frame. `restoreContact` builds
 - `plan.observedAt?.(t, true)` gives the issued command and progress, plus measured `twist` and `wheelRequest` when recorded.
 - `plan.estimateAt?.(t)` gives the driver’s traffic estimate at the last decision.
 
-[`scene.ts`](../../src/2023/renderer/scene.ts) draws this motion and adds [damped arm flex](../../src/2023/compliance.ts) from link loads and terrain. Visual deflection leaves the grip decision intact. [`pieceView.ts`](../../src/2023/pieceView.ts) reads every piece from the tape, so a rewind shows the same frames again.
+[`scene.ts`](../../src/2023/renderer/scene.ts) draws every chassis, arm and charge station as the engine measured them. [`pieceView.ts`](../../src/2023/pieceView.ts) reads every piece from the tape, so a rewind shows the same frames again.
 
 **Only events through the cursor carry into a branch.** [`switchField`](../../src/2023/switching.ts) preserves the played motion and solves the remainder. `historyAt` carries camera timing, queued exposures, peer state and the field. The field is a save of the world at the last finished slice, plus what the robot knows of a pass in progress. A new lineup clears old peer readings while retaining camera timing. The current attempt keeps its assigned columns. [Switching tests](../../tests/switching.test.ts) cover edits before and after exposure.
 
@@ -93,7 +93,7 @@ Auto can solve the whole attempt before the first frame. `restoreContact` builds
 ## Where the work runs
 
 - **Worker.** [`Lookahead`](../../src/2023/lookahead.ts) can prefetch an Auto continuation or replacement throw. [`solve` in `trafficWorker.ts`](../../src/2023/trafficWorker.ts) runs the same `checkRoute` and returns prepared motion and packed recordings. `restoreRun` reconstructs the decisions. Only the main thread adopts a result. At handoff, `take` checks plan and field identity, time, agreement and board. Late or stale results trigger a [synchronous fallback](../../tests/lookahead.test.ts).
-- **Manual Live drive.** [`Driver.step`](../../src/2023/drive.ts) splits up to 60 ms per browser frame into steps of at most 1/180 second with the contact callback. `LiveContact.advance` feeds impacts back into the driver. [`Solo`](../../src/2023/solo.ts) works the arm with multiplayer’s [`Hand`](../../src/2023/team/hand.ts) and [alignment](../../src/2023/team/alignment.ts) in a `PieceField` of its own. Space, A and RB reach, raise and let go. The Intake and Score buttons and Enter hand the robot and its field to the planner, and take them back afterwards.
+- **Manual Live drive.** [`Driver.ask`](../../src/2023/drive.ts) turns sticks and keys into a velocity request for each slice, and `Driver.read` takes odometry back from the field. `LiveContact.see` gives the crew its camera and the last hit. [`Solo`](../../src/2023/solo.ts) works the arm with multiplayer’s [`Hand`](../../src/2023/team/hand.ts) and [alignment](../../src/2023/team/alignment.ts) in a `PieceField` of its own. Space, A and RB reach, raise and let go. The Intake and Score buttons and Enter hand the robot and its field to the planner, and take them back afterwards.
 - **Traffic switches.** `?traffic=0` leaves out the other robots. The pieces still need a run, so it goes through `checkRoute` too. `?assist=0` keeps collisions and disables assisted passing.
 - **Headless.** [`tools/game.ts`](../../tools/game.ts) advances by handoffs and retries through one period. The CLI enables teammate scoring by default. The exported `game` function defaults it off. [`tools/benchmark.ts`](../../tools/benchmark.ts) samples checked motion every 5 ms with teammate scoring off.
 

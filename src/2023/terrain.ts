@@ -1,8 +1,9 @@
 import { stations } from './fieldLayout'
 export { stations }
+import { cos, sin } from '../../shared/physics/rigid/math'
 import { modules, wheelbase, wheelRadius } from './physics'
 
-const { abs, sin, cos, max, min, sqrt, PI } = Math
+const { abs, max, min, sqrt, PI } = Math
 const rad = PI / 180
 
 // GE-23321 deck, GE-23347 guards and GE-23341 feet in the field STEP, in metres.

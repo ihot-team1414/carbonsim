@@ -10,8 +10,14 @@ for (const source of ['low', 'high', 'floor'] as const)
     test(`${source} ${piece} stays at the measured landing until recaptured and scores exactly once`, () => {
       let same = 0
       // At a tray the divider and the rail steer a hand that is a little off back in.
-      const wide = source === 'high' && piece === 'cube' ? [0.45, 0.48] : [0.32, 0.35]
-      for (const feedError of wide.flatMap((e) => [-e, e])) {
+      // From much further aside the hand sweeps a cube off the carpet on its way.
+      const aside =
+        piece === 'cube' && source === 'high'
+          ? [-0.45, 0.45, -0.48, 0.48]
+          : piece === 'cube' && source === 'floor'
+            ? [-0.29, -0.32, 0.32, 0.35]
+            : [-0.32, 0.32, -0.35, 0.35]
+      for (const feedError of aside) {
         const c: Config = {
           ...defaults,
           seed: 11,
@@ -53,8 +59,8 @@ for (const source of ['low', 'high', 'floor'] as const)
         // The piece lies where it was until the wheels get to it. If it is out
         // of reach a player feeds another, and nobody touches this one but a bumper.
         const { tape, piece: record } = recovery.pieces!
-        const first = tape.track.piece(goal.loose!.id, record.origin)!.position
-        const id = goal.loose!.id
+        const first = tape.track.piece(goal.loose!.id!, record.origin)!.position
+        const id = goal.loose!.id!
         const still = record.id === id
         // The hand comes down with its wheels turning in the last bit of the drive,
         // and takes a cube off a tray from the front as it gets there.
@@ -66,7 +72,7 @@ for (const source of ['low', 'high', 'floor'] as const)
         }
         if (still) same++
         if (command.c.loose) {
-          expect(command.c.loose).toBe(goal.loose)
+          expect(command.c.loose).toBe(goal.loose!)
           expect(still).toBeTrue()
         } else {
           expect(command.c.feedError).toBeFalsy()

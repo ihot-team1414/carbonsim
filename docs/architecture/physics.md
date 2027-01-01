@@ -2,7 +2,9 @@
 
 [shared/physics/rigid](../../shared/physics/rigid/index.ts) simulates every loose, held and scored piece of a match in one world. A piece is one body from the moment it enters until it leaves, or one chain of bodies if it bends. Nothing teleports it, tweens it or steers it. Pieces, robots and fields are separate data, so any piece works with any robot on any field, including pairs nobody planned for.
 
-Status: the engine and the [2023 data](../../src/2023/pieces/index.ts) exist and are tested. All of Carbon runs on them: [multiplayer](app.md#one-world-per-match), [Auto and solo](simulation.md#one-world-under-every-delivery). Encore keeps its own Note solver. The [bench](bench.md) runs every robot, piece and field on it.
+[Carbon](../../src/2023/pieces/index.ts), the [bench](bench.md), [Power Up](../2018/game.md), [Deep Space](../2019/game.md), [Rapid React](../2022/game.md), [Crescendo](../2024.md) and [REBUILT](../2026/game.md) use this solver. A 2024 Note uses the flexible chain described below.
+
+See [Add a season](new-season.md) for the game loop, [contact materials](materials.md) for calibration, [ball flight](ball-flight.md) for spin and drag and the [Atoll trials](../2025/atoll.md) for a moving intake and a hollow piece.
 
 ## Layers
 
@@ -16,40 +18,49 @@ Status: the engine and the [2023 data](../../src/2023/pieces/index.ts) exist and
 
 If the engine needs an `if` for a cone, the primitive is wrong. [Two invented games](../../tests/rigid/otherGames.ts) and a [2024 Note](../../src/2024/pieces/index.ts) keep that honest.
 
+## Drive the whole robot
+
+[Simulation](../../shared/physics/rigid/simulation.ts) puts robots, field parts and pieces on one clock, and nothing in it places a robot or sets its speed. Use `addRobot` to assign a seat. Issue arm and tread commands, then call `simulation.step(requests)` once with the chassis velocities each driver asks for, in seat order. Motors, tyres, contacts and gravity decide the rest. [How a robot moves, tips and hangs](../kickoff/tipping.md) describes the forces and the hardware data behind them.
+
+To branch a run, save the whole simulation. Restore with `new Simulation(spec, saved)` plus a copy of the season's own referee, policy and random state. A rigid snapshot alone omits momentum.
+
+A robot's `half` is the half-width across the bumper. `halfLength` runs forward from the centre. It defaults to `half` for square designs. Set `drivetrain` for motor, gearing, tyre and electrical limits. A held piece adds its own weight to the hand.
+
+Shaft proximity alone cannot add a backing reaction to a loose piece in the default wheel solver. The two original Carbon pieces retain their calibrated `supportContact: 'shaft'` setting even when moved between fields. The other pieces use actual tread contact. A cluster of loose balls that could not supply a proposed backing force within one step uses the compliant solve again without that support. [Pinches](../../tests/rigid/crowding.test.ts) are checked separately from powered launches.
+
 ## Use it
 
 The [library guide](../../shared/README.md#add-a-game-piece-and-a-robot) has a complete example. In a game:
 
 ```ts
 await loadPhysics() // once, before anything else
-const world = new RigidWorld(chargedUp) // or { ...field, pieces: { ...these, ...those } }
+const sim = new Simulation({ ...chargedUp, walls }) // or { ...field, pieces: { ...these, ...those }, walls }
+const { world } = sim
 const cone = world.add('cone', { position: [x, 0, z] })
-const robot = world.addRobot(carbon, { x: 0, z: 0, yaw: 0 }, 'stow')
+const robot = sim.addRobot(carbon, { x: 0, z: 0, yaw: 0 }, 'stow')
 
-// Every tick, after the drive solver has moved the chassis:
-robot.drive({ x, z, yaw, y, pitch, roll }) // pose at the end of this tick
-robot.aim('floor cone') // or robot.follow(joints) if you plan the arm yourself
+// Every tick:
+robot.aim('floor cone') // joint goals for its controllers
 robot.intake() // eject(output), spin({ roller: share }), stop()
-world.advance(seconds) // whole 120 Hz steps, remainder carried over
+sim.step([{ vx, vz, omega }]) // the chassis velocity its driver wants, one per seat
 
 robot.held // pieces in the hand
 robot.grasp(cone) // what it would hold if its wheels stopped now, before friction sets
 world.contacts(cone) // every point where the piece meets a surface, with depth and force
 world.settled(nodeRegion('blue', 5)) // pieces at rest in a scoring region
 world.knocks // what was hit, how hard, for sound and rumble
-robot.clashes // what its arm ran into
-robot.shove // how far that held the chassis back. Give it to the drive solver
+robot.clashes // what the robot ran into
 robot.canSwing('stow') // whether the arm could get there without touching the field
-world.free() // WebAssembly memory is not garbage collected
+sim.free() // WebAssembly memory is not garbage collected
 ```
 
-- **Commands only.** A robot can move its chassis, joints and wheels. Whether it then has the piece is up to contact. Driver assistance may change those commands and nothing else.
-- **Chassis.** [DriveWorld](../../shared/physics/world.ts) still moves robots. `drive` takes its result. `y`, `pitch` and `roll` are what `terrainPose` returns, with `height` renamed to `y`.
+- **Commands only.** A season can ask for chassis velocities, joint positions and wheel speeds. What comes of it is up to motors and contact. Driver assistance may change those commands and nothing else.
+- **Walls.** `walls` outlines the field for path planning and cameras. Robots and pieces hit the `fixtures`, so give every wall and frame that can be touched a real shape.
 - **Feeders.** `feed(id)` brings a piece. A gated one waits for `open(id)`. A human player's hand is `present(id, pose)`, which moves the waiting piece, and `take(id, piece)`, which picks a loose one up again.
 - **Straight strokes.** `aim(pose, true)` makes every joint arrive together, so the hand runs along one path. A third argument slows the whole move for a hand that would lose its piece at full speed.
-- **Arms are solid.** See [below](#arms-are-solid). After every advance, pass `robot.shove` to [`brace`](../../shared/physics/drive.ts), or the drive solver and the world disagree about where the robot is.
-- **Changing robots.** `swapRobot(slot, spec, pose)` puts another design in a slot. Whatever the old one held is let go where it is.
-- **Moving fixtures.** `move(id, pose)`. Charge stations take their poses from `stationPoses(alliance, tilt)`.
+- **Arms are solid.** See [below](#arms-are-solid).
+- **Changing robots.** `sim.replaceRobot(seat, spec, start, pose)` puts another design in a seat. Whatever the old one held is let go where it is.
+- **Moving fixtures.** Give a part that swings or slides a [joint](../kickoff/moving-fields.md) with its mass, or join several in a linkage like the charge stations. `move(id, pose)` is for parts that the field itself drives.
 - **Looking ahead.** `world.fork()` gives an independent copy, and `save()` gives plain data for a worker. Free the copy too.
 - **Replays and the Auto slider.** `Track.record(world)` after each tick, then `track.sample(time)`. `track.cut(time)` drops the rest so you can record a different ending.
 - **Network.** A piece that bends also has a `bend`, three numbers for each solid. `packBend` turns a Note's into 96 bytes. A piece's `position` and `rotation` arrays are replaced when it moves and kept when it sleeps, so `===` says whether to send it again. IDs never change.
@@ -64,22 +75,27 @@ A rigid roller touches a rigid piece along a line and shoves it away, whichever 
 3. The shaft's motor supplies the drag and stalls at `pull`. A stopped shaft holds back a quarter of that.
 4. All wheels are solved together with the surfaces the piece is touching, then applied as forces.
 
-**Holding comes from contact.** Once a piece has stopped moving in the hand, the engine takes the field away in a short side calculation and asks whether the stopped wheels and this robot's own surfaces would keep it. If they would, friction sets, and the piece is held exactly where it is. The grip can stand as much force and twist as the friction there can. A harder hit pulls the piece out. If the shape cannot trap the piece, it slips, jams or falls, and that is the right answer.
+**Holding comes from contact.** Once a piece has stopped moving in the hand, the engine takes the field away in a short side calculation and asks whether the stopped wheels and this robot's own surfaces would keep it. If they would, friction sets, and the piece is held exactly where it is. The grip can stand as much force and twist as the friction there can. A harder hit pulls the piece out. Where another part of the robot holds the far side, such as the frame behind an intake, the engine asks again every step, and the piece drops once the hand has left that part. If the shape cannot trap the piece, it slips, jams or falls, and that is the right answer.
 
 **Pockets are tuning.** They give a preferred seat where the wheels stop early, a measured hold force, or a pose for planning. A robot with no pockets still picks up whatever fits. The same goes for `Roller.strokes`: these are named wheel programs, and one named after a piece is picked on contact. Without them every shaft runs at full output.
 
 ## Arms are solid
 
-A link that meets the field or another robot stops there. [clash.ts](../../shared/physics/rigid/clash.ts) works this out after the joints and the chassis have moved and before a piece sees where they went.
+A link that meets the field or another robot pushes on it and is pushed back. Its motor stalls, the chassis is held off, or whatever it met gives way, depending on the forces.
 
-- **Who gives way.** Each contact undoes the motion that caused it. If the arm was swinging, its joints stall. If the chassis was driving, it is held back. Everything slides along the surface otherwise.
-- **What is checked.** The boxes and wheels of the `RobotSpec`, against every fixture and every other robot. Its `shell` holds [boxes made from the mesh](new-robot.md#check-it) for everything else that shows on screen. Pieces are left to Rapier. What gets in low down between a robot's own bumpers, such as a ramp, is left to the drive solver.
-- **Cost.** One box around each link is compared with the field first. Nothing else runs until something is close.
-- **Accuracy.** Surfaces overlap by half a millimetre at rest. A wheel's tread gives 4 mm more.
+- **What counts.** The boxes and wheels of the `RobotSpec`, against every fixture and every other robot. Its `shell` holds [boxes made from the mesh](new-robot.md#check-it) for everything else that shows on screen. If a feeder has `fixedMount: true`, its gated piece also stops arms at the sampled shape and pose until `open` or `remove`. Use `take` to mount an existing piece. The fixed mount rejects `present`. Include its observed ID in `canSwing`’s `avoid` list to plan around it.
+- **How hard.** A contact is a spring whose stiffness depends on the mass behind it, with friction along the surface. Bumpers start out as soft as foam. Two solids that came to overlap without closing that distance, such as a corner that turns to face another way, ease apart instead of springing apart.
+- **Folding.** Links of one robot pass through each other unless `selfCollisions` lists the pair.
 
 Stopping is the last resort. [`Arm`](../../src/2023/pieces/arm.ts) looks before it swings. It takes the straight way if `canSwing` says so, goes round by a pose the robot knows, or waits for the chassis to make room. Match hands and [practice](#teach-a-robot-a-job) share it. Auto plans around the same obstacles ahead of time.
 
 This matters for training as well. Before arms were solid, practice had found that the quickest way off a high cone was straight down through the post.
+
+## Hanging robots
+
+Name the links that can carry the robot in `hooks` and give the field a fixture for every bar. The rest is ordinary contact: [the climb](../kickoff/tipping.md#climb) works if the motor can lift the robot and the hook stays on the pipe. `robot.hanging` reports the bars, the load on each hook and what the floor still carries.
+
+It does not model rope or strap stretch, a bar that bends or a hook that yields.
 
 ## Compression
 
@@ -109,7 +125,7 @@ const hoop: PieceSpec = {
 }
 ```
 
-- **Two solvers, one at a time.** In the air, on the carpet and asleep, each solid is a Rapier body on spherical joints. While a wheel, a set grip or a hard squeeze has hold of the piece, [chain.ts](../../shared/physics/rigid/chain.ts) moves it alone and Rapier only reports what it touches. Two solvers sharing a body of 15 g never agree, and the piece never comes to rest.
+- **Two solvers, one at a time.** In the air, on the carpet and asleep, each solid is a Rapier body on spherical joints. While a wheel, a set grip or a hard squeeze has hold of the piece, or it flies fast past a wall, [chain.ts](../../shared/physics/rigid/chain.ts) moves it alone and Rapier only reports what it touches. Two solvers sharing a body of 15 g never agree, and the piece never comes to rest.
 - **How it is solved.** Four small steps with five passes each. The springs that press on a solid count as part of its mass, so the passes only have to settle the joints and the friction. More steps or passes give the same Note.
 - **Joints refuse to fold flat.** They get harder with the angle, without limit toward half a turn. A joint past that would tie a ring into a figure of eight for good.
 - **Squeezed flat, it lets the robot through.** That is the rule for every piece, applied to each solid within the step.
@@ -208,17 +224,17 @@ The rigid part is `@dimforge/rapier3d-deterministic-compat`, pinned to 0.20.0. O
 - **One continuous-collision substep.** With more, a bumper hit gained up to four times its energy.
 - **And none while nothing is fast.** The pass takes a quarter of a step. Contacts are found 2 cm ahead, so it only runs while a loose piece moves further than that in a step, about 2.4 m/s.
 - **Avoid `sleep()`.** A single body put to sleep by hand drops about 10 cm on waking. A chain does not, and a thick ring needs it, because its overlapping links hum too much to doze off.
-- **Contacts are a step old.** Rapier looks for them before it moves anything. At 5 m/s that is 4 cm, which is most of a Note. chain.ts gets their depth worked out afresh, and asks again for whatever a fast solid could reach.
+- **Contacts are a step old.** Rapier looks for them before it moves anything, and keeps their direction for the whole step. At 9 m/s that is 8 cm. A Note that only flies past a thin bar would bounce off it, and one that grazes it would stop dead. So near a wall, chain.ts carries a fast piece as well. It finds the real point of impact four times a step. At 120 steps a second a Note now misses a bar within 2 mm of where it does at 960. Two fast pieces that meet in the air are still up to Rapier.
 - **Its springs are linear.** The engine sets the motors of a bent joint again every step, for the middle of that step.
 - **Held pieces skip continuous collision.** Otherwise they lag behind a fast hand.
 
 Check these again before changing the version. 0.21 is 1.5 MB larger.
 
-## Constants
+## Carbon and Encore constants
 
 | Measured, from CAD or the manual | Estimated |
 | --- | --- |
-| Shapes, masses and sizes of all three pieces | Friction and bounce of every surface. How far a Note bends |
+| Reference dimensions and masses of the cone, cube and Note | Friction and bounce of every surface. How far a Note bends |
 | Cone centre of mass and inertia, at even density | Stiffness of cone, cube and Note skins |
 | Grid, posts, shelves, substations, charge stations | Wheel stiffness (3 N/mm), tread friction (0.9), motor pull (80 N), brake (a quarter) |
 | Carbon's links, rollers, plates and joint rates | Joint accelerations, air drag, tread speed (2.1 m/s) |
@@ -253,19 +269,15 @@ A piece spends about a third of a second in the rollers. Six robots loading in t
 
 ## Limits
 
-- Pieces do not push back on a robot. When a robot squeezes a piece against the field, or against another robot, past twice its `firm` depth or its own thickness, the piece gives way into the robot. The field always wins. Normal pickups reach 80% of that limit at most.
+- In a `Simulation`, treads, hard contacts and squeezed pieces load the robot. A trapped ball can slow two opposing robots or lever a high arm. [Flexible links](../kickoff/link-flex.md) also take off-centre impulses and return toward their commanded poses. A bare `RigidWorld` poses its robots and is for tests of pieces and hands only. See [which compression model runs](../kickoff/compression.md#what-runs-in-a-match).
+- A piece meets links that move as if nothing could stop them within one tick, and the robot feels the answer in the same tick or the next one. A force that would take more than the piece can pass on is cut to what flattens it.
 - Cones do not nest inside each other.
 - An impact at 14 m/s sinks about 15 mm into Rapier's soft contact. Give a wall or a piece thinner than 2 cm a solid back.
 - A piece that bends has no `cavity`, bends about joints only, and does not stretch.
 - Rings of 12 links snag their corners in a channel, and more than 20 are too many for the solver. In 1224 crushes between a robot's hand and a wall at up to 5 m/s, no Note was knotted. Of rings six times as stiff, or half as heavy and thinner, about 1 in 200 was.
 - A world holds six robots.
 - A flat face rebounds up to a quarter faster than its restitution, because four corners land at once.
-- `touching` counts anything within 2 cm, so a region with `clear` waits until the robot is that far away.
-
-## Still to do
-
-- Encore still moves its Notes with a solver of its own.
-- Carbon has three chassis solvers: Auto’s, solo’s and multiplayer’s. They agree on speed and acceleration limits but not on every bumper hit. The pieces only see where a chassis went.
+- `touching` counts anything within 2 cm. Ask `contacts` for what really bears on a piece.
 
 ## Check it
 

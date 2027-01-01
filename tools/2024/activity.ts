@@ -1,9 +1,11 @@
 // Replay 1414 in each defensive job. Keep contact, slow travel and commanded
 // motion separate so a successful block cannot be mistaken for an idle robot.
-import { Game2024 } from '../../src/2024/game'
+import { loadPhysics } from '../../shared/physics/rigid'
+import { Game2024, tickSeconds } from '../../src/2024/game'
 import { sides, X } from '../../src/2024/field'
-import { STEP_SECONDS } from '../../shared/sim'
 import { MATCH_SECONDS, AUTO_SECONDS } from '../../src/2024/rules'
+
+await loadPhysics()
 
 const fixtures = [
   ['single', 'double'],
@@ -52,13 +54,13 @@ for (const seed of seeds)
         )
           return
         last = game.time
-        contact += STEP_SECONDS
+        contact += tickSeconds
         if (a === away.cleanup || b === away.cleanup) {
-          scorer += STEP_SECONDS
+          scorer += tickSeconds
           if (away.cleanup.held && away.cleanup.command.aim && away.cleanup.target === 'speaker')
-            aim += STEP_SECONDS
+            aim += tickSeconds
         }
-        if (last >= MATCH_SECONDS - 24) late += STEP_SECONDS
+        if (last >= MATCH_SECONDS - 24) late += tickSeconds
       }
       const hz = 30
       const spells: {

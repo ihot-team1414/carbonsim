@@ -27,17 +27,21 @@ export function segmentDistanceSquared(
 // half-width can change with heading. clearSegment tests the interior
 // obstacles only, so check both endpoints with fieldClear as well.
 export function createField([minX, maxX, minZ, maxZ]: Readonly<Box>, fixed: Obstacles) {
+  if (!(minX < maxX && minZ < maxZ)) throw new RangeError('Invalid field bounds.')
   function boxClear(x0: number, x1: number, z0: number, z1: number) {
-    if (x0 < minX || x1 > maxX || z0 < minZ || z1 > maxZ) return false
+    if (!(minX <= x0 && x0 <= x1 && x1 <= maxX && minZ <= z0 && z0 <= z1 && z1 <= maxZ))
+      return false
     return !fixed.some(([a, b, c, d]) => x1 > a && x0 < b && z1 > c && z0 < d)
   }
   function fieldClear(x: number, z: number, r: number) {
-    const e = r - 1e-6
+    if (r < 0) return false
+    const e = Math.max(0, r - 1e-6)
     return boxClear(x - e, x + e, z - e, z + e)
   }
   // Intersect the four moving sides of the bumper envelope with each
   // obstacle. The centre and projection both change through a swerve turn.
   function clearSegment(x: number, z: number, r: number, u: number, v: number, s: number) {
+    if (r < 0 || s < 0 || ![x, z, r, u, v, s].every(Number.isFinite)) return false
     for (const [a, b, c, d] of fixed) {
       if (
         (x + r <= a && u + s <= a) ||
@@ -60,6 +64,10 @@ export function createField([minX, maxX, minZ, maxZ]: Readonly<Box>, fixed: Obst
   }
   // Nearest valid centre for a swerve chassis beside a wall or rail.
   function fitField(p: { x: number; z: number }, r: number) {
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.z))
+      throw new RangeError('Invalid field position.')
+    if (!(r >= 0 && 2 * r <= maxX - minX && 2 * r <= maxZ - minZ))
+      throw new RangeError('The chassis does not fit inside the field.')
     p.x = Math.max(minX + r, Math.min(maxX - r, p.x))
     p.z = Math.max(minZ + r, Math.min(maxZ - r, p.z))
     const { x, z } = p
@@ -96,6 +104,7 @@ export function createField([minX, maxX, minZ, maxZ]: Readonly<Box>, fixed: Obst
         p.x = u
         p.z = v
       }
+    if (!Number.isFinite(best)) throw new RangeError('No clear position on the field.')
   }
   return { boxClear, fieldClear, clearSegment, fitField }
 }
@@ -131,6 +140,7 @@ export function shortestPath(
   blocks: Obstacles,
   cornerAllowed?: (x: number, z: number) => boolean,
 ): Point[] | undefined {
+  if (!a.every(Number.isFinite) || !b.every(Number.isFinite)) return
   const visible = (u: Point, v: Point) => blocks.every((o) => !intersects(u, v, o))
   if (visible(a, b)) return [a, b]
   const pts: Point[] = [a, b]

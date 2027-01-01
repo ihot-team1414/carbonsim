@@ -29,7 +29,7 @@ import {
   type Request,
 } from './motion'
 import { landings, passAt } from './handling'
-import type { Base } from './physics'
+import { onSlice, slice, type Base } from './physics'
 
 type Node = Pick<Config, 'row' | 'col' | 'section'>
 // A driver can pin the scoring node and still let Auto change the pickup.
@@ -407,14 +407,18 @@ export function launchTime(p: Plan) {
     p.c.moveArmWhileDriving === false ? p.stowed : Math.min(p.free + 0.02, p.settled, p.stowed)
   const s = p.robot(t)
   const before = p.robot(t - 0.001)
+  // Motors and tyres leave a robot that stands at its dock a little off it.
+  const near = p.pieces
+    ? { speed: 0.12, off: 0.03, yaw: 0.04 }
+    : { speed: 1e-5, off: 1e-5, yaw: 1e-5 }
   if (
-    s.speed > 1e-5 ||
-    Math.hypot(p.dock[3] - s.q[3], p.dock[4] - s.q[4]) > 1e-5 ||
-    Math.abs(Math.atan2(Math.sin(s.yaw), Math.cos(s.yaw))) > 1e-5 ||
-    Math.abs(before.yaw - s.yaw) > 1e-7
+    s.speed > near.speed ||
+    Math.hypot(p.dock[3] - s.q[3], p.dock[4] - s.q[4]) > near.off ||
+    Math.abs(Math.atan2(Math.sin(s.yaw), Math.cos(s.yaw))) > near.yaw ||
+    Math.abs(before.yaw - s.yaw) > near.yaw * 0.01
   )
     return p.total
-  return t
+  return p.pieces ? Math.min(p.total, onSlice(t + slice / 2)) : t
 }
 
 // Carry the unfinished empty retraction into the next drive, preserving

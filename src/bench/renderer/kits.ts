@@ -3,15 +3,29 @@
 import * as T from 'three'
 import { photo } from '../../../shared/view/photo'
 import { ground, type GroundPhotos } from '../../../shared/view/ground'
-import { FIELD_CENTER_X, FIELD_CENTER_Z } from '../../2023/fieldLayout'
+import { fieldCarpet } from '../../../shared/view/gameHall'
+import { gameFieldModel } from '../../../shared/view/gameField'
+import type { createFrcMaterials } from '../../../shared/view/frcMaterials'
+import { practiceFields } from '../seasons'
 import { photos as photos2023 } from '../../2023/renderer/photos'
-import { LENGTH, WIDTH } from '../../2024/field'
 import { photos as photos2024 } from '../../2024/renderer/photos'
 import type { FieldId } from '../fields'
 import type { FieldView } from './view'
 
 const fields: Partial<Record<FieldId, Promise<FieldView>>> = {}
-export function loadField(id: FieldId): Promise<FieldView> {
+export function loadField(
+  id: FieldId,
+  paint: ReturnType<typeof createFrcMaterials>,
+): Promise<FieldView> {
+  const game = id === 'empty' || id === '2023' || id === '2024' ? undefined : practiceFields[id]
+  if (game) {
+    if (!fields[id]) {
+      const { root, fixed, update } = gameFieldModel(game.field, paint)
+      carpets[id] ??= fieldCarpet(game.field)
+      fields[id] = Promise.resolve({ root, fixed, setFixtures: (fixtures) => update({ fixtures }) })
+    }
+    return fields[id]!
+  }
   return (fields[id] ??=
     id === '2023'
       ? import('./charged').then((m) => m.field2023())
@@ -39,8 +53,3 @@ export function layCarpet(id: FieldId) {
   ground.groundWear.value = carpet.wear
 }
 export { photos2023 as photos }
-export const centers: Record<FieldId, readonly [number, number]> = {
-  empty: [0, 0],
-  '2023': [FIELD_CENTER_X, FIELD_CENTER_Z],
-  '2024': [LENGTH / 2, WIDTH / 2],
-}

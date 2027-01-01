@@ -1,5 +1,13 @@
+import { portableMath, type MotionMath } from './rigid/math'
 import type { Base, Twist } from './drive'
-import { ContactPatches, type ContactMaterial, type Rebound } from './bumpers'
+import {
+  bumperContacts,
+  ContactPatches,
+  inverseYawInertia,
+  type BumperShape,
+  type ContactMaterial,
+  type Rebound,
+} from './bumpers'
 
 // All dimensions are physical inside faces in metres, without robot padding.
 // Segments are two-sided, including the finite tips. Place bodies on the
@@ -10,11 +18,14 @@ export type Field = {
   bounds: Box
   obstacles?: readonly Box[]
   segments?: readonly Segment[]
-  oriented?: readonly (Base & { half: number })[]
+  oriented?: readonly (Base & BumperShape)[]
 }
 
-const { abs, cos, sin, min, max, hypot } = Math
-type Bumper = Base & Twist & { half: number }
+/** Only the contact solver needs the arithmetic choice. Field files contain geometry. */
+export type FieldOptions = Field & { portableMath?: boolean }
+
+const { abs, min, max } = Math
+type Bumper = Base & Twist & BumperShape
 // A rail has just one inward-facing plane. A finite box also has two
 // pairs of separating planes parallel to the moving bumper faces.
 type Wall = {
@@ -28,8 +39,8 @@ type Wall = {
 function box([a, b, c, d]: Box): Wall {
   return { x: (a + b) / 2, z: (c + d) / 2, w: (b - a) / 2, d: (d - c) / 2 }
 }
-function segment([a, b, c, d]: Segment): Wall {
-  const yaw = Math.atan2(d - b, c - a)
+function segment([a, b, c, d]: Segment, { atan2, cos, hypot, sin }: MotionMath): Wall {
+  const yaw = atan2(d - b, c - a)
   return {
     x: 0,
     z: 0,
@@ -38,37 +49,71 @@ function segment([a, b, c, d]: Segment): Wall {
     frame: { x: (a + c) / 2, z: (b + d) / 2, yaw, c: cos(yaw), s: sin(yaw) },
   }
 }
-function walls({
-  bounds: [x0, x1, z0, z1],
-  obstacles = [],
-  segments = [],
-  oriented = [],
-}: Field): Wall[] {
+function walls(
+  { bounds: [x0, x1, z0, z1], obstacles = [], segments = [], oriented = [] }: Field,
+  math: MotionMath,
+): Wall[] {
+  const { cos, sin } = math
   return [
     { x: x0, z: 0, w: 0, d: 0, rail: 0 },
     { x: x1, z: 0, w: 0, d: 0, rail: 1 },
     { z: z0, x: 0, w: 0, d: 0, rail: 2 },
     { z: z1, x: 0, w: 0, d: 0, rail: 3 },
     ...obstacles.map(box),
-    ...segments.map(segment),
-    ...oriented.map(({ x, z, yaw, half }) => ({
+    ...segments.map((s) => segment(s, math)),
+    ...oriented.map(({ x, z, yaw, half, halfLength = half }) => ({
       x: 0,
       z: 0,
-      w: half,
+      w: halfLength,
       d: half,
       frame: { x, z, yaw, c: cos(yaw), s: sin(yaw) },
     })),
   ]
 }
 
-function footprint(x: number, z: number, yaw: number, h: number) {
+// Most drive steps are on open carpet. Bound the fixed faces once in the
+// field frame so distant robots can skip every local rotation and sweep.
+function openCarpet([x0, x1, z0, z1]: Box, barriers: Wall[]) {
+  const boxes = barriers
+    .filter((wall) => wall.rail === undefined)
+    .map(({ x, z, w, d, frame }) => {
+      if (!frame) return { x, z, w, d }
+      const c = abs(frame.c),
+        s = abs(frame.s)
+      return { x: frame.x, z: frame.z, w: w * c + d * s, d: w * s + d * c }
+    })
+  return (x: number, z: number, r: number) => {
+    if (x <= x0 + r || x >= x1 - r || z <= z0 + r || z >= z1 - r) return false
+    for (const box of boxes)
+      if (abs(x - box.x) <= box.w + r && abs(z - box.z) <= box.d + r) return false
+    return true
+  }
+}
+
+function footprint(math: MotionMath, x: number, z: number, yaw: number, h: number, l = h) {
+  const { cos, sin } = math
   const c = cos(yaw),
     s = sin(yaw)
-  return { x, z, yaw, h, c, s, r: h * (abs(c) + abs(s)) }
+  const rx = l === h ? h * (abs(c) + abs(s)) : l * abs(c) + h * abs(s)
+  const rz = l === h ? rx : l * abs(s) + h * abs(c)
+  return { math, x, z, yaw, h, l, c, s, rx, rz }
 }
 type Footprint = ReturnType<typeof footprint>
+function cornerRadius({ math, h, l }: Footprint) {
+  return l === h ? h * Math.SQRT2 : math.hypot(l, h)
+}
+function support(p: Footprint, axis: number) {
+  return axis < 2 ? p.rx : p.rz
+}
 function between(a: Footprint, b: Footprint, t: number) {
-  return footprint(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t, a.yaw + (b.yaw - a.yaw) * t, a.h)
+  return footprint(
+    a.math,
+    a.x + (b.x - a.x) * t,
+    a.z + (b.z - a.z) * t,
+    a.yaw + (b.yaw - a.yaw) * t,
+    a.h,
+    a.l,
+  )
 }
 
 // Run the same continuous box sweep for a segment in its own coordinates.
@@ -77,7 +122,14 @@ function aligned(p: Footprint, { frame }: Wall) {
   if (!frame) return p
   const x = p.x - frame.x,
     z = p.z - frame.z
-  return footprint(x * frame.c + z * frame.s, z * frame.c - x * frame.s, p.yaw - frame.yaw, p.h)
+  return footprint(
+    p.math,
+    x * frame.c + z * frame.s,
+    z * frame.c - x * frame.s,
+    p.yaw - frame.yaw,
+    p.h,
+    p.l,
+  )
 }
 
 function gaps(p: Footprint, wall: Wall) {
@@ -88,18 +140,21 @@ function gaps(p: Footprint, wall: Wall) {
 function localGaps(p: Footprint, wall: Wall) {
   const x = p.x - wall.x,
     z = p.z - wall.z
-  const { c, s, r, h } = p
+  const { c, s, rx, rz, h, l } = p
   if (wall.rail !== undefined)
-    return [(wall.rail === 0 ? x : wall.rail === 1 ? -x : wall.rail === 2 ? z : -z) - r]
+    return [
+      (wall.rail === 0 ? x : wall.rail === 1 ? -x : wall.rail === 2 ? z : -z) -
+        support(p, wall.rail),
+    ]
   const u = x * c + z * s,
     v = z * c - x * s
-  const w = h + abs(c) * wall.w + abs(s) * wall.d,
+  const w = l + abs(c) * wall.w + abs(s) * wall.d,
     d = h + abs(s) * wall.w + abs(c) * wall.d
   return [
-    x - r - wall.w,
-    -x - r - wall.w,
-    z - r - wall.d,
-    -z - r - wall.d,
+    x - rx - wall.w,
+    -x - rx - wall.w,
+    z - rz - wall.d,
+    -z - rz - wall.d,
     u - w,
     -u - w,
     v - d,
@@ -121,8 +176,9 @@ function sweep(
   start: number[],
   end: number[],
 ): Hit | undefined {
+  const { hypot } = a.math
   const angle = abs(b.yaw - a.yaw)
-  const fixed = (a.h * Math.SQRT2 * angle ** 2) / 8
+  const fixed = (cornerRadius(a) * angle ** 2) / 8
   const distance = (p: Footprint) => hypot(abs(p.x - wall.x) + wall.w, abs(p.z - wall.z) + wall.d)
   const moving =
     !angle || wall.rail !== undefined
@@ -164,17 +220,17 @@ function sweep(
 
 function first(start: Footprint, end: Footprint, reserve: boolean, barriers: Wall[], omit?: Wall) {
   let hit: Hit | undefined
-  const pad = (start.h * Math.SQRT2 * (end.yaw - start.yaw) ** 2) / 8
+  const pad = (cornerRadius(start) * (end.yaw - start.yaw) ** 2) / 8
   for (const wall of barriers) {
     if (wall === omit) continue
     const a = aligned(start, wall),
       b = aligned(end, wall)
     if (
       wall.rail === undefined &&
-      (min(a.x - a.r, b.x - b.r) > wall.x + wall.w + pad ||
-        max(a.x + a.r, b.x + b.r) < wall.x - wall.w - pad ||
-        min(a.z - a.r, b.z - b.r) > wall.z + wall.d + pad ||
-        max(a.z + a.r, b.z + b.r) < wall.z - wall.d - pad)
+      (min(a.x - a.rx, b.x - b.rx) > wall.x + wall.w + pad ||
+        max(a.x + a.rx, b.x + b.rx) < wall.x - wall.w - pad ||
+        min(a.z - a.rz, b.z - b.rz) > wall.z + wall.d + pad ||
+        max(a.z + a.rz, b.z + b.rz) < wall.z - wall.d - pad)
     )
       continue
     const before = localGaps(a, wall),
@@ -198,22 +254,28 @@ function first(start: Footprint, end: Footprint, reserve: boolean, barriers: Wal
 // At parallel faces only the overlapping part can carry pressure.
 function patch(world: Footprint, wall: Wall, axis: number, give = 0) {
   const p = aligned(world, wall)
-  const { c, s, h } = p
+  const { c, s, h, l } = p
   const sign = axis % 2 ? -1 : 1
   const nx = sign * (axis < 2 ? 1 : axis < 4 ? 0 : axis < 6 ? c : -s)
   const nz = sign * (axis < 2 ? 0 : axis < 4 ? 1 : axis < 6 ? s : c)
   const u = nx * c + nz * s,
     v = nz * c - nx * s
-  let lo = -h,
-    hi = h
+  const fore = abs(u) >= abs(v)
+  const extent = fore ? h : l
+  let lo = -extent,
+    hi = extent
   if (abs(u) > 1e-10 && abs(v) > 1e-10) {
-    lo = hi = h * (Math.sign(u) * v - Math.sign(v) * u)
+    const alongX = Math.sign(u) * v,
+      alongZ = Math.sign(v) * u
+    lo = hi = l === h ? h * (alongX - alongZ) : l * alongX - h * alongZ
     // A near-square impact loads a strip of the bumper. A milliradian
     // of yaw must not move the centre of pressure to the outermost bolt.
     if (give) {
       const along = max(abs(u), abs(v))
-      const width = along * min(2 * h, give / min(abs(u), abs(v)))
-      if (lo > 0) lo -= width
+      const width = along * min(2 * extent, give / min(abs(u), abs(v)))
+      // On a rectangle the corner can lie across the centreline from
+      // the rest of the loaded edge. Spread along that edge toward its midpoint.
+      if (l === h ? lo > 0 : fore ? alongZ < 0 : alongX > 0) lo -= width
       else hi += width
       if (wall.rail === undefined) {
         const mid = (wall.z - p.z) * nx - (wall.x - p.x) * nz
@@ -223,12 +285,17 @@ function patch(world: Footprint, wall: Wall, axis: number, give = 0) {
       }
     }
   } else if (wall.rail === undefined) {
-    const x = wall.x - p.x + Math.sign(nx) * wall.w,
-      z = wall.z - p.z + Math.sign(nz) * wall.d
+    // A quarter-turn between rectangular faces can select the chassis
+    // axis. cos(π/2) is not exactly zero, but the entire face bears the load.
+    const rectangular = l !== h || (wall.frame && wall.d > 0 && wall.w !== wall.d)
+    const sx = rectangular && abs(nx) < 1e-10 ? 0 : Math.sign(nx)
+    const sz = rectangular && abs(nz) < 1e-10 ? 0 : Math.sign(nz)
+    const x = wall.x - p.x + sx * wall.w,
+      z = wall.z - p.z + sz * wall.d
     const t = z * nx - x * nz
-    const span = nx === 0 ? wall.w : nz === 0 ? wall.d : 0
-    lo = min(h, max(-h, t - span))
-    hi = max(-h, min(h, t + span))
+    const span = sx === 0 ? wall.w : sz === 0 ? wall.d : 0
+    lo = min(extent, max(-extent, t - span))
+    hi = max(-extent, min(extent, t + span))
   }
   // Tangent offsets are invariant under rotation. Express the contact
   // normal in world coordinates before applying the reaction.
@@ -261,14 +328,14 @@ function onFace(
   const initial = gaps(start, wall)[i]
   if (initial < -tolerance || min(initial, gap) > tolerance) return
   const { nx, nz } = patch(end, wall, axis)
-  const { h } = end
-  const p = footprint(end.x - min(0, gap) * nx, end.z - min(0, gap) * nz, end.yaw, h)
+  const { math, h, l } = end
+  const p = footprint(math, end.x - min(0, gap) * nx, end.z - min(0, gap) * nz, end.yaw, h, l)
   if (wall.rail === undefined && max(...gaps(p, wall)) > max(0, gap) + tolerance) return
   // The support radius can bow out by this much between two contacts.
   // Inflating both endpoints covers every point of the projected path.
-  const r = h + (h * Math.SQRT2 * angle ** 2) / 8 + tolerance
-  const a = footprint(start.x, start.z, start.yaw, r)
-  const b = footprint(p.x, p.z, p.yaw, r)
+  const bow = (cornerRadius(end) * angle ** 2) / 8
+  const a = footprint(math, start.x, start.z, start.yaw, h + bow + tolerance, l + bow + tolerance)
+  const b = footprint(math, p.x, p.z, p.yaw, h + bow + tolerance, l + bow + tolerance)
   if (!first(a, b, exposed, barriers, wall)) return p
 }
 
@@ -297,6 +364,7 @@ function brake(b: Twist, contact: ReturnType<typeof patch>) {
 // moment arm so a corner transfers momentum into yaw. For two parallel
 // faces, distribute pressure over the patch to arrest relative spin.
 function wallBounce(
+  { cos, sin }: MotionMath,
   b: Bumper,
   contact: ReturnType<typeof patch>,
   rebound: Rebound,
@@ -307,7 +375,7 @@ function wallBounce(
 ) {
   const { nx, nz, lo, hi } = contact
   const approach = -(b.vx * nx + b.vz * nz)
-  const inverseInertia = 1.5 / (b.half * b.half) // mass / I for the square
+  const inverseInertia = inverseYawInertia(b, 1) // mass / I
   const center = approach > 0 ? b.omega / (inverseInertia * approach) : b.omega > 0 ? hi : lo
   const t = min(hi, max(lo, center))
   const speed = approach + b.omega * t
@@ -322,8 +390,12 @@ function wallBounce(
   if (patches) {
     // Coulomb drag at the contacting corner. A broad face can shift
     // pressure within the loaded strip to resist the torque from sliding.
+    const u = abs(nx * cos(b.yaw) + nz * sin(b.yaw)),
+      v = abs(nz * cos(b.yaw) - nx * sin(b.yaw))
     const radius =
-      b.half * (abs(nx * cos(b.yaw) + nz * sin(b.yaw)) + abs(nz * cos(b.yaw) - nx * sin(b.yaw)))
+      b.halfLength === undefined || b.halfLength === b.half
+        ? b.half * (u + v)
+        : b.halfLength * u + b.half * v
     const slip = b.vz * nx - b.vx * nz - b.omega * radius
     if (abs(slip) > 0.18) scrape?.(abs(slip), change)
     const limit = patches.material.wallFriction * change
@@ -343,24 +415,30 @@ function wallBounce(
 // Compile physical geometry once. Games with a planner may supply its
 // conservative fast clearance test and recovery for invalid starting poses.
 export class FieldContacts {
+  readonly math: MotionMath
+  readonly bumpers: ReturnType<typeof bumperContacts>
   private readonly barriers: Wall[]
   private readonly patches?: ContactPatches<Wall>
+  private readonly open: ReturnType<typeof openCarpet>
   constructor(
-    field: Field,
+    field: FieldOptions,
     private readonly clear?: (x: number, z: number, radius: number) => boolean,
     private readonly recover?: (b: Bumper, radius: number) => void,
     private readonly rebound?: Rebound,
     material?: ContactMaterial,
   ) {
-    this.barriers = walls(field)
+    this.math = field.portableMath ? portableMath : Math
+    this.bumpers = bumperContacts(this.math)
+    this.barriers = walls(field, this.math)
+    this.open = clear ?? openCarpet(field.bounds, this.barriers)
     if (material) this.patches = new ContactPatches(material)
   }
 
   // Test support in a specific direction using the same face normals as
   // the solver. A tangent wall or the empty side of a corner cannot back a push.
   backed(b: Bumper, dx: number, dz: number, margin: number, minCosine: number) {
-    const pose = footprint(b.x, b.z, b.yaw, b.half)
-    const threshold = hypot(dx, dz) * minCosine
+    const pose = footprint(this.math, b.x, b.z, b.yaw, b.half, b.halfLength)
+    const threshold = this.math.hypot(dx, dz) * minCosine
     for (const wall of this.barriers) {
       const axes = gaps(pose, wall)
       const gap = max(...axes)
@@ -369,6 +447,35 @@ export class FieldContacts {
       if (dx * nx + dz * nz < -threshold) return true
     }
     return false
+  }
+
+  // A jaw pulling into a wall can still pivot around a bumper corner.
+  // Project the signed unit impulse (and its moment in metres) onto
+  // the inelastic wall constraint, using the same patch as wallBounce.
+  wallResponse(
+    b: Base & BumperShape,
+    x: number,
+    z: number,
+    turn: number,
+    massOverInertia: number,
+    margin: number,
+  ) {
+    const pose = footprint(this.math, b.x, b.z, b.yaw, b.half, b.halfLength)
+    for (const wall of this.barriers) {
+      const axes = gaps(pose, wall)
+      const gap = max(...axes)
+      if (gap > margin) continue
+      const { nx, nz, lo, hi } = patch(pose, wall, wall.rail ?? axes.indexOf(gap))
+      const into = -(nx * x + nz * z)
+      const arm = into > 0 ? min(hi, max(lo, turn / into)) : turn > 0 ? hi : lo
+      const closing = into + turn * arm * massOverInertia
+      if (closing <= 0) continue
+      const j = closing / (1 + arm * arm * massOverInertia)
+      x += j * nx
+      z += j * nz
+      turn -= j * arm
+    }
+    return { x, z, turn }
   }
 
   // A caller storing only a straight chord needs a clear chord. The
@@ -382,17 +489,22 @@ export class FieldContacts {
     scrape?: (slip: number, dv: number) => void,
   ) {
     const barriers = this.barriers
-    const { half } = b
-    let end = footprint(b.x, b.z, b.yaw, half)
-    const start = from ? footprint(from.x, from.z, from.yaw, half) : end
+    const { half, halfLength } = b
+    let end = footprint(this.math, b.x, b.z, b.yaw, half, halfLength)
+    const start = from ? footprint(this.math, from.x, from.z, from.yaw, half, halfLength) : end
     const give = this.patches?.material.give
     this.patches?.release(b, (wall) => max(...gaps(start, wall)))
-    const da = end.yaw - start.yaw
-    const span =
-      max(abs(end.x - start.x), abs(end.z - start.z)) / 2 +
-      max(start.r, end.r) +
-      (half * Math.SQRT2 * da ** 2) / 8
-    if (this.clear?.((start.x + end.x) / 2, (start.z + end.z) / 2, span + tolerance)) return
+    // An exposed tool also reserves the bumper's local bounding box in the
+    // frame of each wall. Only use the caller's planner check in that case.
+    const clear = exposed ? this.clear : this.open
+    if (clear) {
+      const da = end.yaw - start.yaw
+      const span =
+        max(abs(end.x - start.x), abs(end.z - start.z)) / 2 +
+        max(start.rx, start.rz, end.rx, end.rz) +
+        (cornerRadius(start) * da ** 2) / 8
+      if (clear((start.x + end.x) / 2, (start.z + end.z) / 2, span + tolerance)) return
+    }
     if (from) {
       // Resolve the remaining fraction of the step separately from velocity.
       // Recheck the chord actually stored for playback after each reaction.
@@ -404,7 +516,7 @@ export class FieldContacts {
         const face = followFace && !pass && onFace(start, end, hit, exposed, barriers)
         const bounced =
           this.rebound &&
-          wallBounce(b, contact, this.rebound, this.patches, hit.wall, impact, scrape)
+          wallBounce(this.math, b, contact, this.rebound, this.patches, hit.wall, impact, scrape)
         if (face) {
           if (!bounced) slide(b, contact)
           end = face
@@ -415,8 +527,18 @@ export class FieldContacts {
         // Recheck even that projection: a rotating corner bows past its chord.
         if (!pass && hit.axis < 4) {
           const gap = gaps(end, hit.wall)[hit.wall.rail === undefined ? hit.axis : 0]
-          if (gap < 0 && aligned(end, hit.wall).r <= aligned(at, hit.wall).r) {
-            end = footprint(end.x - gap * contact.nx, end.z - gap * contact.nz, end.yaw, half)
+          if (
+            gap < 0 &&
+            support(aligned(end, hit.wall), hit.axis) <= support(aligned(at, hit.wall), hit.axis)
+          ) {
+            end = footprint(
+              this.math,
+              end.x - gap * contact.nx,
+              end.z - gap * contact.nz,
+              end.yaw,
+              half,
+              halfLength,
+            )
             continue
           }
         }
@@ -425,7 +547,14 @@ export class FieldContacts {
           end = at
           break
         }
-        end = footprint(at.x + delta.vx, at.z + delta.vz, at.yaw + delta.omega, half)
+        end = footprint(
+          this.math,
+          at.x + delta.vx,
+          at.z + delta.vz,
+          at.yaw + delta.omega,
+          half,
+          halfLength,
+        )
       }
       b.x = end.x
       b.z = end.z
@@ -453,29 +582,29 @@ export class FieldContacts {
             (wall.frame ? axes.indexOf(gap) < 4 : abs(contact.nx * contact.nz) < 1e-12))
         if (
           (this.rebound &&
-            wallBounce(b, contact, this.rebound, this.patches, wall, impact, scrape)) ||
+            wallBounce(this.math, b, contact, this.rebound, this.patches, wall, impact, scrape)) ||
           (flat ? slide(b, contact) : brake(b, contact))
         )
           changed = true
         if (gap >= -1e-12) continue
         b.x -= gap * contact.nx
         b.z -= gap * contact.nz
-        end = footprint(b.x, b.z, b.yaw, half)
+        end = footprint(this.math, b.x, b.z, b.yaw, half, halfLength)
         changed = true
       }
       if (!changed) return
     }
     // Only a deeply invalid starting pose can lack a feasible local face.
     if (this.recover && barriers.some((wall) => max(...gaps(end, wall)) < -tolerance))
-      this.recover(b, end.r)
+      this.recover(b, max(end.rx, end.rz))
   }
 
   // A measured pose can be clear at a guard tip while inside the planner's
   // reserved turning envelope. Only the recovery segment uses this narrower
   // check. Its heading is fixed and the entire segment must be unobstructed.
-  clearExit(a: Base, x: number, z: number, half: number) {
-    const start = footprint(a.x, a.z, a.yaw, half)
-    const end = footprint(x, z, a.yaw, half)
+  clearExit(a: Base & Pick<BumperShape, 'halfLength'>, x: number, z: number, half: number) {
+    const start = footprint(this.math, a.x, a.z, a.yaw, half, a.halfLength)
+    const end = footprint(this.math, x, z, a.yaw, half, a.halfLength)
     return !first(start, end, true, this.barriers)
   }
 
@@ -483,6 +612,7 @@ export class FieldContacts {
   // factor. Parameterize by integrated speed fraction so that each leg is
   // linear in all three coordinates. Only a physical contact changes it.
   coast(initial: Bumper, duration: number, exposed: boolean) {
+    const { hypot } = this.math
     const legs = [{ ...initial, time: 0 }]
     function at(time: number) {
       const p = legs.findLast((p) => p.time <= time)!
@@ -497,8 +627,8 @@ export class FieldContacts {
     while (true) {
       const p = legs.at(-1)!
       const end = at(duration)
-      const a = footprint(p.x, p.z, p.yaw, initial.half)
-      const b = footprint(end.x, end.z, end.yaw, initial.half)
+      const a = footprint(this.math, p.x, p.z, p.yaw, initial.half, initial.halfLength)
+      const b = footprint(this.math, end.x, end.z, end.yaw, initial.half, initial.halfLength)
       const hit = first(a, b, exposed, this.barriers)
       if (!hit) break
       const time = p.time + hit.t * (duration - p.time)

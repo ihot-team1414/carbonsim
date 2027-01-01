@@ -110,6 +110,41 @@ test('an arm that swings onto something stops, and the chassis stays put', () =>
   expect(robot.clashes).toHaveLength(0)
 })
 
+test('a mounted piece stops a swing at its measured pose until released', () => {
+  const world = open({
+    pieces: {
+      block: {
+        body: [{ shape: { type: 'box', half: [0.05, 0.05, 0.1] } }],
+        mass: 1,
+        inertia: [0.01, 0.01, 0.01],
+        material: { friction: 0.5, restitution: 0 },
+        skin: { stiffness: 10000 },
+      },
+    },
+    feeders: [{ id: 'shelf', piece: 'block', at: [9, 9, 9], gate: true, fixedMount: true }],
+  })
+  const robot = world.addRobot(stick, { x: 0, z: 0, yaw: 0 }, 'up')
+  const id = world.feed('shelf', { position: [0.7, 0.6, 0] })!
+  // The physics sees the block even when the planner has no observation of it.
+  expect(robot.canSwing('out')).toBeTrue()
+  expect(robot.canSwing('out', { avoid: [id] })).toBeFalse()
+  const copy = world.fork()
+  worlds.push(copy)
+  for (const w of [world, copy]) {
+    const arm = w.robots[0]
+    arm.aim('out')
+    w.advance(1.5)
+    expect(arm.joints[1]).toBeWithin(0.4, 0.55)
+    expect(arm.clashes[0]).toMatchObject({ link: 'arm', other: { type: 'piece', id } })
+    expect(() => w.present('shelf', arm.link('arm'))).toThrow('fixed mount')
+    expect(w.open('shelf')).toBe(id)
+    w.advance(1)
+    expect(arm.arrived).toBeTrue()
+    expect(arm.clashes).toHaveLength(0)
+  }
+  expect(copy.hash()).toBe(world.hash())
+})
+
 test('an arm glances off at an angle instead of sticking', () => {
   const world = open(post(1.5, 0.24))
   const robot = world.addRobot(stick, { x: 0, z: 0, yaw: 0 }, 'out')
@@ -180,12 +215,40 @@ test('nobody sinks an arm into the field during a match', () => {
       )
       if (k % 6) continue
       for (const c of clips(game.world)) {
-        // A wheel's tread gives 4 mm. Allow one more for a surface at rest.
-        if (c.depth > 0.006 && !['cone', 'cone cavity', 'cube'].includes(c.part))
+        // A hand driven into steel squeezes its rubber treads by a centimetre.
+        if (c.depth > 0.016 && !['cone', 'cone cavity', 'cube'].includes(c.part))
           deep.push(`${game.robots[c.robot].design} ${c.part} ${c.field} ${c.depth.toFixed(3)}`)
       }
     }
     expect(game.plays.length).toBeGreaterThan(5)
     expect(deep.slice(0, 5)).toEqual([])
   }
+})
+
+test('a lowered jack can rest on the floor but cannot pass through a riser under the bumpers', () => {
+  const world = open({
+    pieces: {},
+    fixtures: [
+      { id: 'floor', parts: [{ at: [0, -0.05, 0], shape: { type: 'box', half: [2, 0.05, 2] } }] },
+      { id: 'step', parts: [{ at: [1, 0.12, 0], shape: { type: 'box', half: [0.5, 0.12, 1] } }] },
+    ],
+  })
+  const jack: RobotSpec = {
+    ...stick,
+    id: 'jack',
+    name: 'Jack',
+    joints: [stick.joints[0]],
+    colliders: [{ link: 'lift', at: [0.14, -0.66, 0], shape: { type: 'ball', radius: 0.04 } }],
+    poses: { down: [0] },
+  }
+  const robot = world.addRobot(jack, { x: 0, y: 0.4, z: 0, yaw: 0 }, 'down')
+  for (let i = 0; i < 100; i++) {
+    robot.drive({ ...robot.chassis, x: robot.chassis.x + 0.01, y: 0.4 })
+    world.step()
+  }
+  expect(robot.chassis.x).toBeCloseTo(0.5 - 0.14 - 0.04, 2)
+  expect(robot.clashes.some((c) => c.other.type === 'fixture' && c.other.id === 'step')).toBe(true)
+  expect(robot.clashes.some((c) => c.other.type === 'fixture' && c.other.id === 'floor')).toBe(
+    false,
+  )
 })

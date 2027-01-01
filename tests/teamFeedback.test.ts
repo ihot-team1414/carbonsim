@@ -42,7 +42,7 @@ test('bumpers send a light cube flying, shove a heavy cone, and either can be co
   expect(cone.tap).toBeLessThanOrEqual(1)
   // A piece of a few hundred grams is no crash.
   expect(cone.b.hit).toBeUndefined()
-}, 20000)
+}, 60000)
 
 test('cones in the way get pushed aside, and pass the push on', () => {
   const { game, seats, tick } = crewed()
@@ -68,14 +68,13 @@ test('cones in the way get pushed aside, and pass the push on', () => {
       Math.abs(p.position[0] - b.x) < half - 0.05 && Math.abs(p.position[2] - b.z) < half - 0.05
     expect(inside).toBe(false)
   }
-}, 20000)
+}, 60000)
 
 test('a loaded rail slide gives varying pulses without retriggering a crash or buzzing at rest', () => {
   const g = carbonGame(),
     b = g.robots[1]
   clearFloor(g)
   g.place(1, { x: -4, z: FIELD_MIN_Z + b.half + 0.0001, yaw: 0 })
-  Object.assign(b, { vx: -0.45, vz: -0.1 })
   const seats = names.map(() => ({ driver: idle().drive, operator: 0 }))
   const d = seats[1].driver
   d.right = 1
@@ -106,7 +105,7 @@ test('a loaded rail slide gives varying pulses without retriggering a crash or b
 
 test('swerve motor noise tracks module speed including rotation in place', () => {
   const b = carbonGame().robots[1]
-  expect(driveSound(b).power).toBe(0)
+  expect(driveSound(b).power).toBeCloseTo(0, 3)
   b.omega = 4
   const turning = driveSound(b)
   expect(turning.power).toBeGreaterThan(0.1)
@@ -124,7 +123,6 @@ test('both decks brake full stick through traction, clank three times and leave 
         direction = i === 1 ? 1 : -1
       clearFloor(game)
       game.place(i, { x: s.x - 2.8 * direction, z: s.z + offset, yaw: b.yaw })
-      b.vx = 4.8 * direction
       seats[i].driver.forward = -1
       const jolts = new Set<number>()
       let center = 0,
@@ -139,23 +137,26 @@ test('both decks brake full stick through traction, clank three times and leave 
       }
       if (offset) {
         expect(jolts.size).toBe(0)
-        expect(center).toBeGreaterThan(4.5)
+        // The cable cover is 2 cm high and costs a little speed.
+        expect(center).toBeGreaterThan(4.2)
       } else {
         expect(jolts.size).toBe(3)
         expect(hitSpeed).toBeGreaterThan(4)
-        expect(center).toBeGreaterThan(1.6)
+        // The nose goes up the ramp, and lifting the robot 23 cm takes most of the speed.
+        expect(center).toBeGreaterThan(0.8)
         expect(center).toBeLessThan(2.2)
         expect(b.onStation).toBe(false)
         expect(b.hit).toBeUndefined()
       }
     }
-})
+}, 90000)
 
 test('a hard crash has a softer aftershock and no retrigger from duplicate snapshots', () => {
-  const game = carbonGame()
+  const { game, seats, tick: step } = crewed()
   const b = game.robots[1]
-  game.place(1, { x: -4, z: FIELD_MIN_Z + b.half + 0.001, yaw: 0 })
-  b.vz = -4.8
+  clearFloor(game)
+  game.place(1, { x: -4, z: FIELD_MIN_Z + b.half + 2.4, yaw: 0 })
+  seats[1].driver!.right = 1
   let ms = 0
   const effects: number[] = []
   const feedback = impactRumble(
@@ -167,10 +168,7 @@ test('a hard crash has a softer aftershock and no retrigger from duplicate snaps
     feedback(game.frame(), 2, { index: 0, id: 'test' }, true)
   }
   tick(0)
-  game.step(
-    1 / 60,
-    names.map(() => ({ driver: idle().drive, operator: 0 })),
-  )
+  for (let k = 0; k < 120 && !b.hit; k++) step(1)
   tick(16)
   tick(20)
   tick(320)

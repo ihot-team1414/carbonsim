@@ -1,8 +1,11 @@
 // Offline scoring only. Never expose a solved possession or a future
 // crossing to the pilots. Use the same openings as workrate.ts.
+import { loadPhysics } from '../../shared/physics/rigid'
 import { Game2024 } from '../../src/2024/game'
 import { AUTO_SECONDS, MATCH_SECONDS } from '../../src/2024/rules'
 import { openings } from './openings'
+
+await loadPhysics()
 
 const hz = 10
 // Count only the tail past six seconds of each uninterrupted gap.

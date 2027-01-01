@@ -189,11 +189,23 @@ export class DockTracker {
         return (this.target = via)
       }
     }
+    // Wheels would take the corner of a ramp or a guard in their stride and get stuck on it.
+    const beyond = hypot(goal.x - own.x, goal.z - own.z) > BUMPER && !reachable(own, goal)
+    if (beyond) {
+      const clear = { x: own.x, z: own.z }
+      fitField(clear, extent(own.yaw) + 0.02)
+      const step = hypot(clear.x - own.x, clear.z - own.z)
+      // With a corner hooked behind the end of a guard, get away from that first.
+      if (step > 0.04 && step < 0.5) {
+        this.next = t + 0.1
+        return (this.target = clear)
+      }
+    }
     const rail = aroundRail(own, goal)
     this.target =
       sidestep(own, peers, rail ?? goal, this.target) ??
       (rail && reachable(own, rail) ? rail : undefined)
-    if (this.rejoining && !this.target && !reachable(own, goal)) {
+    if (!this.target && (beyond || (this.rejoining && !reachable(own, goal)))) {
       const obstacles = peers.map((b) => ({
         x: b.x,
         z: b.z,
@@ -204,6 +216,44 @@ export class DockTracker {
     }
     this.next = t + (this.target ? 0.35 : 0.22)
     return this.target
+  }
+}
+
+/** A corner behind the end of a guard holds the robot while the wheels turn, and so does
+ *  a ramp that the bumper already leans on. Only the odometry shows it, because every new
+ *  trial starts from where the robot stands. Step aside, or back off for a run-up. */
+export class Unhook {
+  private since?: number
+  private out?: Point & { yaw?: number }
+  private until = 0
+  private tries = 0
+  steer(t: number, own: Body, asked?: { vx: number; vz: number }) {
+    const { out } = this
+    if (out && (t > this.until || hypot(out.x - own.x, out.z - own.z) < 0.03)) this.out = undefined
+    if (hypot(own.vx, own.vz) > 0.2) {
+      this.since = undefined
+      this.tries = 0
+    } else if (asked && hypot(asked.vx, asked.vz) > 0.4) this.since ??= t
+    if (this.out || this.since === undefined || t - this.since < 0.35) return this.out
+    const clear = { x: own.x, z: own.z }
+    fitField(clear, extent(own.yaw) + 0.03)
+    const step = hypot(clear.x - own.x, clear.z - own.z)
+    const ramp = stations.find(
+      (s) =>
+        abs(own.x - s.x) > s.halfLength &&
+        abs(own.x - s.x) < s.halfLength + 1 &&
+        abs(own.z - s.z) < s.halfWidth &&
+        (s.x - own.x) * (asked?.vx ?? 0) > 0,
+    )
+    if (step > 0.04 && step < 0.5) this.out = clear
+    else if (ramp) this.out = { x: own.x - 0.5 * Math.sign(ramp.x - own.x), z: own.z }
+    if (this.out) {
+      this.until = t + 1
+      // What did not work once will not work twice. Leave out the turn.
+      if (this.tries++ % 2) this.out = { ...this.out, yaw: own.yaw }
+    }
+    this.since = undefined
+    return this.out
   }
 }
 

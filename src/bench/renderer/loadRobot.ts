@@ -1,11 +1,21 @@
 // Reads a robot from files on this computer. Nothing leaves the page.
 import type { RobotSpec } from '../../../shared/robot'
 import { decodeAssembly } from '../../../shared/view/assembly'
+import { isRobotSurface } from '../../../shared/view/robot'
 import type { Robot } from '../robots'
 import { readSpec } from '../spec'
 
 export type Loaded = { robot?: Robot; problems: string[]; notes: string[] }
 const largest = 12_000_000 // bytes
+const localFiles = new WeakMap<RobotSpec, string>()
+
+/** Forget an upload once it leaves the list. Saved setups keep its description. */
+export function releaseRobotFile(spec: RobotSpec) {
+  const url = localFiles.get(spec)
+  if (!url) return
+  localFiles.delete(spec)
+  URL.revokeObjectURL(url)
+}
 
 async function unzip(bytes: ArrayBuffer) {
   const head = new Uint8Array(bytes, 0, 2)
@@ -22,19 +32,27 @@ export async function checkMesh(bytes: ArrayBuffer, spec: RobotSpec): Promise<st
   const links = new Set(['base', ...spec.joints.map((j) => j.id)])
   const problems = new Set<string>()
   let pads = 0
+  let parts = 0
   try {
-    for (const { body, surface } of decodeAssembly(await unzip(bytes))) {
+    for (const { body, surface, geometry } of decodeAssembly(await unzip(bytes))) {
+      parts++
       if (!links.has(body))
         problems.add(
           `The mesh has a part called ${body}, but the robot has no such joint. It has ${[...links].join(', ')}`,
         )
-      if (!/^[a-z]+#[0-9a-f]{6}$/i.test(surface))
+      if (!isRobotSurface(surface))
         problems.add(`The finish ${surface} is not from tools/robots/pack.py`)
       if (surface.startsWith('bumper')) pads++
+      const count = geometry.attributes.position.count
+      const indices = geometry.index!.array
+      if (!indices.length || indices.length % 3 || indices.some((i) => i >= count))
+        problems.add(`The mesh has invalid triangles on ${body}`)
+      geometry.dispose()
     }
   } catch {
     return ['The mesh is not a .bin from tools/robots/pack.py']
   }
+  if (!parts) problems.add('The mesh has no parts')
   if (pads > 1) problems.add('The mesh has more than one bumper part')
   return [...problems].slice(0, 6)
 }
@@ -76,15 +94,19 @@ export async function loadFiles(files: readonly File[]): Promise<Loaded> {
   if (!spec) return { problems, notes }
   const id = `local-${spec.id}`
   if (!mesh) {
-    notes.push('No mesh was chosen, so the robot is drawn as its collision shapes.')
-    return { robot: { id, spec, from: 'Loaded', look: 'shapes', loaded: true }, problems, notes }
+    const look = spec.appearance ?? 'shapes'
+    if (look === 'shapes')
+      notes.push('No mesh was chosen, so the robot is drawn as its collision shapes.')
+    return { robot: { id, spec, from: 'Loaded', look, loaded: true }, problems, notes }
   }
   const bytes = await mesh.arrayBuffer()
   const wrong = await checkMesh(bytes, spec)
   if (wrong.length) return { problems: wrong, notes }
-  const url = URL.createObjectURL(new Blob([bytes]))
+  const url = URL.createObjectURL(mesh)
+  const loaded = { ...spec, mesh: url }
+  localFiles.set(loaded, url)
   return {
-    robot: { id, spec: { ...spec, mesh: url }, from: 'Loaded', look: 'mesh', loaded: true },
+    robot: { id, spec: loaded, from: 'Loaded', look: 'mesh', loaded: true },
     problems,
     notes,
   }

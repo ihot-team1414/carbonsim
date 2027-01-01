@@ -1,8 +1,11 @@
 // Sample all six jobs, including both sides of lineup changes. The offline
 // distance check uses the solved world and never feeds a controller.
+import { loadPhysics } from '../../shared/physics/rigid'
 import { Game2024 } from '../../src/2024/game'
 import { AUTO_SECONDS, MATCH_SECONDS } from '../../src/2024/rules'
 import { openings } from './openings'
+
+await loadPhysics()
 
 const hz = 10
 const park = MATCH_SECONDS - 11.5

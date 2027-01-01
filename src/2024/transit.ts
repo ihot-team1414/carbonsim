@@ -7,8 +7,9 @@ import {
   type Point,
   type Box,
 } from '../../shared/planning'
-import { defaultLimits, type Body } from '../../shared/physics'
-import { BOUNDS, OBSTACLES, LENGTH, WIDTH, type XZ } from './field'
+import { defaultLimits, FieldContacts, type Body } from '../../shared/physics'
+import { bumperGive } from './calibration'
+import { BOUNDS, FIELD, OBSTACLES, LENGTH, TRUSS_FEET, WIDTH, sides, type XZ } from './field'
 
 const { hypot, min, max } = Math
 const field = createField(BOUNDS, OBSTACLES)
@@ -17,6 +18,36 @@ const distance = (a: XZ, b: XZ) => hypot(a.x - b.x, a.z - b.z)
 const margin = 0.755
 const blocks = OBSTACLES.map((o) => expandBox(o, margin))
 const corner = (x: number, z: number) => field.fieldClear(x, z, 0.66)
+const walls = new FieldContacts(FIELD)
+// The feet of both Stages and the Subwoofers, without the Source walls.
+const posts = OBSTACLES.slice(0, TRUSS_FEET.length + sides.length)
+const between = createField(BOUNDS, posts)
+const grown = posts.map((o) => expandBox(o, 0.6))
+const roomy = (x: number, z: number) => between.fieldClear(x, z, 0.58)
+/** Where to head first if a post stands between a robot and its goal, for instance
+ *  after a shove. */
+export function detour(b: Body, goal: XZ): XZ | undefined {
+  if (between.clearSegment(b.x, b.z, 0.47, goal.x, goal.z, 0.47)) return
+  if (!roomy(goal.x, goal.z)) return
+  if (roomy(b.x, b.z)) {
+    const leg = shortestPath(point(b), point(goal), grown, roomy)
+    return leg?.[1] && { x: leg[1][0], z: leg[1][1] }
+  }
+  // It leans on the post. Step away before going around.
+  let best: XZ | undefined,
+    least = Infinity
+  for (const step of [0.25, 0.45, 0.7])
+    for (let i = 0; i < 16; i++) {
+      const a = (i * Math.PI) / 8
+      const p = { x: b.x + step * Math.cos(a), z: b.z + step * Math.sin(a) }
+      const cost = 1.5 * step + distance(p, goal)
+      if (cost >= least || !roomy(p.x, p.z)) continue
+      if (!walls.clearExit(b, p.x, p.z, b.half - bumperGive)) continue
+      best = p
+      least = cost
+    }
+  return best
+}
 export const previewStep = 0.085
 export type Mark = XZ & { plannedSpeed?: number; ahead?: number }
 type Curve = NonNullable<ReturnType<typeof rollingPath>>

@@ -1,10 +1,13 @@
 // Regression schedule for the Adaptive alliance against a fixed, faster lineup.
 // Keep the seed, roster slot and color paired across revisions. Score both
 // alliances after the horn, without supplying the pilots any extra data.
+import { loadPhysics } from '../../shared/physics/rigid'
 import { Game2024, type Launch } from '../../src/2024/game'
 import { sides } from '../../src/2024/field'
 import { AUTO_SECONDS, MATCH_SECONDS } from '../../src/2024/rules'
 import { rolesFor, strategies } from '../../src/2024/strategy'
+
+await loadPhysics()
 
 const [batch, color, opponent] = process.argv.slice(2)
 if (batch !== 'first' && batch !== 'second' && batch !== 'fresh')

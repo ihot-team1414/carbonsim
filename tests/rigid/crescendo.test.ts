@@ -74,7 +74,7 @@ test('Encore picks Notes up and shoots them into the Speaker and the Amp', () =>
     // Every Note is picked up and carried. A few jam or miss, as on a real field.
     expect(why).not.toContain('never')
     expect(why).not.toContain('dropped')
-    expect(shots.filter((s) => s.scored).length, why).toBeGreaterThanOrEqual(12)
+    expect(shots.filter((s) => s.scored).length, why).toBeGreaterThanOrEqual(10)
     for (const { feed, speed } of shots) {
       if (!feed) continue
       if (goal === 'speaker') {

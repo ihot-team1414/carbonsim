@@ -1,9 +1,10 @@
 // SI field coordinates. Positive yaw turns +X toward +Z.
 // Wheel positions and steering angles are in the chassis frame.
-const { sin, cos, hypot, abs, max, min, floor, atan2, PI } = Math
+import type { MotionMath } from './rigid/math'
+
+const { abs, max, min, floor, PI } = Math
 export const neo = { rpm: 5676, stall: 2.6, amps: 105, idle: 1.8 }
 export const mini = { rpm: 11000, stall: 0.97, amps: 100, idle: 1.4 }
-// Wheelbase is the half spacing of a square four-module swerve, in metres.
 // Default SDS MK5 R2, 14T pinion, nominal 4-inch wheel. SDS quotes 5820 rpm
 // for the NEO in its free-speed table. Motor data from WPILib otherwise.
 const hardware = {
@@ -23,15 +24,22 @@ export type DrivePower = {
   resistance: number
   supplyLimit: number
 }
-export function swerveDrive(options: Partial<typeof hardware> & { power?: DrivePower } = {}) {
+/** Four modules at (±wheelbase, ±trackwidth) in chassis X/Z metres.
+ *  Both distances are half spacings. Omit trackwidth for a square layout. */
+export type SwerveOptions = Partial<typeof hardware> & {
+  trackwidth?: number
+  power?: DrivePower
+}
+export function swerveDrive(options: SwerveOptions = {}) {
   const drive = { ...hardware, ...options }
+  const { wheelbase, trackwidth = wheelbase } = drive
   const modules = [
     [-1, -1],
     [-1, 1],
     [1, -1],
     [1, 1],
-  ].map(([x, z]) => [x * drive.wheelbase, z * drive.wheelbase])
-  return { ...drive, modules }
+  ].map(([x, z]) => [x * wheelbase, z * trackwidth])
+  return { ...drive, trackwidth, modules }
 }
 export type SwerveDrive = ReturnType<typeof swerveDrive>
 export const defaultDrive = swerveDrive()
@@ -44,6 +52,81 @@ export const defaultLimits = {
   maxForce: 324, // N
 }
 export type DriveLimits = typeof defaultLimits
+/** Serializable overrides on a robot, separate from the derived module layout. */
+export type DriveSpec = { hardware?: SwerveOptions; limits?: Partial<DriveLimits> }
+export type DriveProfile = { drive: SwerveDrive; limits: DriveLimits }
+
+/** Check the data before a robot file can override any part of the drive. */
+export function checkDrive(value: unknown): string[] {
+  const problems: string[] = []
+  function object(value: unknown, path: string, keys: string[]) {
+    if (
+      !value ||
+      typeof value !== 'object' ||
+      (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)
+    ) {
+      problems.push(`${path} should be an object`)
+      return
+    }
+    for (const key of Object.keys(value))
+      if (!keys.includes(key)) problems.push(`Unknown setting ${path}.${key}`)
+    return value as Record<string, unknown>
+  }
+  function number(value: unknown, path: string, zero = false) {
+    // Leave ample room for different hardware while keeping products, ratios
+    // and their squares away from overflow and underflow in the motor solver.
+    if (zero && value === 0) return
+    if (typeof value !== 'number' || !(value >= 1e-9 && value <= 1e6))
+      problems.push(`${path} should be ${zero ? 'zero or ' : ''}between 1e-9 and 1e6`)
+  }
+  const spec = object(value, 'drivetrain', ['hardware', 'limits'])
+  if (!spec) return problems
+  if ('limits' in spec) {
+    const limits = object(spec.limits, 'drivetrain.limits', Object.keys(defaultLimits))
+    for (const key of Object.keys(defaultLimits))
+      if (limits && key in limits) number(limits[key], `drivetrain.limits.${key}`, true)
+  }
+  if (!('hardware' in spec)) return problems
+  const path = 'drivetrain.hardware'
+  const keys = [...Object.keys(hardware), 'trackwidth']
+  const drive = object(spec.hardware, path, [...keys, 'power'])
+  if (!drive) return problems
+  for (const key of keys)
+    if (key !== 'driveMotor' && key in drive) number(drive[key], `${path}.${key}`)
+  if (typeof drive.efficiency === 'number' && drive.efficiency > 1)
+    problems.push(`${path}.efficiency cannot exceed 1`)
+  if ('driveMotor' in drive) {
+    const keys = Object.keys(neo)
+    const motor = object(drive.driveMotor, `${path}.driveMotor`, keys)
+    if (motor) {
+      for (const key of keys) number(motor[key], `${path}.driveMotor.${key}`, key === 'idle')
+      if (
+        typeof motor.idle === 'number' &&
+        typeof motor.amps === 'number' &&
+        motor.idle >= motor.amps
+      )
+        problems.push(`${path}.driveMotor.idle must be below stall amps`)
+    }
+  }
+  if ('power' in drive) {
+    const keys = ['grip', 'openVolts', 'resistance', 'supplyLimit']
+    const power = object(drive.power, `${path}.power`, keys)
+    if (power)
+      for (const key of keys) number(power[key], `${path}.power.${key}`, key === 'resistance')
+  }
+  return problems
+}
+
+/** Resolve a file's settings once, before stepping the world. */
+export function driveProfile(spec: DriveSpec = {}): DriveProfile {
+  const problems = checkDrive(spec)
+  if (problems.length) throw new RangeError(problems.join('\n'))
+  const drive = swerveDrive(spec.hardware)
+  // Tuning one instance must not edit a robot file or a second robot's motor.
+  drive.driveMotor = { ...drive.driveMotor }
+  if (drive.power) drive.power = { ...drive.power }
+  return { drive, limits: { ...defaultLimits, ...spec.limits } }
+}
 
 // Fit the two straight lines in CTR's 12 V dynamometer data, including
 // the measured current at zero shaft torque. Current is signed under braking.
@@ -95,18 +178,33 @@ export type Twist = { vx: number; vz: number; omega: number }
 export const stop: Twist = { vx: 0, vz: 0, omega: 0 }
 /** How far something held a chassis back from where it was driven. */
 export type Shove = Base
-/** Move a chassis to where it was really able to go within some seconds, and take
- *  away the speed it lost on the way. */
-export function brace(b: Base & Twist, { x, z, yaw }: Shove, seconds: number) {
+/** Apply the full pose correction. For a passive stop, supply yaw inertia
+ *  divided by mass (m²). A prescribed displacement can also do work, e.g.
+ *  when a moving platform pushes a robot. */
+export function brace(
+  b: Base & Twist,
+  { x, z, yaw }: Shove,
+  seconds: number,
+  inertiaPerMass?: number,
+) {
   b.x += x
   b.z += z
   b.yaw += yaw
-  b.vx += x / seconds
-  b.vz += z / seconds
-  b.omega += yaw / seconds
+  let share = 1
+  if (inertiaPerMass !== undefined) {
+    // Project velocity onto the correction in the kinetic energy metric.
+    // An inelastic reaction stops the incoming component at most. Any
+    // remaining displacement repairs overlap without storing momentum.
+    const norm = x * x + z * z + inertiaPerMass * yaw * yaw
+    const incoming = -(b.vx * x + b.vz * z + inertiaPerMass * b.omega * yaw)
+    share = norm > 0 ? min(1, max(0, (incoming * seconds) / norm)) : 0
+  }
+  b.vx += (x * share) / seconds
+  b.vz += (z * share) / seconds
+  b.omega += (yaw * share) / seconds
 }
 export const origin: Base = { x: 0, z: 0, yaw: 0 }
-export function local(vx: number, vz: number, yaw: number) {
+export function local(vx: number, vz: number, yaw: number, { cos, sin }: MotionMath = Math) {
   const c = cos(yaw),
     s = sin(yaw)
   return [c * vx + s * vz, -s * vx + c * vz]
@@ -119,11 +217,13 @@ export function swerve(
   mass = 52,
   alpha = 0,
   drive = defaultDrive,
+  math: MotionMath = Math,
 ) {
+  const { sin, cos, hypot, atan2 } = math
   const { modules, wheelRadius, driveMotor, driveRatio, efficiency, currentLimit, voltageLimit } =
     drive
-  const [vx, vz] = local(t.vx, t.vz, yaw)
-  const [u, v] = local(ax, az, yaw)
+  const [vx, vz] = local(t.vx, t.vz, yaw, math)
+  const [u, v] = local(ax, az, yaw, math)
   const wheels = modules.map(([x, z]) => {
     const dx = vx - t.omega * z,
       dz = vz + t.omega * x
@@ -178,7 +278,9 @@ export function driveDemand(
   accel: number,
   angularAcceleration = defaultLimits.angularAcceleration,
   drive = defaultDrive,
+  math: MotionMath = Math,
 ) {
+  const { hypot } = math
   const { currentLimit, voltageLimit } = drive
   const dx = goal.vx - old.vx,
     dz = goal.vz - old.vz
@@ -199,6 +301,7 @@ export function driveDemand(
       mass,
       domega / dt,
       drive,
+      math,
     )
   }
   const worst = (motors: ReturnType<typeof swerve>) => {
@@ -257,6 +360,7 @@ export function driveDemand(
             mass,
             (-w * old.omega) / dt,
             drive,
+            math,
           ),
         }
       }
@@ -304,8 +408,11 @@ export function chassis(
   wheels: ReturnType<typeof swerve>,
   yaw: number,
   drive = defaultDrive,
+  { cos, sin }: MotionMath = Math,
 ): Twist {
-  const { modules, wheelbase } = drive
+  const { modules, wheelbase, trackwidth = wheelbase } = drive
+  // Sum of squared distances to the four module centres.
+  const radiusSum = 4 * (wheelbase ** 2 + trackwidth ** 2)
   let vx = 0,
     vz = 0,
     omega = 0
@@ -315,48 +422,9 @@ export function chassis(
       [x, z] = modules[i]
     vx += u / 4
     vz += v / 4
-    omega += (x * v - z * u) / (8 * wheelbase ** 2)
+    omega += (x * v - z * u) / radiusSum
   })
   return { vx: vx * cos(yaw) - vz * sin(yaw), vz: vx * sin(yaw) + vz * cos(yaw), omega }
-}
-
-// Drive from measured velocity. A game can also supply a dimensionless load
-// ratio for the proposed motion, e.g. support margin under a raised payload.
-// If the requested velocity is achievable, return the original object so an
-// exact trajectory sample can keep its pose rather than accumulating drift.
-export function limitedTwist(
-  prior: Base & Twist,
-  request: Twist,
-  dt: number,
-  mass: number,
-  limits = defaultLimits,
-  drive = defaultDrive,
-  usage?: (next: Twist) => number,
-): Twist {
-  const { twist } = driveDemand(
-    prior,
-    request,
-    prior.yaw,
-    dt,
-    mass,
-    min(limits.acceleration, limits.maxForce / mass),
-    limits.angularAcceleration,
-    drive,
-  )
-  if (!usage || usage(twist) <= 1 + 1e-8 || usage(prior) >= 0.999) return twist
-  const mix = (u: number) => ({
-    vx: prior.vx + u * (twist.vx - prior.vx),
-    vz: prior.vz + u * (twist.vz - prior.vz),
-    omega: prior.omega + u * (twist.omega - prior.omega),
-  })
-  let lo = 0,
-    hi = 1
-  for (let i = 0; i < 9; i++) {
-    const mid = (lo + hi) / 2
-    if (usage(mix(mid)) > 0.999) hi = mid
-    else lo = mid
-  }
-  return mix(lo)
 }
 
 // Trapezoidal integration in field coordinates. out may alias prior.

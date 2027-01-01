@@ -3,6 +3,7 @@ import { solveLinks, type RobotSpec } from '../robot'
 import { loadAssembly } from './assembly'
 import { layerShader } from './cloth'
 import { addDetail } from './detail'
+import { initialJoints, placeLinks, type WorldLinks } from './robotLinks'
 import { SHADOW_ONLY } from './shadows'
 
 /** Metalness, roughness and glow of each surface tools/robots/pack.py names.
@@ -16,6 +17,14 @@ const surfaces: Record<string, [number, number, number]> = {
   light: [0, 0.4, 0.9],
   clear: [0, 0.14, 0],
 }
+/** The packer's surface names, including the separately printed bumper. */
+export function isRobotSurface(surface: string) {
+  const name = surface.split('#')[0]
+  return (
+    (name === 'bumper' || Object.hasOwn(surfaces, name)) && /^[a-z]+#[0-9a-fA-F]{6}$/.test(surface)
+  )
+}
+
 // Surface error of the coarser meshes, metres. The file itself is within 2 mm.
 const levels = [0.002, 0.0035, 0.008, 0.014, 0.03]
 // The lamps blur a shadow by more than this once it reaches the carpet.
@@ -28,6 +37,9 @@ export type RobotMesh = {
   solid: T.BufferGeometry
   clear?: T.BufferGeometry
   bumper?: T.BufferGeometry
+  bumperLink?: string
+  /** Furthest packed vertex from each link origin, in link order. */
+  reach?: readonly number[]
 }
 
 /** Link origins in the robot frame with every joint at zero. */
@@ -72,7 +84,7 @@ function outsideFirst(index: Uint32Array, position: Float32Array) {
 
 // One draw per robot. Each vertex names its link and carries its own finish,
 // so neither the number of joints nor the number of materials costs a call.
-function merge(spec: RobotSpec, batches: Batch[]) {
+function merge(spec: RobotSpec, batches: Batch[], reach: number[], simplify: boolean) {
   const origins = rest(spec)
   const links = [...origins.keys()]
   const vertices = batches.reduce((n, b) => n + b.geometry.attributes.position.count, 0)
@@ -81,7 +93,7 @@ function merge(spec: RobotSpec, batches: Batch[]) {
   const normal = new Float32Array(3 * vertices)
   const paint = new Uint8Array(4 * vertices)
   const finish = new Uint8Array(4 * vertices)
-  const joint = new Uint8Array(4 * vertices)
+  const joint = links.length <= 256 ? new Uint8Array(4 * vertices) : new Uint16Array(4 * vertices)
   const weight = new Uint8Array(4 * vertices)
   const index = new Uint32Array(corners)
   let at = 0,
@@ -95,18 +107,25 @@ function merge(spec: RobotSpec, batches: Batch[]) {
     const origin = origins.get(body)!
     const from = geometry.attributes
     const shade = from.color.array
+    let far = 0
+    // A micron apart, so that simplifying never joins two finishes.
+    const offset = simplify ? k * 1e-6 : 0
     for (let i = 0; i < from.position.count; i++) {
       const j = at + i
-      // A micron apart, so that simplifying never joins two finishes.
-      position[3 * j] = from.position.getX(i) + origin.x + k * 1e-6
-      position[3 * j + 1] = from.position.getY(i) + origin.y
-      position[3 * j + 2] = from.position.getZ(i) + origin.z
+      const x = from.position.getX(i),
+        y = from.position.getY(i),
+        z = from.position.getZ(i)
+      far = Math.max(far, x * x + y * y + z * z)
+      position[3 * j] = x + origin.x + offset
+      position[3 * j + 1] = y + origin.y
+      position[3 * j + 2] = z + origin.z
       normal.set(from.normal.array.subarray(3 * i, 3 * i + 3), 3 * j)
       paint.set([rgb >> 16, (rgb >> 8) & 255, rgb & 255, shade[3 * i]], 4 * j)
       finish.set([255 * metal, 255 * rough, 255 * glow, 0], 4 * j)
       joint[4 * j] = link
       weight[4 * j] = 255
     }
+    reach[link] = Math.max(reach[link], Math.sqrt(far) + offset)
     const faces = geometry.index!.array
     for (let i = 0; i < faces.length; i++) index[next + i] = faces[i] + at
     at += from.position.count
@@ -200,32 +219,56 @@ const meshes = new Map<string, Promise<RobotMesh>>()
 
 /** Fetched once per page however many times a robot is on the field. A
  * standalone page carries the same bytes in a script tag named after the file. */
-export function loadRobot(spec: RobotSpec, print: Print) {
+export function loadRobot(spec: RobotSpec, print: Print, cache = true) {
   const url = spec.mesh
   if (!url) return Promise.reject(new Error(`${spec.id} has no mesh`))
-  let mesh = meshes.get(url)
+  const load = () => {
+    return loadAssembly(url).then((parts) => buildRobot(spec, [...parts], print, cache))
+  }
+  // File previews need full detail and a finite lifetime. Do not enqueue a
+  // worker that might attach lower-detail buffers after the preview is gone.
+  if (!cache) return load()
+  // Bind indices and rest positions are baked in, as is the bumper print.
+  const key = JSON.stringify([
+    url,
+    spec.joints.map(({ id, parent, origin }) => [id, parent, origin]),
+    print,
+  ])
+  let mesh = meshes.get(key)
   if (!mesh) {
-    const inline = document.getElementById(url)?.textContent
-    mesh = loadAssembly(url, inline ?? undefined).then((parts) =>
-      buildRobot(spec, [...parts], print),
-    )
-    mesh.catch(() => meshes.delete(url))
-    meshes.set(url, mesh)
+    mesh = load()
+    mesh.catch(() => meshes.delete(key))
+    meshes.set(key, mesh)
   }
   return mesh
 }
 
-export function buildRobot(spec: RobotSpec, batches: Batch[], print: Print): RobotMesh {
+export function buildRobot(
+  spec: RobotSpec,
+  batches: Batch[],
+  print: Print,
+  simplify = true,
+): RobotMesh {
   const pads = batches.filter((b) => b.surface.startsWith('bumper'))
   const clear = batches.filter((b) => b.surface.startsWith('clear'))
   const solid = batches.filter((b) => !pads.includes(b) && !clear.includes(b))
   if (pads.length > 1) throw new Error(`${spec.id} has more than one bumper batch`)
+  const bumperLink = pads[0]?.body
+  if (
+    bumperLink !== undefined &&
+    bumperLink !== 'base' &&
+    !spec.joints.some((j) => j.id === bumperLink)
+  )
+    throw new Error(`${spec.id} has no link ${bumperLink}`)
+  const reach = Array<number>(spec.joints.length + 1).fill(0)
   const mesh: RobotMesh = {
-    solid: merge(spec, solid),
+    solid: merge(spec, solid, reach, simplify),
     bumper: pads.length ? wrap(pads[0].geometry, print) : undefined,
-    clear: clear.length ? merge(spec, clear) : undefined,
+    bumperLink,
+    clear: clear.length ? merge(spec, clear, reach, simplify) : undefined,
+    reach,
   }
-  addDetail(mesh.solid, Infinity, levels)
+  if (simplify) addDetail(mesh.solid, Infinity, levels)
   return mesh
 }
 
@@ -305,12 +348,20 @@ export function robotModel(
     bones,
     [...origins.values()].map((v) => new T.Matrix4().makeTranslation(-v.x, -v.y, -v.z)),
   )
-  // Every pose fits. Three would otherwise skin each vertex to find this.
+  // Keep the original framing for compact robots. A tall lift or long arm can
+  // extend past it. Bound each posed link without skinning vertices on the CPU.
   const bounds = new T.Sphere(new T.Vector3(0.3, 0.8, 0), 1.75)
+  function updateBounds() {
+    if (!mesh.reach) return
+    let radius = 1.75
+    for (let i = 0; i < bones.length; i++)
+      radius = Math.max(radius, bones[i].position.distanceTo(bounds.center) + mesh.reach[i])
+    bounds.radius = radius
+  }
   function skinned(geometry: T.BufferGeometry, material: T.Material) {
     const part = new T.SkinnedMesh(geometry, material)
     part.bind(skeleton, new T.Matrix4())
-    part.boundingSphere = bounds.clone()
+    part.boundingSphere = bounds
     group.add(part)
     return part
   }
@@ -327,29 +378,42 @@ export function robotModel(
   if (bumper) {
     bumper.name = 'Bumper'
     bumper.castShadow = bumper.receiveShadow = true
-    group.add(bumper)
+    const parent =
+      mesh.bumperLink && mesh.bumperLink !== 'base'
+        ? bones.find((bone) => bone.name === mesh.bumperLink)!
+        : group
+    parent.add(bumper)
+    bumper.layers.enable(1)
   }
   for (const part of group.children) if (part !== shade) part.layers.enable(1)
 
-  let last: readonly number[] = []
+  let last: readonly number[] | undefined
   let links: ReturnType<typeof solveLinks>
   function pose(q: readonly number[]) {
-    if (last.length && q.every((v, i) => v === last[i])) return links
+    if (last?.length === q.length && q.every((v, i) => v === last![i])) return links
     last = q.slice()
     links = solveLinks(spec, q)
     for (const bone of bones) {
       const { position, rotation } = links.get(bone.name)!
-      bone.matrix.makeRotationFromQuaternion(rotation).setPosition(position)
-      bone.matrixWorldNeedsUpdate = true
+      bone.position.copy(position)
+      bone.quaternion.copy(rotation)
+      bone.updateMatrix()
     }
+    updateBounds()
     return links
   }
-  pose(spec.poses.stow)
+  /** Use the actual link frames from a world or replay, including the base. */
+  function poseLinks(world: WorldLinks) {
+    last = undefined
+    placeLinks(group, bones, world)
+    updateBounds()
+  }
+  pose(initialJoints(spec))
   /** Remove it from the scene. The mesh stays cached for the next one. */
   function dispose() {
     group.removeFromParent()
     skeleton.dispose()
   }
-  return { group, bumper, pose, dispose }
+  return { group, bumper, pose, poseLinks, dispose }
 }
 export type RobotModel = ReturnType<typeof robotModel>

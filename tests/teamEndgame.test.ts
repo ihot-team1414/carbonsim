@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test'
 import { matchResults } from '../src/2023/team/results'
 import { duration, names } from '../src/2023/team/game'
-import { carbonGame } from './teamSetup'
+import { carbonGame, crewed } from './teamSetup'
 import { endgame, returnTime, docked } from '../src/2023/team/balance'
-import { stations, levelLimit, terrainPose } from '../src/2023/terrain'
+import { stations, levelLimit } from '../src/2023/terrain'
 import { idle } from '../src/2023/team/controls'
 import { matchSound } from '../src/2023/ui/team/sound'
 import { options, Commentary } from '../src/2023/ui/team/commentary'
@@ -12,24 +12,30 @@ import { ZebraPilot } from '../src/2023/team/zebraPilot'
 import { zebraMatches } from '../src/2023/zebra'
 import clips from '../src/2023/ui/team/audio/coach.json'
 
-test('one physical station supports both noses, shares its tilt, and excludes wheels on carpet', () => {
-  const g = carbonGame(),
+test('one physical station supports both noses, tilts under its load, and excludes wheels on carpet', () => {
+  const { game, tick } = crewed(),
     s = stations[0],
-    [a, b, c] = g.robots
-  Object.assign(a, { x: s.x - 0.47, z: s.z - 0.51 })
-  Object.assign(b, { x: s.x + 0.47, z: s.z - 0.51 })
-  Object.assign(c, { x: s.x, z: s.z + 0.51 })
-  g.time = duration
-  const together = g.frame()
+    b = game.robots[1],
+    c = game.robots[2]
+  /** Set robots down on the station, let it come to rest, and read the horn. */
+  function horn(...spots: [i: number, x: number, z: number][]) {
+    game.time = 100
+    for (const [i, x, z] of spots) game.place(i, { x: s.x + x, z: s.z + z, yaw: 0 })
+    tick(150)
+    game.time = duration
+    return game.frame()
+  }
+  const together = horn([0, -0.44, -0.51], [1, 0.44, -0.51], [2, 0, 0.51])
   expect(together.scores).toEqual([30, 0])
   expect(Math.abs(together.tilts![0])).toBeLessThan(levelLimit)
-  expect(Math.abs(terrainPose(b.x, b.z, b.yaw).tilts[0])).toBeGreaterThan(levelLimit)
-  expect(terrainPose(b.x, b.z, b.yaw, together.tilts).tilts[0]).toBeCloseTo(0)
-  a.x = s.x - 1.55
-  expect(g.frame().scores[0]).toBe(12)
-  c.x = s.x + 0.72
+  // One nose drives off, and the other one pulls its end down.
+  const two = horn([0, -1.75, -0.51])
+  expect(two.tilts![0]).toBeLessThan(-levelLimit)
+  expect(two.scores[0]).toBe(12)
+  expect(b.pitch).toBeLessThan(-levelLimit)
+  const one = horn([2, 0.72, 0.51])
   expect(docked(c, s)).toBe(false)
-  expect(g.frame().scores[0]).toBe(6)
+  expect(one.scores[0]).toBe(6)
 })
 
 test('holding balance routes a player from the field and releasing restores manual steering in one tick', () => {

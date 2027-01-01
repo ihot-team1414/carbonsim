@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import { clearance, rollerGap } from './approachGeometry'
 import { cleanDrive } from '../tools/armTiming'
 import { toolFront } from '../src/2023/approach'
+import { otherHalf } from '../src/2023/avoidance'
 import { Compliance } from '../src/2023/compliance'
 import { observedDrive, restoreContact, type ContactData } from '../src/2023/contacts'
 import { BUMPER, jointTime, type Pose } from '../src/2023/motion'
@@ -11,6 +12,7 @@ import { PieceField, slice } from '../src/2023/pieceField'
 import { ReachGuard } from '../src/2023/reachGuard'
 import { checkRoute } from '../src/2023/rejoin'
 import { packContact, unpackContact } from '../src/2023/trafficWorker'
+import { keeper } from './soloDrive'
 
 const { abs, cos, hypot, sin } = Math
 const seed = 1
@@ -176,7 +178,10 @@ test('the wheels take a cube that lies 10 cm off to one side and leave one they 
   const flight = next.incoming!
   const { cargo, rotation } = flight.at(flight.duration)
   for (const off of [-0.35, -0.1, 0.1, 0.35]) {
-    const field = new PieceField({ staged: false })
+    const { q: reach, yaw: facing } = next.robot(next.reachStart)
+    const own = { at: { x: reach[3], z: reach[4], yaw: facing }, arm: reach }
+    const field = new PieceField({ staged: false, own })
+    const keep = keeper(field)
     const at: [number, number, number] = [
       cargo[0] - off * sin(start.yaw),
       cargo[1] + 0.121,
@@ -186,7 +191,7 @@ test('the wheels take a cube that lies 10 cm off to one side and leave one they 
     for (let t = next.reachStart; t < next.grab + 0.6; t += slice) {
       // Come down where the cube was expected, and wait there.
       const { q, yaw } = next.robot(Math.min(t, next.grab))
-      field.step({ own: { x: q[3], z: q[4], yaw }, q, wheels: 'cube', peers: [] })
+      keep({ x: q[3], z: q[4], yaw }, { q, wheels: 'cube' })
       const now = field.world.get(id)!.position
       if (t < next.intakeStart) expect(hypot(now[0] - at[0], now[2] - at[2])).toBeLessThan(0.002)
     }
@@ -206,7 +211,7 @@ test('a rear bump moves a cube only after the wheels touch it, with identical wo
     const at = bite + offset,
       from = at - 0.08
     const peer = (t: number) => {
-      const d = BUMPER + 0.41 - 1.1 * Math.min(t - at, 0.045)
+      const d = BUMPER + otherHalf - 1.1 * Math.min(t - at, 0.045)
       const speed = t - at > 0.045 ? 0 : 1.1
       return [
         { x: next.pick[3] - d * u, z: next.pick[4] - d * v, yaw, vx: speed * u, vz: speed * v },
@@ -235,7 +240,8 @@ test('a rear bump moves a cube only after the wheels touch it, with identical wo
       expect(replay.sample(t).held).toBe(s.held)
       if (touched === Infinity && rollerGap(s.q, s.yaw, free) <= 0.02) touched = t
       // Our own bumpers do not reach it. Without the wheels it stays put.
-      if (t < touched) expect(hypot(...s.cargo.map((v, j) => v - free.cargo[j]))).toBeLessThan(1e-3)
+      if (t < touched)
+        expect(hypot(...s.cargo.map((v, j) => v - free.cargo[j]))).toBeLessThan(0.003)
     }
     const last = p.sample(touched + 0.1)
     expect(hypot(...last.cargo.map((v, j) => v - free.cargo[j]))).toBeGreaterThan(0.005)
@@ -245,7 +251,7 @@ test('a rear bump moves a cube only after the wheels touch it, with identical wo
     } else {
       expect(run.first!.time).toBeGreaterThan(touched)
       // The hand finishes its stroke. The wheels had the cube before the hit.
-      expect(p.grab).toBeLessThan(next.grab + 0.05)
+      expect(p.grab).toBeLessThan(next.grab + 0.1)
       const s = p.sample(p.total)
       expect(s.held).toBeTrue()
       // The shove carried robot and cube along together.

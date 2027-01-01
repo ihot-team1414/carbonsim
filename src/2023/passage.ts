@@ -34,7 +34,7 @@ function velocity(p: Plan, k: Knot) {
 
 // Recheck the route as each camera frame arrives. A distant glancing
 // prediction can move by half a metre before the next steering decision.
-function stillClear(p: Plan, prior: Intent, start: Knot, view: Estimate, dt: number) {
+function stillClear(p: Plan, prior: Intent, start: Knot, view: Estimate, dt: number, slack = 0.04) {
   const j = Math.round((view.time - prior.time) / dt)
   const a = prior.knots[j]
   if (
@@ -42,7 +42,7 @@ function stillClear(p: Plan, prior: Intent, start: Knot, view: Estimate, dt: num
     !prior.knots[j + 1] ||
     abs(a.t - start.t) > 0.005 ||
     abs(a.rate - start.rate) > 0.01 ||
-    hypot(a.x - start.x, a.z - start.z) > 0.04
+    hypot(a.x - start.x, a.z - start.z) > slack
   )
     return false
   const firstX = reference(p, start.t).q[3] + start.x
@@ -62,6 +62,9 @@ function stillClear(p: Plan, prior: Intent, start: Knot, view: Estimate, dt: num
   return true
 }
 
+/** How far behind a route the wheels can be and still catch up with it. */
+export const catchUp = 0.3
+
 // Use the same station passages as the departure solver. Reserve a change
 // of passage for a substantial obstruction near a guard. Transverse
 // crossings and faster traffic driving away can use the local controller.
@@ -75,11 +78,25 @@ export function detour(
   dt: number,
   prior?: Intent,
 ): Intent | undefined {
+  const first = { ...d, t, rate }
+  const keep = (slack?: number) => prior && stillClear(p, prior, first, view, dt, slack)
+  if (keep()) return prior
+  // Wheels run a little late up a ramp. Between the guards it is too late to
+  // choose again, and turning back costs far more than catching up.
+  return search(p, first, stop, view, dt) ?? (keep(catchUp) ? prior : undefined)
+}
+
+function search(
+  p: Plan,
+  first: Knot,
+  stop: number,
+  view: Estimate,
+  dt: number,
+): Intent | undefined {
+  const { t, rate, ...d } = first
   const start = reference(p, t)
   if ((p.c.passage && p.c.passage !== 'auto') || p.req.lanes?.[start.phase.name] !== undefined)
     return
-  const first = { ...d, t, rate }
-  if (prior && stillClear(p, prior, first, view, dt)) return prior
   // A large longitudinal offset means our nominal arrival is stale.
   // Let the current correction finish before comparing its gate time.
   if (!view.tracks.length || stop - t < 0.85 || start.phase.approach || abs(d.x) > 1.5 * BUMPER)
@@ -104,7 +121,10 @@ export function detour(
     const others = (peers[i] = view.predict(view.time + i * dt))
     for (const [j, b] of others.entries()) {
       const track = view.tracks[j]
-      if (abs(b.x - station.x) > 1.35 || sign * track.vx > 1.3 || abs(track.vz) > 1.55) continue
+      // A robot parked at the next dock can close the way in from the grid as well.
+      const ahead = sign * (station.x - b.x)
+      const reach = ahead > 0 && hypot(track.vx, track.vz) < 0.3 ? 2.3 : 1.35
+      if (abs(ahead) > reach || sign * track.vx > 1.3 || abs(track.vz) > 1.55) continue
       const distance = clearance({ x: q[3], z: q[4], yaw }, b)
       if (distance >= gap) continue
       gap = distance

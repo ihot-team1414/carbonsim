@@ -196,7 +196,7 @@ export class Interception {
       if (!out || out.id !== a.held.id || (time > out.until && a.held.state !== 'feed'))
         return this.reset()
       a.passTarget = out.point
-      const ready = canFeedHome(side, b, false, SHOOTER.feedSeconds)
+      const ready = canFeedHome(side, b, false, SHOOTER.clearSeconds)
       this.action = ready ? 'Relay stolen Note' : 'Clear wing with Note'
       this.options = [{ ...out.point, label: 'Pass', chosen: true }]
       if (ready || a.held.state === 'feed') {

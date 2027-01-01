@@ -1,6 +1,6 @@
 import { Sight } from './vision'
 import { defaultLimits } from '../../shared/physics'
-import { X, sign, LENGTH, type XZ } from './field'
+import { X, sign, LENGTH, PARKS, type XZ } from './field'
 import { SHOOTER } from './notes'
 import type { Player } from './robot'
 import { ENDGAME_START, MATCH_SECONDS, type Match2024 } from './rules'
@@ -234,8 +234,8 @@ export class Cycle {
         ? 0.84
         : 1.54
     if (this.adaptive && !a.held && time >= MATCH_SECONDS - 4.15) {
-      if (x > 7.2) return drive('Return for Park', point(6.57, lane), yaw)
-      return drive('Park at Stage', point(6.17, 3.98), yaw, 3.4)
+      if (x > 7.2) return drive('Return for Park', point(6.9, lane), yaw)
+      return drive('Park at Stage', PARKS[s][0], yaw, 3.4)
     }
     if (
       crossing &&
@@ -327,7 +327,7 @@ export class Cycle {
       this.sourcing = false
     if (singleRunner && !a.held && time >= MATCH_SECONDS - 6 && b.z < 3.55) {
       if (x > 7.62) return drive('Return for Park', point(6.92, 1.16), yaw)
-      return drive('Park at Stage', point(6.17, 4.1), yaw)
+      return drive('Park at Stage', PARKS[s][0], yaw)
     }
     if (this.sourcing && !a.held && time >= ENDGAME_START - 6) {
       // After Stage protection begins use the open outside lane on both legs.
@@ -335,7 +335,7 @@ export class Cycle {
       if (b.z < 5.55) return drive('Cross for supply', point(14.32, 6.1), yaw)
       return
     }
-    const clear = canFeedHome(s, b, false, SHOOTER.feedSeconds)
+    const clear = canFeedHome(s, b, false, SHOOTER.clearSeconds)
     const scorer = others[0]
     const guarded = others
       .slice(1)

@@ -186,11 +186,38 @@ export function field(shape: Shape): Field {
   }
 }
 
+// A tube is a rectangular section revolved about Y. The closest side
+// changes at the mid-wall. Keep the ordinary cylinder on the outside,
+// including its rounded distance field beyond the outer corner.
+function tubeWall(half: number, outer: number, bore: number): Field {
+  const cylinder = taper(half, outer, outer)
+  return (x, y, z, out) => {
+    const r = sqrt(x * x + z * z)
+    if (r >= (outer + bore) / 2) return cylinder(x, y, z, out)
+    const radial = bore - r,
+      end = abs(y) - half,
+      sign = y < 0 ? -1 : 1
+    if (radial > 0 && end > 0) {
+      const distance = sqrt(radial * radial + end * end)
+      out.d = distance
+      revolve(out, x, z, r, -radial / distance, (sign * end) / distance)
+    } else {
+      out.d = max(radial, end)
+      if (radial >= end) revolve(out, x, z, r, -1, 0)
+      else revolve(out, x, z, r, 0, sign)
+    }
+  }
+}
+
 /** Distance to the nearest of several solids, all in the body's own frame. */
-export function surfaceOf(solids: readonly Solid[]): Field {
+export function surfaceOf(solids: readonly Solid[], rollerBore?: number): Field {
   const parts = solids.map(({ shape, at = [0, 0, 0], rotation = identity }) => {
     const [x, y, z, w] = conjugate(rotation)
-    return { at, x, y, z, w, plain: w === 1, sample: field(shape) }
+    const sample =
+      rollerBore !== undefined && shape.type === 'cylinder'
+        ? tubeWall(shape.halfHeight, shape.radius, rollerBore)
+        : field(shape)
+    return { at, x, y, z, w, plain: w === 1, sample }
   })
   const near: Surface = { d: 0, x: 0, y: 0, z: 0, part: 0 }
   return (px, py, pz, out) => {
