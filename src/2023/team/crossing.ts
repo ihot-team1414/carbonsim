@@ -14,7 +14,7 @@ export function stationContact(b: Base, tilts: number[]) {
 }
 
 // A conservative crossing speed for both manual and automatic commands.
-// Leave momentum, grade, traction and current-limited braking to DriveWorld.
+// Momentum, grade, traction and braking are up to the physics.
 export function stationRequest(
   cmd: Twist,
   contact: NonNullable<ReturnType<typeof stationContact>>,

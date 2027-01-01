@@ -143,7 +143,7 @@ test('AI routes and piece choices stay legal and unique on each grid', () => {
       })
     }
   }
-}, 15000)
+}, 180000)
 
 test('floor directions mirror with the station and all six forecasts target different pieces', () => {
   const { game } = practice()

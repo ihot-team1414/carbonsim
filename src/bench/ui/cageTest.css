@@ -1,0 +1,282 @@
+.bench .trialDialog:has(.cageTest) {
+  width: min(890px, calc(100% - 20px));
+}
+.trialDialog:has(.cageTest) .trialHeading {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--surface);
+}
+.cageTest {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(295px, 1fr);
+  gap: 14px 24px;
+  margin-top: 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--mist-300);
+}
+.cageTest :is(h3, button) {
+  font-size: inherit;
+  color: var(--mist-200);
+}
+.cageTest output {
+  font-size: 15px;
+  color: var(--ink);
+}
+.cageRow,
+.cageFoot,
+.cageBalance,
+.cageElevation figcaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cageRow button {
+  min-height: 34px;
+  padding: 0 6px;
+}
+.cageRow button:first-child {
+  margin-left: -6px;
+}
+.cageRow button:last-child {
+  margin-right: -6px;
+}
+.cageElevation {
+  margin: 0;
+}
+.cageElevation figcaption {
+  justify-content: flex-start;
+  gap: 14px;
+  margin-bottom: 10px;
+}
+.cageElevation span:first-child {
+  color: var(--a);
+}
+.cageElevation span:nth-child(2) {
+  color: var(--b);
+}
+.cageElevation span:nth-child(3)::before {
+  content: '';
+  display: inline-block;
+  vertical-align: -1px;
+  margin-right: 5px;
+  width: 9px;
+  height: 9px;
+  border: 1px solid var(--ink);
+  border-radius: 50%;
+  background: conic-gradient(
+    var(--ink) 25%,
+    transparent 25% 50%,
+    var(--ink) 50% 75%,
+    transparent 75%
+  );
+}
+.cageElevation span:last-child {
+  margin-left: auto;
+  color: var(--mist-400);
+}
+.cageElevation svg {
+  width: 100%;
+  background: var(--well);
+}
+.cageElevation text {
+  font: 2.35px var(--data);
+}
+.cageElevation text:first-child {
+  font: 600 2.7px var(--data);
+  letter-spacing: 0.08em;
+}
+.cageTravel {
+  padding: 12px 0 6px;
+  border-bottom: 1px solid var(--line);
+}
+.cageTravel h3 output {
+  margin-left: 6px;
+  color: var(--a);
+  font-size: 18px;
+}
+.cageTest [data-slot='slider'] {
+  height: 34px;
+  cursor: pointer;
+}
+.cageTest [data-slot='slider-range'] {
+  background: var(--a);
+}
+.cageTravel .cageRow:last-child {
+  margin-top: -6px;
+}
+.cageSetup {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0 14px;
+}
+.cageSetup .cageRow {
+  grid-column: 1 / -1;
+}
+.cageSetup label > span {
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  background: var(--raised);
+  margin-top: 4px;
+  border-radius: var(--corner);
+}
+.cageSetup input {
+  padding: 0;
+  color: var(--ink);
+  font: 16px var(--data);
+  height: 34px;
+  background: transparent;
+  appearance: textfield;
+}
+.cageSetup input::-webkit-inner-spin-button {
+  display: none;
+}
+.cageSetup input:out-of-range {
+  color: var(--caution);
+}
+.cageBalance {
+  align-items: flex-end;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 10px;
+}
+.cageBalance > div:last-child {
+  text-align: right;
+}
+.cageBalance output {
+  display: block;
+  color: var(--a);
+  font-size: 34px;
+  line-height: 40px;
+  letter-spacing: -0.04em;
+}
+.cageBalance small {
+  font: 16px var(--font);
+}
+.cageBalance > div:last-child output {
+  font-size: 21px;
+  color: var(--ink);
+  letter-spacing: -0.02em;
+}
+.cageReadings .cageRow {
+  min-height: 34px;
+  border-bottom: 1px solid var(--line);
+}
+.cageReadings .cageRow:nth-last-child(-n + 2) output {
+  color: var(--b);
+}
+.cagePeaks > .cageRow {
+  margin: 14px 0 8px;
+}
+.cagePeak {
+  width: 100%;
+  padding: 8px 12px;
+  background: var(--raised);
+  text-align: left;
+  margin-top: 3px;
+  font-variant-numeric: tabular-nums;
+}
+.cagePeak span {
+  width: 105px;
+  color: var(--mist-300);
+  font-weight: 400;
+}
+.cagePeak b {
+  display: block;
+  color: var(--ink);
+  font: 16px var(--data);
+}
+.cagePeak > svg:first-of-type {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  margin: 0 8px;
+  overflow: visible;
+  fill: none;
+  stroke: var(--b);
+  stroke-width: 1.5;
+}
+.cagePeak path[vector-effect] {
+  stroke: var(--ink);
+}
+.cagePeak[aria-pressed='true'] {
+  box-shadow: inset 2px 0 var(--b);
+}
+.cageFoot {
+  grid-column: 1 / -1;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  gap: 24px;
+}
+.cageFoot button {
+  background: var(--raised);
+  min-height: 38px;
+  padding: 0 14px;
+}
+@media (min-width: 751px) and (max-height: 780px) {
+  .bench .trialDialog:has(.cageTest) {
+    width: min(820px, calc(100% - 20px));
+    padding: 12px 20px;
+  }
+  .cageTest {
+    margin-top: 6px;
+    padding-top: 10px;
+    row-gap: 6px;
+  }
+  .cageFoot {
+    padding-top: 8px;
+  }
+}
+@media (max-width: 750px) {
+  .bench .trialDialog:has(.cageTest) {
+    width: min(540px, calc(100% - 20px));
+  }
+  .cageTest {
+    grid-template-columns: minmax(0, 1fr);
+    padding-top: 12px;
+    margin-top: 6px;
+  }
+  .cageBalance {
+    border-top: 1px solid var(--line);
+    padding-top: 12px;
+  }
+  .cageFoot {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+}
+@media (max-width: 440px) {
+  .cageTest {
+    font-size: 12px;
+  }
+  .cageElevation text {
+    font-size: 2.75px;
+  }
+  .cageElevation figcaption,
+  .cageSetup {
+    column-gap: 8px;
+  }
+  .cagePeak {
+    padding-inline: 8px;
+  }
+}
+@media (max-width: 355px) {
+  .cageElevation figcaption {
+    display: grid;
+    grid-template-columns: auto auto;
+    gap: 3px 0;
+  }
+  .cageElevation span:nth-child(2) {
+    text-align: right;
+  }
+  .cageBalance output {
+    font-size: 29px;
+  }
+  .cageBalance > div:last-child output {
+    font-size: 18px;
+  }
+}

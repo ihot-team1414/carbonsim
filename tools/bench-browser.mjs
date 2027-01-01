@@ -44,9 +44,15 @@ try {
   const read = () => page.evaluate(() => window.bench.display.read())
   const title = async () => (await read()).verdict.title
   const verdict = (text) =>
-    page.waitForFunction((t) => window.bench.display.read().verdict.title === t, text, {
-      timeout: 20000,
-    })
+    page
+      .waitForFunction((t) => window.bench.display.read().verdict.title === t, text, {
+        timeout: 20000,
+      })
+      .catch(async (e) => {
+        throw new Error('Expected ' + text + ', got ' + JSON.stringify((await read()).verdict), {
+          cause: e,
+        })
+      })
   const ready = (page) => page.waitForFunction(() => window.bench, null, { timeout: 60000 })
   const hold = async (key, ms) => {
     await page.keyboard.down(key)
@@ -86,7 +92,7 @@ try {
   await page.keyboard.press('KeyF')
   await driveUntil(() => window.bench.display.read().verdict.title === 'Under the robot')
   const { verdict: over } = await read()
-  assert.match(over.reason, /clears the Note by 11 mm/)
+  assert.match(over.reason, /clears the Note by 1[01] mm/)
   assert.match(over.reason, /nearest wheel, .+, passed \d+ mm above it/)
   await page.keyboard.press('Space')
   await shot('2-carbon-over-note')
@@ -111,7 +117,8 @@ try {
   const { time } = await read()
   await page.keyboard.press('ArrowRight')
   await page.waitForTimeout(150)
-  assert(Math.abs((await read()).time - time - 1 / 120) < 1e-6)
+  const last = await read()
+  assert(Math.abs(last.time - time - 1 / 120) < 1e-6)
   const slider = page.getByRole('slider', { name: 'Time' })
   await slider.focus()
   await page.evaluate(() => window.bench.seek(0.1))
@@ -126,7 +133,7 @@ try {
   await verdict('Held')
   await page.waitForFunction(() => !window.bench.config.read().playing)
   const again = await read()
-  assert.equal(again.facts.hold, held.facts.hold)
+  assert.equal(again.facts.hold, last.facts.hold)
 
   // Push it out again.
   await page.getByRole('button', { name: 'Play', exact: true }).click()
@@ -175,13 +182,13 @@ try {
   await page.waitForFunction(() => !window.bench.config.read().busy)
   await driveUntil(() => {
     const { sim } = window.bench
-    return sim.pieces[0].position[0] - sim.chassis.x < 1.06
+    return sim.pieces[0].position[0] - sim.chassis.x < 1.4
   })
   await page.waitForTimeout(500)
   await page.keyboard.down('ShiftLeft')
   await driveUntil(() => {
     const { sim } = window.bench
-    return sim.pieces[0].position[0] - sim.chassis.x < 0.86
+    return sim.pieces[0].position[0] - sim.chassis.x < 0.88
   })
   await page.keyboard.up('ShiftLeft')
   await page.keyboard.press('KeyF')
@@ -202,14 +209,34 @@ try {
   await editor.getByRole('spinbutton', { name: /^Diameter/ }).press('Enter')
   await editor.getByRole('spinbutton', { name: /^Mass/ }).fill('1000')
   await editor.getByRole('spinbutton', { name: /^Mass/ }).press('Enter')
-  await page.waitForFunction(
-    () => Math.abs(window.bench.display.read().facts?.weight - 9.80665) < 0.01,
+  // The editor specifies a design. Typical stock has up to 2% mass variation.
+  await page.waitForFunction(() => {
+    const { config, display } = window.bench
+    const { specimen } = display.read()
+    return config.read().piece.draft.mass === 1000 && Math.abs(specimen?.mass - 1) <= 0.02
+  })
+  const sample = await read()
+  assert(Math.abs(sample.facts.weight - 9.80665 * sample.specimen.mass) < 0.001)
+  assert(Math.abs(sample.specimen.size - 0.24) <= 0.00121)
+  assert.match(
+    await page.innerText('.specimen summary'),
+    new RegExp(Math.round(sample.specimen.mass * 1000) + ' g'),
   )
-  assert.match(await page.innerText('.numbers'), /piece weighs\s+9\.8 N/)
   await page.keyboard.press('KeyH')
   await page.waitForTimeout(700)
   await shot('7-new-piece')
   await editor.getByRole('button', { name: 'Close the editor' }).click()
+  await page.getByRole('button', { name: 'Trials', exact: true }).click()
+  const mode = page.getByLabel('Sample mode')
+  assert.equal(await mode.inputValue(), 'typical')
+  await mode.selectOption('nominal')
+  await page.getByRole('button', { name: 'Apply', exact: true }).click()
+  await page.waitForFunction(() => {
+    const { specimen } = window.bench.display.read()
+    return specimen?.mass === 1 && specimen.size === 0.24
+  })
+  assert(Math.abs((await read()).facts.weight - 9.80665) < 0.001)
+  assert.match(await page.innerText('.numbers'), /piece weighs\s+9\.8 N/)
 
   // A robot from this computer. First a mistake, then the real files.
   const folder = join(tmpdir(), 'bench-check')
@@ -263,7 +290,7 @@ try {
   await ready(guest)
   await guest.click('[aria-label="Save and share"]')
   await guest.setInputFiles('[data-load=setup]', saved)
-  await guest.getByText(/^Opened/).waitFor()
+  await guest.locator('[data-load=setup]').waitFor({ state: 'detached' })
   assert.deepEqual(await shared(), ['local-2910', 'shapes', 'My piece 1', 1000])
   await guest.goto(site + 'bench/#s=broken')
   await guest.reload()

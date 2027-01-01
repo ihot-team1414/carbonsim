@@ -1,0 +1,150 @@
+.flightHeader label {
+  width: 54%;
+}
+.flightPaths {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 1.5px #000a);
+}
+.flightPaths :is(circle, path, polyline) {
+  fill: none;
+  stroke: var(--series);
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.flightPaths polyline.later {
+  stroke-dasharray: 4 5;
+  opacity: 0.8;
+}
+.flightPaths rect {
+  fill: var(--series);
+}
+.flightPaths text {
+  fill: #101217;
+  font: 600 12px var(--data);
+  text-anchor: middle;
+}
+.flightReadout :is(.flightTitle, footer),
+.flightImpulse {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.flightTitle b {
+  margin-right: auto;
+  font-size: 19px;
+  letter-spacing: -0.035em;
+}
+.flightTitle button {
+  width: 28px;
+  height: 28px;
+}
+.flightTitle output,
+.flightImpulse,
+.flightReadout footer {
+  font-size: 13px;
+  color: var(--mist-200);
+}
+.flightImpulse {
+  justify-content: space-between;
+  margin: 6px 0 5px;
+}
+.flightImpulse output {
+  font-size: 17px;
+  color: var(--ink);
+}
+.flightReadout footer {
+  font-size: 12px;
+  margin-top: 10px;
+}
+.flightReadout footer button {
+  font-size: 12px;
+  margin-left: auto;
+}
+.flightReadout footer span::before {
+  content: '';
+  display: inline-block;
+  width: 16px;
+  margin-right: 5px;
+  vertical-align: middle;
+  border-top: 2px solid;
+}
+.flightReadout footer span + span::before {
+  border-top-style: dashed;
+}
+.flightReadout .flightRows :is(th, td) {
+  white-space: nowrap;
+  font-size: 12px;
+  padding: 5px 1px;
+}
+.flightRows table {
+  width: 100%;
+  border-collapse: collapse;
+  font: 13px/1.4 var(--data);
+  font-variant-numeric: tabular-nums;
+}
+.flightRows td,
+.flightRows th {
+  padding: 7px 2px;
+  text-align: right;
+  border-bottom: 1px solid var(--line);
+}
+.flightRows th {
+  font: 13px var(--font);
+  color: var(--mist-200);
+}
+.flightRows th:first-child {
+  text-align: left;
+}
+.flightRows tbody th {
+  color: var(--series);
+}
+.flightRows tbody th::before {
+  content: '';
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  margin-right: 6px;
+  background: currentColor;
+}
+.flightRows + p {
+  margin-top: 12px;
+}
+@media (max-width: 800px) {
+  .flightImpulse {
+    margin: 0 0 2px;
+  }
+  .flightReadout footer {
+    margin-top: 6px;
+  }
+  .flightReadout .flightRows :is(th, td) {
+    padding-block: 3px;
+  }
+}
+@media (max-height: 740px) and (max-width: 800px) {
+  .flightReadout footer:not(:has(button)) {
+    display: none;
+  }
+  .flightReadout .flightRows :is(th, td) {
+    padding-block: 1px;
+  }
+}
+@media (max-width: 480px) {
+  .flightHeader {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .flightHeader label {
+    width: 100%;
+  }
+  .flightRows table,
+  .flightRows th {
+    font-size: 12px;
+  }
+}

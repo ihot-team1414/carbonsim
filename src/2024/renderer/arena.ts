@@ -3,7 +3,10 @@ import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { box, mesh, group, physical, shadow } from '../../../shared/view'
 import { foam } from '../../../shared/view/cloth'
-import { ChassisSway } from '../../../shared/view/sway'
+import { bindMesh } from '../../../shared/physics/rigid'
+import { placeSolid } from '../../../shared/view/shapes'
+import { note } from '../pieces'
+import { encore } from '../robots/encore'
 import {
   AMPS,
   LENGTH,
@@ -23,7 +26,7 @@ import {
   type Alliance,
   type XZ,
 } from '../field'
-import { lift, type Frame } from '../replay'
+import type { Frame } from '../replay'
 import { robot2024 as cad } from '../calibration'
 import { markingsFor, ampDepth, ampLength, podiumWidth } from '../zones'
 type Match2024 = Frame['match']
@@ -38,11 +41,48 @@ const orange = foam(physical(0xf54e02, 0, 0.88, { emissive: 0x1d0400 }))
 const ring = new T.TorusGeometry(NOTE_RADIUS - NOTE_HEIGHT / 2, NOTE_HEIGHT / 2, 16, 80).rotateX(
   -Math.PI / 2,
 )
+const rest = {
+  points: ring.attributes.position.array as Float32Array,
+  normals: ring.attributes.normal.array as Float32Array,
+}
+let follow: ReturnType<typeof bindMesh> | undefined
 export function createNote(parent: T.Scene) {
   const g = group(parent)
-  mesh(g, ring, orange).layers.enable(1)
+  const foam = mesh(g, ring, orange)
+  foam.layers.enable(1)
   const shade = shadow(parent, 0.44, 0.44, 0.7, 0.006)
-  return { g, shade }
+  let own: T.BufferGeometry | undefined, drawn: readonly number[] | undefined
+  return {
+    g,
+    shade,
+    /** Fold the foam as the engine has it. */
+    bend(shape: readonly number[] | undefined) {
+      if (shape === drawn) return
+      drawn = shape
+      if (!shape || shape.every((v) => Math.abs(v) < 0.002)) {
+        foam.geometry = ring
+        return
+      }
+      own ??= ring.clone()
+      follow ??= bindMesh(note, rest.points, rest.normals)
+      const { position, normal } = own.attributes
+      follow(shape, position.array as Float32Array, normal.array as Float32Array)
+      position.needsUpdate = normal.needsUpdate = true
+      own.computeBoundingSphere()
+      foam.geometry = own
+    },
+  }
+}
+/** Parts of the hook as the engine has them, in the frame of its link. */
+export function hookParts(parent: T.Group, material: T.Material, claws = false) {
+  for (const part of encore.colliders) {
+    if (part.link !== 'hook' || part.shape.type !== 'box') continue
+    const { half } = part.shape
+    // Encore's mesh has the plates and the bar, but not the claws.
+    if (claws && half[2] !== 0.01) continue
+    const geometry = new T.BoxGeometry(2 * half[0], 2 * half[1], 2 * half[2])
+    placeSolid(mesh(parent, geometry, material), part)
+  }
 }
 
 function batch(g: T.Group) {
@@ -279,12 +319,18 @@ export function createArena(scene: T.Scene) {
   }
 }
 
+const fromPivot = ([x, y, z]: readonly number[]): [number, number, number] => [
+  x - cad.shooterPivot[0],
+  y - cad.shooterPivot[1],
+  z,
+]
 export function createTraffic(scene: T.Scene) {
   const roster = ['P1', 'P2', 'R1', 'R2', 'R3'].map((team) => ({
     team,
     alliance: 'blue' as Alliance,
   }))
-  const arms: T.Group[] = []
+  const arms: T.Group[] = [],
+    hooks: T.Group[] = []
   const models = practiceTraffic(
     scene,
     roster,
@@ -337,8 +383,12 @@ export function createTraffic(scene: T.Scene) {
       )
     },
   )
+  for (const arm of arms) {
+    const hook = group(arm, ...fromPivot(cad.hookPivot))
+    hookParts(hook, steel)
+    hooks.push(hook)
+  }
   let side: Alliance | undefined
-  const sway = roster.map(() => new ChassisSway())
   return {
     roster,
     update(g: Frame) {
@@ -351,13 +401,11 @@ export function createTraffic(scene: T.Scene) {
       if (g.traffic) {
         models.update(g.peers)
         models.group.children.forEach((robot, i) => {
-          const up = lift(g, g.peers[i])
-          const { pitch, roll } = sway[i].update(g.time, g.peers[i])
-          const grounded = 1 - Math.min(1, up * 4)
-          robot.position.y = up * 0.26
-          robot.rotation.x += roll * grounded
-          robot.rotation.z += pitch * grounded
-          arms[i].rotation.z = cad.pitch - g.peerPlayers[i].pitch
+          const { pose, pitch, hook } = g.peerPlayers[i]
+          robot.position.set(...pose.position)
+          robot.quaternion.set(...pose.rotation)
+          arms[i].rotation.z = cad.pitch - pitch
+          hooks[i].rotation.z = -hook
         })
       }
     },

@@ -82,7 +82,8 @@ function spread(values: number[]) {
   return values[values.length - 1 - trim] - values[trim]
 }
 
-function checkDrive(line: Line, a: Pose, b: Pose) {
+/** A line over the charge station brakes for the ramp, so it may be slower on the way. */
+function checkDrive(line: Line, a: Pose, b: Pose, slowest = 2.65) {
   const n = Math.ceil(line.minTime / 0.006)
   const dt = line.minTime / n
   let prev = line.interpolate(0),
@@ -110,7 +111,7 @@ function checkDrive(line: Line, a: Pose, b: Pose) {
   expect(line.speed(0) + line.speed(1)).toBeLessThan(1e-8)
   expect(peak).toBeGreaterThan(4.3)
   expect(peak).toBeLessThan(DRIVE_SPEED)
-  expect(crossing).toBeGreaterThan(2.65)
+  expect(crossing).toBeGreaterThan(slowest)
   expect(acceleration).toBeLessThan(DRIVE_ACCEL)
 }
 
@@ -160,26 +161,31 @@ for (const [label, a, b, straight, alternative] of [
     expect(total / lines.length).toBeLessThan(calibration.minTime * 1.025)
     if (alternative) {
       const z = lines.map((p) => cross(p, stations[0].x))
-      expect(z.filter((v) => Math.abs(v) < 0.8).length).toBeGreaterThan(3)
-      expect(
-        z.filter((v) => (alternative === 'clear' ? v > 1.8 : v < -1.8)).length,
-      ).toBeGreaterThan(3)
+      // The ramps are taken slowly, or the robot leaves the deck in the air. That costs
+      // more than any seeded line may lose, so they all go round the station.
+      expect(z.every((v) => (alternative === 'clear' ? v > 1.8 : v < -1.8))).toBeTrue()
+      const over = lanePath(a, b, straight, 4)!
+      expect(over.minTime).toBeGreaterThan(calibration.minTime * 1.05)
     }
   })
 }
 
-test('a diagonal return from a short throw can use a faster crossing', () => {
+test('a diagonal return from a short throw goes round the station, which is quicker', () => {
   const c = { ...defaults, seed: 27, piece: 'cube', toss: true } as const
   const base = { x: GRID - BUMPER - 0.064 * draw(c.seed, 4) ** 2, z: laneZ(-1, 0), yaw: 0 }
   const { x, z } = intercept(c.seed, base, offset(c))
   const pickup = folded(x, z)
   const grid = folded(base.x, base.z)
   const line = lanePath(pickup, grid, false, 0, (c.seed ^ 0x381ac747) >>> 0)!
-  checkDrive(line, pickup, grid)
+  // It turns in round the end of the station.
+  checkDrive(line, pickup, grid, 2.4)
   const carpet = lanePath(pickup, grid)!
-  expect(cross(carpet, stations[0].x)).toBeLessThan(-1.8)
-  expect(Math.abs(cross(line, stations[0].x))).toBeLessThan(0.8)
-  expect(line.minTime).toBeLessThan(carpet.minTime)
+  for (const l of [carpet, line]) expect(Math.abs(cross(l, stations[0].x))).toBeGreaterThan(1.8)
+  expect(line.minTime).toBeLessThan(carpet.minTime * 1.05)
+  const over = lanePath(pickup, grid, false, 4)!
+  checkDrive(over, pickup, grid, 2)
+  expect(Math.abs(cross(over, stations[0].x))).toBeLessThan(0.8)
+  expect(over.minTime).toBeGreaterThan(carpet.minTime * 1.05)
 })
 
 test('an explicit passage keeps its side while turn-in and approach vary within it', () => {
@@ -194,7 +200,7 @@ test('an explicit passage keeps its side while turn-in and approach vary within 
       if (lane === 2) expect(z).toBeLessThan(-1.8)
       if (lane === 3) expect(z).toBeGreaterThan(1.8)
       if (lane === 4) expect(Math.abs(z)).toBeLessThan(0.8)
-      checkDrive(line, chute, end)
+      checkDrive(line, chute, end, lane === 4 ? 2.3 : undefined)
     }
     const entry = lines.map((p) => Math.atan(cross(p, -3) - cross(p, -4)))
     const turn = lines.map(
@@ -287,7 +293,10 @@ test('a passing bend cannot clip a divider corner between traffic samples', () =
       // Keep the planned bend's entire turning envelope. The measured
       // drive can turn past a guard tip with the arm and load tucked.
       const clear =
-        p === picked ? fieldClear(s.q[3], s.q[4], extent(s.yaw)) : routeClear(s, p.c.piece)
+        p === picked
+          ? fieldClear(s.q[3], s.q[4], extent(s.yaw))
+          : // The foam gives a little where the robot leans on something.
+            routeClear(s, p.c.piece, 0.025)
       if (!clear) throw Error('Guard at ' + i + ' ms')
     }
   }

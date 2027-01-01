@@ -18,14 +18,14 @@ import {
   robotMaterials,
   loadAssembly,
 } from '../../../shared/view'
-import { createArena, createNote, createTraffic } from './arena'
+import { createArena, createNote, createTraffic, hookParts } from './arena'
 import { photos } from './photos'
 import { robot2024 as cad } from '../calibration'
 import type { Aim } from '../game'
-import { lift, type Frame } from '../replay'
+import type { Frame } from '../replay'
 import { LENGTH, WIDTH, SPEAKERS, sign } from '../field'
-import { release, drawnPose, SHOOTER } from '../notes'
-import { ChassisSway } from '../../../shared/view/sway'
+import { fly, leaving, SHOOTER } from '../notes'
+import { encore } from '../robots/encore'
 
 const { sin, cos, PI, max, min, abs, hypot } = Math
 const vec = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z)
@@ -80,6 +80,7 @@ export async function assembleRobot(parent: T.Object3D, meshURL: string) {
     part.name = body + ' · ' + surface
     if (surface === 'deck') deck = part as T.Mesh<T.BufferGeometry, T.MeshStandardMaterial>
   }
+  hookParts(hooks, mats.steel, true)
   addMotors(root, 'base')
   addMotors(shooter, 'shooter')
   electronics(root)
@@ -117,8 +118,15 @@ async function createRobot(
     ? createReflections(LENGTH / 2, WIDTH / 2, renderer, scene, root, deck, [], 0.38)
     : undefined
   if (!reflect) arenaProbe(LENGTH / 2, WIDTH / 2, renderer, scene, root, [])
+  // The model's rollers, by the shafts that turn them.
+  const shafts = [
+    'front lower',
+    'flywheel rear lower',
+    'flywheel front lower',
+    'flywheel rear upper',
+    'flywheel front upper',
+  ].map((id) => encore.rollers.findIndex((r) => r.id === id))
   let last = 0
-  const sway = new ChassisSway()
   return {
     root,
     reflect,
@@ -126,22 +134,20 @@ async function createRobot(
     shooter,
     cloth,
     update(g: Frame) {
-      const b = g.robot
-      root.position.set(b.x, g.climb * 0.26, b.z)
-      const { pitch, roll } = sway.update(g.time, b)
-      const grounded = 1 - min(1, g.climb * 4)
-      root.rotation.set(roll * grounded, -b.yaw, pitch * grounded, 'YZX')
+      const { pose, pitch, hook, treads } = g.home.lead
+      root.position.set(...pose.position)
+      root.quaternion.set(...pose.rotation)
       cloth.color.set(g.side === 'blue' ? 0x10379a : 0xb01424)
       cloth.sheenColor.set(g.side === 'blue' ? 0x708ddd : 0xff7892)
-      carriage.rotation.z = cad.pitch - g.pitch
+      carriage.rotation.z = cad.pitch - pitch
       pinion.rotation.z = 8 * carriage.rotation.z
-      hooks.rotation.z = -1.3 * g.climb
+      hooks.rotation.z = -hook
       if (g.time < last) rollers.forEach((r) => (r.rotation.z = 0))
       const dt = max(0, g.time - last)
-      rollers.forEach(
-        (o, i) =>
-          (o.rotation.z += dt * (i ? ((i < 3 ? 1 : -1) * g.speed) / 0.0254 : -g.intake * 41)),
-      )
+      rollers.forEach((o, i) => {
+        const { inward, radius } = encore.rollers[shafts[i]]
+        o.rotation.z += (inward * treads[shafts[i]] * dt) / radius
+      })
       last = g.time
     },
   }
@@ -334,32 +340,26 @@ export async function createScene(host: HTMLElement) {
         trails.push(entry)
       }
       entry.id = note.id
-      const point = vec(note.x, note.y + note.lift * 0.26, note.z)
+      const point = vec(note.x, note.y, note.z)
       if (entry.history.at(-1)?.t !== g.time) entry.history.push({ t: g.time, point, cargo: true })
     }
     for (const { tube, history } of trails) tube.show(layers.trace ? history : [], g.time, false)
     const points: Knot[] = []
     if (layers.trace && g.held && g.speed > 2) {
-      const shot = { ...g.held }
-      release(shot, b, g.pitch, g.speed)
+      // Where the robot expects its Note to go, not where it will.
+      const shot = leaving(b, g.pitch, g.speed)
+      const dt = g.solution.time / 36
       for (let i = 0; i <= 36; i++) {
-        const t = (g.solution.time * i) / 36
-        points.push({
-          point: vec(
-            shot.x + t * shot.vx,
-            shot.y + t * shot.vy - 4.903325 * t * t,
-            shot.z + t * shot.vz,
-          ),
-          t,
-          cargo: true,
-        })
+        points.push({ point: vec(shot.x, shot.y, shot.z), t: i * dt, cargo: true })
+        fly(shot, dt)
       }
     }
     arc.show(points, 0, true)
   }
   await prepare()
   const draw = (g: Frame, seconds: number, goal: Aim) => {
-    const b = g.peers[Number(watching)] ?? g.robot,
+    const watched = g.peerPlayers[Number(watching)] ?? g.home.lead
+    const b = watched.body,
       s = sign(g.side)
     const elapsed = previousTime < 0 ? 0 : max(0, g.time - previousTime)
     if (g.time !== previousTime || snap) {
@@ -373,23 +373,22 @@ export async function createScene(host: HTMLElement) {
       const visible = g.notes
       while (notes.length < visible.length) notes.push(createNote(scene))
       emitter = undefined
-      notes.forEach(({ g: obj, shade }, i) => {
+      notes.forEach(({ g: obj, shade, bend }, i) => {
         const n = visible[i]
         shade.visible = obj.visible = !!n
         if (!n) return
         if (n === g.held) emitter = obj
-        const drawn = drawnPose(n)
-        obj.position.set(drawn.x, drawn.y + n.lift * 0.26, drawn.z)
-        obj.rotation.set(0, -n.yaw, drawn.pitch, 'YZX')
-        obj.rotateY(n.spin)
-        shade.position.set(drawn.x, 0.007, drawn.z)
+        obj.position.set(n.x, n.y, n.z)
+        obj.quaternion.set(...n.rotation)
+        bend(n.bend)
+        shade.position.set(n.x, 0.007, n.z)
         shade.scale.setScalar(1 / (1 + n.y * 2))
       })
     }
     if (!station.locked && (view !== 'Orbit' || camera.position.lengthSq() < 0.001)) {
       const portrait = max(1, 1.24 / aspect)
       const moving = g.time > 0.02 || b !== g.robot
-      target.set(b.x, 0.32 + lift(g, b) * 0.26, b.z)
+      target.set(b.x, 0.32 + watched.pose.position[1], b.z)
       if (watching === 'roam') {
         const shot = tour.sample(elapsed, aspect)
         target.set(shot.x, 0.46, shot.z)

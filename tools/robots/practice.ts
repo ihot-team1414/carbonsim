@@ -251,7 +251,7 @@ function merit(spec: RobotSpec, job: Job, kind: Kind, drill: Drill, seeds: numbe
   for (const seed of seeds) {
     const r = run(spec, job, kind, seed, drill, free)
     if (r.why === 'no preload') {
-      r.world.free()
+      r.sim.free()
       continue
     }
     tries++
@@ -269,8 +269,8 @@ function merit(spec: RobotSpec, job: Job, kind: Kind, drill: Drill, seeds: numbe
       sum +=
         ({ scraped: 0.5, 'lost on the way': 0.4, crooked: 0.45, jammed: 0.15 }[r.why!] ?? 0) +
         0.3 * max(0, 1 - (r.near ?? 1) / 0.35)
-    sum -= min(0.4, 1.5 * (r.scraped ?? 0)) + min(0.2, r.nudged ?? 0)
-    r.world.free()
+    sum -= min(0.4, 0.003 * (r.scraped ?? 0)) + min(0.2, r.nudged ?? 0)
+    r.sim.free()
   }
   // The same place every time is worth more than a deep one.
   let spread = 0
@@ -696,7 +696,7 @@ function upClose(spec: RobotSpec, row: Row, kind: Kind, drill: Drill) {
     for (let seed = 701; seed < 701 + count; seed++) {
       const r = score(spec, row, kind, seed, t, undefined, play, room, true)
       if (r.ok) good++
-      r.world.free()
+      r.sim.free()
     }
     return good / count
   }

@@ -40,6 +40,11 @@ export function* decodeAssembly(bytes: ArrayBuffer) {
 
 // A standalone HTML build supplies the same gzip stream inline.
 export async function loadAssembly(url: string, inline?: string) {
+  if (!inline && typeof document !== 'undefined') {
+    const embedded = document.getElementById(url)
+    if (embedded instanceof HTMLScriptElement && embedded.type === 'application/octet-stream')
+      inline = embedded.textContent ?? undefined
+  }
   const response = inline
     ? new Response(Uint8Array.from(atob(inline), (c) => c.charCodeAt(0)))
     : await fetch(url)

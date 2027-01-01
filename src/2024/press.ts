@@ -1,8 +1,9 @@
+import { bumperGive } from './calibration'
 import { guardProfiles, type Variant } from './strategy'
 import { Motion, Sight } from './vision'
 import { draw } from '../../shared/sim'
 import { defaultLimits, FieldContacts } from '../../shared/physics'
-import { FIELD, LENGTH, SPEAKERS, STAGES, X, sign, type XZ } from './field'
+import { FIELD, LENGTH, PARKS, SPEAKERS, STAGES, X, sign, type XZ } from './field'
 import { AUTO_SECONDS, ENDGAME_START, MATCH_SECONDS } from './rules'
 import { opponent, markingsFor, pocket, protectedContact } from './zones'
 import type { DecisionPoint } from './types'
@@ -66,7 +67,7 @@ export class PinRelease {
         const theta = (i * Math.PI) / 12
         const goal = { x: origin.x + 2.42 * Math.cos(theta), z: origin.z + 2.42 * Math.sin(theta) }
         if (railOnly && goal.z < 6.16) continue
-        if (!walls.clearExit(b, goal.x, goal.z, b.half)) continue
+        if (!walls.clearExit(b, goal.x, goal.z, b.half - bumperGive)) continue
         if (pocket(opponent(player.side), { ...goal, yaw: 0, half: b.half * Math.SQRT2 })) continue
         const room = min(4, ...enemies.map((p) => dist(p, goal)))
         const sourceRisk = railOnly && X(player.side, goal.x) < 4.35
@@ -113,7 +114,7 @@ export class PinRelease {
             : { x: origin.x + 2.58 * Math.cos(t), z: origin.z + 2.58 * Math.sin(t) }
         if (railOnly && (goal.z < 6.16 || X(player.side, goal.x) < 3.55)) continue
         if (
-          !walls.clearExit(b, goal.x, goal.z, b.half) ||
+          !walls.clearExit(b, goal.x, goal.z, b.half - bumperGive) ||
           visible.some((p) => p && dist(p, goal) < 1.58) ||
           pocket(opponent(player.side), { ...goal, yaw: 0, half: b.half * Math.SQRT2 })
         )
@@ -241,13 +242,14 @@ export class SupplyDefense {
       )
     }
     if (time >= supplyExit) {
-      if (b.z > 4.47 && b.z < 6.05 && x > 6.2) return drive('Park at Stage', point(6.68, 4.1), 3.8)
-      if (b.z > 5.01 && x > 5.08) return drive('Park at Stage', point(4.58, 6.49), 3.8)
-      if (b.z > 4.47) return drive('Park at Stage', point(4.64, 4.09), 3.5)
+      const spot = PARKS[side][b.z > 4.1 ? 1 : 0]
+      // Around the outside of the foot first.
+      if (x < 6.15 || abs(b.z - spot.z) > 1.3)
+        return drive('Park at Stage', point(7, spot.z + (b.z > 4.1 ? 0.35 : -0.35)), 3.8)
       // A scorer coming around the outside post needs this entire gap.
       // Let it enter first, then come back to overlap the Stage tape.
-      if (time < MATCH_SECONDS - 1.55) return drive('Clear climb lane', point(7.63, 4.1), 3)
-      return drive('Park at Stage', point(6.17, 4.1), 3)
+      if (time < MATCH_SECONDS - 1.55) return drive('Clear climb lane', point(7.63, spot.z), 3)
+      return drive('Park at Stage', spot, 3)
     }
     const passers = this.tracks.flatMap((motion, i) => {
       const seen = motion.sample(centers[i], frameTime)

@@ -724,6 +724,8 @@ async function start() {
   const startMatch = (next: Game2024, loop = false) => {
     previous = loop ? current : undefined
     review = undefined
+    // Recordings keep their own copies, so the old world can go.
+    if (game !== next) game.dispose()
     game = next
     amplify = false
     releaseKeys()
@@ -930,7 +932,10 @@ async function start() {
         amplify,
         climb: held('C') || gamepad.down(1),
       }
+      // Play on slower rather than hold up the picture. A faster speed may take longer.
+      const deadline = now + (rate > 1 ? 30 : 14)
       for (let remaining = dt * rate; remaining > 1e-9; remaining -= interval) {
+        if (performance.now() > deadline) break
         const before = game.time
         game.step(Math.min(interval, remaining), command)
         if (game.time > before) {

@@ -3,9 +3,10 @@ import { recoveryAction } from './load'
 import { roster } from './performance'
 import { LineupCall, Radio, Channel } from './radio'
 import { CyclingPair } from './pair'
-import { stop, type Body } from '../../shared/physics'
+import type { Body } from '../../shared/physics'
+import type { Simulation } from '../../shared/physics/rigid'
 import { tracker } from './vision'
-import { draw, STEP_SECONDS as dt } from '../../shared/sim'
+import { draw } from '../../shared/sim'
 import { isStrategy, trained, roleFor, type Strategy, type Policy } from './strategy'
 import { Auto2024 } from './auto'
 import { DefensePlay, Passer } from './traffic'
@@ -13,7 +14,6 @@ import { Player } from './robot'
 import {
   SPEAKERS,
   SOURCES,
-  STAGES,
   LENGTH,
   NOTE_RADIUS,
   inFeedLane,
@@ -21,18 +21,18 @@ import {
   type Alliance,
   type XZ,
 } from './field'
-import { approachingSource, sourceNote, stagingArea, stagingSpots } from './notes'
+import { approachingSource, sourceGap, stagingArea, stagingSpots, type Stock } from './notes'
 import { fieldZone } from './zones'
 import { AUTO_SECONDS, ENDGAME_START, Match2024 } from './rules'
 import type { Role, Launch, Note, Defense, Rotation, Comms, PassPolicy, PassVision } from './types'
 
 // Selected by tools/2024/selfPlay.ts. Both alliances use these bounds.
 export const defaultRotation: Rotation = { start: 25, finish: 95 }
-const { hypot, min } = Math
+const { hypot } = Math
 const dist = (a: XZ, b: XZ) => hypot(a.x - b.x, a.z - b.z)
 
 // Each side owns one clock, scoring ledger, Source and set of pilots.
-// Game2024 is the sole owner of the six-body world and loose Notes.
+// Game2024 is the sole owner of the six-robot world and loose Notes.
 export class Alliance2024 {
   readonly match: Match2024
   readonly players: Player[]
@@ -89,7 +89,7 @@ export class Alliance2024 {
     if (!scorer.held || scorer.target !== 'speaker') return
     if (scorer.command.aim && this.lastAim.get(scorer) !== this.time) {
       this.lastAim.set(scorer, this.time)
-      this.aimContact += dt
+      this.aimContact += this.sim.world.dt
     }
     // A missed Note can be picked up and fed again. Each stroke counts
     // once even if contact breaks and resumes during the same stroke.
@@ -107,12 +107,20 @@ export class Alliance2024 {
   private nextMouth = 0
   private returns: number[] = []
   private restock = 0
+  /** Seconds that robots have spent next to a Note by our Source, by Note. */
+  private tried = new Map<number, number>()
+  /** The Note that our player let go of last. */
+  private dropped?: Note
+  private waiting?: { feeder: string; until: number }
   private spots
   private reserved = 0
   private manualClimb = false
   steals = 0
   readonly takeaways = [0, 0, 0]
-  climb = 0
+  /** How far up the chain its climber has pulled itself, 0 to 1. */
+  get climb() {
+    return this.climber.climber.height
+  }
   autoAmplify = true
   shift?: Rotation
   // Same pilots on both sides. Scale repeatable choices, never sensor or shot error.
@@ -180,7 +188,7 @@ export class Alliance2024 {
       this.lead.command.aim &&
       this.lead.command.target === 'pass'
     ) {
-      const { x, z } = this.lead.passTarget
+      const { x, z } = this.lead.passMark
       return [
         { x, z, label: 'Pass', chosen: true },
         { ...chosen, chosen: false },
@@ -198,7 +206,8 @@ export class Alliance2024 {
     private traffic: boolean,
     public tactic: Defense,
     private readonly away: boolean,
-    notes: Note[],
+    private readonly sim: Simulation,
+    private readonly stock: Stock,
     readonly rotation: Rotation = defaultRotation,
     public policy: Policy | undefined = isStrategy(tactic) ? trained[tactic] : undefined,
     readonly perfect = false,
@@ -226,7 +235,8 @@ export class Alliance2024 {
         z,
         seed,
         slot + (away ? 3 : 0),
-        notes,
+        sim,
+        stock,
         perfect,
         equalRobots ? roster[0] : undefined,
         passVision,
@@ -570,40 +580,32 @@ export class Alliance2024 {
           ? { x: X(this.side, LENGTH / 2), z: b.z > 4.1 ? 6.67 : 1.54 }
           : this.spots[this.reserved % this.spots.length]
     }
-    if (this.match.endgame !== 'climb' && this.manualClimb !== manual) {
-      this.climb = 0
-      this.manualClimb = manual
-    }
-    if (this.match.endgame === 'climb') this.climber.command = {}
+    if (!this.climber.climber.active) this.manualClimb = manual
   }
   tick() {
-    const b = this.climber.body,
-      m = this.match
+    const m = this.match
+    // The chain either carries the robot at this moment or it does not.
+    m.endgame =
+      m.phase === 'endgame' && this.climber.climber.onstage
+        ? 'climb'
+        : m.endgame === 'climb'
+          ? 'none'
+          : m.endgame
     m.tick(
-      dt,
+      this.sim.world.dt,
       this.lead.body,
       this.players.slice(1).map((p) => p.body),
-      b,
+      this.climber.body,
     )
-    if (
-      this.climber.command.climb &&
-      m.phase === 'endgame' &&
-      hypot(b.vx, b.vz) < 0.25 &&
-      dist(b, STAGES[this.side].center) < 0.96
-    ) {
-      this.climb = min(1, this.climb + dt / 2)
-      if (this.climb === 1) {
-        m.endgame = 'climb'
-        Object.assign(b, stop)
-      }
-    } else if (m.endgame !== 'climb') this.climb = 0
   }
-  credit(n: Note, score: 'amp' | 'speaker') {
-    const at = this.time - dt * (1 - n.progress)
-    if (!this.match.scoreNote(score, at)) return false
-    this.credits.push(at)
-    this.returns.push(at + 12)
+  credit(score: 'amp' | 'speaker') {
+    if (!this.match.scoreNote(score)) return false
+    this.credits.push(this.time)
     return true
+  }
+  /** Somebody at our end picked up a Note and walks it round to our Source. */
+  carry(at: number) {
+    this.returns.push(at + 11)
   }
   launch(i: number, p: Player, n: Note) {
     const { x, z, vx, vz } = p.body
@@ -627,28 +629,41 @@ export class Alliance2024 {
     ) {
       const slot = this.passers.findIndex((r) => r.player === p)
       this.deliveries[slot]?.send(this.time, (wobble) => ({
-        x: wobble(p.passTarget.x),
-        z: wobble(p.passTarget.z),
+        x: wobble(p.passMark.x),
+        z: wobble(p.passMark.z),
       }))
     }
     return launch
   }
-  supply(
-    notes: Note[],
-    manual: boolean,
-    bodies: readonly Body[] = this.players.map((p) => p.body),
-  ) {
+  supply(manual: boolean, bodies: readonly Body[] = this.players.map((p) => p.body)) {
     if (this.match.phase === 'auto' || this.match.phase === 'done') return
+    const { notes, world } = this.stock
+    // The player lets go of a Note once it lies still at the top of the chute.
+    if (this.waiting && this.time >= this.waiting.until) {
+      world.open(this.waiting.feeder)
+      this.waiting = undefined
+    }
     // A scored practice Note can return to the human player after transit.
     // Preserve old Note IDs for the camera and scoring history.
     while (this.returns.length && this.returns[0] <= this.time) {
       this.returns.shift()
       this.sources++
     }
-    if (this.time < this.restock || !this.sources) return
-    const available = (p: XZ, r: number) =>
-      !notes.some((n) => n.state === 'floor' && dist(n, p) < r)
     const { feed: chute, mouths } = SOURCES[this.side]
+    // One that a robot has stood next to for a while is out of its reach. Send another.
+    for (const n of notes) {
+      if (n.state !== 'floor' || dist(n, chute) > 2 || hypot(n.vx, n.vz) > 0.1)
+        this.tried.delete(n.id)
+      else if (this.players.some((p) => !p.held && dist(p.body, n) < 1.15))
+        this.tried.set(n.id, (this.tried.get(n.id) ?? 0) + world.dt)
+    }
+    if (this.waiting || this.time < this.restock || !this.sources) return
+    // Wait for the last one to come out of the chute, unless it is stuck there.
+    if (this.dropped?.state === 'flight' && this.time < this.restock + 2) return
+    const left = (n: Note) => (this.tried.get(n.id) ?? 0) > 1.2
+    const loose = (n: Note) => n.state === 'floor' || n.state === 'flight'
+    const available = (p: XZ, r: number) =>
+      !notes.some((n) => loose(n) && !left(n) && dist(n, p) < r)
     const receivers = this.passers.filter(({ player, bay, wantsSource }, i) => {
       const requesting =
         player === this.designatedDefender && this.soloPasser
@@ -658,7 +673,7 @@ export class Alliance2024 {
         (requesting || (manual && player === this.lead)) &&
         !player.held &&
         approachingSource(player.body, this.side, bay) &&
-        !notes.some((n) => n.state === 'floor' && inFeedLane(this.side, bay, n))
+        !notes.some((n) => n.state === 'floor' && !left(n) && inFeedLane(this.side, bay, n))
       )
     })
     const collecting = this.pair
@@ -690,22 +705,28 @@ export class Alliance2024 {
           ? chute
           : undefined))
     if (!feed) return
-    // Keep lane assignments on separate ramps. Alternate shared requests.
-    // A covered opening cannot dispense through a bumper or another ring.
+    // Keep lane assignments on separate bays. Alternate shared requests. Nobody
+    // drops a Note onto a robot or another Note.
+    const { pads } = SOURCES[this.side]
     const preferred = receiver?.bay ?? this.nextMouth
-    const bay = [preferred, 1 - preferred].find(
-      (i) =>
-        available(mouths[i], 2 * NOTE_RADIUS) &&
-        bodies.every((b) => dist(b, mouths[i]) >= b.half * Math.SQRT2 + NOTE_RADIUS),
-    )
+    const bay = [preferred, 1 - preferred].find((i) => {
+      const spot = feed === chute ? chute : pads[i]
+      return (
+        !notes.some((n) => loose(n) && dist(n, spot) < 2 * NOTE_RADIUS) &&
+        bodies.every((b) => dist(b, spot) >= sourceGap - 0.1) &&
+        bodies.every((b) => dist(b, mouths[i]) >= b.half * Math.SQRT2 + NOTE_RADIUS)
+      )
+    })
     if (bay === undefined) return
-    notes.push(sourceNote(notes.length, mouths[bay], feed))
+    const feeder = `${this.side} source ${feed === chute ? 2 : 1 + 2 * bay}`
+    this.dropped = this.stock.feed(feeder)
+    this.waiting = { feeder, until: this.time + 0.05 }
     this.nextMouth = 1 - bay
     this.sources--
     // In manual practice a driver may leave every pass on the carpet.
     // Spread the remaining stock over the clock if returns stop arriving.
     const reserve = this.sources + this.returns.length
-    const interval = this.staged(notes) < 4 ? 1.25 : this.match.remaining / (reserve + 1)
-    this.restock = this.time + Math.max(1.25, interval)
+    const interval = this.staged(notes) < 4 ? 1.5 : this.match.remaining / (reserve + 1)
+    this.restock = this.time + Math.max(1.5, interval)
   }
 }

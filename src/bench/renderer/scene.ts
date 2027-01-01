@@ -2,23 +2,39 @@
 // a pointer lands. It holds no state of the experiment.
 import * as T from 'three'
 import {
+  dents,
   solidPoses,
+  type PieceSpec,
   type Pose,
   type TrackedPiece,
   type TrackedRobot,
   type Vec3,
 } from '../../../shared/physics/rigid'
+import type { CompressionShape } from '../../../shared/physics/rigid/compression'
+import { conjugate, dot, rotate } from '../../../shared/physics/rigid/math'
+import { support } from '../../../shared/physics/rigid/support'
+import { treadShape } from '../../../shared/robot/treadGeometry'
+import { createFrcMaterials } from '../../../shared/view/frcMaterials'
+import { photosReady } from '../../../shared/view/photo'
 import { createStage } from '../../../shared/view/renderer'
 import { staticShadows } from '../../../shared/view/shadows'
 import { onPiece, type Facts } from '../explain'
-import { places, type FieldId } from '../fields'
+import type { FlightInspection } from '../flight'
+import { fieldOf, type FieldChoice, type Place } from '../fields'
 import type { Piece } from '../pieces'
 import type { Robot } from '../robots'
-import { centers, layCarpet, loadField, photos } from './kits'
+import { importedField } from './imported'
+import { layCarpet, loadField, photos } from './kits'
 import { PieceKit, type PieceView } from './pieceView'
 import { loadRobotView, type RobotView } from './robotView'
 import type { FieldView } from './view'
-import { robotOutline, solidsOutline, type LinkedView } from './shapes'
+import {
+  disposeOutlines,
+  fixtureOutlines,
+  robotOutline,
+  solidsOutline,
+  type LinkedView,
+} from './shapes'
 
 const V = T.Vector3
 export const views = ['Robot', 'Intake', 'Side', 'Top'] as const
@@ -35,12 +51,28 @@ export type Frame = {
   time: number
   pieces: readonly TrackedPiece[]
   robot: TrackedRobot
+  fixtures?: Record<string, Pose>
+  /** The assembled robot can have different rails and treads from its CAD. */
+  robotSpec?: Robot['spec']
+  /** Per-specimen contact geometry and compression, in actual metres. */
+  specs?: ReadonlyMap<number, PieceSpec>
+  compression?: ReadonlyMap<number, CompressionShape>
   /** The piece in question, with what is known about it. */
   focus?: { id: number; facts: Facts }
+  flight?: FlightInspection
   seconds: number
 }
 /** A force as an arrow on the page, from its tail to its tip, in CSS pixels. */
 export type Label = { index: number; text: string; tail: [number, number]; tip: [number, number] }
+type Pixel = [number, number]
+export type FlightPath = {
+  id: number
+  index: number
+  center: Pixel
+  radius: number
+  past: Pixel[]
+  future: Pixel[]
+}
 
 const white = new T.MeshBasicMaterial({ color: 0xf2f2f2, depthTest: false, transparent: true })
 
@@ -60,16 +92,18 @@ export async function createScene(host: HTMLElement) {
   const world = new T.Group()
   scene.add(world)
   let changed = true
-  let place: FieldId = 'empty'
+  let place = fieldOf('empty')
   let field: FieldView | undefined
   let robotView: RobotView | undefined
   let robot: Robot | undefined
+  let assembly: Robot['spec'] | undefined
   let outlineView: LinkedView | undefined
   let shapes = false
-  const fixtures = new T.Group()
-  world.add(fixtures)
+  let fixtures: ReturnType<typeof fixtureOutlines> | undefined
+  let fixturePoses: Frame['fixtures']
 
-  const kit = new PieceKit()
+  const paint = createFrcMaterials()
+  const kit = new PieceKit(paint)
   const pieces = new Map<number, { view: PieceView; kind: string; outline: T.Group }>()
   let catalog: ReadonlyMap<string, Piece> = new Map()
 
@@ -98,23 +132,90 @@ export async function createScene(host: HTMLElement) {
   const watched = new V()
   let locked = false
   const wanted = new V()
-  function subject(state: TrackedRobot, focus?: Vec3) {
+  let framing = 1
+  function observerAt(state: TrackedRobot) {
+    if (view !== 'Robot') return
+    const observer = place.observer
+    if (observer?.station) {
+      const { target, station } = observer
+      const [x, , z] = state.links.base.position
+      if (
+        assembly?.id !== station.robot ||
+        Math.hypot(x - target[0], z - target[2]) > station.radius
+      )
+        return
+    }
+    return observer
+  }
+  // Allow the operator to orbit and zoom while tracking a tall elevator.
+  // Scale the current distance by the change in span, preserving their zoom.
+  function span(state: TrackedRobot, focus?: Vec3) {
+    if (view !== 'Robot' && view !== 'Side') return 0
+    const floor = state.links.base.position[1]
+    let ceiling = Math.max(floor + 1.25, focus?.[1] ?? floor)
+    for (const link of Object.values(state.links)) ceiling = Math.max(ceiling, link.position[1])
+    // A lift's frame can start at the floor and the arm's at its pivot.
+    // Frame the actual rails and treads, including tilted or flexed links.
+    if (assembly) {
+      const up: Vec3 = [0, 1, 0]
+      for (const part of assembly.colliders) {
+        const link = state.links[part.link]
+        const axis = rotate(conjugate(link.rotation), up)
+        const top = support(
+          part.shape,
+          part.rotation ? rotate(conjugate(part.rotation), axis) : axis,
+        )
+        ceiling = Math.max(ceiling, link.position[1] + dot(part.at, axis) + top)
+      }
+      for (const shaft of assembly.rollers) {
+        const link = state.links[shaft.link]
+        const axis = rotate(conjugate(link.rotation), up)
+        const y = link.position[1] + dot(shaft.at, axis)
+        const direction =
+          shaft.treads && shaft.rotation ? rotate(shaft.rotation, shaft.axis) : shaft.axis
+        const slope = dot(direction, axis)
+        const radial = Math.sqrt(Math.max(0, 1 - slope * slope))
+        for (const [i, offset] of shaft.wheels.entries()) {
+          const { radius, halfHeight } = treadShape(shaft, i)
+          const edge = radius * radial + Math.abs(slope) * halfHeight
+          ceiling = Math.max(ceiling, y + slope * offset + edge)
+        }
+      }
+    }
+    const observer = observerAt(state)
+    if (observer) ceiling = Math.max(ceiling, observer.target[1] * 2)
+    return Math.min(4, ceiling - floor)
+  }
+  function scaleFor(height: number, state: TrackedRobot) {
+    const observer = observerAt(state)
+    const width = observer?.station ? 1.86 : observer ? 1.18 : 0.98
+    return Math.max(1, width / camera.aspect, (height + 0.56) / 2.12)
+  }
+  function subject(state: TrackedRobot, height: number, focus?: Vec3) {
     const { position, rotation } = state.links.base
     const at = new V(...position)
     if (view === 'Top') return at.setY(0)
     const turn = new T.Quaternion(...rotation)
-    if (view !== 'Intake' || !robot?.spec.rollers.length) {
+    if (view !== 'Intake' || !assembly?.rollers.length) {
       at.add(new V(0.3, 0.42, 0).applyQuaternion(turn))
+      // Frame the base and raised tool together, even after release.
+      const observer = observerAt(state)
+      if (observer?.station) return new V(...observer.target)
+      at.y = Math.max(at.y, position[1] + Math.min(0.5 * height, 0.42 + 1.1 * (height - 1.25)))
+      if (observer) {
+        const target = new V(...observer.target)
+        const near = Math.max(0, 1 - Math.max(0, target.distanceTo(at) - 1.5))
+        at.lerp(target, 0.44 * near)
+        at.y = Math.max(at.y, target.y * near, position[1] + height * 0.5)
+      }
       if (!focus) return at
-      // Look up with a piece that is lifted high.
-      at.y += 0.45 * Math.max(0, focus[1] - 0.7)
       // Make room for a piece it has yet to reach.
       const far = new V(focus[0] - at.x, 0, focus[2] - at.z)
       return at.addScaledVector(far, 0.34 * Math.max(0, 1 - Math.max(0, far.length() - 1.6)))
     }
     // Between the wheels, leaning toward the piece once it is near.
     const hub = new V()
-    for (const roller of robot.spec.rollers) {
+    for (const roller of assembly.rollers) {
       const link = state.links[roller.link]
       hub.add(
         new V(...roller.at)
@@ -122,7 +223,7 @@ export async function createScene(host: HTMLElement) {
           .add(new V(...link.position)),
       )
     }
-    hub.divideScalar(robot.spec.rollers.length)
+    hub.divideScalar(assembly.rollers.length)
     if (focus) {
       const piece = new V(...focus)
       const near = Math.max(0, 1 - hub.distanceTo(piece) / 0.7)
@@ -131,16 +232,19 @@ export async function createScene(host: HTMLElement) {
     return hub
   }
   function aim(state: TrackedRobot, focus?: Vec3) {
-    const target = subject(state, focus).add(world.position)
-    const narrow = Math.max(1, 0.98 / camera.aspect)
+    const height = span(state, focus)
+    const target = subject(state, height, focus).add(world.position)
+    framing = scaleFor(height, state)
     const turn = new T.Quaternion(...state.links.base.rotation)
     // Look from whichever side of the robot is nearer the middle of the field.
     const from = ([1, -1] as const).map((side) => {
       const [x, y, z] = eyes[view]
-      return new V(x, y, side * z).multiplyScalar(narrow).applyQuaternion(turn)
+      return new V(x, y, side * z).multiplyScalar(framing).applyQuaternion(turn)
     })
     const out = (v: T.Vector3) => Math.hypot(target.x + v.x, target.z + v.z)
     wanted.copy(out(from[1]) < out(from[0]) - 1.5 ? from[1] : from[0])
+    const observer = observerAt(state)
+    if (observer) wanted.set(...observer.eye).multiplyScalar(framing)
     controls.target.copy(target)
     camera.position.copy(target).add(wanted)
     watched.copy(target)
@@ -148,11 +252,20 @@ export async function createScene(host: HTMLElement) {
     changed = true
   }
   function follow(state: TrackedRobot, seconds: number, focus?: Vec3) {
-    const target = subject(state, focus).add(world.position)
+    const height = span(state, focus)
+    const target = subject(state, height, focus).add(world.position)
     const move = target.sub(watched)
-    if (move.lengthSq() < 1e-10) return
-    // Smooth over what a hand on a stick does, but never fall far behind.
-    if (seconds > 0) move.multiplyScalar(1 - Math.exp(-seconds * 9))
+    const scale = scaleFor(height, state)
+    if (move.lengthSq() < 1e-10 && Math.abs(scale - framing) < 1e-6) return
+    // Widen the view quickly as the tool rises. Settle more slowly on return.
+    const mix = seconds > 0 ? 1 - Math.exp(-seconds * (scale > framing ? 16 : 8)) : 1
+    const next = framing + (scale - framing) * mix
+    camera.position
+      .sub(controls.target)
+      .multiplyScalar(next / framing)
+      .add(controls.target)
+    framing = next
+    move.multiplyScalar(mix)
     watched.add(move)
     controls.target.add(move)
     camera.position.add(move)
@@ -209,45 +322,96 @@ export async function createScene(host: HTMLElement) {
   }
 
   // Contents ---------------------------------------------------------------
-  let asked = 0
-  async function setPlace(id: FieldId) {
-    const next = await loadField(id)
-    if (field && field !== next) field.root.removeFromParent()
+  async function buildField(next: Place): Promise<FieldView> {
+    return next.id === 'local' ? importedField(next, paint) : loadField(next.id, paint)
+  }
+  function replaceFixtures(next: typeof fixtures) {
+    fixtures?.dispose()
+    fixtures = next
+    if (fixtures) {
+      fixtures.pose(fixturePoses)
+      world.add(fixtures.root)
+    }
+  }
+  function installPlace(location: Place, next: FieldView, lines: typeof fixtures) {
+    if (next.layCarpet) next.layCarpet()
+    else if (location.id !== 'local') layCarpet(location.id)
+    field?.root.removeFromParent()
+    field?.dispose?.()
     field = next
-    place = id
-    const [x, z] = centers[id]
+    place = location
+    const { x, z } = place.center
     world.position.set(-x, 0, -z)
     world.add(next.root)
-    if (next.fixed) {
-      if (!shadowed) staticShadows(scene, next.fixed)
-      shadowed = true
-    }
-    layCarpet(id)
-    drawFixtures()
+    if (next.fixed) staticShadows(scene, next.fixed)
+    else staticShadows(scene)
+    // A photo-backed carpet may finish decoding after a paused bench stops drawing.
+    void photosReady().then(() => {
+      if (field === next) changed = true
+    })
+    fixturePoses = undefined
+    replaceFixtures(lines)
     changed = true
   }
-  let shadowed = false
-  async function setRobot(next: Robot) {
-    const ticket = ++asked
-    const view = await loadRobotView(next)
-    if (ticket !== asked) {
-      if (view.root !== robotView?.root) view.dispose()
-      return false
-    }
+  function installOutline(spec: Robot['spec'], lines: LinkedView) {
+    outlineView?.dispose()
+    assembly = spec
+    outlineView = lines
+    outlineView.root.visible = shapes
+    world.add(outlineView.root)
+  }
+  function installRobot(next: Robot, view: RobotView, lines: LinkedView) {
     if (robotView !== view) robotView?.dispose()
     robotView = view
     robot = next
     world.add(view.root)
-    outlineView?.dispose()
-    outlineView = robotOutline(next.spec)
-    outlineView.root.visible = shapes
-    world.add(outlineView.root)
+    installOutline(next.spec, lines)
     changed = true
-    return true
+  }
+
+  // Individual selections are independent. A saved setup replaces both at once
+  // and is superseded by a newer selection of either, even of the current model.
+  let requestedPlace = 0
+  let requestedRobot = 0
+  async function setContents(choice?: FieldChoice, next?: Robot) {
+    const location = choice === undefined ? undefined : fieldOf(choice)
+    const placeTicket = location === undefined ? undefined : ++requestedPlace
+    const robotTicket = next === undefined ? undefined : ++requestedRobot
+    const [arena, model] = await Promise.allSettled([
+      location && (!field || place !== location) ? buildField(location) : undefined,
+      next && robot !== next ? loadRobotView(next, paint) : undefined,
+    ])
+    const superseded =
+      (placeTicket !== undefined && placeTicket !== requestedPlace) ||
+      (robotTicket !== undefined && robotTicket !== requestedRobot)
+    const loaded = arena.status === 'fulfilled' ? arena.value : undefined
+    const view = model.status === 'fulfilled' ? model.value : undefined
+    let robotLines: LinkedView | undefined
+    let fieldLines: typeof fixtures
+    try {
+      if (superseded) return false
+      if (arena.status === 'rejected') throw arena.reason
+      if (model.status === 'rejected') throw model.reason
+      // Finish building both views before disturbing the installed pair.
+      if (next && view) robotLines = robotOutline(next.spec)
+      if (location && loaded) {
+        if (shapes) fieldLines = fixtureOutlines(location.physics.fixtures)
+        installPlace(location, loaded, fieldLines)
+      }
+      if (next && view && robotLines) installRobot(next, view, robotLines)
+      return true
+    } finally {
+      // Only local arenas own buffers. The season rigs can share a root
+      // across requests, including a newer one that has already committed.
+      if (loaded !== field) loaded?.dispose?.()
+      if (view && view.root !== robotView?.root) view.dispose()
+      if (robotLines !== outlineView) robotLines?.dispose()
+      if (fieldLines !== fixtures) fieldLines?.dispose()
+    }
   }
   function setCatalog(next: ReadonlyMap<string, Piece>) {
-    for (const [id, piece] of next) {
-      if (catalog.get(id) === piece) continue
+    for (const [id, piece] of catalog) {
+      if (next.get(id) === piece) continue
       kit.drop(id)
       for (const [key, entry] of pieces)
         if (entry.kind === id) {
@@ -260,24 +424,62 @@ export async function createScene(host: HTMLElement) {
   }
   function drop({ view, outline }: { view: PieceView; outline: T.Group }) {
     view.dispose()
+    disposeOutlines(outline)
     outline.removeFromParent()
   }
-  function drawFixtures() {
-    fixtures.clear()
+  function poseOutline(outline: T.Group, { kind, bend, scale = 1 }: TrackedPiece) {
+    outline.visible = shapes
+    outline.scale.setScalar(scale)
     if (!shapes) return
-    for (const fixture of places[place].physics.fixtures ?? []) {
-      if (fixture.id === 'carpet') continue
-      const root = solidsOutline(fixture.parts, 'fixture')
-      if (fixture.at) root.position.set(...fixture.at)
-      if (fixture.rotation) root.quaternion.set(...fixture.rotation)
-      fixtures.add(root)
-    }
+    const piece = catalog.get(kind)
+    if (!piece?.spec.bends) return
+    const solids = solidPoses(piece.spec, { position: [0, 0, 0], rotation: [0, 0, 0, 1], bend })
+    outline.children.forEach((solid, i) => {
+      solid.position.set(...solids[i].position)
+      solid.quaternion.set(...solids[i].rotation)
+    })
   }
 
   // Drawn over the picture, not in it, so the lens never blurs them.
   let labels: Label[] = []
-  function drawForces({ focus, pieces: now }: Frame) {
+  let paths: FlightPath[] = []
+  function drawLabels({ focus, pieces: now, flight, specs }: Frame) {
     labels = []
+    if (paths.length) paths = []
+    if (flight) {
+      camera.updateMatrixWorld()
+      const pixel = (p: Vec3) => {
+        const v = new V(...p).add(world.position).applyMatrix4(camera.matrixWorldInverse)
+        if (v.z >= -camera.near || v.z < -camera.far) return
+        v.applyMatrix4(camera.projectionMatrix)
+        return [((v.x + 1) / 2) * host.clientWidth, ((1 - v.y) / 2) * host.clientHeight] as Pixel
+      }
+      for (const [index, { id, position, past, future }] of flight.pieces.entries()) {
+        const center = pixel(position)
+        if (!center) continue
+        const shape = specs?.get(id)?.body[0].shape
+        const edge =
+          shape?.type === 'ball'
+            ? pixel(
+                new V(shape.radius, 0, 0)
+                  .applyQuaternion(camera.quaternion)
+                  .add(new V(...position))
+                  .toArray(),
+              )
+            : undefined
+        const radius = edge ? Math.abs(edge[0] - center[0]) : 6
+        const points = (path: Vec3[]) => path.map(pixel).filter((p) => p !== undefined)
+        paths.push({
+          id,
+          index,
+          center,
+          radius: Math.max(6, radius) + 2,
+          past: points(past),
+          future: points(future),
+        })
+      }
+      return
+    }
     const at = focus && now.find((p) => p.id === focus.id)
     if (!focus || !at || !forces) return
     camera.updateMatrixWorld()
@@ -285,15 +487,19 @@ export async function createScene(host: HTMLElement) {
     for (const load of wheels.slice(0, 5)) {
       if (load.force < 0.5) continue
       // One arrow for a shaft, at its deepest wheel.
-      const dent = dents
-        .filter((d) => d.roller === load.index)
-        .reduce((a, b) => (b.depth > a.depth ? b : a))
+      const patches = dents.filter((d) => d.roller === load.index)
+      // The solver can report the last impulse just as the surfaces part.
+      if (!patches.length) continue
+      const dent = patches.reduce((a, b) => (b.depth > a.depth ? b : a))
       const tip = new V(...onPiece(at, dent.at)).add(world.position)
       const out = new V(...dent.normal).applyQuaternion(new T.Quaternion(...at.rotation))
       const tail = tip.clone().addScaledVector(out, Math.min(0.34, 0.05 + 0.0032 * load.force))
       labels.push({
         index: load.index,
-        text: (load.force < 9.95 ? load.force.toFixed(1) : Math.round(load.force)) + ' N',
+        text:
+          (focus.facts.estimated ? '≈' : '') +
+          (load.force < 9.95 ? load.force.toFixed(1) : Math.round(load.force)) +
+          ' N',
         tail: project(tail),
         tip: project(tip),
       })
@@ -308,10 +514,25 @@ export async function createScene(host: HTMLElement) {
   function show(frame: Frame) {
     last = frame
     changed = true
-    robotView?.pose(frame.robot, frame.seconds)
-    if (shapes) outlineView?.pose(frame.robot.links, frame.robot.treads, frame.seconds)
+    fixturePoses = frame.fixtures
+    field?.setFixtures?.(fixturePoses ?? {})
+    fixtures?.pose(fixturePoses)
+    const spec = frame.robotSpec ?? robot?.spec
+    if (spec && spec !== assembly) installOutline(spec, robotOutline(spec))
+    // CAD wheels keep their original radii. Match the sampled angular speed
+    // without changing the measured tread speeds used by the outline.
+    let model = frame.robot
+    const rollers = robot?.spec.rollers
+    if (rollers && spec && rollers !== spec.rollers) {
+      const treads = model.treads.map((v, i) => (v * rollers[i].radius) / spec.rollers[i].radius)
+      model = { ...model, treads }
+    }
+    robotView?.pose(model, frame.seconds)
+    // Keep the wheel phase in step with the model even while the overlay is off.
+    outlineView?.pose(frame.robot.links, frame.robot.treads, frame.seconds)
     const present = new Set<number>()
-    for (const { id, kind, position, rotation, bend } of frame.pieces) {
+    for (const piece of frame.pieces) {
+      const { id, kind, position, rotation, bend, scale = 1 } = piece
       present.add(id)
       let entry = pieces.get(id)
       if (entry && entry.kind !== kind) {
@@ -319,10 +540,14 @@ export async function createScene(host: HTMLElement) {
         pieces.delete(id)
         entry = undefined
       }
-      const spec = catalog.get(kind)
-      if (!spec) continue
+      const nominal = catalog.get(kind)
+      if (!nominal) continue
       if (!entry) {
-        entry = { view: kit.create(spec), kind, outline: solidsOutline(spec.spec.body, 'piece') }
+        entry = {
+          view: kit.create(nominal),
+          kind,
+          outline: solidsOutline(nominal.spec.body, 'piece'),
+        }
         pieces.set(id, entry)
         world.add(entry.view.root, entry.outline)
       }
@@ -330,16 +555,16 @@ export async function createScene(host: HTMLElement) {
         root.position.set(...position)
         root.quaternion.set(...rotation)
       }
-      entry.outline.visible = shapes
-      if (shapes && bend) {
-        const solids = solidPoses(spec.spec, { position: [0, 0, 0], rotation: [0, 0, 0, 1], bend })
-        entry.outline.children.forEach((solid, i) => {
-          solid.position.set(...solids[i].position)
-          solid.quaternion.set(...solids[i].rotation)
-        })
-      }
-      const dents = frame.focus?.id === id ? frame.focus.facts.dents : []
-      if (robot) entry.view.shape(dents, robot.spec, bend)
+      poseOutline(entry.outline, piece)
+      if (spec) {
+        // The focused piece already has measured contacts. Other pieces may
+        // touch the same intake, each with its own size and stiffness.
+        const contacts =
+          frame.focus?.id === id
+            ? frame.focus.facts.dents
+            : dents(frame.specs?.get(id) ?? nominal.spec, piece, spec, frame.robot.links)
+        entry.view.shape(contacts, spec, bend, frame.compression?.get(id), scale)
+      } else entry.view.root.scale.setScalar(scale)
     }
     for (const [id, entry] of pieces) {
       if (present.has(id)) continue
@@ -362,18 +587,19 @@ export async function createScene(host: HTMLElement) {
       return false
     }
     changed = false
-    drawForces(last)
+    drawLabels(last)
     const { chassis } = last.robot
     eye.copy(camera.position).sub(world.position)
-    field?.update?.(eye, { ...chassis, mass: robot?.spec.mass ?? 52 })
+    field?.update?.(eye, { ...chassis, mass: assembly?.mass ?? 52 })
     stage.render()
     return true
   }
 
   await stage.ready
   return {
-    setPlace,
-    setRobot,
+    setPlace: (choice: FieldChoice) => setContents(choice),
+    setRobot: (next: Robot) => setContents(undefined, next),
+    setSetup: (choice: FieldChoice, next: Robot) => setContents(choice, next),
     setCatalog,
     show,
     draw,
@@ -384,6 +610,9 @@ export async function createScene(host: HTMLElement) {
     canvas: renderer.domElement,
     get labels() {
       return labels
+    },
+    get paths() {
+      return paths
     },
     /** Takes effect with the next frame shown. */
     setView(next: View) {
@@ -409,14 +638,19 @@ export async function createScene(host: HTMLElement) {
       return p.normalize()
     },
     showShapes(on: boolean) {
+      if (shapes === on) return
       shapes = on
       if (outlineView) outlineView.root.visible = on
-      drawFixtures()
-      if (last) show(last)
+      replaceFixtures(on ? fixtureOutlines(place.physics.fixtures) : undefined)
+      for (const piece of last?.pieces ?? []) {
+        const entry = pieces.get(piece.id)
+        if (entry) poseOutline(entry.outline, piece)
+      }
+      changed = true
     },
     showForces(on: boolean) {
       forces = on
-      if (last) show(last)
+      changed = true
     },
     /** Where the hand would land on the carpet, in field axes. */
     mark(at?: readonly [number, number]) {

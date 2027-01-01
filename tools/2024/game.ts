@@ -1,9 +1,12 @@
 // Headless run of the browser's fixed-step game. A row records when the
 // Note crosses the aperture, independent of any scoreboard processing delay.
+import { loadPhysics } from '../../shared/physics/rigid'
 import { Game2024, type Defense } from '../../src/2024/game'
 import { strategies, defaultHome, defaultRival, roleNames } from '../../src/2024/strategy'
 import { X } from '../../src/2024/field'
 import { MATCH_SECONDS, AUTO_SECONDS } from '../../src/2024/rules'
+
+await loadPhysics()
 
 const args = process.argv.slice(2)
 const seeds = args.filter((arg) => !arg.startsWith('--')).map(Number)

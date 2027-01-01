@@ -37,6 +37,7 @@ function fairRoute(
     const a = pts[i - 1],
       b = pts[i],
       n = Math.ceil(distanceXZ(a, b) / spacing)
+    if (!Number.isSafeInteger(n)) throw new RangeError('Invalid path subdivision.')
     for (let j = 1; j <= n; j++)
       controls.push([a[0] + ((b[0] - a[0]) * j) / n, a[1] + ((b[1] - a[1]) * j) / n])
   }
@@ -74,6 +75,7 @@ function fairRoute(
     const span = Math.hypot(dx, dz)
     for (let i = 1; i < n; i++) {
       const lateral = offset(i / n, span)
+      if (!Number.isFinite(lateral)) throw new RangeError('Invalid path offset.')
       controls[i][0] -= lateral * dz
       controls[i][1] += lateral * dx
     }
@@ -126,6 +128,7 @@ function fairRoute(
   for (let i = 0; i < n; i++) {
     const [[a, b], [c, d], [e, f], [g, h]] = controls.slice(i, i + 4)
     const steps = Math.max(5, Math.ceil(Math.hypot(e - c, f - d) / 0.035))
+    if (!Number.isSafeInteger(steps)) throw new RangeError('Invalid curve subdivision.')
     for (let j = i ? 1 : 0; j <= steps; j++) {
       const u = j / steps,
         v = 1 - u
@@ -151,7 +154,10 @@ function fairRoute(
 // Integrate a smooth ramp, cruise, and symmetric brake. The end positions
 // still have zero velocity and acceleration, without a long slow approach.
 export function slew(t: number, ramp: number): number {
-  if (ramp < 0 || ramp > 0.5) throw new RangeError('Each ramp must fit within half the motion.')
+  if (!(ramp >= 0 && ramp <= 0.5))
+    throw new RangeError('Each ramp must fit within half the motion.')
+  if (t <= 0) return 0
+  if (t >= 1) return 1
   if (t > 1 - ramp) return 1 - slew(1 - t, ramp)
   if (t >= ramp) return (t - ramp / 2) / (1 - ramp)
   const u = t / ramp
@@ -170,6 +176,9 @@ function cubicWeights(u: number, derivative = false) {
 // Repeat endpoints for a rest-to-rest curve through the two task goals.
 export function cubicSpline<Q extends number[]>(points: readonly Q[]) {
   if (!points.length) throw new RangeError('A spline needs at least one point.')
+  if (points.some((q) => q.length !== points[0].length || !q.every(Number.isFinite)))
+    throw new RangeError('Expected finite, equally sized spline points.')
+  if (points.length === 1) return (_s: number) => points[0].slice() as Q
   const controls = [points[0], points[0], ...points, points.at(-1)!, points.at(-1)!]
   return (s: number): Q => {
     const f = Math.max(0, Math.min(1, s)) * (controls.length - 3)
@@ -190,8 +199,15 @@ export function cubicSpline<Q extends number[]>(points: readonly Q[]) {
 // polyline. Use the same basis for both playback and the acceleration check.
 export type DriveSpline = { controls: Point[]; minTime: number }
 export function driveSpline(controls: readonly Point[]) {
+  if (controls.length < 4 || controls.some(([x, z]) => !Number.isFinite(x) || !Number.isFinite(z)))
+    throw new RangeError('A drive spline needs at least four finite controls.')
   const count = controls.length - 3
+  // A stationary route also round-trips through serialized controls.
+  const stationary =
+    count === 1 && controls.every(([x, z]) => x === controls[0][0] && z === controls[0][1])
   function at(s: number, derivative = false): Point {
+    if (stationary) return derivative ? [0, 0] : [...controls[0]]
+    s = Math.max(0, Math.min(1, s))
     // The end controls are repeated. Averaging an identical coordinate
     // can still move it by one ulp and break exact replay at a handoff.
     if (!derivative && (s === 0 || s === 1)) return controls[s === 0 ? 0 : count + 2]
@@ -217,12 +233,14 @@ function profile(
   entry: number,
   exit: number,
 ) {
-  for (const k of nodes)
+  for (const k of nodes) {
     k.v = Math.min(
       maxSpeed,
       speedLimit?.(k.x, k.z) ?? Infinity,
       Math.sqrt((0.94 * acc) / Math.max(1e-7, k.curvature)),
     )
+    if (!(k.v >= 0)) throw new RangeError('Invalid local speed limit.')
+  }
   nodes[0].v = Math.min(nodes[0].v, entry)
   nodes.at(-1)!.v = Math.min(nodes.at(-1)!.v, exit)
   function advance(i: number, j: number) {
@@ -240,9 +258,17 @@ function profile(
   }
   for (let i = 1; i < nodes.length; i++) advance(i - 1, i)
   for (let i = nodes.length - 2; i >= 0; i--) advance(i + 1, i)
-  for (let i = 1; i < nodes.length; i++)
-    nodes[i].time =
-      nodes[i - 1].time + (2 * nodes[i].d) / Math.max(0.01, nodes[i].v + nodes[i - 1].v)
+  for (let i = 1; i < nodes.length; i++) {
+    const p = nodes[i - 1],
+      q = nodes[i]
+    const speed = p.v + q.v
+    if (!Number.isFinite(speed)) throw new RangeError('Invalid acceleration profile.')
+    // Adjacent stopped knots cannot traverse a nonzero span.
+    if (!speed) return false
+    q.time = p.time + (2 * q.d) / speed
+    if (!Number.isFinite(q.time) || q.time <= p.time) return false
+  }
+  return true
 }
 
 function validatePath(pts: readonly Point[], options: PathOptions) {
@@ -250,16 +276,18 @@ function validatePath(pts: readonly Point[], options: PathOptions) {
     throw new RangeError('A path requires finite waypoints.')
   for (const limit of [options.maxSpeed, options.acceleration, options.spacing ?? 0.32])
     if (!(limit > 0 && Number.isFinite(limit))) throw new RangeError('Invalid path limit.')
+  const { passes = 100, tension = 0.08 } = options
+  if (!Number.isSafeInteger(passes) || passes < 0 || !Number.isFinite(tension) || tension < 0)
+    throw new RangeError('Invalid path smoothing options.')
 }
 
 // Budget acceleration as a vector. v² k is the normal component, leaving
 // sqrt(a² - (v² k)²) to speed up or slow down. A turn carries full speed
 // whenever its radius permits it. A tight bend uses the available traction.
-// A non-finite minTime indicates that spanClear rejected a rounded corner.
+// A non-finite minTime indicates an impassable speed profile or rejected span.
 // Without that predicate, blocks guide the solve but do not certify clearance.
 // Sample at(s) on [0, 1]. Divide speed(s) by the chosen duration for m/s.
 export function timedPath(pts: readonly Point[], blocks: Obstacles, options: PathOptions) {
-  const dt = 0.02
   const {
     maxSpeed,
     acceleration: acc,
@@ -271,10 +299,10 @@ export function timedPath(pts: readonly Point[], blocks: Obstacles, options: Pat
   if (!(splineLimit > 0 && Number.isFinite(splineLimit)))
     throw new RangeError('Invalid spline limit.')
   const nodes = fairRoute(pts, blocks, options)
-  if (nodes.length < 2) {
+  if (nodes.length < 2 || !profile(nodes, options, 0, 0)) {
     const p = pts[0]
     const controls = [p, p, p, p]
-    const rejected = spanClear && !spanClear(p[0], p[0], p[1], p[1])
+    const rejected = nodes.length >= 2 || (spanClear && !spanClear(p[0], p[0], p[1], p[1]))
     return {
       ...driveSpline(controls),
       minTime: rejected ? Infinity : 0,
@@ -282,7 +310,6 @@ export function timedPath(pts: readonly Point[], blocks: Obstacles, options: Pat
       controls,
     }
   }
-  profile(nodes, options, 0, 0)
   let crossing = Infinity
   const finish = nodes.at(-1)!.time
   if (measureSpeed)
@@ -290,17 +317,21 @@ export function timedPath(pts: readonly Point[], blocks: Obstacles, options: Pat
       if (measureSpeed(q.x, q.z, q.time, finish)) crossing = Math.min(crossing, q.v)
   const samples: Point[] = []
   let j = 1
+  // Use 50 Hz for normal drives. Very slow mechanisms need no more than
+  // 512 time samples per spatial interval to describe the same curve.
+  const dt = Math.max(0.02, finish / (512 * (nodes.length - 1)))
   const ticks = Math.ceil(finish / dt)
+  if (!Number.isSafeInteger(ticks)) throw new RangeError('Invalid path duration.')
   for (let i = 0; i <= ticks; i++) {
     const t = i * dt
     while (j < nodes.length - 1 && nodes[j].time < t) j++
     const p = nodes[j - 1],
       q = nodes[j],
       s = Math.min(1, (t - p.time) / Math.max(1e-9, q.time - p.time))
-    const u = (s * (2 * p.v + (q.v - p.v) * s)) / Math.max(0.01, p.v + q.v)
+    const u = (s * (2 * p.v + (q.v - p.v) * s)) / (p.v + q.v)
     samples.push(i === ticks ? pts.at(-1)! : [p.x + (q.x - p.x) * u, p.z + (q.z - p.z) * u])
   }
-  // Average 140 ms of motion at each knot. Longer windows also pad
+  // Average seven samples (normally 140 ms) at each knot. Longer windows also pad
   // both ends with rest, postponing launch and starting braking early.
   // The constrained acceleration pass below smooths the remaining jerk.
   const radius = 3
@@ -394,7 +425,7 @@ export function rollingPath(
   const first = nodes[0],
     last = nodes.at(-1)!
   const [vx, vz] = velocity
-  profile(nodes, options, Math.max(0, vx * first.tx + vz * first.tz), exitSpeed)
+  if (!profile(nodes, options, Math.max(0, vx * first.tx + vz * first.tz), exitSpeed)) return
   // Bound each complete Bezier hull, including overshoot between knots.
   const clear = options.spanClear
   if (clear)

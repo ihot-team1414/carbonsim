@@ -58,8 +58,11 @@ const slope = (cone.foot - cone.tip) / (cone.height - cone.flangeHeight)
 const root = cone.foot + slope * cone.flangeHeight
 const coneMass = 0.653 // kg, manual
 
+// Keep the shaft proximity model used to tune pickup, throw and mixed-robot
+// trials for these two pieces. New designs default to actual tread contact.
 export const pieces: Record<'cone' | 'cube', PieceSpec> = {
   cone: {
+    supportContact: 'shaft',
     body: [
       {
         shape: {
@@ -100,6 +103,7 @@ export const pieces: Record<'cone' | 'cube', PieceSpec> = {
     axis: [0, 1, 0],
   },
   cube: {
+    supportContact: 'shaft',
     body: [{ shape: { type: 'box', half: [cube.half, cube.half, cube.half], round: cube.round } }],
     mass: 0.071, // manual, 2.5 oz
     // A thin hollow box has the same inertia about every axis.

@@ -2,28 +2,73 @@
 // what the stores publish and calls the methods. Nothing here renders markup.
 import { defaultLimits } from '../../../shared/physics'
 import { loadPhysics, type Vec3 } from '../../../shared/physics/rigid'
-import { drivenJoints } from '../../../shared/robot'
+import { drivenJoints, type RobotSpec } from '../../../shared/robot'
 import { SoloPad } from '../../../shared/ui/gamepad'
 import { store } from '../../../shared/ui/store'
 import { FrameRate } from '../../../shared/view/camera'
 import { explain, measure, openingNear, type Facts, type Opening, type Verdict } from '../explain'
-import { places, type FieldId } from '../fields'
-import { loadFiles, type Loaded } from '../renderer/loadRobot'
-import { invent, seasonPieces, startingDraft, type Draft, type Piece } from '../pieces'
+import {
+  fieldOf,
+  places,
+  localField,
+  type FieldId,
+  type FieldChoice,
+  type ImportedPlace,
+} from '../fields'
+import { experiment } from '../experiment'
+import { inspectFrame, type FlightSelection, type FlightInspection } from '../flight'
+import { prototypeTrial } from '../../../shared/trial/prototype'
+import { loadFiles, releaseRobotFile, type Loaded } from '../renderer/loadRobot'
+import { invent, seasonPieces, startingDraft, type BaseId, type Draft, type Piece } from '../pieces'
 import { inHand, landing, layOf, startAt, type Lay } from '../placing'
-import { restHeight } from '../rest'
-import { floorPose, restPose, robots, type Robot } from '../robots'
-import { createScene, type BenchScene, type Label, type View } from '../renderer/scene'
+import { restHeight } from '../../../shared/physics/rigid'
+import { trialSetup } from '../trials'
+import { comparison, floorPose, restPose, robots, sameDesign, type Robot } from '../robots'
+import {
+  createScene,
+  type BenchScene,
+  type Label,
+  type FlightPath,
+  type View,
+} from '../renderer/scene'
 import {
   describe,
   fromFragment,
   longest,
+  maxFieldBytes,
+  maxSetupBytes,
+  type Sample,
+  freshSeed,
+  pairedSample,
+  trialSample,
+  querySample,
+  freshRigSample,
   restore,
   toFragment,
   type Run,
   type Setup,
 } from '../setup'
-import { rate, Sim, type Command, type Placed, type Start, type Wheels } from '../sim'
+import {
+  checkRevision,
+  frameAt,
+  rate,
+  scoresAt,
+  Trial as Sim,
+  type Command,
+  type Placed,
+  type Start,
+  type Wheels,
+} from '../../../shared/trial'
+
+function startingSpot({ place, start }: Setup) {
+  const { x, z, yaw } = start.robot
+  const spots = fieldOf(place).spots
+  return (
+    Object.keys(spots).find(
+      (key) => spots[key].x === x && spots[key].z === z && spots[key].yaw === yaw,
+    ) ?? Object.keys(spots)[0]
+  )
+}
 
 export type Tool = {
   how: 'place' | 'drop' | 'throw'
@@ -34,7 +79,9 @@ export type Tool = {
 export type Config = {
   robot: Robot
   piece: Piece
-  place: FieldId
+  place: FieldChoice
+  local?: ImportedPlace
+  sample?: Sample
   spot: string
   robots: readonly Robot[]
   pieces: readonly Piece[]
@@ -63,6 +110,10 @@ export type Display = {
   replaying: boolean
   verdict: Verdict
   facts?: Facts
+  specimen?: { id: number; mass: number; size: number; flex: number; tilt: number }
+  score?: string
+  scoreCount: number
+  flight?: FlightInspection
   piece: string
   /** The opening between two shafts that the piece meets, and its own least
    *  thickness, m. */
@@ -76,7 +127,6 @@ export const speeds = [1, 0.5, 0.25, 0.1] as const
 const idleVerdict: Verdict = { title: '', reason: '', tone: 'plain' }
 const quantum = (v: number) => Math.round(v * 100) / 100
 const storageKey = 'bench.pieces'
-
 function remembered(): Piece[] {
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey) ?? '[]')
@@ -103,12 +153,16 @@ export class Bench {
     since: 0,
     replaying: false,
     verdict: idleVerdict,
+    scoreCount: 0,
     piece: '',
     thickness: 0,
     fps: '',
     pieces: 0,
   })
   readonly labels = store<readonly Label[]>([])
+  readonly paths = store<readonly FlightPath[]>([])
+  private selection?: FlightSelection
+  private inspection?: FlightInspection
   private sim!: Sim
   private scene!: BenchScene
   private start!: Start
@@ -118,6 +172,7 @@ export class Bench {
   private rest = 0
   /** Steps since anything last moved. */
   private calm = 0
+  private suspended = false
   private keys = new Set<string>()
   private pad = new SoloPad()
   readonly touch = { x: 0, y: 0, turn: 0 }
@@ -137,7 +192,9 @@ export class Bench {
       robot,
       piece: pieces.find((p) => p.id === piece) ?? pieces[0],
       place,
-      spot: Object.keys(places[place].spots)[0],
+      sample: setup.sample,
+      local: typeof place === 'string' ? undefined : place,
+      spot: startingSpot(setup),
       robots: robot.loaded ? [...robots.values(), robot] : [...robots.values()],
       pieces,
       pose: setup.pose,
@@ -170,19 +227,48 @@ export class Bench {
       message = 'That link is damaged. Ask for it again, or for the file.'
     }
     const query = new URLSearchParams(location.search)
-    const bench = new Bench(setup ?? Bench.fallback(query))
+    const trial =
+      query.get('trial') ??
+      (location.protocol === 'file:' && !location.search && !location.hash ? 'atoll-l4' : null)
+    if (!setup) {
+      if (trial) {
+        // Recorded trials carry their own specimen. Unrecorded examples
+        // still draw fresh hardware when opened without a requested seed.
+        setup = trialSetup(trial, null)
+        if (!setup) message = 'This trial is unavailable. Choose one from Trials.'
+      }
+      setup ??= Bench.fallback(query)
+      try {
+        setup.sample = querySample(query, setup.sample)
+        if (setup.robot.physicsRate && setup.sample.physicsRate === undefined)
+          setup.sample.physicsRate = setup.robot.physicsRate
+      } catch (error) {
+        setup.sample = trialSample()
+        message = (error as Error).message
+      }
+    }
+    const bench = new Bench(setup)
     if (message) bench.patch({ message })
     await bench.attach(scene, setup?.run)
     return bench
   }
+  async showTrial(id: string) {
+    const { robot, sample } = this.config.read()
+    const setup = trialSetup(id, freshRigSample(sample ?? trialSample()))
+    if (!setup) return
+    if (comparison(setup.robot)?.robot === robot) setup.robot = robot
+    await this.apply(setup)
+  }
   private static fallback(query: URLSearchParams): Setup {
     const robot = robots.get(query.get('robot') ?? '') ?? robots.get('carbon')!
-    const piece = seasonPieces.find((p) => p.id === query.get('piece')) ?? seasonPieces[0]
+    const requested =
+      query.get('piece') ?? (comparison(robot) || robot.spec.handles.coral ? 'coral' : undefined)
+    const piece = seasonPieces.find((p) => p.id === requested) ?? seasonPieces[0]
     const asked = query.get('field') as FieldId
     const place = Object.hasOwn(places, asked ?? '') ? asked : 'empty'
     const pose = restPose(robot.spec)
-    const [spot] = Object.values(places[place].spots)
-    const start = startAt(places[place], spot, robot.spec, robot.spec.poses[pose], piece)
+    const [spot] = Object.values(fieldOf(place).spots)
+    const start = startAt(fieldOf(place), spot, robot.spec, robot.spec.poses[pose], piece)
     return { robot, piece: piece.id, place, invented: [], start, pose }
   }
 
@@ -190,7 +276,7 @@ export class Bench {
     this.scene = scene
     const { robot, place, pieces } = this.config.read()
     scene.setCatalog(new Map(pieces.map((p) => [p.id, p])))
-    await Promise.all([scene.setPlace(place), scene.setRobot(robot)])
+    if (!(await scene.setSetup(place, robot))) return
     this.rebuild(run)
     this.picture(0)
     await scene.prepare()
@@ -205,18 +291,13 @@ export class Bench {
 
   // The experiment ---------------------------------------------------------
 
-  private rebuild(run?: Run) {
-    const { robot, place, pieces } = this.config.read()
+  private rebuild(run?: Run, prepared?: Sim) {
+    const { robot, place, pieces, sample } = this.config.read()
+    const next = prepared ?? new Sim(experiment(place, robot.spec, pieces, sample), this.start, run)
     this.sim?.free()
-    this.sim = new Sim(
-      {
-        place: places[place],
-        robot: robot.spec,
-        pieces: Object.fromEntries(pieces.map((p) => [p.id, p.spec])),
-      },
-      this.start,
-    )
-    if (run) Object.assign(this.sim, { log: run.log, changes: run.changes, length: run.length })
+    this.sim = next
+    this.selection = undefined
+    this.calm = 0
     this.cursor = undefined
     this.rest = 0
     this.replaying = false
@@ -234,13 +315,22 @@ export class Bench {
   }
 
   private begin(change: Partial<Config> = {}) {
-    if (Object.keys(change).length) this.patch(change)
+    let sample = this.config.read().sample ?? trialSample()
+    if (change.robot) {
+      sample = freshRigSample(sample)
+      if (change.robot.physicsRate && sample.physicsRate === undefined)
+        sample.physicsRate = change.robot.physicsRate
+    }
+    this.patch({
+      sample,
+      ...change,
+    })
     const { robot, place, spot, piece } = this.config.read()
     const pose = restPose(robot.spec)
     const joints = robot.spec.poses[pose] ?? drivenJoints(robot.spec).map((j) => j.min)
-    const spots = places[place].spots
+    const spots = fieldOf(place).spots
     this.start = startAt(
-      places[place],
+      fieldOf(place),
       spots[spot] ?? Object.values(spots)[0],
       robot.spec,
       joints,
@@ -265,7 +355,8 @@ export class Bench {
   async setRobot(robot: Robot) {
     this.patch({ busy: robot.spec.name, message: '' })
     try {
-      if (await this.scene.setRobot(robot)) this.begin({ robot, busy: '' })
+      if (!(await this.scene.setRobot(robot))) return
+      this.begin({ robot, busy: '' })
     } catch (error) {
       this.patch({ message: `${robot.spec.name} could not be drawn. ${(error as Error).message}` })
     }
@@ -275,18 +366,108 @@ export class Bench {
     // Swap the piece in place, so the same start tries the next one.
     this.begin({ piece })
   }
-  async setPlace(place: FieldId, spot = Object.keys(places[place].spots)[0]) {
+  async setPlace(place: FieldChoice, spot = Object.keys(fieldOf(place).spots)[0]) {
     const same = place === this.config.read().place
-    if (!same) {
-      this.patch({ busy: places[place].name, message: '' })
-      try {
-        await this.scene.setPlace(place)
-      } catch (error) {
-        this.patch({ busy: '', message: `The field did not load. ${(error as Error).message}` })
-        return
-      }
+    if (!same) this.patch({ busy: fieldOf(place).name, message: '' })
+    try {
+      if (!(await this.scene.setPlace(place))) return
+    } catch (error) {
+      this.patch({ busy: '', message: `The field did not load. ${(error as Error).message}` })
+      return
     }
     this.begin({ place, spot, busy: '' })
+  }
+
+  /** Retest the recorded inputs against another physical specimen. */
+  resample(
+    mode: Sample['mode'],
+    seed = freshSeed(),
+    sweptTreads = this.config.read().sample?.sweptTreads,
+    physicsRate = this.config.read().sample?.physicsRate,
+  ) {
+    if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff)
+      throw new RangeError('Choose a seed between 0 and 4294967295.')
+    const run = this.run
+    const { robot, place, pieces } = this.config.read()
+    const sample: Sample = { ...this.config.read().sample, mode, seed }
+    if (physicsRate !== undefined && (physicsRate !== rate || robot.physicsRate))
+      sample.physicsRate = physicsRate
+    else delete sample.physicsRate
+    if (sweptTreads) sample.sweptTreads = true
+    else delete sample.sweptTreads
+    const next = new Sim(experiment(place, robot.spec, pieces, sample), this.start, run)
+    this.patch({
+      sample,
+      playing: true,
+      tool: undefined,
+      wheels: 'stop',
+      program: undefined,
+      ...this.initial(),
+    })
+    this.rebuild(run, next)
+    if (run) this.replaying = true
+  }
+
+  async loadField(file: File) {
+    try {
+      if (file.size > maxFieldBytes) throw new Error('Choose a field package under 64 MiB.')
+      const place = localField(JSON.parse(await file.text()))
+      const { robot, piece, sample } = this.config.read()
+      const pose = restPose(robot.spec)
+      const joints = robot.spec.poses[pose] ?? drivenJoints(robot.spec).map((j) => j.min)
+      const start = startAt(place, Object.values(place.spots)[0], robot.spec, joints, piece)
+      return await this.apply({
+        robot,
+        piece: piece.id,
+        place,
+        pose,
+        start,
+        invented: [],
+        sample: sample ?? trialSample(),
+      })
+    } catch (error) {
+      this.patch({ message: 'The field did not load. ' + (error as Error).message })
+      return false
+    }
+  }
+
+  async prototype(spec: RobotSpec, test: boolean): Promise<void> {
+    const { pieces, sample, place: current, spot } = this.config.read()
+    const piece = pieces.find((p) => p.id === spec.pockets[0]?.piece)
+    if (!piece) throw new Error('This setup needs the piece used to design the intake.')
+    const robot: Robot = {
+      id: 'local-' + spec.id,
+      spec,
+      from: 'Kickoff',
+      look: spec.appearance ?? 'shapes',
+      loaded: true,
+    }
+    const place = test ? 'empty' : current
+    const field = fieldOf(place)
+    const plan = test
+      ? prototypeTrial(spec)
+      : {
+          start: startAt(
+            field,
+            field.spots[spot] ?? Object.values(field.spots)[0],
+            spec,
+            spec.poses.stow,
+            piece,
+          ),
+        }
+    const applied = await this.apply(
+      {
+        robot,
+        piece: piece.id,
+        place,
+        pose: test ? 'floor' : 'stow',
+        invented: [],
+        sample: sample ?? trialSample(),
+        ...plan,
+      },
+      'revision',
+    )
+    if (!applied) throw new Error(this.config.read().message || 'The setup changed while loading.')
   }
 
   // Invented pieces --------------------------------------------------------
@@ -302,7 +483,7 @@ export class Bench {
     this.keep([...pieces, piece])
     this.setPiece(piece)
   }
-  reshape(base: Draft['base']) {
+  reshape(base: BaseId) {
     const { piece } = this.config.read()
     this.edit(startingDraft(base, piece.name))
   }
@@ -353,13 +534,56 @@ export class Bench {
 
   // Robots from this computer ----------------------------------------------
 
-  async load(files: readonly File[]): Promise<Loaded> {
+  /** A live recording can grow while the renderer prepares the new CAD. */
+  private revision(next: Robot): Setup {
+    const setup = this.setup
+    if (!setup.run) throw new Error('Choose a recorded run first.')
+    checkRevision(setup.robot.spec, next.spec, setup.start, setup.run)
+    const run = structuredClone(setup.run)
+    const pose = Object.hasOwn(next.spec.poses, setup.pose) ? setup.pose : ''
+    const sample = pairedSample(setup.sample, setup.robot.spec, next.spec)
+    return { ...setup, robot: next, run, pose, sample }
+  }
+
+  async compareRobot() {
+    const other = comparison(this.config.read().robot)
+    if (!other) return false
+    try {
+      return await this.apply(this.revision(other.robot), 'revision')
+    } catch (error) {
+      this.patch({ message: (error as Error).message })
+      return false
+    }
+  }
+
+  async load(files: readonly File[], replay = false): Promise<Loaded> {
+    const experiment = this.sim
     const loaded = await loadFiles(files)
     if (loaded.robot) {
-      const { robots: list } = this.config.read()
       const next = loaded.robot
+      if (replay) {
+        let setup: Setup
+        try {
+          if (experiment !== this.sim) throw new Error('Choose a recorded run first.')
+          setup = this.revision(next)
+        } catch (error) {
+          releaseRobotFile(next.spec)
+          return { problems: [(error as Error).message], notes: loaded.notes }
+        }
+        await this.apply(setup, 'revision')
+      } else await this.setRobot(next)
+      const { robots: list, robot } = this.config.read()
+      if (robot !== next) {
+        releaseRobotFile(next.spec)
+        return {
+          problems: [this.config.read().message || 'Robot selection changed.'],
+          notes: loaded.notes,
+        }
+      }
+      if (replay) return loaded // apply already installed the new design
+      const previous = list.find((r) => r.id === next.id)
       this.patch({ robots: [...list.filter((r) => r.id !== next.id), next] })
-      await this.setRobot(next)
+      if (previous?.loaded) releaseRobotFile(previous.spec)
     }
     return loaded
   }
@@ -368,6 +592,7 @@ export class Bench {
 
   /** Take over from a replay with whatever it was doing. */
   private take() {
+    this.selection = undefined
     if (this.cursor !== undefined) {
       this.sim.rewind(this.cursor)
       this.cursor = undefined
@@ -395,6 +620,12 @@ export class Bench {
     this.patch({ pose: '', joints: joints.map((v, i) => (i === index ? value : v)), joint: index })
   }
   setWheels(wheels: Wheels, program = this.config.read().program) {
+    if (
+      wheels !== 'run' &&
+      program &&
+      this.config.read().robot.spec.manualStrokes?.includes(program)
+    )
+      program = undefined
     if (this.config.read().wheels === wheels && this.config.read().program === program) return
     this.take()
     this.patch({ wheels, program })
@@ -403,10 +634,44 @@ export class Bench {
     this.patch({ output })
   }
   setProgram(program?: string) {
+    if (this.config.read().wheels === 'run') this.setWheels('stop')
     this.patch({ program })
   }
 
+  rollerTrace() {
+    return this.sim.rollerTrace()
+  }
+
+  supportTrace() {
+    return this.sim.supportTrace()
+  }
+
+  mountTrace() {
+    return this.sim.mountTrace()
+  }
+
+  flightTrace() {
+    return this.sim.flightTrace()
+  }
+
+  inspectFlight(selection: FlightSelection, time: number) {
+    this.selection = selection
+    this.seek(time)
+  }
+
+  closeFlight() {
+    this.selection = undefined
+    this.stale = true
+  }
+
+  /** Inspect a separate experiment without changing the current run or its playback state. */
+  suspend(on: boolean) {
+    this.suspended = on
+    this.keys.clear()
+    this.last = 0
+  }
   play(on = !this.config.read().playing) {
+    if (on) this.selection = undefined
     if (on && this.cursor !== undefined) {
       this.sim.rewind(this.cursor)
       this.cursor = undefined
@@ -428,15 +693,18 @@ export class Bench {
       this.cursor = undefined
       if (!this.sim.repeat()) this.sim.advance(this.command(0, 0, 0))
     } else this.cursor = Math.max(this.sim.since, time)
+    this.adopt()
     this.stale = true
   }
   /** Look at another moment without changing the run. */
   seek(time: number) {
     this.patch({ playing: false })
+    if (this.selection) time = Math.round(time * rate) / rate
     if (time > this.sim.time) {
       this.sim.rewind(time)
       this.cursor = undefined
-    } else this.cursor = time
+    } else this.cursor = Math.max(this.sim.since, time)
+    this.adopt()
     this.stale = true
   }
   reset() {
@@ -448,6 +716,7 @@ export class Bench {
   repeat() {
     const run = this.run
     if (!run) return
+    this.selection = undefined
     this.sim.reset()
     this.cursor = undefined
     this.rest = 0
@@ -494,6 +763,7 @@ export class Bench {
   }
   /** Straight into the wheels, to try a grip or a release by itself. */
   putInHand() {
+    if (this.cursor !== undefined) this.take()
     const { robot, piece, joints } = this.config.read()
     const { x, z, yaw } = this.untouched ? this.start.robot : this.sim.chassis
     const now = this.untouched ? this.start.joints : this.sim.robot.joints
@@ -501,17 +771,22 @@ export class Bench {
     if (!placed) return
     if (this.untouched) {
       // The hand is where the piece should start from, not a second one.
-      const others = this.start.pieces.filter((p) => p.kind !== piece.id)
-      this.start = { ...this.start, pieces: [...others, placed] }
+      const bodies = this.sim.pieces
+      // Move one piece without clearing the rest of a loaded field.
+      const starts = [...this.start.pieces]
+      const i = starts.findIndex((p) => p.kind === piece.id)
+      if (i < 0) starts.push(placed)
+      else starts[i] = { ...placed, specimen: bodies[i].specimen ?? bodies[i].id }
+      this.start = { ...this.start, pieces: starts }
       this.rebuild()
     } else this.put(placed)
   }
   feed(id: string) {
     const { place, piece } = this.config.read()
-    const feeder = places[place].physics.feeders?.find((f) => f.id === id)
+    const feeder = fieldOf(place).physics.feeders?.find((f) => f.id === id)
     if (!feeder) return
-    const { at, rotation = [0, 0, 0, 1], velocity } = feeder
-    this.put({ kind: piece.id, position: at, rotation, velocity })
+    const { at, rotation = [0, 0, 0, 1], velocity, spin } = feeder
+    this.put({ kind: piece.id, position: at, rotation, velocity, spin })
   }
   clearPieces() {
     if (this.untouched) {
@@ -519,9 +794,8 @@ export class Bench {
       this.rebuild()
       return
     }
+    this.take()
     for (const { id } of this.sim.pieces) this.sim.remove(id)
-    this.replaying = false
-    this.patch({ playing: true })
   }
 
   // Views and sharing -------------------------------------------------------
@@ -550,12 +824,13 @@ export class Bench {
   }
 
   private get setup(): Setup {
-    const { robot, piece, place, pieces } = this.config.read()
+    const { robot, piece, place, pieces, sample } = this.config.read()
     const { pose } = this.initial()
     return {
       robot,
       piece: piece.id,
       place,
+      sample,
       invented: pieces.filter((p) => p.invented),
       start: this.start,
       pose,
@@ -565,22 +840,30 @@ export class Bench {
   /** A link to this setup. A long run is left out, since chat apps cut it. */
   async link() {
     const setup = this.setup
-    let fragment = await toFragment(describe(setup))
+    const mesh = typeof setup.place !== 'string' && !!setup.place.package.mesh
+    let fragment = await toFragment(describe(setup, true))
     const whole = fragment.length <= longest
-    if (!whole) fragment = await toFragment(describe({ ...setup, run: undefined }))
+    if (!whole) fragment = await toFragment(describe({ ...setup, run: undefined }, true))
+    if (fragment.length > longest)
+      throw new Error('This setup is too large for a link. Save a file to keep the field and run.')
     const url = new URL(location.href)
     url.search = ''
     url.hash = fragment
-    return { url: url.href, whole, run: !!setup.run }
+    return { url: url.href, whole, run: !!setup.run, mesh }
   }
   file() {
     const { robot, piece } = this.config.read()
     const text = JSON.stringify(describe(this.setup))
     const name = `${robot.spec.name} ${piece.name}.bench.json`.replace(/[^\w .-]/g, '')
-    return new File([text], name, { type: 'application/json' })
+    const file = new File([text], name, { type: 'application/json' })
+    if (file.size > maxSetupBytes)
+      throw new Error(
+        'This setup exceeds 72 MiB. Save a smaller field mesh or shorten the recording.',
+      )
+    return file
   }
   async openFile(file: File): Promise<string> {
-    if (file.size > 8_000_000) return 'That file is too large to be a setup.'
+    if (file.size > maxSetupBytes) return 'That file is too large to be a setup.'
     let value: unknown
     try {
       value = JSON.parse(await file.text())
@@ -589,34 +872,60 @@ export class Bench {
     }
     const setup = restore(value)
     if (typeof setup === 'string') return setup
-    await this.apply(setup)
-    return ''
+    return (await this.apply(setup))
+      ? ''
+      : this.config.read().message || 'The setup changed while loading.'
   }
-  private async apply(setup: Setup) {
-    const { pieces, robots: list, robot, place } = this.config.read()
+  private async apply(setup: Setup, source: 'recording' | 'revision' = 'recording') {
+    const { pieces, robots: list } = this.config.read()
     const all = new Map([...pieces, ...setup.invented].map((p) => [p.id, p]))
-    this.patch({ busy: setup.robot.spec.name })
+    this.patch({ busy: setup.robot.spec.name, message: '' })
+    // A shared description may be a different revision of a local design.
+    // Only retain the mesh when its full set of links and mounts still agrees.
+    const previous = list.find((r) => r.id === setup.robot.id)
+    const next =
+      source === 'recording' && previous && sameDesign(previous, setup.robot)
+        ? previous
+        : setup.robot
+    let candidate: Sim | undefined
+    try {
+      candidate = new Sim(
+        experiment(setup.place, next.spec, [...all.values()], setup.sample),
+        setup.start,
+        setup.run,
+      )
+      if (!(await this.scene.setSetup(setup.place, next))) {
+        candidate.free()
+        return false
+      }
+    } catch (error) {
+      candidate?.free()
+      this.patch({ busy: '', message: `The setup did not load. ${(error as Error).message}` })
+      return false
+    }
     this.keep([...all.values()])
-    // A robot loaded here still has its mesh. Prefer it to the bare shapes.
-    const own = list.find((r) => r.id === setup.robot.id)
-    const next = own ?? setup.robot
-    if (setup.place !== place) await this.scene.setPlace(setup.place)
-    if (next !== robot) await this.scene.setRobot(next)
+    if (previous?.loaded && previous !== next) releaseRobotFile(previous.spec)
     this.start = setup.start
     this.patch({
       robot: next,
-      robots: own ? list : [...list, next],
+      robots: previous === next ? list : [...list.filter((r) => r.id !== next.id), next],
       piece: all.get(setup.piece) ?? seasonPieces[0],
       place: setup.place,
+      sample: setup.sample,
+      ...(typeof setup.place !== 'string' && { local: setup.place }),
+      playing: true,
+      spot: startingSpot(setup),
       pose: setup.pose,
+      program: undefined,
       joints: setup.start.joints,
       wheels: 'stop',
       busy: '',
       tool: undefined,
     })
-    this.rebuild(setup.run)
+    this.rebuild(setup.run, candidate)
     this.scene.setView(this.config.read().view)
-    if (setup.run) this.repeat()
+    if (setup.run) this.replaying = true
+    return true
   }
 
   // Input ------------------------------------------------------------------
@@ -624,8 +933,9 @@ export class Bench {
   private listen() {
     const { canvas } = this.scene
     addEventListener('keydown', this.down)
-    addEventListener('keyup', (e) => {
+    window.addEventListener('keyup', (e) => {
       this.keys.delete(e.code)
+      if (this.suspended) return
       if (e.code === 'KeyV' && this.config.read().wheels === 'out') this.setWheels('stop')
     })
     addEventListener('blur', () => this.keys.clear())
@@ -638,7 +948,7 @@ export class Bench {
     })
   }
   private down = (e: KeyboardEvent) => {
-    if (e.ctrlKey || e.metaKey || e.altKey) return
+    if (this.suspended || e.ctrlKey || e.metaKey || e.altKey) return
     const target = e.target as HTMLElement
     const typing = target.matches('input:not([type=checkbox]), textarea, select')
     if (typing) return
@@ -730,7 +1040,9 @@ export class Bench {
     if (!at || !grab.moved) return
     if (grab.id === undefined) scene.preview(piece.id, this.launch(grab.at, at))
     else {
-      const found = this.sim.pieces.find((p) => p.id === grab.id)
+      const roster =
+        this.cursor === undefined ? this.sim.pieces : this.sim.sample(this.cursor).pieces
+      const found = roster.find((p) => p.id === grab.id)
       if (found) scene.preview(found.kind, this.moved(found.kind, found.rotation, at))
     }
   }
@@ -751,16 +1063,16 @@ export class Bench {
       return
     }
     if (!grab.moved || !at) return
+    if (this.cursor !== undefined) this.take()
     const index = this.sim.pieces.findIndex((p) => p.id === grab.id)
     const found = this.sim.pieces[index]
     if (!found) return
     const next = this.moved(found.kind, found.rotation, at)
+    next.specimen = found.specimen ?? found.id
     if (this.untouched) {
       this.start = { ...this.start, pieces: this.start.pieces.with(index, next) }
       this.rebuild()
     } else {
-      if (this.cursor !== undefined) this.sim.rewind(this.cursor)
-      this.cursor = undefined
       this.sim.remove(found.id)
       this.put(next)
     }
@@ -780,7 +1092,8 @@ export class Bench {
       right = held('KeyD') - held('KeyA'),
       turn = held('KeyE') - held('KeyQ')
     // Keys have no in between, so they run at the pace of a careful pickup.
-    const top = fine ? 0.4 : forward || right ? 1.6 : defaultLimits.maxSpeed
+    const limits = this.config.read().robot.spec.drivetrain?.limits
+    const top = fine ? 0.4 : forward || right ? 1.6 : (limits?.maxSpeed ?? defaultLimits.maxSpeed)
     const u = lock ? 0 : forward || -this.touch.y || pad?.forward || 0,
       w = lock ? 0 : right || this.touch.x || pad?.right || 0
     const scale = top / Math.max(1, Math.hypot(u, w))
@@ -798,7 +1111,9 @@ export class Bench {
     const command = {
       vx: quantum((u * x - w * z) * scale),
       vz: quantum((u * z + w * x) * scale),
-      omega: quantum(spin * (fine ? 0.45 : turn ? 2.2 : defaultLimits.maxOmega)),
+      omega: quantum(
+        spin * (fine ? 0.45 : turn ? 2.2 : (limits?.maxOmega ?? defaultLimits.maxOmega)),
+      ),
     }
     if (pad) this.buttons(pad, seconds)
     return command
@@ -838,6 +1153,10 @@ export class Bench {
     requestAnimationFrame(this.frame)
     const seconds = this.last ? Math.min(0.1, (now - this.last) / 1000) : 0
     this.last = now
+    if (this.suspended) {
+      this.pad.poll(false)
+      return
+    }
     const drive = this.input(seconds)
     const moving = !!(drive.vx || drive.vz || drive.omega)
     if (moving && (this.replaying || !this.config.read().playing)) {
@@ -877,6 +1196,7 @@ export class Bench {
     const drew = this.scene.draw()
     const fps = this.fps.sample(now, drew)
     if (this.labels.read() !== this.scene.labels) this.labels.publish(this.scene.labels)
+    if (this.paths.read() !== this.scene.paths) this.paths.publish(this.scene.paths)
     if (this.stale || now - this.published > 90 || fps) {
       this.published = now
       this.publish(fps)
@@ -885,7 +1205,8 @@ export class Bench {
   }
   // Show the pose and wheels of a recording on the controls while it plays.
   private adopt() {
-    const { log, step } = this.sim
+    const { log } = this.sim
+    const step = this.cursor === undefined ? this.sim.step : frameAt(this.cursor)
     const entry = log.findLast((l) => l.step < Math.max(1, step))
     if (!entry) return
     const { robot, joints, wheels, program, output } = this.config.read()
@@ -926,6 +1247,8 @@ export class Bench {
     // In slow motion, glide between the last two steps.
     const live = this.sim.time - (playing && speed < 1 ? (1 - this.rest) / rate : 0)
     const time = this.cursor ?? Math.max(this.sim.since, live)
+    this.inspection = !playing && this.selection ? inspectFrame(this.selection, time) : undefined
+    if (!this.inspection) this.selection = undefined
     const state = this.sim.sample(time)
     const reading = this.sim.reading(time)
     const at = state.pieces.find((p) => p.id === reading.piece)
@@ -937,13 +1260,20 @@ export class Bench {
         const kind = pieces.find((p) => p.id === other?.kind)
         return kind ? spoken(kind) : 'piece'
       }
-      const facts = measure(kind.spec, at, robot.spec, state.robot.links, reading, named)
+      const facts = measure(
+        state.specs.get(at.id) ?? kind.spec,
+        at,
+        this.sim.robot.spec,
+        state.robot.links,
+        reading,
+        named,
+      )
       this.measured = { facts, id: at.id }
       this.judge(
         explain(
           facts,
           reading,
-          { piece: spoken(kind), kind: kind.id, robot: robot.spec },
+          { piece: spoken(kind), kind: kind.id, robot: this.sim.robot.spec },
           time,
           this.sim.events,
           this.sim.past(time),
@@ -952,9 +1282,10 @@ export class Bench {
     } else this.judge({ title: 'No piece', reason: 'Add one to begin.', tone: 'plain' })
     this.scene.show({
       time,
-      pieces: state.pieces,
-      robot: state.robot,
-      focus: this.measured,
+      ...state,
+      robotSpec: this.sim.robot.spec,
+      focus: this.inspection ? undefined : this.measured,
+      flight: this.inspection,
       seconds,
     })
   }
@@ -963,8 +1294,18 @@ export class Bench {
     const now = performance.now()
     const { shown } = this
     const urgent = next.tone !== 'plain' && shown.verdict.tone === 'plain'
+    // A “Held” label and a zero grip reading disagree during handoffs.
+    const changedGrip = next.title === 'Held' || shown.title === 'Held'
     if (next.title !== shown.title) {
-      const wait = !this.config.read().playing || !shown.title ? 0 : urgent ? 120 : 420
+      const wait =
+        !this.config.read().playing ||
+        !shown.title ||
+        changedGrip ||
+        this.sim.robot.spec.transport === 'free'
+          ? 0
+          : urgent
+            ? 120
+            : 420
       if (now - shown.since < wait) return
       this.shown = { title: next.title, since: now, verdict: next }
     } else {
@@ -978,6 +1319,10 @@ export class Bench {
     const time = this.cursor ?? sim.time
     const state = sim.sample(time)
     const focus = state.pieces.find((p) => p.id === this.measured?.id)
+    const specimen = focus && state.specs.get(focus.id)
+    const target = this.config.read().pieces.find((p) => p.id === focus?.kind) ?? piece
+    const size = thickness(target) * (focus?.scale ?? 1)
+    const scored = scoresAt(sim.events, frameAt(time))
     this.display.publish({
       time,
       length: Math.max(sim.length / rate, sim.time),
@@ -985,11 +1330,27 @@ export class Bench {
       replaying: this.replaying,
       verdict: this.shown.verdict,
       facts: this.measured?.facts,
-      piece: spoken(piece),
-      opening: openingNear(robot.spec, state.robot.links, focus?.position),
-      thickness: thickness(piece),
+      piece: spoken(target),
+      opening: openingNear(sim.robot.spec, state.robot.links, focus?.position),
+      thickness: size,
+      specimen: focus &&
+        specimen && {
+          id: focus.id,
+          mass: specimen.mass,
+          size,
+          flex: Math.max(
+            0,
+            ...(state.robot.deflections ?? []).map((d) => Math.hypot(...d.displacement)),
+          ),
+          tilt:
+            (Math.hypot(state.robot.chassis.pitch ?? 0, state.robot.chassis.roll ?? 0) * 180) /
+            Math.PI,
+        },
+      score: scored.at(-1)?.region,
+      scoreCount: scored.length,
+      flight: this.inspection,
       fps: fps ?? this.display.read().fps,
-      pieces: sim.pieces.length,
+      pieces: state.pieces.length,
     })
     this.mark()
   }
@@ -999,7 +1360,10 @@ export class Bench {
     const { robot, piece } = this.config.read()
     const { x, z, yaw } = this.sim.chassis
     const reach = landing(robot.spec, piece.id)
-    const show = reach > robot.spec.half && !this.sim.robot.held.length && this.cursor === undefined
+    const show =
+      reach > (robot.spec.halfLength ?? robot.spec.half) &&
+      !this.sim.robot.held.length &&
+      this.cursor === undefined
     this.scene.mark(show ? [x + reach * Math.cos(yaw), z + reach * Math.sin(yaw)] : undefined)
   }
 }

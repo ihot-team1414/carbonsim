@@ -14,6 +14,8 @@ import {
 } from '../../../shared/physics/rigid'
 import {
   AMPS,
+  CHAIN,
+  CHAINS,
   LENGTH,
   NOTE_HEIGHT,
   POST_HALF,
@@ -240,8 +242,38 @@ function source(side: Alliance): Fixture {
 /** Turn about Y that points local X along a heading, as robots measure yaw. */
 const heading = (yaw: number): Quat => turn([0, 1, 0], -yaw)
 const stage = { low: 28.25 * inch, top: 81.46 * inch, face: 0.454, edge: 23.5 * inch }
+/** Estimate. A loaded chain pulls into a V and gives a little. This one is a
+ *  steel bar bent to the curve that the empty chain hangs in. */
+const link = 0.011 // m, half of its width
+function chains(side: Alliance): Fixture[] {
+  const { half: span, low, ends } = CHAIN
+  const count = 8
+  return CHAINS[side].map(({ x, z, yaw }, i) => {
+    const point = (k: number): Vec3 => {
+      const s = span * ((2 * k) / count - 1)
+      const drop = (s / span) ** 2 * (ends - low - link)
+      return [x - s * sin(yaw), low + link + drop, z + s * cos(yaw)]
+    }
+    return {
+      id: chainId(side, i),
+      parts: Array.from({ length: count }, (_, k): Part => {
+        const a = point(k),
+          b = point(k + 1)
+        const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
+        const length = Math.hypot(...d),
+          level = Math.hypot(d[0], d[2])
+        return {
+          surface: 'metal',
+          shape: { type: 'capsule', halfHeight: length / 2, radius: link },
+          at: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2],
+          rotation: turn([d[2] / level, 0, -d[0] / level], Math.acos(d[1] / length)),
+        }
+      }),
+    }
+  })
+}
+export const chainId = (side: Alliance, i: number) => `${side} chain ${i + 1}`
 // A Note does not fit between the bars of a truss, so each one is a solid box.
-// The chains are left out.
 function stageOf(side: Alliance, index: number): Fixture {
   const { center, posts } = STAGES[side]
   const legs = TRUSS_FEET.slice(3 * index, 3 * index + 3).flatMap((foot, i): Part[] => {
@@ -315,6 +347,7 @@ export const fixtures: Fixture[] = [
       amp(side),
       source(side),
       stageOf(side, i),
+      ...chains(side),
     ]
   }),
 ]

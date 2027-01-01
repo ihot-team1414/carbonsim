@@ -1,4 +1,10 @@
-import { expandBox, shortestPath, type Box, type Point } from '../../../shared/planning'
+import {
+  createField,
+  expandBox,
+  shortestPath,
+  type Box,
+  type Point,
+} from '../../../shared/planning'
 import type { Body } from '../../../shared/physics'
 import { FIELD_MIN_Z, FIELD_MAX_Z, stations } from '../fieldLayout'
 import { BUMPER } from '../kinematics'
@@ -23,6 +29,23 @@ function room(half = BUMPER) {
   if (!found) sizes.set(half, (found = clearance(half)))
   return found
 }
+
+/** Whether a robot can turn on the spot somewhere without its corners catching on
+ *  the field. */
+export function roomToTurn({ half }: Body, x: number, z: number) {
+  const r = half * Math.SQRT2 + 0.03
+  const [west, east, north, south] = field.bounds
+  if (x - r < west || x + r > east || z - r < north || z + r > south) return false
+  return field.obstacles.every(
+    ([x0, x1, z0, z1]) => hypot(max(x0 - x, 0, x - x1), max(z0 - z, 0, z - z1)) > r,
+  )
+}
+/** Whether nothing of the field is in the way of going straight somewhere. */
+export function straight({ x, z, yaw, half }: Body, to: { x: number; z: number }) {
+  const r = half * (abs(Math.cos(yaw)) + abs(Math.sin(yaw))) - 0.01
+  return clearSegment(x, z, r, to.x, to.z, half)
+}
+const { clearSegment } = createField(field.bounds, field.obstacles)
 
 // Both charge stations have the cable on the same field edge. Red's
 // numbered driver stations run in the opposite order to Blue's.
@@ -55,6 +78,8 @@ export function route(
   goal: { x: number; z: number },
   /** Carrying something that would not survive the charge station. */
   aroundDeck = false,
+  /** Pieces on the carpet that it should not push along. */
+  loose: readonly { x: number; z: number }[] = [],
 ) {
   const b = robots[i]
   const { routes, tight, inside } = room(b.half)
@@ -72,13 +97,20 @@ export function route(
       return []
     return [expandBox([x, x, z, z], r)]
   })
+  const pieces = loose.flatMap(({ x, z }) => {
+    const r = min(b.half + 0.17, max(abs(b.x - x), abs(b.z - z)) - 0.005)
+    return hypot(goal.x - x, goal.z - z) < r ? [] : [expandBox([x, x, z, z], r)]
+  })
   // A closed lane loses to an open detour. The extra boxes are only
   // planning constraints, never contact geometry or a driver override.
   const path = (extra: Box[]) =>
     shortestPath(from, to, [...routes, ...extra], inside) ??
     shortestPath(from, to, [...tight, ...extra], inside)
   const way =
-    (preferred.length && path([...slow, ...preferred])) || (slow.length && path(slow)) || path([])
+    (pieces.length && path([...slow, ...preferred, ...pieces])) ||
+    (preferred.length && path([...slow, ...preferred])) ||
+    (slow.length && path(slow)) ||
+    path([])
   return way?.slice(1).find(([x, z]) => hypot(x - b.x, z - b.z) > 0.055) ?? to
 }
 

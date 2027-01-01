@@ -4,19 +4,50 @@ import { basename } from 'node:path'
 import { build } from 'vite'
 
 mkdirSync('output', { recursive: true })
+const seasons = JSON.parse(read('shared/ui/seasons.json', 'utf8'))
 const notices = read('dist/NOTICES.txt', 'utf8')
 // Every robot that a match could cast. Script tags of an unknown type are left
 // as text, so a robot costs nothing until shared/view/robot.ts asks for it.
-const robots = readdirSync('dist/robots')
-  .filter((file) => file.endsWith('.bin'))
-  .map((file) => {
-    const data = read('dist/robots/' + file).toString('base64')
-    return `<script type="application/octet-stream" id="robots/${file}">${data}</script>`
-  })
+function embed(file, id = file) {
+  const data = read('dist/' + file).toString('base64')
+  return `<script type="application/octet-stream" id="${id}">${data}</script>`
+}
+const files = readdirSync('dist/robots')
+const robots = files
+  .filter((file) => /^\d+\.bin$/.test(file))
+  .map((file) => embed('robots/' + file))
   .join('\n')
+// Bench switches designs without navigating, so the two legacy assemblies
+// live under their normal asset paths instead of a shared window variable.
+const benchModels = [
+  embed('assembly.bin'),
+  embed('2024/robot.bin'),
+  robots,
+  ...files
+    .filter((file) => /^[a-z][a-z0-9_-]*\.bin$/i.test(file))
+    .map((file) => embed('robots/' + file)),
+].join('\n')
+// A season can cast several designs. Only ship the models that can appear
+// in this match, including alternate lineups, under their year-page URLs.
+function matchModels(models = []) {
+  return models
+    .map((path) => {
+      if (!/^robots\/[a-z0-9_-]+\.bin$/i.test(path)) throw new Error('Invalid robot asset ' + path)
+      return embed(path, '../' + path)
+    })
+    .join('\n')
+}
 for (const [entry, assembly, name, extra] of [
   ['index.html', 'assembly.bin', 'Arm Lab', robots],
-  ['2024/index.html', '2024/robot.bin', 'Arm Lab 2024', ''],
+  ['bench/index.html', null, 'Arm Lab Bench', benchModels],
+  ...seasons
+    .filter(({ year }) => year !== 2023)
+    .map(({ year, models }) => [
+      year + '/index.html',
+      year === 2024 ? '2024/robot.bin' : null,
+      'Arm Lab ' + year,
+      matchModels(models),
+    ]),
 ]) {
   // Web builds share chunks. A file:// document needs its own module graph
   // without any modulepreload links or sibling requests. Let Vite resolve
@@ -56,12 +87,12 @@ for (const [entry, assembly, name, extra] of [
         ) +
         '</style>',
     )
-    .replace(
-      '<head>',
-      () =>
-        '<head><script>window.assembly="' +
-        read('dist/' + assembly).toString('base64') +
-        '"</script>',
+    .replace('<head>', () =>
+      !assembly
+        ? '<head>'
+        : '<head><script>window.assembly="' +
+          read('dist/' + assembly).toString('base64') +
+          '"</script>',
     )
     .replace(
       '</body>',

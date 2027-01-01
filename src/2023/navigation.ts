@@ -1,5 +1,6 @@
 import { stations, FIELD_MIN_Z, FIELD_MAX_Z, GRID, HIGH_X, FIELD_CENTER_X } from './fieldLayout'
 import { BUMPER, DRIVE_ACCEL, PATH_ACCEL, type Pose, type Config } from './kinematics'
+import { cable } from './terrain'
 import { draw } from './variation'
 import {
   createField,
@@ -189,13 +190,21 @@ export function restoreLine(a: Pose, data: DriveSpline) {
   return { interpolate, speed, minTime: data.minTime, data }
 }
 
-// A ramp taken fast heaves the chassis at up to 10 g, more than the wheels can
-// hold a cone against. The cable bump is over too soon to matter.
-export const rampSpeed = 1.45
-const rampLimit = (x: number, z: number) =>
-  stations.some((s) => Math.abs(x - s.x) < s.halfLength + 0.5 && Math.abs(z - s.z) < s.halfWidth)
-    ? rampSpeed
-    : Infinity
+// Coming off the deck any faster shakes a cone out of the wheels. At 1.3 m/s all of them
+// stay in, at 1.45 m/s one in four. The cable bump is over too soon to matter.
+export const rampSpeed = 1.2
+/** Any faster, and the ramp throws the front of the robot up and it comes down on the
+ *  guards or on somebody else. Multiplayer crosses at the same speed. */
+export const crossingSpeed = 2.1
+/** With a cone, over the covered cable. All of them stay in at 3.2 m/s, one in four at 3.8. */
+export const bumpSpeed = 2.8
+const rampLimit = (gentle: boolean) => (x: number, z: number) => {
+  const beside = (half: number) => stations.some((s) => Math.abs(x - s.x) < half + 0.5)
+  if (beside(stations[0].halfLength) && Math.abs(z - stations[0].z) < stations[0].halfWidth)
+    return gentle ? rampSpeed : crossingSpeed
+  if (gentle && beside(cable.halfWidth) && z > cable.minZ && z < cable.maxZ) return bumpSpeed
+  return Infinity
+}
 
 // A traffic search can time the same drive repeatedly with different
 // forecasts and arm moves. Reuse only the static field spline. The caller
@@ -243,7 +252,7 @@ function selectLine(
   gentle = false,
   runIn?: Point,
 ) {
-  const limit = gentle ? rampLimit : undefined
+  const limit = rampLimit(gentle)
   const blocks: Box[] = []
   // The measured start can lie inside the extra turning allowance.
   // Leave an exit face there and check the actual rotated bumpers
@@ -261,7 +270,11 @@ function selectLine(
   const pts = guideFor(blocks, choice)
   if (!pts) throw new UnreachableRoute('The divider blocks this route.')
   const distance = distanceXZ(from, to)
-  if (pts.length === 2 && (straight || distance < 5)) return
+  // A short straight drive needs no spline, unless it has to slow down for a ramp.
+  const ramp = Array.from({ length: 21 }, (_, i) => i / 20).some((u) =>
+    Number.isFinite(limit(from[0] + (to[0] - from[0]) * u, from[1] + (to[1] - from[1]) * u)),
+  )
+  if (pts.length === 2 && !ramp && (straight || distance < 5)) return
   // A blocker in front of the loading-zone entrance can require a
   // tight bend around two bumper corners. Dense controls keep the
   // rounded spline on its side of both corners. Time it at full load.

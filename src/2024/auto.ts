@@ -1,3 +1,5 @@
+import { bumperGive } from './calibration'
+import { nearestClimb } from './climb'
 import { ENDGAME_START } from './rules'
 import { Transit } from './transit'
 import { rankSequences, sequences, type Sequence } from './sequence'
@@ -23,19 +25,20 @@ import {
   OBSTACLES,
   SOURCES,
   SPEAKERS,
-  STAGES,
   WIDTH,
   X,
   type XZ,
 } from './field'
 import { wingEdge, canFeedHome, opponent, pocket } from './zones'
-import { ampDock, SHOOTER, solveShot, stagingArea } from './notes'
+import { ampDock, ampWall, passMark, SHOOTER, solveShot, sourceStop, stagingArea } from './notes'
 import type { DecisionPoint, AutoView, Command2024, Aim, Landing } from './types'
 
 const { hypot, abs, sin, cos, atan2, min, max, sqrt } = Math
 const distance = (a: XZ, b: XZ) => hypot(b.x - a.x, b.z - a.z)
 const at = ({ x, z }: XZ): Point => [x, z]
 const wrap = (a: number) => atan2(sin(a), cos(a))
+/** From lining up under the chain to hanging clear of the carpet, with some to spare. */
+const climbSeconds = 6
 const legal = (x: number, z: number) =>
   x >= 0.59 && z >= 0.59 && x <= LENGTH - 0.59 && z <= WIDTH - 0.59
 const walls = new FieldContacts(FIELD)
@@ -53,7 +56,14 @@ type Task = {
   standby?: boolean
   sequence?: Sequence
 }
-type Route = { task: Task; waypoints: XZ[]; best: number; advanced: number }
+type Route = {
+  task: Task
+  waypoints: XZ[]
+  best: number
+  advanced: number
+  /** When it first had to back out of the Amp to turn. */
+  backing?: number
+}
 
 // Estimate interception along the approach as well as at the destination.
 // Only use delivered tracks, with a short horizon for a changing heading.
@@ -241,7 +251,10 @@ export class Auto2024 {
   }
   private leaveForStage(v: AutoView) {
     const m = v.match
-    if (!v.canClimb || m.phase !== 'endgame' || m.remaining >= 5.6) return false
+    if (!v.canClimb || m.phase !== 'endgame') return false
+    // Line up, hook on and hoist, after the drive there. Measured in the engine.
+    const trip = climbSeconds + distance(v.robot, nearestClimb(v.side, v.robot)) / 2.8
+    if (m.remaining >= trip) return false
     // A nearby amplified pickup can still beat the climb. Budget a
     // turn and a feed, and never start another empty search.
     if (
@@ -296,7 +309,7 @@ export class Auto2024 {
     const { side, robot: b, match: m, time } = v
     const tasks: Task[] = []
     if (this.leaveForStage(v)) {
-      tasks.push({ key: 'stage', stage: true, point: STAGES[side].center })
+      tasks.push({ key: 'stage', stage: true, point: nearestClimb(side, b) })
     } else if (v.held) {
       if (
         v.ampOwner !== false &&
@@ -311,16 +324,16 @@ export class Auto2024 {
         m.charge === 2 &&
         v.passes < 3 &&
         m.remaining > 21 &&
-        distance(b, v.passTarget) > 3.6 &&
-        solveShot(b, side, 'pass', v.passTarget).reachable
-      )
-        tasks.push({
-          key: 'pass',
-          goal: 'pass',
-          point: canFeedHome(side, b, false, SHOOTER.feedSeconds)
-            ? { x: b.x, z: b.z }
-            : { x: X(side, LENGTH - wingEdge - 0.85), z: 6.7 },
-        })
+        distance(b, v.passTarget) > 3.6
+      ) {
+        // From the Source it first has to drive into range.
+        const point = canFeedHome(side, b, false, SHOOTER.clearSeconds)
+          ? { x: b.x, z: b.z }
+          : { x: X(side, LENGTH - wingEdge - 0.85), z: 6.7 }
+        const from = { ...b, ...point, vx: 0, vz: 0 }
+        if (solveShot(from, side, 'pass', passMark(from, side, v.passTarget)).reachable)
+          tasks.push({ key: 'pass', goal: 'pass', point })
+      }
       const lanes = shootingLanes(v)
       const planned = this.continuation
       if (planned?.goal === 'speaker' && exposure(v, planned.release) < 0.32) {
@@ -378,17 +391,20 @@ export class Auto2024 {
         rankSequences(v, ranked, routes, this.continuation?.next, (p) => exposure(v, p))
       this.continuation = undefined
       for (const n of ranked) {
-        const d = distance(n, b),
-          offset = min(0.46, d)
+        const d = max(0.001, distance(n, b))
+        const short = (offset: number) => ({
+          x: n.x + ((b.x - n.x) * min(offset, d)) / d,
+          z: n.z + ((b.z - n.z) * min(offset, d)) / d,
+        })
+        // Stop farther out from a Note against a wall. The planner's square does not
+        // fit any closer, but the rollers still reach it with the bumper on the wall.
+        const close = short(0.46)
         tasks.push({
           key: 'note' + n.id,
           note: n.id,
           sequence: routes?.get(n.id),
           sight: n,
-          point: {
-            x: n.x + ((b.x - n.x) * offset) / max(0.001, d),
-            z: n.z + ((b.z - n.z) * offset) / max(0.001, d),
-          },
+          point: field.fieldClear(close.x, close.z, 0.46) ? close : short(0.75),
         })
       }
       const landing = this.incoming(v)
@@ -418,7 +434,7 @@ export class Auto2024 {
             standby: v.receive.standby,
           })
       } else if ((m.phase !== 'auto' && !v.traffic) || this.roaming(v))
-        tasks.push({ key: 'source', point: SOURCES[side].feed })
+        tasks.push({ key: 'source', point: sourceStop(side), sight: SOURCES[side].feed })
       else {
         // From the receiving lane one camera covers both home scoring
         // pockets. Extend to midfield only after a dry delivery cycle.
@@ -654,7 +670,8 @@ export class Auto2024 {
       if (r && turning && atAmp && v.peers.every((p) => distance(b, p) > 1.3)) {
         this.action = 'Clear Amp'
         this.path = [{ x: b.x, z: b.z }, { x: b.x, z: 0.74 }, ...r.waypoints]
-        r.advanced = time
+        // A Note right at the wall can call for this over and over. Let it time out.
+        if (time - (r.backing ??= time) < 1) r.advanced = time
         return { vz: 1.5, intake: true }
       }
       if (!turning && field.fieldClear(b.x, b.z, 0.54)) return { intake: !v.held }
@@ -666,12 +683,26 @@ export class Auto2024 {
             z = b.z + step * w
           if (
             field.fieldClear(x, z, 0.665) &&
-            walls.clearExit(b, x, z, b.half) &&
+            walls.clearExit(b, x, z, b.half - bumperGive) &&
             v.peers.every((p) => hypot(p.x - x, p.z - z) > 1.2)
           )
             return { vx: u, vz: w, intake: !v.held }
         }
-      return { intake: !v.held }
+      // Wedged. Head for wherever there is most room and let the bumpers slide.
+      let open = 0,
+        way = { vx: 0, vz: 0 }
+      for (let i = 0; i < 16; i++) {
+        const u = cos((i * Math.PI) / 8),
+          w = sin((i * Math.PI) / 8)
+        const room = [0.665, 0.6, 0.54, 0.48].find((r) =>
+          field.fieldClear(b.x + 0.5 * u, b.z + 0.5 * w, r),
+        )
+        if (room && room > open) {
+          open = room
+          way = { vx: u, vz: w }
+        }
+      }
+      return { ...way, intake: !v.held }
     }
     const { task, waypoints } = r
     // The receiving ramp, dock, intake and aim own the final approach.
@@ -728,8 +759,11 @@ export class Auto2024 {
       task.key === 'receive' ||
       task.landing !== undefined ||
       task.key === 'watch' ||
-      task.key === 'scan'
-    const heading = task.reception?.yaw ?? (faceLane ? (v.side === 'blue' ? 0 : Math.PI) : theta)
+      task.key === 'scan' ||
+      (task.key === 'source' && d < 1)
+    const heading = task.stage
+      ? nearestClimb(v.side, task.point).yaw
+      : (task.reception?.yaw ?? (faceLane ? (v.side === 'blue' ? 0 : Math.PI) : theta))
     const angle = wrap(heading - b.yaw)
     const approach = note && distance(b, note) < 2.35
     let gain = approach ? max(0, cos(angle)) : 1
@@ -779,8 +813,19 @@ export class Auto2024 {
       vx = (p.x - b.x) * rate
       vz = (p.z - b.z) * rate
     }
+    // Lean on the wall for the deposit, as drivers do. It squares the robot up.
+    const docking =
+      goal === 'amp' &&
+      final &&
+      abs(b.x - p.x) < 0.2 &&
+      b.z < 0.85 &&
+      abs(wrap(-Math.PI / 2 - b.yaw)) < 0.25
+    if (docking) {
+      vx = (p.x - b.x) * 5
+      vz = -max(0.15, min(1.3, 2.6 * (b.z - ampWall)))
+    }
     const speaker = goal === 'speaker'
-    const aim = speaker || (!!goal && distance(b, task.point) < (goal === 'amp' ? 0.19 : 2.4))
+    const aim = speaker || docking || (goal === 'pass' && distance(b, task.point) < 2.4)
     // Prefer a shot that tolerates bidirectional release error. Trade
     // margin for time near either horn or the end of amplification.
     const deadline = m.amplified ? m.ampRemaining : m.remaining
@@ -794,10 +839,12 @@ export class Auto2024 {
     const settle = contested ? profile.settle : 1.35
     const goodLook = v.margin >= 7 || (v.margin >= 5 && time - this.loadedSince > settle) || urgent
     const fire =
-      canFeedHome(v.side, b, m.phase === 'auto', SHOOTER.feedSeconds) &&
+      canFeedHome(v.side, b, m.phase === 'auto', SHOOTER.clearSeconds) &&
       (speaker
         ? v.solution.reachable && v.target === goal && goodLook
-        : aim && distance(b, task.point) < 0.085 && hypot(b.vx, b.vz) < 0.14)
+        : goal === 'amp'
+          ? docking && v.solution.reachable && hypot(b.vx, b.vz) < 0.2
+          : aim && distance(b, task.point) < 0.085 && hypot(b.vx, b.vz) < 0.14)
     // Leave yaw to the tracker. Keep a smooth translation while it slews,
     // then the feeder holds the measured field velocity through release.
     // Reposition briskly until the look is good enough for a moving shot.
@@ -893,9 +940,8 @@ export class Auto2024 {
     return {
       vx,
       vz,
-      omega: task.stage
-        ? 0
-        : task.goal === 'amp'
+      omega:
+        task.goal === 'amp'
           ? max(
               -defaultLimits.maxOmega,
               min(defaultLimits.maxOmega, wrap(-Math.PI / 2 - b.yaw) * 4),

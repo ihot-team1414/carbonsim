@@ -6,6 +6,7 @@ import { FIELD_MAX_Z } from '../src/2023/fieldLayout'
 import { multiply, turn } from '../shared/physics/rigid/math'
 import type { Quat } from '../shared/physics/rigid'
 import { drills, seats } from '../src/2023/pieces/drills'
+import { trayStop } from '../src/2023/pieces/field'
 import { chuteGoal, designOf, gridGoal, shelfGoal, type Goal } from '../src/2023/team/alignment'
 import { bit, idle } from '../src/2023/team/controls'
 import type { TeamGame } from '../src/2023/team/game'
@@ -27,7 +28,7 @@ function push(game: TeamGame, g: Goal, most = 0.55) {
 function space(game: TeamGame, g: Goal) {
   const b = game.robots[1]
   const r = BUMPER * (Math.abs(cos(b.yaw)) + Math.abs(sin(b.yaw)))
-  if (g.task === 'shelf') return b.x - r - HIGH_X
+  if (g.task === 'shelf') return b.x - r - HIGH_X + trayStop
   if (g.task === 'single') return FIELD_MAX_Z - b.z - r
   return GRID - b.x - r
 }
@@ -77,7 +78,7 @@ for (const [name, g] of stations)
         expect(folded - had, label).toBeLessThan(1.4)
         expect(space(game, g), label).toBeLessThan(0.05)
       }
-    }, 60000)
+    }, 180000)
 
 const nodes = [
   ['high', 5, 'cone'],
@@ -117,7 +118,7 @@ test('pushing up against the grid is all a driver has to do to place', () => {
       expect(operator === 'AI' ? scores.size > 0 : scores.has(id), label).toBeTrue()
       expect(b.status, label).not.toContain('Back up')
     }
-}, 90000)
+}, 240000)
 
 test('floor pieces come in at any speed, with the button pressed on the way', () => {
   const { game, seats, tick } = crewed()
@@ -149,7 +150,7 @@ test('floor pieces come in at any speed, with the button pressed on the way', ()
     }
   expect(got.cone).toBeGreaterThan(10)
   expect(got.cube).toBeGreaterThan(10)
-}, 90000)
+}, 240000)
 
 test('Carbon’s arm is where the team’s own setpoints had it', () => {
   // Shoulder, elbow and wrist from Primitives.java on justin/rerefactor, in degrees.
@@ -211,7 +212,7 @@ test('from a standstill the hand gets to a piece at any distance it can reach', 
       expect(seconds).toBeLessThan(1.6)
       game.dispose()
     }
-}, 60000)
+}, 180000)
 
 test('a cube leaves the hand and scores however it sits in there', () => {
   // Off the carpet it comes in at any angle, off the middle, and at times deep between
@@ -256,7 +257,7 @@ test('a cube leaves the hand and scores however it sits in there', () => {
     Object.assign(seat, { usual })
     Object.assign(pocket, { rotation: square })
   }
-}, 60000)
+}, 180000)
 
 test('a driver may leave the grid the moment the wheels let go', () => {
   for (const [task, piece, id] of [
@@ -294,4 +295,4 @@ test('a driver may leave the grid the moment the wheels let go', () => {
       expect(game.grids[0].scores.has(id), `${task} ${piece}, off after ${delay} s`).toBeTrue()
       game.dispose()
     }
-}, 60000)
+}, 180000)

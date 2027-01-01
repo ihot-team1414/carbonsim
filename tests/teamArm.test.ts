@@ -41,7 +41,7 @@ test('holding align takes a fallen cone by its point, whichever way the robot co
     const axis = rotate(game.world.get(id)!.rotation, [0, 1, 0])
     expect(way.reduce((s, v, i) => s + v * axis[i], 0)).toBeGreaterThan(0.94)
   }
-}, 60000)
+}, 180000)
 
 test('a hand over the wrong end of a fallen cone stays up and says why', () => {
   const { game, seats, tick } = crewed()
@@ -84,7 +84,8 @@ test('a driver who steers by eye gets most pieces, however fast they come', () =
         const dx = x - b.x - out * cos(b.yaw),
           dz = z - b.z - out * sin(b.yaw)
         const far = Math.hypot(dx, dz) || 1
-        const v = Math.min(top, 3 * far) / (2 * far)
+        // With the piece in hand there is nothing left to steer at.
+        const v = b.held ? 0 : Math.min(top, 3 * far) / (2 * far)
         const facing = game.driverHeading(1)
         seats[1].driver!.forward = v * (dx * cos(facing) + dz * sin(facing))
         seats[1].driver!.right = v * (dz * cos(facing) - dx * sin(facing))
@@ -96,7 +97,7 @@ test('a driver who steers by eye gets most pieces, however fast they come', () =
     }
     expect(got, piece).toBeGreaterThan(13)
   }
-}, 60000)
+}, 180000)
 
 test('an arm without room waits, and goes up as soon as the chassis backs off', () => {
   const { game, seats, tick } = crewed()
@@ -138,9 +139,9 @@ test('the hand leaves a placed cone standing, even if its driver never moves', (
     expect(game.grids[0].scores.get(node), row).toBe('cone')
     expect(rotate(game.world.get(id)!.rotation, [0, 1, 0])[1], row).toBeGreaterThan(0.98)
   }
-}, 60000)
+}, 180000)
 
 test('nothing of a robot on screen is missing from what stops it', () => {
   for (const id of ['carbon', ...Object.keys(robots)])
     expect(bare(designOf(id)), id).toBeLessThan(0.014)
-}, 120000)
+}, 240000)

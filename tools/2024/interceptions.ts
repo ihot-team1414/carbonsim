@@ -1,9 +1,12 @@
 // One row per complete game. Interceptions count only the first pickup
 // of an opposing Teleop pass, excluding rebounds from missed shots.
+import { loadPhysics } from '../../shared/physics/rigid'
 import { Game2024 } from '../../src/2024/game'
 import { AUTO_SECONDS, MATCH_SECONDS } from '../../src/2024/rules'
 import type { Alliance2024 } from '../../src/2024/alliance'
 import { openings } from './openings'
+
+await loadPhysics()
 
 function record(team: Alliance2024, { notes }: Game2024) {
   const { match } = team

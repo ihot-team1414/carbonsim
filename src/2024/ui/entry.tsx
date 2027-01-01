@@ -3,6 +3,7 @@ import { lazy, Suspense } from 'react'
 import './style.css'
 import './details.css'
 import { createRoot } from 'react-dom/client'
+import { loadPhysics } from '../../../shared/physics/rigid'
 import { Launch } from '../../../shared/ui/Launch'
 import { Runtime } from '../../../shared/ui/Runtime'
 
@@ -11,7 +12,11 @@ import { strategies, strategyNames } from '../strategy'
 const Simulator = lazy(() =>
   import('./Simulator').then((module) => ({ default: module.Simulator })),
 )
-const load = () => import('./runtime')
+// The game runs on a compiled engine. Have it ready before the first match.
+const load = async () => {
+  await loadPhysics()
+  return import('./runtime')
+}
 const demo = (host: HTMLElement) => import('./demo').then((m) => m.demo(host))
 function App() {
   if (location.search)

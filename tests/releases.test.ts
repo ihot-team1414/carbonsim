@@ -14,10 +14,12 @@ import {
   type Piece,
   type Pose,
 } from '../src/2023/motion'
-import { handOver, PieceField, type Wheels } from '../src/2023/pieceField'
+import { PieceField, type Wheels } from '../src/2023/pieceField'
+import { startOf } from '../src/2023/practice'
 import { exitOf, nominalExit, releaseHold } from '../src/2023/rollouts'
 import { regions } from '../src/2023/pieces/field'
 import { nodeRegion } from '../src/2023/pieces'
+import { keeper } from './soloDrive'
 
 const pieces = ['cone', 'cube'] as const
 const column = (piece: Piece) => (piece === 'cube' ? 1 : 2)
@@ -73,17 +75,15 @@ test('a release that is too slow misses, and never earns points', () => {
 /** Let go of a piece with the robot at rest, `off` to the side and `back`. */
 function letGo(piece: Piece, row: number, { off = 0, back = 0, speed = 1.47 } = {}) {
   const p = placement(piece, row)
-  const field = new PieceField({ staged: false })
   const x = p.place[3] - back,
     z = p.place[4] + off
   const q = [...p.place.slice(0, 3), x, z] as Pose
   const own = { x, z, yaw: 0 }
-  const step = (wheels: Wheels, arm = q) => field.step({ own, q: arm, wheels, peers: [] })
-  step('stop')
-  step('stop')
-  const id = handOver(field.world, field.robot, piece)
-  for (let i = 0; i < 40; i++) step(piece)
-  expect(field.held?.id).toBe(id)
+  const field = new PieceField({ staged: false, own: { at: own, arm: q, load: { kind: piece } } })
+  const keep = keeper(field)
+  const step = (wheels: Wheels, arm = q) => keep(own, { q: arm, wheels })
+  for (let i = 0; i < 10; i++) step(piece)
+  const id = field.held!.id
   const from = field.time
   const path: number[][] = []
   for (let i = 0; i < 240; i++) {
@@ -144,17 +144,18 @@ test('the wheels take the cube, not the arm: turned the other way they leave it'
     { mode: 'pickup' },
   )
   const caught = (wheels: Wheels) => {
-    const field = new PieceField({ staged: false })
+    const from = p.reachStart - 0.2
+    const field = new PieceField({ staged: false, own: startOf(p, Math.max(0, from)) })
+    const keep = keeper(field)
     const { cargo, rotation } = p.expected(0)
     const id = field.world.add('cube', {
       position: [cargo[0], cargo[1] + grip('cube'), cargo[2]],
       rotation,
     })
     // Come down as planned, then keep the hand where it is.
-    for (let t = p.reachStart - 0.2; t < p.bottom + 0.6; t += 1 / 60) {
+    for (let t = Math.max(0, from); t < p.bottom + 0.6; t += 1 / 60) {
       const { q, yaw } = p.robot(Math.min(t, p.bottom))
-      const own = { x: q[3], z: q[4], yaw }
-      field.step({ own, q, wheels: t < p.reachStart ? 'stop' : wheels, peers: [] })
+      keep({ x: q[3], z: q[4], yaw }, { q, wheels: t < p.reachStart ? 'stop' : wheels })
     }
     const held = field.held?.id === id
     field.free()

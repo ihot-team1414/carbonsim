@@ -1,3 +1,5 @@
+import { Seasons, seasonUrl } from './Seasons'
+export { seasonUrl } from './Seasons'
 import { Button, Label, Input } from './components'
 import { useState, type ReactNode } from 'react'
 import { ArrowRight, ChevronDown, Cone, Note } from './icons'
@@ -63,13 +65,6 @@ export function menuUrl() {
 
 type Season = 2023 | 2024
 const games = { 2023: ['Carbon', 'Charged Up'], 2024: ['Encore', 'Crescendo'] }
-export function seasonUrl(current: Season, year: Season) {
-  if (current === year) return menuUrl()
-  if (location.protocol === 'file:')
-    return year === 2023 ? './Arm%20Lab.html' : './Arm%20Lab%202024.html'
-  return year === 2023 ? '../' : './2024/'
-}
-
 type Mode = 'team' | 'drive' | 'auto' | 'lab'
 type ModeChoice = [Mode, string, string, string]
 export function Launch({
@@ -112,8 +107,9 @@ export function Launch({
               {games[y][0]} <span>{y}</span>
             </a>
           ))}
-          {/* The standalone files hold one season each, so they have no bench. */}
+          {/* Portable builds link the separate Bench file in the Seasons dialog. */}
           {location.protocol !== 'file:' && <a href={carbon ? './bench/' : '../bench/'}>Bench</a>}
+          <Seasons current={year} />
         </div>
         <h1>{name}</h1>
         <img src={art} alt="" />

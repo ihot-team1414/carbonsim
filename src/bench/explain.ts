@@ -12,9 +12,10 @@ import {
 } from '../../shared/physics/rigid'
 import { add, conjugate, dot, length, rotate } from '../../shared/physics/rigid/math'
 import { programsOf, type RobotSpec } from '../../shared/robot'
-import type { Gap } from './nearest'
-import { topHeight } from './rest'
-import { rate, type Event, type Reading } from './sim'
+import { treadShape } from '../../shared/robot/treadGeometry'
+import type { Gap } from '../../shared/trial'
+import { topHeight } from '../../shared/physics/rigid'
+import { frameAt, rate, type Event, type Reading } from '../../shared/trial'
 
 export type WheelLoad = { id: string; index: number; force: number; depth: number }
 export type Touch = { name: string; force: number; own: boolean }
@@ -28,6 +29,8 @@ export type Tone = 'good' | 'bad' | 'plain'
 export type Facts = {
   weight: number
   wheels: WheelLoad[]
+  /** When a grip holds the piece, only a geometric spring estimate is available. */
+  estimated?: boolean
   /** Wheel dents in the piece's frame, for drawing. */
   dents: Dent[]
   touches: Touch[]
@@ -66,7 +69,7 @@ export function partyName(party: Party, robot: RobotSpec, pieceName: (id: number
 // Lowest part of the chassis over a piece that has gone under it.
 function underneath(spec: PieceSpec, at: BentPose, robot: RobotSpec, base: Pose) {
   const [x, y, z] = rotate(conjugate(base.rotation), add(at.position, base.position, -1))
-  if (Math.abs(x) > robot.half || Math.abs(z) > robot.half || y > 0.25) return
+  if (Math.abs(x) > (robot.halfLength ?? robot.half) || Math.abs(z) > robot.half || y > 0.25) return
   const top = y + topHeight(spec, at)
   let floor = 0.0635 // the bumper of a robot without colliders
   const parts = robot.colliders.filter((c) => c.link === 'base')
@@ -88,7 +91,7 @@ export function measure(
   const byRoller = new Map<number, WheelLoad>()
   let sum: Vec3 = [0, 0, 0],
     total = 0
-  for (const { roller, force = 0, depth, normal } of found) {
+  for (const { roller, force = 0, depth } of found) {
     if (roller === undefined) continue
     const load = byRoller.get(roller) ?? {
       id: robot.rollers[roller].id,
@@ -99,9 +102,22 @@ export function measure(
     load.force += force
     load.depth = Math.max(load.depth, depth)
     byRoller.set(roller, load)
-    sum = add(sum, normal, force)
-    total += force
   }
+  // Geometry gives the shape of a dent at the displayed pose. Its spring
+  // estimate can differ from the impulse the solver actually delivered.
+  for (const { roller, normal, force = 0 } of found) {
+    if (roller === undefined) continue
+    const estimated = byRoller.get(roller)!.force
+    const load = reading.loads?.[roller] ?? estimated
+    const share = estimated > 0 ? (load * force) / estimated : 0
+    sum = add(sum, normal, share)
+    total += share
+  }
+  reading.loads?.forEach((force, index) => {
+    const load = byRoller.get(index)
+    if (load) load.force = force
+    else if (force > 0) byRoller.set(index, { id: robot.rollers[index].id, index, force, depth: 0 })
+  })
   // Surfaces, added up by what they belong to.
   const touches = new Map<string, Touch>()
   const name = (party: Party) => partyName(party, robot, pieceName)
@@ -119,12 +135,13 @@ export function measure(
   return {
     weight: spec.mass * gravity,
     wheels,
+    estimated: !reading.loads && wheels.length > 0,
     dents: found,
     touches: [...touches.values()].sort((a, b) => b.force - a.force),
     hold: reading.grip?.limit,
     could: reading.could,
     lopsided: total > 0 ? length(...sum) / total : 0,
-    stalled: wheels.some(({ index }) => Math.abs(reading.asked[index]) < 0.3),
+    stalled: reading.slow?.some((s) => s.piece === reading.piece && s.sustained) ?? false,
     nearest: wheels.length ? undefined : reading.near,
     under: underneath(spec, at, robot, links.base),
   }
@@ -132,7 +149,7 @@ export function measure(
 
 /** What just happened to a piece, if it still matters. */
 function recent(events: readonly Event[], time: number, piece: number) {
-  const event = events.findLast((e) => e.piece === piece && e.step <= time * rate + 0.5)
+  const event = events.findLast((e) => e.piece === piece && e.step <= frameAt(time))
   if (!event) return
   return { event, ago: time - event.step / rate }
 }
@@ -147,6 +164,7 @@ export function explain(
   past?: Past,
 ): Verdict {
   const verdict = judge(facts, reading, names, time, events, past)
+  if (names.robot.transport === 'free') return verdict
   const { rollers } = names.robot
   const known = programsOf(rollers)
   const lost = verdict.tone !== 'good' && (facts.wheels.length > 0 || past?.touched)
@@ -176,8 +194,47 @@ function judge(
   const pressing = list(wheels.slice(0, 2).map((w) => w.id))
   const squeeze = wheels.reduce((n, w) => n + w.force, 0)
 
+  if (robot.transport === 'free') {
+    const which = reading.piece === undefined ? capital(it) : capital(it) + ' #' + reading.piece
+    if (stalled)
+      return {
+        title: 'Possible jam',
+        reason: `${which} has loaded a roller below 35% of its requested speed for at least 0.1 s.`,
+        tone: 'bad',
+      }
+    if (wheels.length) {
+      const depth = Math.max(...wheels.map((w) => w.depth))
+      const dent = depth > least ? ` The deepest dent is ${millimetres(depth)}.` : ''
+      return {
+        title: which + ' at rollers',
+        reason: `${capital(pressing)}${wheels.length > 2 ? ' and other rollers' : ''} ${wheels.length > 1 ? 'apply' : 'applies'} ${facts.estimated ? 'about ' : ''}${newtons(squeeze)} of normal force.${dent}`,
+        tone: 'plain',
+      }
+    }
+    const support = touches.filter((t) => t.own)
+    if (support.length)
+      return {
+        title: which + ' in contact',
+        reason: `Touching ${list(support.map((t) => t.name))}. No roller load on this piece.`,
+        tone: 'plain',
+      }
+    if (last?.event.type !== 'scored' && last?.event.type !== 'lost')
+      return {
+        title: which + ' clear',
+        reason: nearest
+          ? `The closest roller is ${nearest.roller}, ${millimetres(nearest.distance)} ${nearest.direction}.`
+          : 'No contact with the robot. Each piece moves independently.',
+        tone: 'plain',
+      }
+  }
   if (last?.event.type === 'scored' && hold === undefined)
-    return { title: 'Scored', reason: `It came to rest in ${last.event.region}.`, tone: 'good' }
+    return { title: 'Scored', reason: `It scored in ${last.event.region}.`, tone: 'good' }
+  if (last?.event.type === 'lost' && hold === undefined)
+    return {
+      title: 'No score',
+      reason: `${last.event.region} no longer supports the ${it}.`,
+      tone: 'plain',
+    }
   if (hold !== undefined) {
     const ratio = hold / weight
     const margin =
@@ -194,6 +251,12 @@ function judge(
   }
   if (last && last.ago < 2.5) {
     const { event } = last
+    if (event.type === 'feeding' && reading.wheels === 'run' && wheels.length)
+      return {
+        title: 'Feeding',
+        reason: `The rollers released their grip and are moving the ${it} with ${newtons(squeeze)} of normal force.`,
+        tone: 'plain',
+      }
     if (event.type === 'struck')
       return {
         title: 'Knocked loose',
@@ -211,7 +274,11 @@ function judge(
   if (last?.event.type === 'released' && !wheels.length && !touches.some((t) => t.own)) {
     const { speed } = last.event
     return speed > 1.5
-      ? { title: 'Thrown', reason: `It left at ${speed.toFixed(1)} m/s.`, tone: 'plain' }
+      ? {
+          title: 'Thrown',
+          reason: `It reached ${speed.toFixed(1)} m/s at the rollers.`,
+          tone: 'plain',
+        }
       : {
           title: 'Let go',
           reason: `The wheels pushed it out at ${speed.toFixed(1)} m/s.`,
@@ -253,8 +320,8 @@ function judge(
       }
     if (stalled)
       return {
-        title: 'Jammed',
-        reason: `The wheels have stalled. They dent the ${it} by ${millimetres(most)} and press with ${newtons(squeeze)}, but cannot pull it further in.`,
+        title: 'Possible jam',
+        reason: `A loaded roller has run below 35% of its requested speed for at least 0.1 s. The wheels press with ${newtons(squeeze)}.`,
         tone: 'bad',
       }
     return {
@@ -335,11 +402,38 @@ export function openings(robot: RobotSpec, links: Readonly<Record<string, Pose>>
       const along = dot(a.world, b.world)
       if (Math.abs(along) < 0.95 || !together(a, b)) continue
       const off = add(b.hub, a.hub, -1)
-      const across = add(off, a.world, -dot(off, a.world))
-      if (Math.abs(dot(off, a.world)) > a.reach + b.reach) continue
+      const axial = dot(off, a.world)
       // Treads that face each other travel the same way when their shafts turn
       // against each other.
       if (a.inward * b.inward * along > 0) continue
+      if (a.treads || b.treads) {
+        // Pair only overlapping tread faces. An asymmetric nip can lie well
+        // away from both shaft origins and closer to the smaller wheel.
+        for (const [ai, u] of a.wheels.entries()) {
+          const left = treadShape(a, ai)
+          for (const [bi, v] of b.wheels.entries()) {
+            const right = treadShape(b, bi)
+            const center = axial + v * along,
+              half = right.halfHeight * Math.abs(along)
+            const low = Math.max(u - left.halfHeight, center - half)
+            const high = Math.min(u + left.halfHeight, center + half)
+            if (low >= high) continue
+            const t = (low + high) / 2
+            const p = add(a.hub, a.world, t)
+            const q = add(b.hub, b.world, (t - axial) / along)
+            const across = add(q, p, -1)
+            const width = length(...across)
+            const gap = width - left.radius - right.radius
+            if (gap > 0 && gap < 0.6) {
+              const middle = add(p, across, (left.radius + gap / 2) / width)
+              found.push({ between: [a.id, b.id], gap, middle })
+            }
+          }
+        }
+        continue
+      }
+      if (Math.abs(axial) > a.reach + b.reach) continue
+      const across = add(off, a.world, -axial)
       const gap = length(...across) - a.radius - b.radius
       const middle = add(a.hub, off, 0.5)
       if (gap > 0 && gap < 0.6) found.push({ between: [a.id, b.id], gap, middle })

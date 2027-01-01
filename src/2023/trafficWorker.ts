@@ -55,11 +55,11 @@ type PackedContact = Omit<ContactData, 'times' | 'frames' | 'intents' | 'tape'> 
   steering?: Float64Array<ArrayBuffer>
   peers: number
   samples: Float64Array<ArrayBuffer>
-  events: { index: number; motor?: Frame['motor']; last: Frame['last']; split: Frame['split'] }[]
+  events: { index: number; last: Frame['last'] }[]
 }
 
-// Transfer the 180 Hz clock and all six rigid bodies in one buffer. Only
-// new impulses and split corner contacts need structured-cloned objects.
+// Transfer the clock and all six rigid bodies in one buffer. Only new impulses
+// need structured-cloned objects.
 // Every stage of a run shares one tape. Pack it once, so that a structured
 // clone carries it once and all of them still share it on the other side.
 const packed = new WeakMap<Tape, PackedTape>()
@@ -88,7 +88,7 @@ export function packContact({ frames, times, intents, ...rest }: ContactData): P
     samples[offset++] = b.half
   }
   for (let i = 0; i < frames.length; i++) {
-    const { own, peers, last, split, motor } = frames[i]
+    const { own, peers, last } = frames[i]
     samples[offset++] = times[i]
     samples[offset++] = frames[i].maxOffset
     if (splitReach) {
@@ -97,8 +97,7 @@ export function packContact({ frames, times, intents, ...rest }: ContactData): P
     }
     write(own)
     for (const peer of peers) write(peer)
-    if (motor || split || last !== frames[i - 1]?.last)
-      events.push({ index: i, last, split, motor })
+    if (last !== frames[i - 1]?.last) events.push({ index: i, last })
   }
   if (!intents) return { ...data, peers, samples, events, splitReach }
   // A traffic decision also carries its then-visible trajectory for
@@ -159,8 +158,6 @@ export function unpackContact({
     const frame: Frame = { maxOffset, own: read(), peers: [], last }
     if (Number.isFinite(drive)) frame.reach = { drive, arm }
     for (let j = 0; j < peers; j++) frame.peers.push(read())
-    if (mark?.split) frame.split = mark.split
-    if (mark?.motor) frame.motor = mark.motor
     frames.push(frame)
   }
   if (!steering) return { ...data, frames, times }
@@ -205,13 +202,14 @@ export function solve(job: Job): Result | undefined {
     const tail = previous.phases.find((phase) => phase.name === 'Stow')?.tail
     if (!brake || !tail || Math.abs(brake.phase.end - retract) > 1e-8) return
     brake.phase.end = retract
-    // That plan stops in the middle of the lane. The robot stopped where its
-    // piece lined up, so carry the movement over to there.
+    // That plan stops square in the middle of the lane. The robot stopped where its
+    // piece lined up and a hair off square, so carry the movement over to there.
     const at = (t: number): Pose => {
       const q = tail(retract - t)
       return [q[0], q[1], q[2], base.x, base.z]
     }
     brake.phase.at = at
+    brake.phase.yaw = () => base.yaw
     brake.final = at(retract)
     // Contact interpolation can move the final dock by one ulp. Keep
     // the measured endpoint for the spline and the exact preparation key.

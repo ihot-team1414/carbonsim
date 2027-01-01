@@ -28,6 +28,8 @@ export type Sight = {
 }
 /** Speed past a piece at which a hand coming down would only knock it over, m/s. */
 const rush = 1.6
+/** Metres before the end of its run at which a low hand touches a cone. */
+const bite = 0.2
 /** Seconds a robot stands still for its hand to get a piece. */
 const patient = 1.5
 /** Seconds the wheels may take to catch a piece that slips. */
@@ -45,6 +47,7 @@ export class Hand {
   /** Where the arm passes on the way to and from the preset. */
   private via?: readonly number[]
   private detour?: 'first' | 'last'
+  private start?: readonly number[]
   private fallen = false
   private down = false
   /** The hand is over the piece rather than in front of it. */
@@ -102,9 +105,9 @@ export class Hand {
     const seat = rotate(rotation, rotate(pocket.rotation ?? identity, [0, 1, 0]))
     return dot(seat, rotate(piece.rotation, [0, 1, 0])) < 0.75
   }
-  /** The arm is where the preset wants it. */
+  /** The arm is where the preset wants it, or already on its way down onto a piece. */
   get ready() {
-    return this.sent && this.arm.there
+    return this.sent && (this.arm.there || (this.down && !this.held))
   }
   /** The arm cannot go where it is wanted until the chassis makes room. */
   get stuck() {
@@ -135,6 +138,7 @@ export class Hand {
     // Out to a wall the waypoint is the sure way. Back from it, the straight one is
     // quicker if it is clear.
     this.detour = round?.snug ? (task === 'stow' ? 'last' : 'first') : undefined
+    this.start = task === 'stow' ? round?.ready : undefined
     this.how = how
     this.down = false
     this.sent = false
@@ -197,6 +201,7 @@ export class Hand {
         pace: held ? this.haul : 1,
         via: this.via,
         detour: this.detour,
+        start: this.start,
         known: collecting ? [] : knownPoses(this.spec),
         avoid,
       })
@@ -213,24 +218,24 @@ export class Hand {
       // A cube cannot fall over, so it may come as fast as it likes.
       const cone = this.piece === 'cone'
       const early = headStart(this.spec, this.piece, how, speed)
-      const start = reach + (sight?.free || how.rolling ? early : lead)
+      const start = reach + (!how.snug && (sight?.free || how.rolling) ? early : lead)
       const over = !(sight?.free && cone) || (sight.gap > reach - past - 0.05 && speed < rush)
       const away = Math.max(start, reach + lead)
       if (sight && sight.gap > away + 0.1) this.lifted = false
       // From the side or straight above, go up over it first. On the way there from
       // the folded pose the hand would sweep it away. A cube that comes in slowly has
-      // time for that as well.
+      // time for that as well, and so does whoever pushes up to a tray.
       const poised = this.above
         ? this.arm.goal === how.ready && this.arm.there
-        : !how.rolling ||
-          speed > 0.5 ||
+        : (!how.rolling && !how.snug) ||
+          (how.rolling && speed > 0.5) ||
           time - this.dove < 0.4 ||
-          rigid.joints.every((q, i) => Math.abs(q - how.ready![i]) < 0.3)
+          rigid.joints.every((q, i) => Math.abs(q - how.ready![i]) < 0.25)
       if (!sight || sight.gap > away + 0.15 || Math.abs(sight.across) > 0.16) this.down = false
       else if (!this.lifted && over && poised && sight.gap <= start && Math.abs(sight.across) < 0.1)
         this.down = true
       if (this.down) this.dove = time
-      if (this.down && !this.short(how, time, sight)) this.arm.stroke(how.pose)
+      if (this.down && !this.short(how, time, sight)) this.arm.stroke(how.pose, time)
       else {
         this.landed = undefined
         go(how.ready)
@@ -271,10 +276,10 @@ export class Hand {
     if (still && !fit && gap < over.reach) this.near ??= time
     else this.near = undefined
     if (beside || (fit && from === over && !this.gripped)) this.above = true
-    // In line again with room and time to get the hand down, or too close for the other way.
+    // In line again with room and time to get the hand down. Whoever ran past the piece
+    // comes back with the hand up, or it would sweep it away.
     else if (off < 0.08 && gap > Math.max(how.reach, over.reach) + 0.25 + 0.35 * Math.max(0, speed))
       this.above = false
-    else if (off < 0.08 && gap < over.reach - 0.12 && !fit) this.above = false
     return fit ?? (this.above ? over : how)
   }
   /** The same way to take a piece that is a little closer or further out. Nobody stops
@@ -318,9 +323,10 @@ export class Hand {
     if (this.stopped !== undefined && (this.track?.time ?? 0) - this.stopped < patient) return 0
     if (this.above || !how?.rolling) return Infinity
     const { reach, pose, ready = pose } = how
-    const room = sight.gap - reach + (down ? 0.04 : -0.04)
+    // A hand that rolls in low meets the piece well before it has it all the way in.
+    const room = sight.gap - reach + (down ? 0.04 : ready === pose ? -bite : -0.04)
     const left = swingTime(this.spec, rigid.joints, down ? pose : ready)
-    if (left < 0.05 || room < -0.15) return Infinity
+    if (left < 0.05 || sight.gap < reach - 0.15) return Infinity
     return Math.max(0.1, room / left)
   }
   /** How fast the piece is coming closer, m/s, over the last few ticks. */

@@ -1,9 +1,12 @@
 // Full matches, common seeds and colors. Only the home decision profile changes.
 import { readFileSync } from 'node:fs'
+import { loadPhysics } from '../../shared/physics/rigid'
 import { Game2024, type GameOptions } from '../../src/2024/game'
 import { sides } from '../../src/2024/field'
 import { AUTO_SECONDS, MATCH_SECONDS } from '../../src/2024/rules'
 import { trained, rolesFor, type Policy } from '../../src/2024/strategy'
+
+await loadPhysics()
 
 const [mode, opponent, which] = process.argv.slice(2)
 const old: Policy = { cleanup: 1, passer: 1, specialist: 2, intercept: 1, challenge: 2 }

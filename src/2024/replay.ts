@@ -1,6 +1,5 @@
 import { recoveryAction } from './load'
 import type { Game2024, Aim } from './game'
-import type { Body } from '../../shared/physics'
 import type { Note } from './types'
 import type { RoutePoint } from '../../shared/sim'
 
@@ -21,7 +20,10 @@ function alliance(team: Game2024['home'], game: Game2024, notes: Note[]) {
     speed: p.speed,
     pitch: p.pitch,
     pin: game.referee.pinSignal(p),
-    lift: game.lift(p.body),
+    pose: p.robot.link('base'),
+    hook: p.robot.joints[1],
+    treads: p.robot.treads,
+    fallen: p.fallen,
     climber: team.climber === p,
     designated: team.designatedDefender === p,
   }))
@@ -70,9 +72,8 @@ function alliance(team: Game2024['home'], game: Game2024, notes: Note[]) {
 }
 
 export function capture(g: Game2024, goal: Aim, matchNumber: number, lastResult: string) {
-  const notes = g.notes
-    .filter((n) => n.state !== 'scored')
-    .map((n) => ({ ...n, lift: g.noteLift(n) }))
+  // A Note inside a goal stays in sight until somebody takes it out.
+  const notes = g.notes.filter((n) => g.stock.present(n)).map((n) => ({ ...n }))
   const home = alliance(g.home, g, notes)
   const away = g.away && alliance(g.away, g, notes)
   const peerPlayers = [...home.players.slice(1), ...(away?.players ?? [])]
@@ -138,12 +139,6 @@ export function capture(g: Game2024, goal: Aim, matchNumber: number, lastResult:
 }
 
 export type Frame = ReturnType<typeof capture>
-export function lift(frame: Frame, body: Body) {
-  return body === frame.robot
-    ? frame.climb
-    : (frame.peerPlayers.find((p) => p.body === body)?.lift ?? 0)
-}
-
 export const interval = 1 / 15
 export class Recording {
   private frames: Frame[] = []

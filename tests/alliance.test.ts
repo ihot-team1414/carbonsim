@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { Alliance, type AllyPickup, type Roster } from '../src/2023/alliance'
 import { Match, idOf, nodeInfo, type Placement } from '../src/2023/match'
 import { Pieces } from '../src/2023/handling'
-import { slice } from '../src/2023/pieceField'
+import { slice, stop } from '../src/2023/physics'
 import { defaults, laneZ, matches, plan, startingBase } from '../src/2023/motion'
 import { Traffic } from '../src/2023/traffic'
 import { zebraMatches } from '../src/2023/zebra'
@@ -39,10 +39,9 @@ test('the observed column stays fixed while link value, occupied rows and the ac
 })
 
 test('a partner’s delivery puts a real piece in the node, where it counts and stays', () => {
-  const pieces = new Pieces(undefined, undefined, 0)
-  const own = { x: -4, z: 0, yaw: 0 }
+  const pieces = new Pieces({ own: { at: { x: -4, z: 0, yaw: 0 } }, seed: 0 })
   for (let id = 0; id < 27; id++) pieces.deliver(id, id % 3 === 1 ? 'cube' : 'cone')
-  for (let t = 0; t < 4; t += slice) pieces.field.step({ own, peers: [], ...pieces.changes() })
+  for (let t = 0; t < 4; t += slice) pieces.field.step({ drive: stop, ...pieces.changes() })
   const { events } = pieces.field.tape
   const counted = events.filter((e) => e.type === 'scored').map((e) => e.node!)
   expect(counted.sort((a, b) => a - b)).toEqual(Array.from({ length: 27 }, (_, id) => id))

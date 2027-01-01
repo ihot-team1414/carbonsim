@@ -1,48 +1,63 @@
 import { expect, test } from 'bun:test'
-import { drawnPose, extent, floorNote, loose } from '../src/2024/notes'
-import { NOTE_HEIGHT, NOTE_RADIUS, WIDTH } from '../src/2024/field'
-import { STEP_SECONDS } from '../shared/sim'
+import { reach, turn } from '../shared/physics/rigid'
+import { NOTE_HEIGHT, WIDTH, X, sides } from '../src/2024/field'
+import { note } from '../src/2024/pieces'
+import type { Note } from '../src/2024/types'
+import { field, tick } from './encoreSetup'
 
-test('a missed Note is drawn against the guardrail and settles without a jump', () => {
-  let jump = 0
-  for (const [vx, vz, start] of [
-    [0, 5, 1.3],
-    [2.5, 5, 1.3],
-    [0.6, 1.2, 0.3],
-  ]) {
-    const n = floorNote(1, { x: 8.3, z: WIDTH - start })
-    Object.assign(n, { state: 'flight', y: 0.65, vx, vz, vy: 0, yaw: Math.PI / 2, pitch: 0.3 })
-    let z = drawnPose(n).z,
-      solver = n.z
-    for (let i = 0; i < 360; i++) {
-      loose(n, 'blue', [], STEP_SECONDS)
-      const drawn = drawnPose(n)
-      expect(Math.abs(drawn.z - z)).toBeLessThan(0.045)
-      z = drawn.z
-      jump = Math.max(jump, Math.abs(n.z - solver))
-      solver = n.z
-      if (n.y < 0.45)
-        expect(drawn.z + extent({ ...n, pitch: drawn.pitch }, 0, 0, 1)).toBeLessThan(WIDTH + 1e-9)
+const lowest = (n: Note) => n.y - reach(note, n, [0, -1, 0])
+
+test('a missed Note bounces off the guardrail and comes to rest flat on the carpet', () => {
+  for (const side of sides) {
+    const { sim, stock } = field()
+    // One toward each long rail, at chest height and no faster than a pass.
+    const notes = [-1, 1].map((way) =>
+      stock.add({
+        position: [X(side, 5), 0.45, way < 0 ? 1.2 : WIDTH - 1.2],
+        rotation: turn([1, 0, 0], 0.5),
+        velocity: [0.6, 0.5, 7 * way],
+      }),
+    )
+    const back = [0, 0]
+    for (let t = 0; t < 4; t += tick) {
+      sim.step([])
+      stock.sync([], t)
+      for (const n of notes) {
+        expect(lowest(n)).toBeGreaterThan(-0.012)
+        expect(n.z).toBeGreaterThan(0)
+        expect(n.z).toBeLessThan(WIDTH)
+      }
+      notes.forEach((n, i) => (back[i] = Math.max(back[i], i ? -n.vz : n.vz)))
     }
-    expect(n.state).toBe('floor')
-    expect(drawnPose(n)).toEqual({ x: n.x, y: n.y, z: n.z, pitch: 0 })
+    for (const n of notes) {
+      expect(n.state).toBe('floor')
+      expect(n.asleep).toBeTrue()
+      expect(n.y).toBeCloseTo(NOTE_HEIGHT / 2, 2)
+    }
+    // They came back from the rail instead of sticking to it.
+    for (const speed of back) expect(speed).toBeGreaterThan(0.3)
+    sim.free()
   }
-  // The solver itself still moves the last ring clear in a single step.
-  expect(jump).toBeGreaterThan(0.1)
 })
 
-test('a tilted ring falls flat smoothly with its lower edge on the carpet', () => {
-  const n = floorNote(1, { x: 8.3, z: 4 })
-  Object.assign(n, { state: 'flight', y: 0.4, vx: 2, pitch: 0.7 })
-  let pitch = n.pitch
-  for (let i = 0; i < 300; i++) {
-    loose(n, 'blue', [], STEP_SECONDS)
-    const drawn = drawnPose(n)
-    expect(Math.abs(drawn.pitch - pitch)).toBeLessThan(0.08)
-    pitch = drawn.pitch
-    const drop = (NOTE_RADIUS - NOTE_HEIGHT / 2) * Math.sin(Math.abs(pitch))
-    expect(drawn.y - drop).toBeGreaterThanOrEqual(NOTE_HEIGHT / 2 - 1e-9)
+test('a Note that lands on its edge tips over without sinking in', () => {
+  const { sim, stock } = field()
+  const n = stock.add({
+    position: [6.5, 0.9, 1.6],
+    rotation: turn([0, 0, 1], 1.2),
+    velocity: [-4, 0, 0.3],
+  })
+  let airborne = 0,
+    time = 0
+  for (; time < 4 && !n.asleep; time += tick) {
+    sim.step([])
+    stock.sync([], time)
+    expect(lowest(n)).toBeGreaterThan(-0.012)
+    if (n.state === 'flight') airborne = time
+    expect(Math.hypot(n.vx, n.vy, n.vz)).toBeLessThan(6)
   }
-  expect(n.tilt).toBeUndefined()
-  expect(drawnPose(n).y).toBe(NOTE_HEIGHT / 2)
+  expect(airborne).toBeGreaterThan(0.3)
+  expect(time).toBeLessThan(3)
+  expect(n.y).toBeCloseTo(NOTE_HEIGHT / 2, 2)
+  sim.free()
 })

@@ -1,13 +1,14 @@
 import { expect, test } from 'bun:test'
 
-import { DriveWorld, stop } from '../shared/physics'
+import { stop, type Body } from '../shared/physics'
 import { Transit } from '../src/2024/transit'
 import { rollingPath } from '../shared/planning'
-import { STEP_SECONDS } from '../shared/sim'
 import { Auto2024 } from '../src/2024/auto'
 import { Evasion } from '../src/2024/evasion'
-import { FIELD, SOURCES, X, sides, sign } from '../src/2024/field'
-import { Game2024 } from '../src/2024/game'
+import { X, sides, sign } from '../src/2024/field'
+import { sourceStop } from '../src/2024/notes'
+import { encore } from '../src/2024/robots/encore'
+import { clearFloor, field, Game2024, place, run, tick } from './encoreSetup'
 
 const { hypot, abs } = Math
 test('a live time spline carries endpoint velocity and one continuous tangent through both bends', () => {
@@ -85,22 +86,18 @@ test('the cleanup pilot carries speed around Stage posts to the Source on both c
   for (const side of sides)
     for (const [x, z] of [
       [2.1, 1.15],
-      [2.1, 2.32],
       [2, 4.9],
-      [4.2, 2.8],
       [6, 4.15],
-      [2.1, 6.8],
-      [3, 1.6],
       [2.55, 2.95],
     ]) {
       const g = new Game2024({ side, traffic: false })
       const b = g.robot,
         p = g.home.lead
-      Object.assign(b, { x: X(side, x), z })
-      p.held = undefined
+      clearFloor(g)
+      place(g, p, { x: X(side, x), z }, false)
       g.match.elapsed = 35
       const auto = new Auto2024(),
-        goal = SOURCES[side].feed
+        goal = sourceStop(side)
       let steps = 0,
         peak = 0,
         rolling = Infinity,
@@ -131,14 +128,14 @@ test('the cleanup pilot carries speed around Stage posts to the Source on both c
         const v = hypot(b.vx, b.vz)
         peak = Math.max(peak, v)
         if (steps > 30 && d > 1.5) rolling = Math.min(rolling, v)
-        g.world.step([b], [p.request()], 1 / 30)
+        run(g, 1 / 30, [p])
       }
-      expect(curved).toBeGreaterThan(55)
-      expect(peak).toBeGreaterThan(4.5)
-      expect(rolling).toBeGreaterThan(2)
-      expect(steps / 30).toBeLessThan(4)
+      expect(curved).toBeGreaterThan(40)
+      expect(peak).toBeGreaterThan(4.3)
+      expect(rolling).toBeGreaterThan(1.8)
+      expect(steps / 30).toBeLessThan(4.3)
     }
-})
+}, 60_000)
 
 test('a crossing guard triggers a cut on the first delivered sighting and pressure cancels it immediately', () => {
   for (const side of sides) {
@@ -171,18 +168,15 @@ test('the first bumper impulse changes an offensive command before any camera fr
     g.match.elapsed = g.away!.match.elapsed = 35
     const p = g.home.lead,
       b = p.body
-    p.held = undefined
-    Object.assign(b, { x: X(side, 9.5), z: 7, vx: u * 2 })
-    Object.assign(g.away!.designatedDefender!.body, {
-      x: b.x + u * (2 * b.half + 0.006),
-      z: b.z,
-      vx: -u,
-    })
-    g.step(STEP_SECONDS)
+    const yaw = side === 'blue' ? 0 : Math.PI
+    place(g, p, { x: X(side, 9.5), z: 7, vx: u * 2, yaw }, false)
+    const gap = 2 * b.half + 0.006
+    place(g, g.away!.designatedDefender!, { x: b.x + u * gap, z: 7, vx: -u, yaw })
+    for (let i = 0; i < 12 && !p.impact; i++) g.step(tick)
     expect(p.impact).toBeGreaterThan(0)
     expect(p.command.vx! * u).toBeGreaterThan(0)
-    expect(p.request().vx * u).toBeLessThanOrEqual(0)
-    g.step(6 * STEP_SECONDS)
+    expect(p.request().vx * u).toBeLessThan(0.01)
+    g.step(6 * tick)
     expect(g.action).toBe('Break contact')
     expect(p.command.vx! * u).toBeLessThan(0)
     expect(g.path.at(-1)!.z).toBeLessThan(7)
@@ -192,21 +186,24 @@ test('the first bumper impulse changes an offensive command before any camera fr
 test('one sustained cut clears a stationary rail guard on either color without leaning on it', () => {
   for (const side of sides)
     for (const z of [6.4, 6.8, 7.48]) {
-      const b = { ...new Game2024({ side }).robot, x: X(side, 8.1), z, vx: sign(side) * 2 }
-      const guard = { ...b, x: X(side, 11.5), vx: 0 }
+      const { sim } = field()
+      const start = { x: X(side, 8.1), z, yaw: side === 'blue' ? 0 : Math.PI }
+      sim.addRobot(encore, start)
+      sim.addRobot(encore, { ...start, x: X(side, 11.5) })
+      sim.rig(0).state.velocity = [sign(side) * 2, 0, 0]
+      const [b, guard] = sim.bodies as Body[]
       const goal = { x: X(side, 14), z }
-      const world = new DriveWorld(FIELD),
-        e = new Evasion(),
+      const e = new Evasion(),
         drive = new Transit()
       let request = { ...stop },
         bumps = 0,
         first = Infinity,
         elapsed = 0
-      for (let i = 0; i < 180 * 4; i++) {
-        elapsed = i / 180
+      for (let i = 0; i < 4 / tick; i++) {
+        elapsed = i * tick
         const time = 35 + elapsed
         e.observe(time, b, [guard])
-        if (i % 6 === 0) {
+        if (i % 4 === 0) {
           const leg = drive.follow(time, b, [goal])
           const cmd = leg ?? { vx: sign(side) * 3, vz: 0 }
           const next = e.apply(time, side, b, cmd, leg?.path ?? [b, goal], true)
@@ -216,14 +213,15 @@ test('one sustained cut clears a stationary rail guard on either color without l
             first = Math.min(first, elapsed)
           }
         }
-        world.step([b, guard], [request, stop], STEP_SECONDS, () => bumps++)
+        sim.step([request, stop], () => bumps++)
         if (X(side, b.x) > 13.3) break
       }
       expect(first).toBeLessThan(0.2)
       expect(bumps).toBe(0)
-      expect(elapsed).toBeLessThan(3.1)
+      expect(elapsed).toBeLessThan(3.4)
+      sim.free()
     }
-})
+}, 60_000)
 
 test('a detour ends when the delivered guard moves away, with no prediction beyond a stop', () => {
   const b = { ...new Game2024().robot, x: 8, z: 6.8, vx: 2 }

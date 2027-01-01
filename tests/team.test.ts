@@ -326,7 +326,7 @@ test('six unstaffed Carbons play a whole match by contact alone', () => {
   const end = JSON.stringify(frame)
   game.step(1, [])
   expect(JSON.stringify(game.frame())).toBe(end)
-}, 120000)
+}, 240000)
 
 test('all twelve seats can be controlled independently and vacated mid-match', () => {
   const s = new Session()

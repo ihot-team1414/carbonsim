@@ -1,5 +1,5 @@
 import { FieldContacts, bumperClearance, type Body } from '../../shared/physics'
-import { extent } from './notes'
+import type { Stock } from './notes'
 import type { Alliance2024 } from './alliance'
 import type { Player } from './robot'
 import { AUTO_SECONDS, ENDGAME_START } from './rules'
@@ -90,9 +90,6 @@ export class PinCount {
     }
   }
 }
-function inWing(side: Alliance, n: Note) {
-  return X(side, n.x) - extent(n, 1, 0, 0) <= wingEdge + 1e-9
-}
 function noteContact(a: Player, b: Body) {
   const n = a.held
   if (!n || n.y > 0.35) return false
@@ -138,7 +135,14 @@ export class Referee {
   private staged = new Set(
     START_NOTES.flatMap((p, i) => (Math.abs(p.x - LENGTH / 2) > 1e-6 ? [i] : [])),
   )
-  constructor(private teams: Alliance2024[]) {
+  private inWing(side: Alliance, n: Note) {
+    const toward = { x: side === 'blue' ? -1 : 1, z: 0 }
+    return X(side, n.x) - this.stock.reach(n, toward) <= wingEdge + 1e-9
+  }
+  constructor(
+    private teams: Alliance2024[],
+    private stock: Stock,
+  ) {
     for (const team of teams)
       team.players.forEach((player, i) => {
         const entry = { team, player, name: team.names[i] }
@@ -180,7 +184,7 @@ export class Referee {
   release(n: Note, b: Body) {
     const by = this.byBody.get(b)!
     const rule = transferRule(by.team.side, b, by.team.time <= AUTO_SECONDS)
-    if (rule && !inWing(by.team.side, n)) this.transfers.set(n, { by, rule })
+    if (rule && !this.inWing(by.team.side, n)) this.transfers.set(n, { by, rule })
     else this.transfers.delete(n)
   }
   touch = (n: Note, b: Body) => {
@@ -203,13 +207,13 @@ export class Referee {
   push = (from: Note, to: Note) => {
     this.staged.delete(to.id)
     const cause = this.transfers.get(from)
-    if (!cause || cause.called || inWing(cause.by.team.side, to)) return
+    if (!cause || cause.called || this.inWing(cause.by.team.side, to)) return
     if ((to.x - from.x) * (cause.by.team.side === 'blue' ? 1 : -1) < 0)
       this.transfers.set(to, cause)
   }
   private checkEntry(n: Note, touching?: Competitor) {
     const pending = this.transfers.get(n)
-    if (!pending || pending.called || !inWing(pending.by.team.side, n)) return
+    if (!pending || pending.called || !this.inWing(pending.by.team.side, n)) return
     const { by, rule } = pending
     if (rule === 'G414') {
       pending.called = true
@@ -254,7 +258,7 @@ export class Referee {
       other.player.body,
       attacker.player.body,
       t >= ENDGAME_START,
-      other.team.climber === other.player && other.team.climb > 0,
+      other.player.climber.active,
     )
     if (protectedArea)
       assess(protectedArea.rule, protectedArea.area, protectedArea.rule === 'G424' ? 10 : 5)

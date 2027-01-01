@@ -1,5 +1,5 @@
 import { glyph, Cone, Cube, Note } from '../../../shared/ui/icons'
-import type { BaseId } from '../pieces'
+import type { Draft } from '../pieces'
 
 // Drawn on the same 20-unit grid as the shared set.
 const solid = { fill: 'currentColor', stroke: 'none' }
@@ -65,8 +65,15 @@ const Noodle = glyph(
     strokeLinecap="round"
   />,
 )
-const shapes: Record<BaseId, typeof Ball> = {
+const shapes: Record<Draft['base'], typeof Ball> = {
+  custom: glyph(<path d="M3 6 10 2l7 4v8l-7 4-7-4zM3 6l7 4 7-4M10 10v8" />),
   note: Note,
+  hatch: glyph(
+    <>
+      <circle cx="10" cy="10" r="7.5" />
+      <circle cx="10" cy="10" r="2.35" />
+    </>,
+  ),
   cone: Cone,
   cube: Cube,
   ball: Ball,
@@ -75,7 +82,7 @@ const shapes: Record<BaseId, typeof Ball> = {
   tube: Pipe,
   noodle: Noodle,
 }
-export function PieceIcon({ base, color }: { base: BaseId; color?: string }) {
+export function PieceIcon({ base, color }: { base: Draft['base']; color?: string }) {
   const Shape = shapes[base]
   return <Shape style={{ color }} />
 }

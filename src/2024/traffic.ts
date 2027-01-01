@@ -1,4 +1,4 @@
-import { Transit } from './transit'
+import { detour, Transit } from './transit'
 import { recoveryAction } from './load'
 import { PassLane, SourceDuel } from './lanes'
 import { passProfiles, type Variant } from './strategy'
@@ -10,6 +10,7 @@ import { Sight } from './vision'
 import { draw } from '../../shared/sim'
 import {
   LENGTH,
+  PARKS,
   WIDTH,
   SOURCES,
   inFeedLane,
@@ -20,7 +21,7 @@ import {
   type XZ,
 } from './field'
 import { canFeedHome, wingEdge, markingsFor, opponent, overlaps, pocket } from './zones'
-import { SHOOTER, stagingSpots, solveShot } from './notes'
+import { passMark, SHOOTER, stagingSpots, solveShot } from './notes'
 import { turn, type Player } from './robot'
 import { AUTO_SECONDS, ENDGAME_START, MATCH_SECONDS } from './rules'
 import type { Command2024, Defense, Note } from './types'
@@ -39,6 +40,11 @@ function follow(b: Body, p: XZ, yaw: number, cap = defaultLimits.maxSpeed) {
 }
 
 const relayRadius = 1.9
+/** The pass that a robot will make once it has stopped at a point. */
+function settled(b: Body, at: XZ, side: Alliance, goal: XZ) {
+  const there = { ...b, ...at, vx: 0, vz: 0, omega: 0 }
+  return solveShot(there, side, 'pass', passMark(there, side, goal))
+}
 
 export class Passer {
   private readonly drop: XZ
@@ -105,6 +111,8 @@ export class Passer {
   private parking = false
   private lastPickup?: { id: number; since: number }
   private retry?: { id: number; after: number }
+  private tried?: { id: number; since: number }
+  private given = new Map<number, number>()
   private waiting?: number
   private throughStage = false
   private returnByRail = false
@@ -218,10 +226,11 @@ export class Passer {
       this.action = label
       const leg =
         !auto && a.evasion && cap > 0 ? this.transit.follow(time, b, gates, cap) : undefined
-      this.path = leg?.path ?? [{ x: b.x, z: b.z }, ...gates]
+      const around = leg || auto || cap <= 0 || label === recoveryAction ? undefined : detour(b, p)
+      this.path = leg?.path ?? [{ x: b.x, z: b.z }, ...(around ? [around] : []), ...gates]
       const cmd = leg
         ? { vx: leg.vx, vz: leg.vz, omega: turn(wrap(heading - b.yaw)) }
-        : follow(b, p, heading, cap)
+        : follow(b, around ?? p, heading, cap)
       return { ...cmd, target: 'pass' as const }
     }
     const point = (x: number, z: number) => ({ x: X(side, x), z })
@@ -244,13 +253,11 @@ export class Passer {
       const p = point(5.82, i ? 0.84 : 7.36)
       a.passTarget = point(i ? 2.55 : 2.38, i ? 1.05 : 3.38)
       const preset = !i && time < 0.73
-      const heading = preset
-        ? solveShot({ ...b, ...p, vx: 0, vz: 0, omega: 0 }, side, 'pass', a.passTarget).yaw
-        : yaw
+      const heading = preset ? settled(b, p, side, a.passTarget).yaw : yaw
       return {
         ...drive('Opening relay', p, heading, 4.7),
         aim: !preset,
-        shoot: !preset && x > 3 && canFeedHome(side, b, true, SHOOTER.feedSeconds),
+        shoot: !preset && x > 3 && canFeedHome(side, b, true, SHOOTER.clearSeconds),
       }
     }
     const exit = a.load.pullback(time, side, b)
@@ -283,14 +290,13 @@ export class Passer {
     if (routes === 'split' && a.held?.state !== 'feed' && (this.parking || time >= cutoff)) {
       this.parking ||= assignment === 'relay' || !a.held || time >= MATCH_SECONDS - 8.5
       if (this.parking) {
-        const approach = i ? 4.54 : 6.89
+        const approach = i ? 6.95 : 7.4
         if (x > 9 && b.z < 6.88) return drive('Clear Stage for Park', point(x, 7.5), yaw)
         if (x > approach + 0.27)
           return drive('Return for Park', point(approach, x > 9 ? 7.5 : 6.95), yaw)
         if (time < MATCH_SECONDS - 1.55)
-          return drive('Clear climb lane', point(approach, i ? 5.98 : 4.16), yaw)
-        if (i) return drive('Park at Stage', point(4.54, 5.24), yaw)
-        return drive('Park at Stage', point(b.z > 4.55 ? approach : 6.16, 4.1), yaw)
+          return drive('Clear climb lane', point(approach, i ? 5.6 : 2.95), yaw)
+        return drive('Park at Stage', PARKS[side][i ? 1 : 0], yaw)
       }
     }
     // Keep the first landing well inside midfield. The rail robot never
@@ -299,7 +305,7 @@ export class Passer {
     if (assignment === 'relay' && !auto && time < cutoff) {
       const drop = this.drop
       const outlet = i === 1 && x > 12.5 && b.z > 5.52
-      const home = i === 0 && canFeedHome(side, b, false, SHOOTER.feedSeconds)
+      const home = i === 0 && canFeedHome(side, b, false, SHOOTER.clearSeconds)
       if (a.held) {
         this.lastPickup = this.waiting = undefined
         if (outlet || home) {
@@ -522,7 +528,10 @@ export class Passer {
     if (a.held) {
       this.returnByRail = false
       if (!auto && !this.throughStage && a.held.state !== 'feed') {
-        if (this.aroundStage) lane = 1.52
+        // Shoved in between the feet of the Stage, the way out is the other side of it.
+        const under = x > 10.6 && x < 13.2 && b.z > 3.1 && b.z < 5.05
+        if (under && time < ENDGAME_START - 6) this.throughStage = true
+        else if (this.aroundStage) lane = 1.52
         else if (paired && this.relief && time < ENDGAME_START - 10 && x > 12.35 && b.z > 5.6)
           this.throughStage = true
         else if (this.relay) {
@@ -552,7 +561,7 @@ export class Passer {
         a.held.state !== 'feed' &&
         // If we already cleared the Wing, give the pending pass a
         // chance to finish. Leave four seconds to vacate the Stage.
-        (time >= ENDGAME_START - 4 || !canFeedHome(side, b, false, SHOOTER.feedSeconds))
+        (time >= ENDGAME_START - 4 || !canFeedHome(side, b, false, SHOOTER.clearSeconds))
       ) {
         if (x < 11.19 && b.z < 5) return drive('Exit truss', point(12.47, 4.53))
         if (b.z < 6.05) return drive('Exit truss', point(13.38, 6.87))
@@ -637,15 +646,13 @@ export class Passer {
       }
       if (auto && !i && x < 2.3 && b.z < 6.15) return drive('Clear wing', point(2, 6.55))
       // Do not wait for a pinned chassis to reach a fixed firing point.
-      const clear = canFeedHome(side, b, auto, SHOOTER.feedSeconds)
+      const clear = canFeedHome(side, b, auto, SHOOTER.clearSeconds)
       const fire = clear && (distance(b, p) < 1.05 || (!auto && x > 7.8)) && hypot(b.vx, b.vz) < 1.4
       // Turn toward the settled pass bearing while braking. Once slow,
       // switch back to live velocity compensation and normal feed checks.
       const preset =
         (relay || this.relief) && !fire && distance(b, p) < 4 && hypot(b.vx, b.vz) > 1.25
-      const setup = preset
-        ? solveShot({ ...b, ...p, vx: 0, vz: 0, omega: 0 }, side, 'pass', a.passTarget)
-        : undefined
+      const setup = preset ? settled(b, p, side, a.passTarget) : undefined
       return {
         ...drive(
           fire
@@ -697,7 +704,7 @@ export class Passer {
       if (b.z < 6.05) return drive('Exit truss', point(13.38, 6.87), yaw + sign(side) * 0.72, 4.5)
     }
     this.throughStage = false
-    const floor = a.floor(time)
+    const floor = a.floor(time).filter((n) => !(time < (this.given.get(n.id) ?? 0)))
     if (auto) {
       // Each passer owns its outer centre-line pickup, leaving the middle
       // open for the scorer. Never request a Source Note in Auto.
@@ -783,6 +790,11 @@ export class Passer {
     const n = floor
       .filter((n) => inFeedLane(side, bay, n))
       .sort((u, v) => distance(u, pickup) - distance(v, pickup))[0]
+    // One that stands in the corner can be out of reach. Leave it for a while.
+    if (n && distance(n, b) < 0.85 && hypot(b.vx, b.vz) < 0.15) {
+      if (this.tried?.id !== n.id) this.tried = { id: n.id, since: time }
+      if (time - this.tried.since > 1.5) this.given.set(n.id, time + 8)
+    } else this.tried = undefined
     if (n && (soloPasser || this.job !== 'pair') && distance(n, b) < 2.3 && distance(n, b) > 0.39) {
       const theta = atan2(n.z - b.z, n.x - b.x)
       return {
@@ -914,10 +926,11 @@ export class DefensePlay {
       this.action = label
       const leg =
         a.evasion && distance(b, p) > 5 ? this.transit.follow(time, b, [p], cap) : undefined
-      this.path = leg?.path ?? [{ x: b.x, z: b.z }, p]
+      const around = leg ? undefined : detour(b, p)
+      this.path = leg?.path ?? [{ x: b.x, z: b.z }, ...(around ? [around] : []), p]
       return leg
         ? { vx: leg.vx, vz: leg.vz, omega: turn(wrap(yaw - b.yaw)) }
-        : follow(b, p, yaw, cap)
+        : follow(b, around ?? p, yaw, cap)
     }
     this.repositioning = true
     const frame = this.vision.snapshot(time)

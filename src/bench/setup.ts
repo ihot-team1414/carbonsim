@@ -1,26 +1,125 @@
 // A setup as plain data, for a link, a file and the browser's own storage. It
 // comes back from strangers, so everything is checked on the way in.
+import type { FieldPackage } from '../../shared/game/fieldPackage'
 import { packBend, unpackBend, type Quat, type Vec3 } from '../../shared/physics/rigid'
-import { drivenJoints } from '../../shared/robot'
-import { places, type FieldId } from './fields'
+import { length } from '../../shared/physics/rigid/math'
+import { drivenJoints, type RobotSpec } from '../../shared/robot'
+import { fieldIds, localField, type FieldChoice, type FieldId } from './fields'
 import { readSpec } from './spec'
 import { invent, parseDraft, seasonPieces, type Piece } from './pieces'
 import { robots, type Robot } from './robots'
-import type { Change, Command, Placed, Start } from './sim'
+import {
+  rate,
+  isPhysicsRate,
+  wheelModes,
+  type Change,
+  type Run,
+  type Placed,
+  type Start,
+} from '../../shared/trial'
 
-export type Run = { log: { step: number; command: Command }[]; changes: Change[]; length: number }
+export type { Run } from '../../shared/trial'
+export type Sample = {
+  mode: 'typical' | 'limits' | 'nominal'
+  seed: number
+  /** Refine free sphere transits and motor spin-up. Saved with recorded inputs. */
+  sweptTreads?: boolean
+  /** Whole-system integration frequency. Saved commands always use 120 Hz. */
+  physicsRate?: number
+  /** Order of the original shafts when a hardware revision changes their indices. */
+  shaftOrder?: readonly string[]
+}
+
+export function pairedSample(sample: Sample | undefined, original: RobotSpec, next: RobotSpec) {
+  if (!sample || sample.shaftOrder || original === next) return sample
+  const order = original.rollers.map((r) => r.id)
+  if (order.length === next.rollers.length && order.every((id, i) => id === next.rollers[i].id))
+    return sample
+  return { ...sample, shaftOrder: order }
+}
+export const freshSeed = () => crypto.getRandomValues(new Uint32Array(1))[0]
+
+/** Browser query parameters and CLI switches select the same specimen. Only
+ * draw a new seed when the caller supplied neither a seed nor a recording. */
+export function trialSample(
+  mode?: string | null,
+  value?: string | null,
+  previous?: Sample,
+): Sample {
+  const name = mode ?? previous?.mode ?? 'typical'
+  if (name !== 'typical' && name !== 'limits' && name !== 'nominal')
+    throw new RangeError('Choose a sample mode of typical, limits or nominal.')
+  if (value != null && (!/^\d+$/.test(value) || Number(value) > 0xffffffff))
+    throw new RangeError('Choose a seed between 0 and 4294967295.')
+  const seed =
+    value != null ? Number(value) : (previous?.seed ?? (name === 'nominal' ? 0 : freshSeed()))
+  return { ...previous, mode: name, seed }
+}
+
+export function querySample(query: URLSearchParams, recorded?: Sample): Sample {
+  const sample = trialSample(query.get('sample'), query.get('seed'), recorded)
+  const hz = query.get('physicsRate')
+  if (hz !== null) {
+    if (!/^\d+$/.test(hz) || !isPhysicsRate(Number(hz)))
+      throw new RangeError('Invalid physics rate.')
+    sample.physicsRate = Number(hz)
+  }
+  const refine = query.get('sweptTreads')
+  if (refine === '1') sample.sweptTreads = true
+  else if (refine === '0') delete sample.sweptTreads
+  else if (refine !== null) throw new RangeError('Choose 0 or 1 for sweptTreads.')
+  return sample
+}
+
+/** Keep the same specimen and solver. Shaft indices belong to the previous machine. */
+export function freshRigSample(sample: Sample): Sample {
+  const { shaftOrder: _, ...settings } = sample
+  return settings
+}
+
 export type Setup = {
   robot: Robot
   piece: string
-  place: FieldId
+  place: FieldChoice
+  sample?: Sample
   invented: Piece[]
   start: Start
   pose: string
   run?: Run
 }
+// Local files can include a field's CAD as well as the recording.
+export const maxFieldBytes = 64 * 1024 ** 2
+export const maxSetupBytes = maxFieldBytes + 8 * 1024 ** 2
 const version = 1
 const { min, max, round } = Math
-const thin = (v: number) => round(v * 1e4) / 1e4
+const maxTicks = rate * 600
+
+// Apply the same bounds at both ends of a file or link. A complete field of
+// loose pieces fits without truncating the start or the later feed commands.
+function recordingProblem(pieces: unknown, designs: unknown, run: unknown) {
+  const { changes, length, log } = (run ?? {}) as Record<string, unknown>
+  if (Array.isArray(pieces) && pieces.length > 1024)
+    return 'This setup exceeds 1024 starting pieces.'
+  if (Array.isArray(designs) && designs.length > 128)
+    return 'This setup exceeds 128 custom designs.'
+  if (Array.isArray(changes) && changes.length > 4096)
+    return 'This recording exceeds 4096 piece edits.'
+  if (
+    Array.isArray(log) &&
+    (log.length > maxTicks ||
+      (log[0]?.[0] === 0 && typeof length === 'number' && length > maxTicks))
+  )
+    return 'This recording exceeds ten minutes. Pin a new start for a shorter run.'
+  const invalid = (p: unknown) =>
+    Array.isArray(p) &&
+    p[6] !== undefined &&
+    (!Number.isSafeInteger(p[6]) || p[6] < 1 || p[6] > 0xffffffff)
+  if (
+    (Array.isArray(pieces) && pieces.some(invalid)) ||
+    (Array.isArray(changes) && changes.some((c) => Array.isArray(c) && invalid(c[1])))
+  )
+    return 'A piece in this setup has an invalid specimen number.'
+}
 
 type Packed = [
   kind: string,
@@ -28,39 +127,46 @@ type Packed = [
   rotation: Quat,
   velocity?: Vec3 | 0,
   spin?: Vec3 | 0,
-  bend?: number[],
+  bend?: number[] | 0,
+  specimen?: number,
 ]
-const pack = ({ kind, position, rotation, velocity, spin, bend }: Placed): Packed => {
-  const all: Packed = [
-    kind,
-    position.map(thin) as unknown as Vec3,
-    // More digits, so that a flat piece stays flat.
-    rotation.map((v) => round(v * 1e6) / 1e6) as unknown as Quat,
-  ]
-  if (velocity || spin || bend) all.push(velocity ? (velocity.map(thin) as unknown as Vec3) : 0)
-  if (spin || bend) all.push(spin ? (spin.map(thin) as unknown as Vec3) : 0)
-  if (bend) all.push([...packBend(bend)])
+const pack = ({ kind, position, rotation, velocity, spin, bend, specimen }: Placed): Packed => {
+  // Keep the exact initial conditions. Even a small angle change can move
+  // a loaded shaft off its contact patch and alter the entire replay.
+  const all: Packed = [kind, position, rotation]
+  if (velocity || spin || bend || specimen !== undefined) all.push(velocity ?? 0)
+  if (spin || bend || specimen !== undefined) all.push(spin ?? 0)
+  if (bend || specimen !== undefined) all.push(bend ? [...packBend(bend)] : 0)
+  if (specimen !== undefined) all.push(specimen)
   return all
 }
 
-export function describe(setup: Setup) {
-  const { robot, piece, place, invented, start, pose, run } = setup
+function describeField(place: FieldChoice, forLink: boolean): FieldId | FieldPackage {
+  if (typeof place === 'string') return place
+  if (!forLink) return place.package
+  const { mesh, ...field } = place.package
+  return field
+}
+
+export function describe(setup: Setup, forLink = false) {
+  const { robot, piece, place, sample, invented, start, pose, run } = setup
   const used = new Set([
     piece,
     ...start.pieces.map((p) => p.kind),
     ...(run?.changes.flatMap((c) => (c.add ? [c.add.kind] : [])) ?? []),
   ])
   let joints: readonly number[] = []
-  return {
+  const data = {
     v: version,
     // A loaded robot travels as its description. Its mesh stays behind.
     robot: robot.loaded ? { ...robot.spec, mesh: undefined } : robot.id,
     piece,
-    place,
+    place: describeField(place, forLink),
+    ...(sample && { sample }),
     invented: invented.filter((p) => used.has(p.id)).map((p) => [p.id, p.draft] as const),
     pose,
-    at: [start.robot.x, start.robot.z, start.robot.yaw].map(thin),
-    joints: start.joints.map(thin),
+    at: [start.robot.x, start.robot.z, start.robot.yaw],
+    joints: start.joints,
     pieces: start.pieces.map(pack),
     run: run && {
       length: run.length,
@@ -73,15 +179,19 @@ export function describe(setup: Setup) {
           c.vx,
           c.vz,
           c.omega,
-          ['stop', 'in', 'out'].indexOf(c.wheels),
+          wheelModes.indexOf(c.wheels),
           c.output,
           c.program ?? 0,
-          ...(moved ? [c.joints] : []),
+          ...(moved || c.together ? [moved ? c.joints : 0] : []),
+          ...(c.together ? [c.pace ?? true] : []),
         ]
       }),
       changes: run.changes.map((c) => [c.step, c.add ? pack(c.add) : (c.remove ?? 0)]),
     },
   }
+  const problem = recordingProblem(data.pieces, data.invented, data.run)
+  if (problem) throw new RangeError(problem)
+  return data
 }
 export type Described = ReturnType<typeof describe>
 
@@ -94,7 +204,10 @@ const vector = (v: unknown, limit: number): Vec3 | undefined =>
 function rotationOf(v: unknown): Quat {
   if (!Array.isArray(v) || v.length !== 4) return [0, 0, 0, 1]
   const q = v.map((n) => finite(n, -1, 1))
-  const n = Math.hypot(...q)
+  // The four components are bounded by 1, including poses from a saved trial.
+  const [x, y, z, w] = q
+  const n = Math.sqrt(x * x + y * y + z * z + w * w)
+  if (Math.abs(n - 1) < 1e-10) return q as unknown as Quat
   return n > 0.1 ? (q.map((c) => c / n) as unknown as Quat) : [0, 0, 0, 1]
 }
 
@@ -103,7 +216,7 @@ function bendOf(v: unknown, count: number) {
   if (!Array.isArray(v) || v.length !== count) return
   const bend = unpackBend(v.map((n) => finite(n, -32767, 32767)))
   for (let i = 0; i < count; i += 3) {
-    const size = Math.hypot(bend[i], bend[i + 1], bend[i + 2])
+    const size = length(bend[i], bend[i + 1], bend[i + 2])
     if (size > 1) for (let k = 0; k < 3; k++) bend[i + k] /= size
   }
   return bend
@@ -117,6 +230,8 @@ export function restore(value: unknown): Setup | string {
     return typeof d.v === 'number' && d.v > version
       ? 'This setup is from a newer version of the bench.'
       : 'That is not a bench setup.'
+  const problem = recordingProblem(d.pieces, d.invented, d.run)
+  if (problem) return problem
   let robot: Robot | undefined
   if (typeof d.robot === 'string') {
     robot = robots.get(d.robot)
@@ -124,11 +239,59 @@ export function restore(value: unknown): Setup | string {
   } else {
     const { spec, problems } = readSpec(d.robot)
     if (!spec) return `The robot in this setup cannot be used. ${problems[0]}.`
-    robot = { id: `local-${spec.id}`, spec, from: 'Shared', look: 'shapes', loaded: true }
+    robot = {
+      id: `local-${spec.id}`,
+      spec,
+      from: 'Shared',
+      look: spec.appearance ?? 'shapes',
+      loaded: true,
+    }
   }
-  const place = String(d.place) as FieldId
-  if (!Object.hasOwn(places, place)) return 'This setup uses a field this bench does not have.'
-  const invented = (Array.isArray(d.invented) ? d.invented : []).slice(0, 12).flatMap((entry) => {
+  let place: FieldChoice
+  // The original reader also accepted a season year as a number.
+  const choice = typeof d.place === 'number' ? String(d.place) : d.place
+  if (typeof choice === 'string') {
+    const id = fieldIds.find((id) => id === choice)
+    if (!id) return 'This setup uses a field this bench does not have.'
+    place = id
+  } else {
+    try {
+      place = localField(choice)
+    } catch (error) {
+      return error instanceof Error ? error.message : 'The field in this setup cannot be used.'
+    }
+  }
+  let sample: Sample | undefined
+  if (d.sample !== undefined) {
+    if (!d.sample || typeof d.sample !== 'object' || Array.isArray(d.sample))
+      return 'This setup needs a sample mode and seed.'
+    const { mode, seed, shaftOrder, sweptTreads, physicsRate } = d.sample as Record<string, unknown>
+    if (mode !== 'typical' && mode !== 'limits' && mode !== 'nominal')
+      return 'Unknown sample mode in this setup.'
+    if (typeof seed !== 'number' || !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff)
+      return 'The sample seed must be an unsigned 32-bit integer.'
+    sample = { mode, seed }
+    if (physicsRate !== undefined) {
+      if (!isPhysicsRate(physicsRate)) return 'Invalid physics rate in this setup.'
+      sample.physicsRate = physicsRate
+    }
+    if (sweptTreads !== undefined) {
+      if (typeof sweptTreads !== 'boolean')
+        return 'Invalid roller integration setting in this setup.'
+      sample.sweptTreads = sweptTreads
+    }
+    if (shaftOrder !== undefined) {
+      if (
+        !Array.isArray(shaftOrder) ||
+        shaftOrder.length > 40 ||
+        !shaftOrder.every((id) => typeof id === 'string' && id.length > 0 && id.length <= 256) ||
+        new Set(shaftOrder).size !== shaftOrder.length
+      )
+        return 'Invalid reference shaft order in this setup.'
+      sample.shaftOrder = [...shaftOrder]
+    }
+  }
+  const invented = (Array.isArray(d.invented) ? d.invented : []).flatMap((entry) => {
     const draft = Array.isArray(entry) ? parseDraft(entry[1]) : undefined
     const id = Array.isArray(entry) ? String(entry[0]).slice(0, 24) : ''
     return draft && /^mine-\w+$/.test(id) ? [invent(id, draft)] : []
@@ -144,6 +307,7 @@ export function restore(value: unknown): Setup | string {
     const bend = bends && bendOf(v[5], 3 * body.length)
     return {
       kind: v[0],
+      ...(v[6] !== undefined && { specimen: v[6] }),
       position,
       rotation: rotationOf(v[2]),
       ...(velocity && { velocity }),
@@ -158,17 +322,17 @@ export function restore(value: unknown): Setup | string {
       finite(Array.isArray(v) ? v[i] : undefined, j.min, j.max, spec.poses.stow?.[i] ?? j.min),
     )
   const at = Array.isArray(d.at) ? d.at : []
-  const list = (v: unknown, most: number): unknown[] => (Array.isArray(v) ? v.slice(0, most) : [])
   const start: Start = {
     robot: { x: finite(at[0], -40, 40), z: finite(at[1], -40, 40), yaw: finite(at[2], -100, 100) },
     joints: joints(d.joints),
-    pieces: list(d.pieces, 60).flatMap((p) => placed(p) ?? []),
+    pieces: (Array.isArray(d.pieces) ? d.pieces : []).flatMap((p) => placed(p) ?? []),
   }
   const pose = typeof d.pose === 'string' && Object.hasOwn(spec.poses, d.pose) ? d.pose : ''
   return {
     robot,
     piece: kinds.has(String(d.piece)) ? String(d.piece) : 'note',
     place,
+    ...(sample && { sample }),
     invented,
     start,
     pose,
@@ -182,15 +346,15 @@ function readRun(
 ): Run | undefined {
   if (!value || typeof value !== 'object') return
   const { length, log, changes } = value as Record<string, unknown>
-  const steps = round(finite(length, 0, 120 * 600))
-  if (!steps || !Array.isArray(log) || log.length > 80_000) return
+  const steps = round(finite(length, 0, maxTicks))
+  if (!steps || !Array.isArray(log)) return
   let last: number[] | undefined
   let before = -1
   const commands: Run['log'] = []
   for (const entry of log) {
     if (!Array.isArray(entry)) return
     const step = round(finite(entry[0], 0, steps))
-    if (step <= before) return
+    if (step <= before || step >= steps) return
     before = step
     if (entry[7] || !last) last = joints(entry[7])
     commands.push({
@@ -199,7 +363,9 @@ function readRun(
         vx: finite(entry[1], -8, 8),
         vz: finite(entry[2], -8, 8),
         omega: finite(entry[3], -15, 15),
-        wheels: (['stop', 'in', 'out'] as const)[finite(entry[4], 0, 2)] ?? 'stop',
+        wheels: wheelModes[finite(entry[4], 0, wheelModes.length - 1)] ?? 'stop',
+        ...(entry[8] && { together: true }),
+        ...(typeof entry[8] === 'number' && { pace: finite(entry[8], 0.05, 1, 1) }),
         output: finite(entry[5], 0, 1, 1),
         program: typeof entry[6] === 'string' ? entry[6].slice(0, 40) : undefined,
         joints: last,
@@ -210,10 +376,11 @@ function readRun(
   return {
     length: steps,
     log: commands,
-    changes: (Array.isArray(changes) ? changes.slice(0, 200) : []).flatMap((c): Change[] => {
+    changes: (Array.isArray(changes) ? changes : []).flatMap((c): Change[] => {
       if (!Array.isArray(c)) return []
       const step = round(finite(c[0], 0, steps))
-      if (typeof c[1] === 'number') return [{ step, remove: c[1] }]
+      if (typeof c[1] === 'number')
+        return Number.isSafeInteger(c[1]) ? [{ step, remove: c[1] }] : []
       const add = placed(c[1])
       return add ? [{ step, add }] : []
     }),

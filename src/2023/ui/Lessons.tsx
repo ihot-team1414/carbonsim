@@ -389,8 +389,9 @@ function Dynamics({ cycle, config }: PlanProps) {
           >
             SDS MK5 R2
           </a>{' '}
-          gearing (6.03 to 1), 4″ wheels and NEOs. Free speed is 16.9 ft/s ({speedLabel}). Voltage
-          and acceleration limit actual travel. The CAD retains its original REV modules.
+          gearing (6.03 to 1), 4″ wheels and NEOs. Free speed is 16.9 ft/s, and software stops at{' '}
+          {speedLabel}. Voltage and acceleration limit actual travel. The CAD retains its original
+          REV modules.
         </p>
         <p>
           Inverse dynamics sums gravity, inertia and acceleration at each joint. The timing pass

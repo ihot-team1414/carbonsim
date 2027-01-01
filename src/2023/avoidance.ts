@@ -6,7 +6,8 @@ import { type Base, type Twist } from './physics'
 import { constrainField } from './fieldContact'
 
 const { abs, cos, sin, hypot, min, max } = Math
-export const otherHalf = 0.41
+/** Half a bumper. The robots measure 0.39 to 0.49 m, and nobody tells them apart. */
+export const otherHalf = 0.44
 export type Robot = Base & { vx: number; vz: number; uncertainty?: number }
 export type Forecast = (seconds: number) => Robot[]
 export function clearance(a: Base, b: Base, half = BUMPER) {

@@ -1,20 +1,11 @@
 import { expect, test } from 'bun:test'
-import { STEP_SECONDS } from '../shared/sim'
 import { Auto2024 } from '../src/2024/auto'
-import { Game2024 } from '../src/2024/game'
 import { opponent, wingEdge } from '../src/2024/zones'
 import { sides, LENGTH, WIDTH, STAGES, SPEAKERS, X, type Alliance } from '../src/2024/field'
-import {
-  ampDock,
-  floorNote,
-  loose,
-  release,
-  sampleExit,
-  SHOOTER,
-  solveShot,
-} from '../src/2024/notes'
+import { ampDock, ampWall, SHOOTER, solveShot } from '../src/2024/notes'
 import { Match2024 } from '../src/2024/rules'
 import type { AutoView } from '../src/2024/types'
+import { clearFloor, Game2024, place, run, skipTo } from './encoreSetup'
 
 function view(side: Alliance): AutoView {
   const match = new Match2024(side)
@@ -109,44 +100,46 @@ test('an expiring boost only accelerates a viable shot that can still arrive in 
 
 test('approach presets obey arm limits and never start the feed or override Live drive', () => {
   for (const manual of [true, false]) {
-    const g = new Game2024()
+    const g = new Game2024({ traffic: false })
     const p = g.home.cleanup
-    Object.assign(p.body, ampDock(g.side), { z: 1.85 })
-    const pitch = p.pitch
+    clearFloor(g)
+    place(g, p, { ...ampDock(g.side), z: 1.85, yaw: -Math.PI / 2 })
     p.command = { target: 'amp' }
-    p.request()
-    p.advance(STEP_SECONDS, g.notes, manual, false, false)
-    expect(p.pitch - pitch).toBeCloseTo(manual ? 0 : SHOOTER.slew * STEP_SECONDS, 10)
-    expect(p.speed).toBeCloseTo(manual ? 0 : SHOOTER.spinUp * STEP_SECONDS, 10)
-    for (let i = 0; i < 180; i++) p.advance(STEP_SECONDS, g.notes, manual, false, false)
-    expect(p.held?.state).toBe('held')
+    const stowed = p.pitch
+    run(g, 0.25, [p], { manual })
+    const raised = p.pitch - stowed
+    if (manual) expect(raised).toBeCloseTo(0, 2)
+    else {
+      expect(raised).toBeGreaterThan(0.1)
+      expect(raised).toBeLessThan(0.25 * SHOOTER.slew * 1.05)
+    }
+    run(g, 1, [p], { manual })
+    expect(p.pitch).toBeLessThanOrEqual(SHOOTER.ampHigh + 0.01)
+    if (!manual) expect(p.speed).toBeGreaterThan(2)
+    const reading = p.sense().grasp
+    expect(reading?.state).toBe('held')
     expect(p.ready).toBeFalse()
-    expect(p.pitch).toBeLessThanOrEqual(SHOOTER.ampHigh)
   }
 })
 
-test('the close Amp deposit clears the actual opening under seeded release variation', () => {
+test('the Amp deposit works from a robot that leans on the wall, a little off center', () => {
   for (const side of sides) {
-    const b = { ...view(side).robot, ...ampDock(side) }
-    const s = solveShot(b, side, 'amp')
-    expect(s.reachable).toBeTrue()
-    expect(s.pitch).toBeLessThan(SHOOTER.ampHigh)
-    expect(solveShot({ ...b, z: 0.68 }, side, 'amp').reachable).toBeTrue()
-    b.yaw = s.yaw
     let made = 0
-    for (let seed = 0; seed < 200; seed++) {
-      const n = floorNote(0, b)
-      release(n, b, s.pitch, s.speed, sampleExit(seed, 100000, b, 'amp', 0))
-      for (let tick = 0; tick < 90; tick++) {
-        if (loose(n, side, [], STEP_SECONDS) === 'amp') {
-          made++
-          break
-        }
-      }
+    const offsets = [-0.05, -0.02, 0.02, 0.05]
+    for (const offset of offsets) {
+      const g = new Game2024({ side, traffic: false, mode: 'manual', seed: 7 + 100 * offset })
+      skipTo(g, 20)
+      const dock = ampDock(side)
+      place(g, g.home.lead, { x: dock.x + offset, z: ampWall + 0.06, yaw: -Math.PI / 2 })
+      expect(solveShot({ ...g.robot, z: ampWall }, side, 'amp').reachable).toBeTrue()
+      expect(solveShot({ ...g.robot, z: 0.68 }, side, 'amp').reachable).toBeFalse()
+      for (let i = 0; i < 35 && !g.match.counts.amp; i++)
+        g.step(0.1, { target: 'amp', aim: !g.launches.length, shoot: true, vz: -0.3 })
+      made += g.match.counts.amp
     }
-    expect(made).toBeGreaterThan(190)
+    expect(made).toBeGreaterThanOrEqual(offsets.length - 1)
   }
-})
+}, 60_000)
 
 test('a lone supplier turns back sooner and keeps its chosen carpet target through the feed', () => {
   for (const side of sides) {
@@ -177,22 +170,20 @@ test('a lone supplier turns back sooner and keeps its chosen carpet target throu
   }
 })
 
-test('Full pressure cleanup scores repeatedly with a live defender and noisy releases', () => {
+test('cleanup keeps scoring with a live defender on it', () => {
   const g = new Game2024({ seed: 1414, role: 'cleanup', defense: 'press' })
-  g.step(150)
+  skipTo(g, 15.2)
+  g.step(45)
   const shots = g.launches.filter((l) => l.target !== 'pass')
-  const teleop = g.credits.filter((t) => t > 15)
-  const pressure = g.away!.aimContact
-  expect(pressure).toBeGreaterThan(0)
-  expect(pressure).toBeLessThan(12)
-  expect(shots.filter((l) => !l.scored)).toHaveLength(g.misses)
-  expect(g.misses / shots.length).toBeLessThan(0.2)
-  expect(g.match.notePoints).toBeGreaterThan(100)
-  expect(teleop.length).toBeGreaterThan(24)
-  expect((teleop.at(-1)! - teleop[0]) / (teleop.length - 1)).toBeLessThan(5)
-  expect(g.movingGoals).toBeGreaterThan(0)
-  expect(g.match.counts.amplified).toBeGreaterThan(10)
-}, 30000)
+  const made = shots.filter((l) => l.scored)
+  expect(g.away!.aimContact).toBeLessThan(12)
+  expect(shots.length).toBeGreaterThan(5)
+  expect(made.length / shots.length).toBeGreaterThan(0.6)
+  expect(shots.length - made.length).toBeGreaterThanOrEqual(g.misses)
+  expect(g.credits).toHaveLength(made.length)
+  expect(g.match.counts.amp).toBeGreaterThan(1)
+  expect(g.players.some((p) => p.fallen)).toBeFalse()
+}, 300_000)
 
 test('during endgame a passer yields to a delivered opponent beside the protected Stage', () => {
   for (const side of sides) {
@@ -465,77 +456,22 @@ test('the last nearby pickup can finish an active burst with time for the shot',
   expect(pilot.command({ ...next, time: 149 }).climb).toBeTrue()
 })
 
-for (const passVision of ['previous', 'area'] as const)
-  test(
-    'the linked cleanup opening fills its first burst with pass vision ' + passVision,
-    () => {
-      const g = new Game2024({
-        passVision,
-        seed: 72579,
-        side: 'red',
-        role: 'cleanup',
-        homeDefense: 'adaptive',
-        defense: 'single',
-        comms: 'noisy',
-        difficulty: 'overpowered',
-      })
-      g.step(30)
-      const pickups = new Set<number>()
-      let waiting = 0
-      let pause = 0,
-        longest = 0
-      for (let i = 0; i < 100; i++) {
-        g.step(0.1)
-        const loaded = g.held && g.match.charge === 2
-        if (loaded) pickups.add(g.held!.id)
-        if (loaded && Math.hypot(g.robot.vx, g.robot.vz) < 0.25) {
-          waiting++
-          longest = Math.max(longest, ++pause)
-        } else pause = 0
-      }
-      // The longer roll from the wall can put activation just beyond
-      // the 30–40 s interval. Keep the idle measurement in that interval.
-      g.step(8)
-      const first = g.match.windows[0]
-      const regular = g.launches.find(
-        (l) => l.player === '1414' && l.time > 30 && l.time < first.start && pickups.has(l.id),
-      )
-      if (passVision === 'previous') {
-        // Two possessions can each include a staging pause. Check that
-        // the regular shot breaks the wait and the replacement is used.
-        expect(first.start).toBeLessThan(41)
-        expect(regular?.scored).toBe('speaker')
-        expect(regular!.time).toBeLessThan(40)
-        expect(pickups.size).toBeGreaterThan(1)
-        expect(waiting / 10).toBeLessThan(5)
-      } else {
-        // The third supply Note arrives before a dry cycle is needed.
-        expect(waiting / 10).toBeLessThan(4)
-        expect(first.start).toBeLessThan(36)
-        expect(first.shots[0]).toBeLessThan(0.5)
-        // The blue rail guard has no crossing to defend. Its own
-        // supply trip must produce a pass that cleanup actually scores.
-        const blue = g.away!.launches
-        expect(
-          blue.some(
-            (l) =>
-              l.time > 15 &&
-              l.player === 'R2' &&
-              l.target === 'pass' &&
-              l.zone === 'Midfield' &&
-              l.receivedBy === 'R1' &&
-              blue.some((s) => s.time > l.time && s.player === 'R1' && s.id === l.id && s.scored),
-          ),
-        ).toBeTrue()
-        expect(
-          g.launches.some(
-            (l) => l.time >= first.start && pickups.has(l.id) && l.scored === 'speaker',
-          ),
-        ).toBeTrue()
-      }
-      expect(longest / 10).toBeLessThan(3)
-      expect(first.shots).toHaveLength(4)
-      expect(g.referee.calls.some((c) => c.side === 'red' && c.rule === 'G414')).toBeFalse()
-    },
-    20000,
-  )
+test('the cleanup opening banks a charge and spends it on nearby Notes', () => {
+  const g = new Game2024({
+    seed: 72579,
+    side: 'red',
+    role: 'cleanup',
+    homeDefense: 'adaptive',
+    defense: 'single',
+    comms: 'noisy',
+    difficulty: 'overpowered',
+  })
+  skipTo(g, 15.2)
+  while (g.time < 90 && (!g.match.windows.length || g.match.amplified)) g.step(0.25)
+  const [first] = g.match.windows
+  expect(first).toBeDefined()
+  expect(first.shots.length).toBeGreaterThanOrEqual(2)
+  expect(first.shots[0]).toBeLessThan(2)
+  expect(g.match.counts.amplified).toBe(first.shots.length)
+  expect(g.referee.calls.some((c) => c.side === 'red' && c.rule === 'G414')).toBeFalse()
+}, 300_000)

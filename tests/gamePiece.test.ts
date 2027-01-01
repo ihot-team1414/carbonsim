@@ -138,7 +138,9 @@ test('each cube symmetry carries both prints upright without moving the skin or 
     for (const up of axes) {
       if (front.dot(up)) continue
       const right = new T.Vector3().crossVectors(up, front)
-      const q = new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(right, up, front))
+      const q = new T.Quaternion().setFromRotationMatrix(
+        new T.Matrix4().makeBasis(right, up, front),
+      )
       setCubePrintFrame(copy, q.toArray())
       const { uv, position, normal } = other.geometry.attributes
       layouts.add(uv)

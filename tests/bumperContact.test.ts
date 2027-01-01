@@ -13,11 +13,13 @@ const angularMomentum = (a: Body) => a.mass * (a.x * a.vz - a.z * a.vx) + inerti
 
 test('the rotated robot can supply the separating axis or the contact normal', () => {
   const a = robot({ vx: 1, vz: 1 })
-  const b = robot({ x: 0.72, z: 0.72, yaw: Math.PI / 4 })
+  // Just clear of each other: a corner of one against the middle of a face of the other.
+  const apart = (otherHalf * (1 + Math.SQRT2)) / Math.SQRT2
+  const b = robot({ x: apart + 0.01, z: apart + 0.01, yaw: Math.PI / 4 })
   const before = [{ ...a }, { ...b }]
   expect(collide(a, b)).toBeUndefined()
   expect([a, b]).toEqual(before)
-  b.x = b.z = 0.69
+  b.x = b.z = apart - 0.02
   const reverse = collide({ ...b }, { ...a })!
   const hit = collide(a, b)!
   expect(hit.nx).toBeCloseTo(Math.SQRT1_2, 10)

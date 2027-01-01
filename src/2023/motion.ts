@@ -27,6 +27,7 @@ import {
 } from './practice'
 import { carbon as published, pickup as stroke, placing, tray } from './pieces'
 import { rigged, technique, type Row } from './pieces/technique'
+import { teamLimits } from './team/drivetrain'
 import { intercept } from './intercept'
 import { draw, offset } from './variation'
 import { joinDrive } from './handoff'
@@ -89,7 +90,7 @@ import {
   FIELD_MIN_Z,
 } from './fieldLayout'
 export { GRID, HIGH_X, HIGH_Z, LOW_X, LOW_Z }
-import { retime, dynamics, rollerMotor, swerve, weights } from './physics'
+import { retime, dynamics, rollerMotor, swerve, weights, type Twist } from './physics'
 import { onStation } from './terrain'
 import { mechanismOf } from '../../shared/physics/rigid'
 const carbon = rigged(published)
@@ -104,8 +105,8 @@ export const CONE_Z = traySpot(1, 'cone').at[2],
   CUBE_Z = traySpot(2, 'cube').at[2],
   CHUTE_Z = LOW_Z - 1.105
 export const FIELD_HALF_WIDTH = (FIELD_MAX_Z - FIELD_MIN_Z) / 2
-// SDS MK5 R2 with a NEO. The table gives a free speed, before load.
-export const DRIVE_SPEED = 16.9 * 0.3048
+/** What the drive software allows, and the motors can keep up. */
+export const DRIVE_SPEED = teamLimits.maxSpeed
 // Keep both loose pieces in open carpet. The reach setting moves the
 // chassis around a stationary target, never the target under the intake.
 export const FLOOR_X = FIELD_CENTER_X
@@ -116,11 +117,12 @@ export const minReach = (p: Piece) => (p === 'cone' ? 0.62 : 0.84)
 export const CHUTE_PITCH = 35
 /** Where a cone from the chute meets the hand. */
 const lip = { height: 0.7, z: LOW_Z - 0.09 }
-/** The arm at a substation, as multiplayer uses it: in place, and on the way. */
+/** The arm at a substation, as multiplayer uses it: in place, waiting in front of the
+ *  piece until the robot has rolled up, and on the way there and back. */
 function atWall(job: 'shelf' | 'single', p: Piece, bx: number, z: number) {
-  const { pose, via = pose } = technique(carbon, job, p)!
+  const { pose, ready, via = pose } = technique(carbon, job, p)!
   const at = ([a, b, w]: readonly number[]): Pose => [a / RAD, b / RAD, w / RAD, bx, z]
-  return { pick: at(pose), over: at(via) }
+  return { pick: at(pose), above: at(ready ?? pose), back: (ready ? [ready, via] : [via]).map(at) }
 }
 /** A move the way the real-time arm makes it, through its waypoints at speed. It
  *  matters: the wrist is round before the shoulder sweeps the hand onto a cone. */
@@ -738,9 +740,9 @@ function pickup(
   if (!floor) {
     // With the bumper on the wall the hand is where it has to be. The wheels, and at
     // the chute the slide, do the rest. It folds by the way it came.
-    const { pick, over } = atWall(c.source === 'low' ? 'single' : 'shelf', p, bx, z)
+    const { pick, above, back } = atWall(c.source === 'low' ? 'single' : 'shelf', p, bx, z)
     if (blocked(pick, c, true)) throw Error('The station is obstructed.')
-    return { ...poses, pick, above: pick, lift: over, over }
+    return { ...poses, pick, above, lift: back.at(-1)!, back }
   }
   if (tipped(c)) {
     // Just above the carpet, the hand reaches forward over the tip until the wheels
@@ -781,12 +783,13 @@ function aside(c: Config, { x, z, yaw }: { x: number; z: number; yaw: number }) 
   return { x, z }
 }
 function contactMoves(c: Config) {
-  const { piece } = c
-  // Time for the stroke, then for the wheels to take hold at the bottom of it.
+  // Time for the stroke, then for the wheels to take hold at the bottom of it. They turn
+  // slowly for a cube on a tray, and draw it in against the rail first.
+  const tray = c.source === 'high' && c.piece === 'cube'
   return {
     grip: 0.025,
     intake: tipped(c) ? 0.34 : 0.2,
-    seat: tipped(c) ? 0.2 : 0.07,
+    seat: tipped(c) ? 0.2 : tray ? 0.35 : 0.07,
   }
 }
 function transfer(c: Config, name: string, points: Pose[], loaded: boolean, seconds?: number) {
@@ -1147,7 +1150,8 @@ export function plan(
   const phases: Phase[] = []
   // On the carpet, the hand has to unfold and fold clear of the rail.
   const carpet = c.source === 'floor' || thrown(c) ? { ...c, facing: pickupYaw } : c
-  const over = 'over' in approach ? approach.over : undefined
+  const back = 'back' in approach ? approach.back : undefined
+  const over = back?.at(-1)
   let arena = carpet
   let total = 0
   if (req.brake) {
@@ -1469,12 +1473,19 @@ export function plan(
     const room = max(0.02, off(initial[3]) + 0.005)
     return reach > FIELD_MAX_Z + 0.08 - q[4] && off(q[3]) > room && off(q[3]) < 0.65
   }
+  /** The share of its reach that the hand spends waiting in front of the piece. */
+  let poised = 0
   /** Get the hand ready for the piece. At a wall it goes the way it was taught. */
   function reachOut() {
     if (!over) return arm('Approach', above, false)
     const out = swing(last(), [over, above])
-    schedule('Approach', false, out.at, out.seconds)
+    // A hand that waits in front of the piece goes on to it as the robot rolls up, so it
+    // has to be there a little earlier.
+    const wait = distance(above, pick) > 1e-6 ? 0.15 : 0
+    const whole = out.seconds + wait
+    schedule('Approach', false, (u) => out.at(min(1, (u * whole) / out.seconds)), whole)
     blend()
+    poised = wait / whole
   }
   function face(target: number, loaded: boolean) {
     const delta = Math.atan2(sin(target - bearing), cos(target - bearing))
@@ -1606,7 +1617,9 @@ export function plan(
     if (
       !inside(measured, p, loaded) ||
       blocked(measured, c, loaded, false) ||
-      !clearExit(start, room.x, room.z, BUMPER)
+      // The foam may lean on a wall already, or a corner stand between two dividers of the
+      // grid. On the way straight out nothing else may get in the way.
+      ![0, 0.05, 0.1, 0.2].some((lean) => clearExit(start, room.x, room.z, BUMPER - lean))
     )
       throw Error('No clear departure from the measured pose.')
     const dx = room.x - start.x,
@@ -1671,8 +1684,11 @@ export function plan(
       bottom = total
       schedule('Intake', false, () => pick, chuteSeat)
     } else {
-      append('Intake', [above, pick], false, moves.intake)
-      bottom = total -= overlapStroke(phases)
+      if (back && distance(above, pick) > 1e-6) {
+        const stroke = swing(last(), [pick])
+        schedule('Intake', false, stroke.at, max(stroke.seconds, moves.intake))
+      } else append('Intake', [above, pick], false, moves.intake)
+      bottom = total -= overlapStroke(phases, poised)
       phases.at(-1)!.end = total += moves.seat
       intakeStart = phases.at(-1)!.start
     }
@@ -1681,10 +1697,10 @@ export function plan(
     if (p === 'cone' && c.source === 'floor') clearRail()
     const [, , , x, z] = last()
     const home = folded(x, z)
-    if (over) {
+    if (back) {
       // Fold right there, inside the bumper. Nobody has to back out first.
-      const back = swing(last(), [over, home])
-      schedule('Tuck', true, back.at, back.seconds)
+      const fold = swing(last(), [...back, home])
+      schedule('Tuck', true, fold.at, fold.seconds)
     } else {
       try {
         // Swinging the arm at once would drag the base over the carpet.
@@ -1804,7 +1820,8 @@ export function plan(
     }
   }
   let practice: Practice | undefined
-  /** The robot, and where its piece is if this command runs undisturbed. */
+  /** The robot as planned, and where its piece is when Carbon carries the command out
+   *  with nobody else on the field. */
   function sample(t: number) {
     const { origin, tape, id, until } = (practice ??= practise(made))
     const falling = t < until && t < grab ? flying(t) : undefined
@@ -1831,42 +1848,25 @@ export function plan(
     cargoYaw: pickupYaw,
     rotation: [0, -sin(pickupYaw / 2), 0, cos(pickupYaw / 2)],
   })
+  /** What the plan asks of the motors. */
   function forces(t: number) {
-    const dt = 0.01
-    const { q, held, yaw } = robot(t)
-    const before = robot(t - dt),
-      after = robot(t + dt)
-    // A finite-difference acceleration at the Live → plan seam needs
-    // the incoming velocity, otherwise the first frame looks impulsive.
-    if (req.brake && t < dt) {
-      const start = robot(0),
-        probe = robot(0.001)
-      before.q = lerp(start.q, probe.q, (t - dt) / 0.001)
-      before.yaw = start.yaw + (t - dt) * req.brake.omega
-    }
     const { origin, tape } = (practice ??= practise(made))
-    // The wheels may already be turning as the command begins.
-    const angle = (at: number) => turned(tape, origin + at)
-    const roller = rollerMotor(
-      angle(t - dt),
-      angle(t),
-      angle(t + dt),
-      dt,
-      c.piece,
-      t >= free || t < intakeStart ? 0 : undefined,
-    )
-    const forces = dynamics(
-      c,
-      held,
-      before.q,
-      q,
-      after.q,
-      dt,
-      yaw,
-      (after.yaw - before.yaw) / (2 * dt),
-      (after.yaw - 2 * yaw + before.yaw) / dt ** 2,
-    )
-    return { ...forces, roller, usage: max(forces.usage, roller.usage) }
+    return inverseLoads(c, {
+      // A finite-difference acceleration at the Live → plan seam needs
+      // the incoming velocity, otherwise the first frame looks impulsive.
+      robot(at) {
+        if (at >= 0 || !req.brake) return robot(at)
+        const start = robot(0),
+          probe = robot(0.001)
+        const q = lerp(start.q, probe.q, at / 0.001)
+        return { ...start, q, yaw: start.yaw + at * req.brake.omega }
+      },
+      // The wheels may already be turning as the command begins.
+      roller: (at) => turned(tape, origin + at),
+      idle: t >= free || t < intakeStart,
+      dt: 0.01,
+      t,
+    })
   }
   const made = {
     c,
@@ -1915,13 +1915,83 @@ export function plan(
   }
   return made
 }
+/** The robot at some moment, for planning on from there: what it holds as it feels it,
+ *  and its arm where it was sent. Software plans from setpoints. */
+export function standing(p: Plan, at = p.total) {
+  const { q, f } = p.robot(at)
+  return { ...p.sample(at), q, f }
+}
+/** What the motors must be doing for a robot to move the way it was seen to. */
+export function inverseLoads(
+  c: Config,
+  {
+    robot,
+    roller: angle,
+    twist,
+    idle,
+    dt,
+    t,
+  }: {
+    robot(t: number): { q: Pose; yaw: number; held?: boolean }
+    /** Turn of the upper front roller, radians. */
+    roller(t: number): number
+    /** Chassis motion, where it was measured. Otherwise it comes from the poses. */
+    twist?(t: number): Twist | undefined
+    /** The wheels have nothing between them. */
+    idle: boolean
+    /** Time between readings. Shorter than a slice or two there is only noise. */
+    dt: number
+    t: number
+  },
+) {
+  const before = robot(t - dt),
+    { q, held = false, yaw } = robot(t),
+    after = robot(t + dt)
+  const [a, b] = [twist?.(t - dt), twist?.(t + dt)]
+  // Put the chassis on the path that its speedometer describes.
+  const shifted = (pose: Pose, v: Twist | undefined, sign: number): Pose =>
+    v && a && b
+      ? [
+          pose[0],
+          pose[1],
+          pose[2],
+          q[3] + (sign * dt * (a.vx + b.vx)) / 2 + (dt * (b.vx - a.vx)) / 4,
+          q[4] + (sign * dt * (a.vz + b.vz)) / 2 + (dt * (b.vz - a.vz)) / 4,
+        ]
+      : pose
+  const turning = (from: number, to: number) => atan2(sin(to - from), cos(to - from))
+  const left = turning(before.yaw, yaw),
+    right = turning(yaw, after.yaw)
+  const roller = rollerMotor(
+    angle(t - dt),
+    angle(t),
+    angle(t + dt),
+    dt,
+    c.piece,
+    idle ? 0 : undefined,
+  )
+  const forces = dynamics(
+    c,
+    held,
+    shifted(before.q, a, -1),
+    q,
+    shifted(after.q, b, 1),
+    dt,
+    yaw,
+    (left + right) / (2 * dt),
+    (right - left) / dt ** 2,
+  )
+  return { ...forces, roller, usage: max(forces.usage, roller.usage) }
+}
 // The arm reaches its last pose above the piece a moment before the robot stops.
 // Start down then, over the last few centimetres of braking.
-function overlapStroke(phases: Phase[]) {
+function overlapStroke(phases: Phase[], poised = 0) {
   const stroke = phases.at(-1)!,
     reach = phases.at(-2)
   if (!reach?.approach || reach.name !== 'Approach') return 0
-  const lead = clamp(reach.end - (reach.start + reach.approach.span), 0, 0.15)
+  // A poised hand strokes over the last 5 cm, as its drill does.
+  const ready = reach.start + reach.approach.span * (1 - poised)
+  const lead = clamp(reach.end - ready, 0, poised ? 0.25 : 0.15)
   if (lead < 0.02) return 0
   const { start, end, at } = stroke
   const roll = reach.at,

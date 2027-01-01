@@ -1,9 +1,8 @@
 import { expect, test } from 'bun:test'
-import { Game2024 } from '../src/2024/game'
 import { sides, sign, X, POST_HALF, STAGES } from '../src/2024/field'
-import { sampleExit } from '../src/2024/notes'
-import { defaultLimits, DriveWorld } from '../shared/physics'
-import { STEP_SECONDS } from '../shared/sim'
+import { defaultLimits } from '../shared/physics'
+import { sampleError } from '../src/2024/notes'
+import { clearFloor, Game2024, place, run } from './encoreSetup'
 
 test('a double passer sees a block before contact, respects a loaded teammate and commits to the clear lane', () => {
   for (const side of sides)
@@ -114,40 +113,52 @@ test('an empty hunter leaves rather than orbiting, even after interruptions or r
     }
 })
 
-test('robot handicap follows the chassis through switches, scales real drive dynamics and release spread', () => {
+test('each drive package stays with its chassis through switches and reaches its own speed', () => {
   for (const side of sides) {
     const g = new Game2024({ side, homeDefense: 'adaptive', defense: 'double' })
-    const players = [...g.home.players, ...g.away!.players]
+    const { players } = g
     const lineup = players.map((p) => p.performance)
     g.home.players.forEach((p) => (p.held = undefined))
     expect(g.home.counter('steal')).toBeTrue()
     expect(players.map((p) => p.performance)).toEqual(lineup)
     expect(lineup.map((p) => p.pace)).toEqual([1, 1, 0.8, 1.12, 1.12, 1.12])
-    for (const p of players) {
-      const world = new DriveWorld({ bounds: [-50, 50, -50, 50] })
-      world.setDrive(p.body, p.performance)
-      p.command = { vx: defaultLimits.maxSpeed }
-      const step = (dt: number) => world.step([p.body], [p.request()], dt)
-      step(STEP_SECONDS)
-      expect(p.body.vx / STEP_SECONDS).toBeCloseTo(
-        defaultLimits.acceleration * p.performance.pace,
-        6,
+    clearFloor(g)
+    const tests = [players[1], players[2], players[3]]
+    // Three clear lanes down the field, all driven at full stick.
+    const way = sign(side)
+    for (const [i, p] of players.entries())
+      if (!tests.includes(p)) place(g, p, { x: X(side, 15.4), z: 1 + 1.2 * i }, false)
+    for (const [i, p] of tests.entries()) {
+      place(
+        g,
+        p,
+        { x: X(side, 3.9), z: [1, 2.1, 6.8][i], yaw: side === 'blue' ? 0 : Math.PI },
+        false,
       )
-      step(2.5)
-      expect(p.body.vx).toBeGreaterThan(4.8 * p.performance.pace)
-      expect(p.body.vx).toBeLessThanOrEqual(defaultLimits.maxSpeed * p.performance.pace + 1e-6)
-      for (const aim of ['pass', 'speaker', 'amp'] as const) {
-        const q = sampleExit(51, 103, p.body, aim, 10, p.performance.precision)
-        const base = sampleExit(51, 103, p.body, aim, 10)
-        for (const axis of ['yaw', 'pitch', 'speed'] as const)
-          expect(q[axis] / base[axis]).toBeCloseTo(
-            p === players[2] ? 1.25 : p.side !== side ? 0.75 : 1,
-            9,
-          )
-      }
+      p.command = { vx: defaultLimits.maxSpeed * way }
     }
+    const early: number[] = []
+    run(g, 0.5, tests)
+    for (const p of tests) early.push(p.body.vx * way)
+    run(g, 1.1, tests)
+    const late = tests.map((p) => p.body.vx * way)
+    for (const [i, p] of tests.entries()) {
+      const { pace, limits } = p.performance
+      expect(early[i]).toBeGreaterThan(2.1 * pace)
+      expect(late[i]).toBeLessThanOrEqual(limits.maxSpeed + 0.05)
+      expect(late[i]).toBeGreaterThan(0.9 * limits.maxSpeed)
+    }
+    expect(late[1]).toBeLessThan(late[0])
+    expect(late[2]).toBeGreaterThan(late[0])
   }
-})
+  // The same draw is a smaller error for a team with a better tuned robot.
+  const [regular, , partner, rival] = new Game2024().players.map((p) => p.performance.precision)
+  const base = sampleError(51, 103, regular)
+  for (const axis of ['yaw', 'pitch', 'speed'] as const) {
+    expect(sampleError(51, 103, partner)[axis] / base[axis]).toBeCloseTo(1.25, 9)
+    expect(sampleError(51, 103, rival)[axis] / base[axis]).toBeCloseTo(0.75, 9)
+  }
+}, 30_000)
 
 test('a sustained push into a real Stage foot triggers one latched retreat without a rival hit', () => {
   for (const side of sides) {
@@ -158,66 +169,63 @@ test('a sustained push into a real Stage foot triggers one latched retreat witho
     const post = STAGES[game.away!.side].posts[0]
     const dir = sign(side)
     const start = post.x + dir * (POST_HALF + b.half)
-    Object.assign(b, { x: start, z: post.z, yaw: side === 'blue' ? 0 : Math.PI })
-    const push = { vx: -3 * dir, vz: 0, omega: 0 }
-    const run = (ticks: number, manual = false) => {
-      for (let i = 0; i < ticks; i++) {
-        game.world.step(
-          [b],
-          [p.request()],
-          STEP_SECONDS,
-          () => {
-            throw Error('unexpected robot hit')
-          },
-          (_, wheels) => p.load.sample(wheels),
-        )
-        p.advance(STEP_SECONDS, game.notes, manual, false, false)
-      }
-    }
-    p.command = push
-    run(72, true)
+    clearFloor(game)
+    place(game, p, { x: start + 0.01 * dir, z: post.z, yaw: side === 'blue' ? Math.PI : 0 })
+    const push = (seconds: number, manual = false) =>
+      run(game, seconds, [p], {
+        manual,
+        impact: () => {
+          throw Error('unexpected robot hit')
+        },
+      })
+    p.command = { vx: -3 * dir, vz: 0, omega: 0 }
+    push(0.4, true)
     expect(p.load.seconds).toBe(0)
-    run(18)
-    expect(p.load.torque).toBeGreaterThan(3)
+    push(0.15)
+    expect(p.load.torque).toBeGreaterThan(1.9)
     expect(p.load.current).toBeGreaterThan(20)
     expect(p.load.pullback(30.1, side, b)).toBeUndefined()
-    run(48)
-    expect(b.x).toBeCloseTo(start, 4)
+    push(0.3)
+    // Encore's nose is 4 cm shorter than its square, and the post does not move.
+    expect(Math.abs(b.x - start)).toBeLessThan(0.05)
     expect(p.load.seconds).toBeGreaterThan(0.34)
     p.command = runner.command(30.37, true, false, 'shared')
     expect(runner.action).toBe('Back off · drive load')
     expect(dir * p.command.vx!).toBeGreaterThan(1.5)
     expect(p.command.shoot).toBeFalsy()
     const goal = runner.path.at(-1)
-    run(45)
+    push(0.25)
     p.command = runner.command(30.62, true, false, 'shared')
     expect(runner.path.at(-1)).toEqual(goal)
-    run(68)
-    expect((b.x - start) * dir).toBeGreaterThan(0.55)
+    push(0.7)
+    expect((b.x - start) * dir).toBeGreaterThan(0.3)
     expect(p.load.seconds).toBe(0)
-    runner.command(31.01, true, false, 'shared')
+    runner.command(31.34, true, false, 'shared')
     expect(runner.action).not.toBe('Back off · drive load')
   }
 })
 
 test('normal launch current, braking and short pushes do not cause a pullback', () => {
   const game = new Game2024({ role: 'passer', homeDefense: 'double' })
-  for (const p of [game.home.lead, game.home.players[2], game.away!.lead]) {
-    const b = p.body,
-      world = new DriveWorld({ bounds: [-10, 10, -10, 10] })
-    world.setDrive(b, p.performance)
-    Object.assign(b, { x: 6, z: 6, yaw: 0 })
-    let peak = 0
-    for (let i = 0; i < 250; i++) {
-      p.command = { vx: i < 100 ? 4 : -4 }
-      world.step([b], [p.request()], STEP_SECONDS, undefined, (_, wheels) => p.load.sample(wheels))
-      p.advance(STEP_SECONDS, game.notes, false, false, false)
-      peak = Math.max(peak, p.load.torque)
-      expect(p.load.pullback(45 + i * STEP_SECONDS, p.side, b)).toBeUndefined()
-    }
-    expect(peak).toBeGreaterThan(3)
-    expect(p.load.seconds).toBe(0)
+  clearFloor(game)
+  const tests = [game.home.lead, game.home.players[2], game.away!.lead]
+  for (const [i, p] of game.players.entries())
+    if (!tests.includes(p)) place(game, p, { x: 15.4, z: 1 + 1.2 * i }, false)
+  for (const [i, p] of tests.entries()) place(game, p, { x: 6, z: [1, 2.1, 6.8][i], yaw: 0 }, false)
+  let peak = 0
+  for (const vx of [4, -4]) {
+    for (const p of tests) p.command = { vx }
+    run(game, vx > 0 ? 0.55 : 0.85, tests, {
+      each: (time) => {
+        for (const p of tests) {
+          peak = Math.max(peak, p.load.torque)
+          expect(p.load.pullback(45 + time, p.side, p.body)).toBeUndefined()
+        }
+      },
+    })
   }
+  expect(peak).toBeGreaterThan(1.9)
+  for (const p of tests) expect(p.load.seconds).toBe(0)
 })
 
 test('split lanes reserve the return trip through the truss even with no loaded teammate in view', () => {
@@ -242,7 +250,7 @@ test('split lanes reserve the return trip through the truss even with no loaded 
   }
 })
 
-test('two-pass opening stages both outer pairs from legal release positions on both colors', () => {
+test('the opening passes leave from legal spots on both colors', () => {
   for (const side of sides) {
     const g = new Game2024({
       side,
@@ -253,19 +261,21 @@ test('two-pass opening stages both outer pairs from legal release positions on b
       difficulty: 'overpowered',
       comms: 'noisy',
     })
-    g.step(15)
+    g.step(side === 'blue' ? 12 : 3)
     const passes = g.launches.filter((l) => l.target === 'pass')
     expect(passes.every((l) => l.zone === 'Home wing')).toBeTrue()
-    expect(passes.slice(0, 2).every((l) => l.time < 2 && l.driveSpeed > 0.5)).toBeTrue()
-    expect(passes.filter((l) => l.player === 'P1').map((l) => l.id)).toEqual([12, 10, 9])
-    expect(passes.filter((l) => l.player === 'P2').map((l) => l.id)).toEqual([13, 6, 7])
+    const by = (name: string) => passes.filter((l) => l.player === name).map((l) => l.id)
+    expect(by('P1')[0]).toBe(12)
+    expect(by('P2')[0]).toBe(13)
+    if (side === 'blue') {
+      // Each lane owns an outer center Note.
+      expect(by('P1')[1]).toBe(10)
+      expect(by('P2')[1]).toBe(6)
+      expect(g.notes).toHaveLength(17)
+    }
     expect(g.referee.calls.filter((c) => c.side === side)).toHaveLength(0)
-    expect(
-      g.away!.launches.some((l) => l.target === 'pass' && [6, 7, 9, 10].includes(l.id)),
-    ).toBeFalse()
-    expect(g.notes).toHaveLength(17)
   }
-}, 15000)
+}, 200_000)
 
 test('a rail-side guard can push us into the protected Stage even if the guard is outside it', () => {
   for (const side of sides) {

@@ -41,8 +41,7 @@ export const SOURCES = pair((side) => {
   const span = Math.hypot(b.x - a.x, b.z - a.z)
   const inward = { x: (-sign(side) * (b.z - a.z)) / span, z: -Math.abs(b.x - a.x) / span }
   const width = 75.25 * inch
-  // Project the two outside bays of the modeled ramp onto the carpet.
-  // The outer rim of a newly supplied Note touches the diagonal wall.
+  // Under the two outside bays of the chute, one Note's radius off the wall.
   const mouths = [-1, 1].map((direction) => {
     const t = 0.5 + (direction * width) / (3 * span)
     return {
@@ -50,11 +49,12 @@ export const SOURCES = pair((side) => {
       z: a.z + t * (b.z - a.z) + NOTE_RADIUS * inward.z,
     }
   })
-  const feed = { x: X(side, LENGTH - 1.62), z: WIDTH - 1.78 }
-  const pads = [
-    { x: feed.x - sign(side) * 0.25, z: feed.z - 0.36 },
-    { x: feed.x - sign(side) * 1.05, z: feed.z + 0.74 },
-  ]
+  // Where a Note let go at each bay of the chute comes to rest, give or take 0.4 m.
+  // Measured in the engine by tools/2024/shots.ts. Robots share the middle one or
+  // take an end.
+  const landing = (x: number, z: number) => ({ x: X(side, x), z })
+  const feed = landing(15.2, 6.92)
+  const pads = [landing(15.7, 6.55), landing(14.64, 7.15)]
   return { a, b, feed, pads, width, mouths, inward }
 })
 // A deflected ring can stop between the wall and the usual pickup.
@@ -99,6 +99,24 @@ export const STAGES = pair((side) => {
   ]
   return { center, posts, zone }
 })
+// Chains hang between the legs, one across from each of them. `yaw` points out of
+// the Stage, square to the chain. Attachment and low point are in the manual.
+export const CHAIN = { out: 0.454 + 16.625 * inch, half: 1.106, low: 28 * inch, ends: 48 * inch }
+export const CHAINS = pair((side) => {
+  const { center, posts } = STAGES[side]
+  return posts.map((post) => {
+    const yaw = Math.atan2(center.z - post.z, center.x - post.x)
+    return {
+      x: center.x + CHAIN.out * Math.cos(yaw),
+      z: center.z + CHAIN.out * Math.sin(yaw),
+      yaw,
+    }
+  })
+})
+// Bumper on the tape beside each rear foot of the Stage. Nobody climbs there.
+export const PARKS = pair((side) =>
+  [2.95, 5.25].map((z) => ({ x: X(side, WING_X + tape / 2 + 0.37), z })),
+)
 // Measured physical faces. Keep the planner's axis-aligned reservations
 // separate from the rotated feet and the three kick plates on each goal.
 export const POST_HALF = 6.25 * inch

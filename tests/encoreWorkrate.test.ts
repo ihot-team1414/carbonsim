@@ -1,11 +1,10 @@
 import { expect, test } from 'bun:test'
 import { Cycle } from '../src/2024/cycle'
-import { Game2024 } from '../src/2024/game'
-import { sides, sign, SOURCES, X, NOTE_RADIUS } from '../src/2024/field'
-import { floorNote, loose } from '../src/2024/notes'
-import { STEP_SECONDS } from '../shared/sim'
+import { sides, sign, SOURCES, X, type XZ } from '../src/2024/field'
+import { sourceStop } from '../src/2024/notes'
 import { SupplyDefense } from '../src/2024/press'
 import { capture } from '../src/2024/replay'
+import { clear, clearFloor, floorNote, Game2024, place, tick } from './encoreSetup'
 
 test('cleanup pilots on both colors leave an empty Wing for supply, then break for an observed pickup', () => {
   for (const side of sides) {
@@ -25,7 +24,7 @@ test('cleanup pilots on both colors leave an empty Wing for supply, then break f
     expect(X(side, g.path.at(-1)!.x)).toBeGreaterThan(6)
     Object.assign(p.body, { x: X(side, 6.86), z: 3.7 })
     expect(decide(35.5)).toBe('Collect at Source')
-    expect(g.path.at(-1)).toMatchObject(SOURCES[side].feed)
+    expect(g.path.at(-1)).toMatchObject(sourceStop(side))
     const spare = floorNote(0, { x: X(side, 7.86), z: 3.7 })
     p.observe(35.6, [spare])
     expect(decide(35.67)).toBe('Collect at Source')
@@ -35,35 +34,47 @@ test('cleanup pilots on both colors leave an empty Wing for supply, then break f
   }
 })
 
+/** Park the other alliance away from the Source that is being tested. */
+function makeRoom(g: Game2024) {
+  for (const [i, p] of g.away!.players.entries())
+    place(g, p, { x: X(g.side, 4 + 1.2 * i), z: 1 }, false)
+}
+
 test('a cleanup run can request a real Source Note without a teammate, with no late dispatch', () => {
   for (const side of sides) {
     const g = new Game2024({ side, homeDefense: 'single', defense: 'single' })
     const p = g.home.cleanup
-    p.held = undefined
     const here = SOURCES[side].feed
-    for (const n of g.notes) if (n.state === 'floor') n.state = 'scored'
+    clearFloor(g)
+    makeRoom(g)
+    clear(g, p.held!)
     Object.assign(p.body, { x: X(side, 6.86), z: 3.7 })
     const decide = (time: number) => {
       g.match.elapsed = time
       p.observe(time - 0.1, [])
       g.home.decide()
-      g.home.supply(g.notes, false)
+      g.home.supply(false)
     }
     decide(32)
     decide(39)
     expect(g.home.actions[0]).toBe('Collect at Source')
     const initial = g.notes.length
-    Object.assign(p.body, { x: here.x - sign(side) * 1.5, z: here.z })
+    place(g, p, { x: here.x - sign(side) * 1.5, z: here.z })
     decide(40)
     expect(g.notes.length).toBe(initial + 1)
-    expect(g.notes.at(-1)!.state).toBe('floor')
+    const ring = g.notes.at(-1)!
+    // The player holds it at the top of the chute, then lets go once.
+    expect(ring.y).toBeGreaterThan(1)
     decide(40.1)
     expect(g.notes.length).toBe(initial + 1)
-    // The Note starts flush with the wall, beyond a legal robot-center
-    // path. Let it actually roll before taking the next exposure.
-    for (let i = 0; i < 36; i++) loose(g.notes.at(-1)!, side, [], STEP_SECONDS)
-    p.observe(40.2, g.notes)
-    g.match.elapsed = 40.3
+    for (let t = 0; t < 2; t += tick) {
+      g.simulation.step(g.players.map(() => ({ vx: 0, vz: 0, omega: 0 })))
+      g.stock.sync([], 40 + t)
+    }
+    expect(ring.state).toBe('floor')
+    expect(Math.hypot(ring.x - here.x, ring.z - here.z)).toBeLessThan(0.6)
+    p.observe(42.2, g.notes)
+    g.match.elapsed = 42.3
     g.home.decide()
     expect(g.home.actions[0]).toBe('Collect Note ' + g.notes.length)
     decide(124)
@@ -71,50 +82,70 @@ test('a cleanup run can request a real Source Note without a teammate, with no l
   }
 })
 
-test('both Source lanes feed from the wall, share one clock and roll to their own pickups', () => {
+test('both Source lanes feed through the chute, share one clock and land at their own pickups', () => {
   for (const side of sides) {
     const g = new Game2024({ side, homeDefense: 'double' })
-    const { a, inward, mouths, width } = SOURCES[side]
-    const distance = (p: typeof a, q: typeof a) => Math.hypot(p.x - q.x, p.z - q.z)
+    const { mouths, width } = SOURCES[side]
+    const distance = (p: XZ, q: XZ) => Math.hypot(p.x - q.x, p.z - q.z)
     expect(distance(mouths[0], mouths[1])).toBeCloseTo((2 * width) / 3, 9)
     const initial = g.notes.length
+    const still = g.players.map(() => ({ vx: 0, vz: 0, omega: 0 }))
+    let clock = 30
+    makeRoom(g)
     for (const [i, runner] of g.home.passers.entries()) {
       const p = runner.player
-      p.held = undefined
-      Object.assign(p.body, { x: runner.pad.x - sign(side) * 1.5, z: runner.pad.z })
-      g.match.elapsed = i ? 31.24 : 10
-      g.home.supply(g.notes, false)
+      clear(g, p.held!)
+      place(g, p, { x: runner.pad.x - sign(side) * 1.5, z: runner.pad.z })
+      // Nothing comes out in Auto, or before the next Note is due.
+      g.match.elapsed = i ? 30.9 : 10
+      g.home.supply(false)
       expect(g.notes.length).toBe(initial + i)
-      g.match.elapsed = 30 + i * 1.25
-      g.home.supply(g.notes, false)
+      g.match.elapsed = clock = 30 + i * 2.5
+      g.home.supply(false)
       const ring = g.notes.at(-1)!
       expect(ring.id).toBe(initial + i)
-      expect(ring).toMatchObject(mouths[i])
-      expect((ring.x - a.x) * inward.x + (ring.z - a.z) * inward.z).toBeCloseTo(NOTE_RADIUS, 9)
-      expect(ring.vx * inward.x + ring.vz * inward.z).toBeGreaterThan(0)
-      for (let j = 0; j < 240; j++) loose(ring, side, [], STEP_SECONDS)
-      expect(distance(ring, runner.pad)).toBeLessThan(0.012)
-      expect(Math.hypot(ring.vx, ring.vz)).toBe(0)
+      expect(distance(ring, mouths[i])).toBeLessThan(0.9)
+      let slowest = 9,
+        down = 0
+      for (let t = 0; t < 3.6; t += tick) {
+        g.match.elapsed = clock + t
+        if (t < 2.4) g.home.supply(false)
+        g.simulation.step(still)
+        g.stock.sync([], g.time)
+        if (!down && ring.state === 'floor') down = t
+        slowest = Math.hypot(ring.vx, ring.vz)
+      }
+      expect(down).toBeGreaterThan(1)
+      expect(down).toBeLessThan(3)
+      expect(distance(ring, runner.pad)).toBeLessThan(0.6)
+      expect(slowest).toBeLessThan(0.1)
+      expect(g.notes.length).toBe(initial + i + 1)
+      clear(g, ring)
+      // Out of the way of the other lane, and no longer asking.
+      place(g, p, { x: X(side, 9.5), z: 7.3 })
       p.held = ring
-      ring.state = 'held'
     }
   }
-})
+}, 30_000)
 
-test('shared requests alternate openings without creating a second stock of Notes', () => {
+test('shared requests use one bay without creating a second stock of Notes', () => {
   for (const side of sides) {
     const g = new Game2024({ side, traffic: false, mode: 'manual' })
-    const { feed, mouths } = SOURCES[side]
-    g.home.lead.held = undefined
-    Object.assign(g.robot, feed)
+    const { feed } = SOURCES[side]
+    clear(g, g.home.lead.held!)
+    Object.assign(g.robot, { x: feed.x - sign(side) * 0.9, z: feed.z })
     const start = g.notes.length
     for (let i = 0; i < 46; i++) {
       g.match.elapsed = 20 + i * 2
-      g.home.supply(g.notes, true)
+      g.home.supply(true)
       if (i === 45) break
-      expect(g.notes[start + i]).toMatchObject(mouths[i % 2])
-      // Leave the ring elsewhere on the carpet, with no scoring returns.
-      Object.assign(g.notes[start + i], { x: 8, z: 5 })
+      g.match.elapsed += 0.5
+      g.home.supply(true)
+      const ring = g.notes[start + i]
+      // At the top of the middle bay, before it slides down.
+      expect(Math.hypot(ring.x - feed.x, ring.z - feed.z)).toBeLessThan(1.6)
+      // Somebody carries it off, with no scoring returns.
+      clear(g, ring)
     }
     expect(g.notes).toHaveLength(start + 45)
   }
@@ -126,19 +157,22 @@ test('a blocked Source uses the open bay and a passer recovers a stranded Note a
     const [first, second] = SOURCES[side].mouths
     const [runner] = g.home.passers
     const p = runner.player
-    p.held = undefined
-    Object.assign(p.body, runner.pad, { x: runner.pad.x - sign(side) * 0.62 })
+    clear(g, p.held!)
+    Object.assign(p.body, runner.pad, { x: runner.pad.x - sign(side) * 0.72 })
     g.match.elapsed = 32
     const original = g.notes.length
     const block = (at: typeof first) => ({ ...p.body, ...at })
-    g.home.supply(g.notes, false, [block(first), block(second)])
+    g.home.supply(false, [block(first), block(second)])
     expect(g.notes.length).toBe(original)
-    g.home.supply(g.notes, false, [block(first)])
-    expect(g.notes.at(-1)).toMatchObject(second)
+    g.home.supply(false, [block(first)])
     const stuck = g.notes.at(-1)!
-    Object.assign(stuck, first, { vx: 0, vz: 0 })
+    expect(Math.hypot(stuck.x - second.x, stuck.z - second.z)).toBeLessThan(0.9)
+    g.match.elapsed = 32.5
+    g.home.supply(false)
+    // A Note that stopped short of its pickup blocks the next one.
+    Object.assign(stuck, first, { y: 0.0254, state: 'floor' })
     g.match.elapsed = 35
-    g.home.supply(g.notes, false)
+    g.home.supply(false)
     expect(g.notes.length).toBe(original + 1)
     p.observe(35, [stuck])
     expect(runner.command(35.1).intake).toBeTrue()
@@ -255,9 +289,10 @@ test('a guard finishes a supply run past midfield, then returns to its assignmen
         team.decide()
         expect(play.supplying).toBeTrue()
         const count = g.notes.length
-        team.supply(g.notes, false)
+        team.supply(false)
         expect(g.notes).toHaveLength(count + 1)
-        expect(g.notes[count]).toMatchObject(SOURCES[team.side].mouths[runner.bay])
+        const mouth = SOURCES[team.side].mouths[runner.bay]
+        expect(Math.hypot(g.notes[count].x - mouth.x, g.notes[count].z - mouth.z)).toBeLessThan(0.9)
         guard.held = g.notes[count]
         guard.held.state = 'held'
         team.decide()
@@ -322,7 +357,7 @@ test('an empty partner cannot renew standby after the last reported possession',
     expect(X(side, g.path.at(-1)!.x)).toBeCloseTo(5.6)
     expect(decide(41.7)).toBe('Meet relay')
     expect(decide(41.9)).toBe('Collect at Source')
-    expect(g.path.at(-1)).toMatchObject(SOURCES[side].feed)
+    expect(g.path.at(-1)).toMatchObject(sourceStop(side))
   }
 })
 

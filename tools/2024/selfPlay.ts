@@ -1,8 +1,11 @@
 // Offline policy search. Every rotation faces every other one in both
 // roster slots with identical seeds, colors and 1414 roles for the rematch.
+import { loadPhysics } from '../../shared/physics/rigid'
 import { Game2024, type GameOptions, type Rotation } from '../../src/2024/game'
 import { supplyExit } from '../../src/2024/press'
 import { AUTO_SECONDS, MATCH_SECONDS } from '../../src/2024/rules'
+
+await loadPhysics()
 
 const rotations: Rotation[] = [
   { start: 31, finish: 77 },

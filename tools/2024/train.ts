@@ -1,5 +1,6 @@
 // Offline role search. Each job is tuned in full games with the other
 // pilots frozen. Change one decision profile at a time and score both sides.
+import { loadPhysics } from '../../shared/physics/rigid'
 import { Game2024, type Role } from '../../src/2024/game'
 import { MATCH_SECONDS, AUTO_SECONDS } from '../../src/2024/rules'
 import { sides, type Alliance } from '../../src/2024/field'
@@ -11,6 +12,8 @@ import {
   type Strategy,
   type Policy,
 } from '../../src/2024/strategy'
+
+await loadPhysics()
 
 const trainingSeeds = [391, 6121]
 // Pair both colors at every held-out seed, with disjoint role fixtures.

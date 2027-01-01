@@ -52,7 +52,8 @@ export function chainOf(spec: PieceSpec): Chain | undefined {
     if (a === b || !at[a] || !at[b]) throw new Error(`No solids ${a} and ${b} to join`)
     const armA = add(bend.at, at[a], -1),
       armB = add(bend.at, at[b], -1)
-    return { relaxation: 0.003, firm: 1.1, ...bend, a, b, armA, armB }
+    const { relaxation = 0.003, firm = 1.1 } = bend
+    return { ...bend, relaxation, firm, a, b, armA, armB }
   })
   // Joints as springs of equal strength give the least squares places of the
   // solids. Pin the mean, then invert once.

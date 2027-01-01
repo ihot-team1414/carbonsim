@@ -1,5 +1,6 @@
-import { DriveWorld, type Body } from '../../shared/physics'
-import { draw, nextSeed, Perception, STEP_SECONDS as dt } from '../../shared/sim'
+import type { Body } from '../../shared/physics'
+import { Simulation } from '../../shared/physics/rigid'
+import { nextSeed, Perception } from '../../shared/sim'
 import {
   nextRole,
   openingStrategy,
@@ -13,11 +14,31 @@ import { StrategyScout } from './scout'
 import { Referee } from './referee'
 import { AUTO_SECONDS } from './rules'
 import { Alliance2024 } from './alliance'
-import { FIELD, LENGTH, START_NOTES, X } from './field'
-import { floorNote, loose, separateNotes } from './notes'
+import { FIELD } from './field'
+import { Stock } from './notes'
+import { crescendo, staging } from './pieces'
+import type { Player } from './robot'
 import type { Command2024, GameOptions, Note, Mode2024, Role, Launch } from './types'
 export type * from './types'
 
+/** One step of the world. */
+export const tickSeconds = 1 / 120
+// Decisions at 30 Hz and cameras at 20 Hz, in ticks.
+const decideEvery = 4,
+  observeEvery = 6
+const { abs, cos, sin } = Math
+/** Which way a bump pushed a robot: square to the side of its bumper that took it. */
+function pushed(b: Body, x: number, z: number) {
+  const c = cos(b.yaw),
+    s = sin(b.yaw)
+  const along = (x - b.x) * c + (z - b.z) * s,
+    across = (z - b.z) * c - (x - b.x) * s
+  const u = abs(along) > abs(across) ? -Math.sign(along) : 0,
+    v = u ? 0 : -Math.sign(across)
+  return { x: u * c - v * s, z: u * s + v * c }
+}
+
+/** Await `loadPhysics()` before the first game, and `dispose` of each. */
 export class Game2024 {
   readonly side
   readonly seed
@@ -33,8 +54,12 @@ export class Game2024 {
   readonly robot: Body
   readonly peers: Body[]
   readonly peerPlayers
-  readonly notes: Note[]
-  readonly world = new DriveWorld(FIELD)
+  /** One world for every robot, Note and field part. Only forces move them. */
+  readonly simulation = new Simulation({ ...crescendo, walls: FIELD, rate: 1 / tickSeconds })
+  readonly stock: Stock
+  get notes(): Note[] {
+    return this.stock.notes
+  }
   readonly referee: Referee
   private readonly opponentPolicy: GameOptions['opponentPolicy']
   private readonly observer?: StrategyScout
@@ -50,6 +75,8 @@ export class Game2024 {
   readonly away?: Alliance2024
   private sides: Alliance2024[]
   private bodies: Body[]
+  /** In the order of the robots in the world. */
+  readonly players: Player[]
   private player
   private tracker: Alliance2024['tracker']
   private lastManual = false
@@ -86,13 +113,7 @@ export class Game2024 {
     this.home.autoAmplify = value
   }
   get climb() {
-    return this.lift(this.robot)
-  }
-  lift(b: Body) {
-    return this.sides.find((t) => t.climb > 0 && t.climber.body === b)?.climb ?? 0
-  }
-  noteLift(n: Note) {
-    return this.sides.find((t) => t.climb > 0 && t.climber.held === n)?.climb ?? 0
+    return this.player.climber.height
   }
   action = 'Preload'
   get held() {
@@ -128,8 +149,9 @@ export class Game2024 {
   get passes() {
     return this.player.passes
   }
+  /** Where 1414 is aiming its pass. */
   get passTarget() {
-    return this.player.passTarget
+    return this.player.passMark
   }
   get supplyPasses() {
     return this.home.passes - this.player.passes
@@ -197,7 +219,8 @@ export class Game2024 {
         : home
     const opening = openingStrategy(this.homeDefense)
     this.role = roleFor(opening, requested)
-    this.notes = START_NOTES.map((p, id) => floorNote(id, p))
+    this.stock = new Stock(this.simulation.world, this.seed)
+    for (const position of staging) this.stock.add({ position })
     this.home = new Alliance2024(
       this.side,
       this.seed,
@@ -205,7 +228,8 @@ export class Game2024 {
       this.traffic,
       opening,
       false,
-      this.notes,
+      this.simulation,
+      this.stock,
       options.rotation,
       options.policy,
       false,
@@ -227,7 +251,8 @@ export class Game2024 {
         true,
         tactic,
         true,
-        this.notes,
+        this.simulation,
+        this.stock,
         options.opponentRotation,
         this.defense !== 'random' || tactic === 'steal' ? this.opponentPolicy : undefined,
         this.difficulty === 'overpowered',
@@ -238,13 +263,13 @@ export class Game2024 {
       )
       this.sides.push(this.away)
     }
-    this.referee = new Referee(this.sides)
+    this.referee = new Referee(this.sides, this.stock)
     this.player = this.home.lead
     this.robot = this.player.body
-    this.peerPlayers = this.sides.flatMap((t) => t.players).slice(1)
+    this.players = this.sides.flatMap((t) => t.players)
+    this.peerPlayers = this.players.slice(1)
     this.peers = this.peerPlayers.map((p) => p.body)
     this.bodies = [this.robot, ...this.peers]
-    for (const p of [this.player, ...this.peerPlayers]) this.world.setDrive(p.body, p.performance)
     this.tracker = this.role === 'cleanup' ? this.home.tracker : new Perception(this.seed)
     this.observe()
   }
@@ -271,6 +296,10 @@ export class Game2024 {
     })
     next.autoAmplify = this.autoAmplify
     return next
+  }
+
+  dispose() {
+    this.simulation.free()
   }
 
   private observe() {
@@ -312,6 +341,7 @@ export class Game2024 {
   step(seconds: number, input: Command2024 = {}) {
     if (!Number.isFinite(seconds) || seconds <= 0) return
     this.accrued += seconds
+    const { dt } = this.simulation.world
     while (this.accrued + 1e-10 >= dt && this.match.phase !== 'done') {
       this.accrued -= dt
       const manual = this.liveDrive
@@ -320,7 +350,7 @@ export class Game2024 {
       if (changed && (this.role === 'cleanup' || this.home.tactic === 'steal'))
         this.home.resetPilot()
       this.lastManual = manual
-      if (changed || this.ticks % 6 === 0) {
+      if (changed || this.ticks % decideEvery === 0) {
         for (const team of this.sides)
           for (const p of team.players) p.pinCount = this.referee.pinSignal(p)
         if (this.away?.perfect) this.away.observe(this.notes, this.bodies, this.home)
@@ -345,73 +375,83 @@ export class Game2024 {
     }
   }
   private advance(manual: boolean) {
+    const { simulation, players, stock, referee } = this
+    const { dt } = simulation.world
     for (const team of this.sides) team.prepare(manual && team === this.home)
-    const active = this.sides.flatMap((team) =>
-      team.match.endgame === 'climb'
-        ? team.players.filter((p) => p !== team.climber)
-        : team.players,
-    )
-    this.world.step(
-      active.map((p) => p.body),
-      active.map((p) => p.request()),
-      dt,
-      (i, j, hit) => {
-        this.referee.impact(active[i], active[j])
-        active[i].evasion?.hit(-hit.nx, -hit.nz, hit.impulse)
-        active[j].evasion?.hit(hit.nx, hit.nz, hit.impulse)
-        active[i].impact += hit.impulse
-        active[j].impact += hit.impulse
+    const drives = players.map((p) => p.request())
+    for (const p of players)
+      p.work(dt, this.time, p === this.player && manual, this.time <= AUTO_SECONDS)
+    simulation.step(
+      drives,
+      (i, j, { x, z, impulse }) => {
+        const a = players[i],
+          b = players[j]
+        referee.impact(a, b)
+        for (const p of [a, b]) {
+          const away = pushed(p.body, x, z)
+          p.evasion?.hit(away.x, away.z, impulse)
+          p.impact += impulse
+        }
       },
-      (index, motors) => active[index].load.sample(motors),
+      (i, wheels) => players[i].effort(wheels),
     )
     for (const team of this.sides) {
       team.tick()
-      team.supply(this.notes, manual && team === this.home, this.bodies)
+      team.supply(manual && team === this.home, this.bodies)
     }
-    this.referee.contacts(dt)
-    // A Note belongs to neither alliance. Resolve one flight once and
-    // credit the opening it actually crosses, even on an errant pass.
+    referee.contacts(dt)
+    // Read every robot's sensors before any Note changes hands.
+    const readings = players.map((p) => p.sense())
+    const grasps = readings.flatMap(({ grasp }) => grasp ?? [])
+    for (const { note, side, goal } of stock.sync(grasps, this.time)) {
+      const team = this.sides.find((t) => t.side === side)
+      if (!team?.credit(goal)) continue
+      const entry = this.latest.get(note.id)
+      if (entry) entry.launch.scored = goal
+    }
+    for (const { end, at } of stock.returned.splice(0))
+      this.sides.find((t) => t.side === end)?.carry(at)
+    readings.forEach(({ grasp, launched }, k) => {
+      const p = players[k]
+      const team = this.sides.find((t) => t.players.includes(p))!
+      const i = team.players.indexOf(p)
+      const before = p.held
+      const now = grasp && this.notes.find((n) => n.piece === grasp.piece)
+      p.take(now)
+      if (launched) {
+        referee.release(launched, p.body)
+        this.latest.set(launched.id, { team, launch: team.launch(i, p, launched) })
+        p.fired()
+      } else if (now && before !== now) {
+        referee.touch(now, p.body)
+        const previous = this.latest.get(now.id)
+        if (previous && previous.team !== team) {
+          team.steals++
+          team.takeaways[i]++
+          if (previous.launch.target === 'pass') previous.launch.intercepted = true
+        }
+        if (previous?.launch.target === 'pass') previous.launch.receivedBy = team.names[i]
+      }
+    })
+    this.touches()
+    referee.checkNotes()
+    if (this.ticks % observeEvery === observeEvery - 1) this.observe()
+    if (this.match.phase === 'done') this.action = 'Match complete'
+  }
+
+  // Loose Notes that a robot or another Note is pushing, for the referee.
+  private touches() {
+    const { world } = this.simulation
     for (const n of this.notes) {
-      if (n.state !== 'floor' && n.state !== 'flight') continue
-      const team = this.away && X(this.side, n.x) > LENGTH / 2 ? this.away : this.home
-      const score = loose(n, team.side, this.bodies, dt, this.bodies.length, this.referee.touch)
-      if (score && team.credit(n, score)) {
-        const entry = this.latest.get(n.id)
-        if (entry) entry.launch.scored = score
+      if ((n.state !== 'floor' && n.state !== 'flight') || n.asleep || n.y > 0.5) continue
+      for (const other of world.touching(n.piece)) {
+        if (other.type === 'robot') this.referee.touch(n, this.players[other.id].body)
+        else if (other.type === 'piece') {
+          const m = this.notes.find((m) => m.piece === other.id)!
+          const closing = n.vx * (m.x - n.x) + n.vz * (m.z - n.z)
+          if (closing > 0) this.referee.push(n, m)
+        }
       }
     }
-    // Alternate priority for simultaneous intake claims. A contested
-    // Note can enter one mechanism only, never two on the same tick.
-    const first = this.away && draw(this.seed, 300000 + this.ticks) < 0.5 ? 1 : 0
-    for (let j = 0; j < this.sides.length; j++) {
-      const team = this.sides[(j + first) % this.sides.length]
-      team.players.forEach((p, i) => {
-        const before = p.held
-        p.advance(
-          dt,
-          this.notes,
-          p === this.player && manual,
-          p === team.climber && team.climb > 0,
-          this.time <= AUTO_SECONDS,
-        )
-        if (before && !p.held) {
-          this.referee.release(before, p.body)
-          this.latest.set(before.id, { team, launch: team.launch(i, p, before) })
-        } else if (!before && p.held) {
-          this.referee.touch(p.held, p.body)
-          const previous = this.latest.get(p.held.id)
-          if (previous && previous.team !== team) {
-            team.steals++
-            team.takeaways[i]++
-            if (previous.launch.target === 'pass') previous.launch.intercepted = true
-          }
-          if (previous?.launch.target === 'pass') previous.launch.receivedBy = team.names[i]
-        }
-      })
-    }
-    separateNotes(this.notes, this.referee.push)
-    this.referee.checkNotes()
-    if (this.ticks % 9 === 8) this.observe()
-    if (this.match.phase === 'done') this.action = 'Match complete'
   }
 }

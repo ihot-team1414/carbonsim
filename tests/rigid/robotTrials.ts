@@ -3,12 +3,14 @@
 // is driven by the same technique table the match uses, and nothing else.
 import {
   loadPhysics,
-  RigidWorld,
+  Simulation,
   type RigidRobot,
-  type SavedWorld,
+  type RigidWorld,
+  type SavedSimulation,
+  type SimulationSpec,
   type Vec3,
-  type WorldSpec,
 } from '../../shared/physics/rigid'
+import type { Base } from '../../shared/physics'
 import type { RobotSpec } from '../../shared/robot'
 import {
   FIELD_CENTER_X,
@@ -19,16 +21,18 @@ import {
   LOW_X,
 } from '../../src/2023/fieldLayout'
 import { chargedUp, nodeRegion, tray } from '../../src/2023/pieces'
+import { field as walls } from '../../src/2023/team/alignment'
+import { kit } from '../../src/2023/team/drivetrain'
 import { seats } from '../../src/2023/pieces/drills'
 import found from './holds.json'
 import { regions } from '../../src/2023/pieces/field'
 import { cube } from '../../src/2023/pieces/pieces'
 import { strokeOut, type Kind } from '../../src/2023/pieces/play'
+import { traySpot } from '../../src/2023/practice'
 import { Arm, type Leaving } from '../../src/2023/pieces/arm'
 import { Hand } from '../../src/2023/team/hand'
 import {
   knownPoses,
-  rigged,
   runSpeed,
   runUp,
   technique,
@@ -99,31 +103,32 @@ const parts = {
   grid: /^(carpet|blue grid|blue posts|blue wall)$/,
 }
 type Part = keyof typeof parts
-const built = new Map<Part, { spec: WorldSpec; saved: SavedWorld }>()
+const built = new Map<Part, { spec: SimulationSpec; saved: SavedSimulation }>()
 function fresh(part: Part) {
   let found = built.get(part)
   if (!found) {
-    const spec: WorldSpec = {
+    const spec: SimulationSpec = {
       ...chargedUp,
+      walls,
       fixtures: chargedUp.fixtures!.filter((f) => parts[part].test(f.id)),
     }
-    const world = new RigidWorld(spec)
-    found = { spec, saved: world.save() }
+    const sim = new Simulation(spec)
+    found = { spec, saved: sim.save() }
     built.set(part, found)
-    world.free()
+    sim.free()
   }
-  return new RigidWorld(found.spec, found.saved)
+  return new Simulation(found.spec, found.saved)
 }
 export type Result = {
   ok: boolean
-  world: RigidWorld
+  sim: Simulation
   robot: RigidRobot
   id: number
   why?: string
   /** Closest it came to working, metres. */
   near?: number
   seconds?: number
-  /** How much the arm scraped along the field, metres. */
+  /** How hard the arm pressed on the field, N s. */
   scraped?: number
   /** Seconds the bumper shoved the piece along before the wheels had it. */
   nudged?: number
@@ -134,10 +139,10 @@ export type Result = {
   /** Where the piece ended up in the hand. */
   sits?: ReturnType<typeof sitting> & { pose: Pose }
 }
-/** Most an arm may scrape along the field in a run that counts as clean. */
-export const scrape = 0.04
+/** Most an arm may press on the field in a run that counts as clean, N s. */
+export const scrape = 20
 /** And how much says that there is no point in watching the rest. */
-const hopeless = 0.25
+const hopeless = 120
 export type Watch = (world: RigidWorld, robot: RigidRobot) => void
 
 /** Move the arm the way a match does. */
@@ -154,14 +159,14 @@ function mover(world: RigidWorld, robot: RigidRobot, t: Technique, pace = t.haul
     return arm.there
   }
 }
-/** Adds up how hard an arm runs into the field, metres of closing speed times
- *  time. Brushing the carpet with a wheel is part of some pickups. */
+/** Adds up how hard an arm runs into the field. Brushing the carpet with a wheel
+ *  is part of some pickups, and a bumper may lean on a wall. */
 function bumps(robot: RigidRobot) {
   let sum = 0
   return {
-    look(dt: number) {
-      for (const { other, speed } of robot.clashes)
-        if (!(other.type === 'fixture' && other.id === 'carpet')) sum += Math.max(0.02, speed) * dt
+    look() {
+      for (const { link, other, impulse = 0 } of robot.clashes)
+        if (link !== 'base' && !(other.type === 'fixture' && other.id === 'carpet')) sum += impulse
     },
     get sum() {
       return sum
@@ -173,22 +178,47 @@ const spot: Vec3 = [-3.4, 0, 2.2]
 /** Speed of backing away with the arm out, m/s, at the reduced drive setting. */
 const crawl = 0.62
 
-/** How close the walls let a chassis come. The engine moves it by hand here, and
- *  would let it through. */
+/** How close the walls let a chassis come. */
 function closest(source: Source, half: number, target: { x: number; z: number; heading: number }) {
   const r = half * (Math.abs(Math.cos(target.heading)) + Math.abs(Math.sin(target.heading)))
-  if (source === 'shelf') return HIGH_X + r - target.x
+  // The frame under the shelf stands a little further back than its front edge.
+  if (source === 'shelf') return HIGH_X - 0.024 + r - target.x
   if (source === 'single') return target.z - FIELD_MAX_Z + r
   return 0
 }
 
+type Line = { x: number; z: number; heading: number }
+/** Ask the drive to follow a pose, the way the match steers by its odometry. Motors
+ *  and tyres decide how well that goes, and walls where it ends. */
+function follower(sim: Simulation) {
+  let last: Base | undefined
+  return (to: Base) => {
+    const { rate } = sim.world
+    const [b] = sim.bodies
+    const from = last ?? to
+    last = to
+    sim.step([
+      {
+        vx: (to.x - from.x) * rate + 8 * (to.x - b.x),
+        vz: (to.z - from.z) * rate + 8 * (to.z - b.z),
+        omega: (to.yaw - from.yaw) * rate + 8 * Math.sin(to.yaw - b.yaw),
+      },
+    ])
+  }
+}
+/** How far the chassis still is from a point, along the way there. */
+const left = ({ chassis }: RigidRobot, { x, z, heading }: Line) =>
+  (x - chassis.x) * Math.cos(heading) + (z - chassis.z) * Math.sin(heading)
+/** A driver up against a wall keeps pushing a little, metres past it. */
+const press = 0.03
+
 /** A straight run in and out along one heading, with the arm doing its part. */
 function approach(
-  world: RigidWorld,
+  sim: Simulation,
   robot: RigidRobot,
   t: Technique,
   id: number,
-  target: { x: number; z: number; heading: number },
+  target: Line,
   source: Source,
   watch?: Watch,
   scrapes?: ReturnType<typeof bumps>,
@@ -196,6 +226,8 @@ function approach(
   run = runUp,
   short = 0,
 ) {
+  const { world } = sim
+  const go = follower(sim)
   const c = Math.cos(target.heading),
     s = Math.sin(target.heading)
   const yaw = target.heading + (t.rear ? Math.PI : 0)
@@ -206,24 +238,25 @@ function approach(
   const raise = mover(world, robot, t, 1)
   let pace = 0
   let gap = start
-  robot.drive(at(gap))
-  world.step()
+  go(at(gap))
   robot.intake(t.stroke, t.intake)
   // Seconds to keep trying once it is all the way in.
   const patience = source === 'single' ? 1.9 : 1.1
   let stopped = 0,
     seen = 0
   for (let i = 0; i < 480; i++) {
-    const left = gap - last
+    const way = gap - last
     pace = Math.min(
       pace + 7 / world.rate,
-      t.snug ? Math.min(2, 0.35 + Math.sqrt(6 * left), 0.02 + 12 * left) : runSpeed(t, gap),
+      t.snug
+        ? Math.min(2, 0.35 + Math.sqrt(6 * Math.max(0, way)), 0.12 + 12 * Math.max(0, way))
+        : runSpeed(t, gap),
     )
-    if (gap > last) gap = Math.max(last, gap - pace / world.rate)
+    const end = t.snug && !short ? last - press : last
+    if (gap > end) gap = Math.max(end, gap - pace / world.rate)
     if (t.snug) raise(t.pose)
     else if (t.ready && gap <= t.reach + (t.lead ?? 0)) robot.aim(t.pose, true)
-    robot.drive(at(gap))
-    world.step()
+    go(at(gap))
     watch?.(world, robot)
     if (scrapes && scrapes.sum > hopeless) break
     if (holds(robot, id)) seen++
@@ -231,22 +264,24 @@ function approach(
     // It has to go in by itself. Yanking a jammed piece free does not count.
     if (gap <= last + 0.004 && ++stopped > patience * world.rate) break
   }
-  return { gap, at }
+  return { gap: left(robot, target), at, go }
 }
 
 /** Drive straight over a piece on the carpet, asking for the arm on the way, with
  *  the hand that multiplayer uses. Whoever `stops` brakes in front of it, sharply
  *  or creeping up to it, by speed per metre left. */
 function rollOver(
-  world: RigidWorld,
+  sim: Simulation,
   robot: RigidRobot,
   t: Technique,
   id: number,
   kind: Kind,
-  target: { x: number; z: number; heading: number },
+  target: Line,
   { from, speed, stops }: { from: number; speed: number; stops: number },
   watch: Watch,
 ) {
+  const { world } = sim
+  const go = follower(sim)
   const c = Math.cos(target.heading),
     s = Math.sin(target.heading)
   const at = (gap: number) => ({
@@ -267,18 +302,17 @@ function rollOver(
     const sight = { gap: dx * c + dz * s, across: dz * c - dx * s, free: true }
     if (sight.gap < 0.3 || gap < -1.5) break
     if (i % 2 === 0) hand.update(world.time, sight)
-    const left = Math.max(0, gap - t.reach + (t.past ?? 0))
-    const wish = Math.min(speed, stops ? Math.min(Math.sqrt(6 * left), stops * left) : Infinity)
+    const way = Math.max(0, gap - t.reach + (t.past ?? 0))
+    const wish = Math.min(speed, stops ? Math.min(Math.sqrt(6 * way), stops * way) : Infinity)
     const wanted = Math.min(wish, hand.ease(sight))
     pace += Math.max(-13 / world.rate, Math.min(13 / world.rate, wanted - pace))
     gap -= pace / world.rate
-    robot.drive(at(gap))
-    world.step()
+    go(at(gap))
     watch(world, robot)
     hand.feel(world.time)
     if (holds(robot, id) && ++seen > 12) break
   }
-  return { gap, at }
+  return { gap: left(robot, target), at, go }
 }
 
 export function pickup(
@@ -291,17 +325,19 @@ export function pickup(
   /** Any repeatable place in the hand will do, while its seat is not known. */
   free = false,
 ): Result {
-  spec = rigged(spec)
+  spec = kit(spec)
   const e = errors(seed)
   // Every other run is lined up as well as the match does it, and some of those
   // perfectly. That is not always easier: a hand can push a piece straight ahead.
   const care = seed % 8 === 1 ? 0 : seed % 2 ? 0.2 : 1
-  const world = fresh(source)
+  const sim = fresh(source)
+  const { world } = sim
   let id: number
-  let target: { x: number; z: number; heading: number }
+  let target: Line
   if (source === 'shelf') {
-    id = world.feed(`blue shelf ${kind === 'cube' ? 2 : 1} ${kind}`)!
-    const [x, , z] = world.get(id)!.position
+    const { at, rotation } = traySpot(kind === 'cube' ? 2 : 1, kind)
+    id = world.add(kind, { position: at, rotation })
+    const [x, , z] = at
     target = {
       x: x + e.off(0.02),
       z: z + e.off((t.snug ? 0.05 : 0.035) * care),
@@ -344,7 +380,7 @@ export function pickup(
     : t.rolling
       ? roll.from - run
       : t.reach
-  const robot = world.addRobot(
+  const robot = sim.addRobot(
     spec,
     {
       x: target.x - (first + run) * Math.cos(target.heading),
@@ -361,7 +397,7 @@ export function pickup(
   const scrapes = bumps(robot)
   const delay = e.from(0.08, 0.35)
   const gate: Watch = (w, r) => {
-    scrapes.look(1 / w.rate)
+    scrapes.look()
     // Shoving a piece along with the bumper is no way to pick it up.
     if (w.contacts(id).some((c) => c.other.type === 'robot' && c.other.link === 'base'))
       nudged += 1 / w.rate
@@ -380,12 +416,12 @@ export function pickup(
     }
     watch?.(w, r)
   }
-  const { gap, at } = t.rolling
-    ? rollOver(world, robot, t, id, kind, target, roll, gate)
-    : approach(world, robot, t, id, target, source, gate, scrapes, run, short)
+  const { gap, at, go } = t.rolling
+    ? rollOver(sim, robot, t, id, kind, target, roll, gate)
+    : approach(sim, robot, t, id, target, source, gate, scrapes, run, short)
   const caught = holds(robot, id)
   if (!caught && !robot.gripping.some((g) => g.piece === id))
-    return { ok: false, near, seconds: world.time, world, robot, id, why: 'never held' }
+    return { ok: false, near, seconds: world.time, sim, robot, id, why: 'never held' }
   // Off the carpet it folds up at once and swings round to leave. At a tray it
   // makes room first, unless the hand folds inside the bumper.
   const open = source === 'ground' || source === 'fallen' || source === 'over'
@@ -407,9 +443,8 @@ export function pickup(
     }
     if (open || t.snug ? i > 12 : out > gap + 0.19) fold(t.carry)
     const pose = at(out)
-    robot.drive({ ...pose, yaw: pose.yaw + turned })
-    world.step()
-    scrapes.look(1 / world.rate)
+    go({ ...pose, yaw: pose.yaw + turned })
+    scrapes.look()
     watch?.(world, robot)
     loose = holds(robot, id) ? 0 : loose + 1
     slip = Math.max(slip, loose / world.rate)
@@ -436,7 +471,7 @@ export function pickup(
     scraped: scrapes.sum,
     nudged,
     sits: kept ? { ...sits, pose: relative(robot.link(pocket.link), world.get(id)!) } : undefined,
-    world,
+    sim,
     robot,
     id,
     why: ok
@@ -469,11 +504,13 @@ export function score(
   /** Wait for the arm before driving in, or go while it still moves. */
   raised = seed % 4 < 2,
 ): Result {
-  spec = rigged(spec)
+  spec = kit(spec)
   const e = errors(seed + 5000)
   const node = { high: 0, mid: 9, hybrid: 18 }[row] + (kind === 'cone' ? 5 : 4)
   const lane = ((node % 9) - 4) * 0.5588
-  const world = fresh('grid')
+  const sim = fresh('grid')
+  const { world } = sim
+  const go = follower(sim)
   // As in `pickup`, some runs are lined up well and some perfectly.
   const care = seed % 8 === 1 ? 0 : seed % 2 ? 0.4 : 1
   const heading = e.off(0.02 * care)
@@ -487,7 +524,7 @@ export function score(
   const yaw = heading + (t.rear ? Math.PI : 0)
   const at = (gap: number) => ({ x: target.x - c * gap, z: target.z - s * gap, yaw })
   let gap = t.reach + room
-  const robot = world.addRobot(spec, at(gap), t.carry)
+  const robot = sim.addRobot(spec, at(gap), t.carry)
   // About where its pickups leave it.
   const pocket = spec.pockets.find((p) => p.piece === kind)!
   const middle = usualHold(spec, kind) ?? pocket.at
@@ -504,11 +541,8 @@ export function score(
   const run = (seconds: number, each?: () => void) => {
     for (let i = 0; i < seconds * 120 && scrapes.sum < hopeless; i++) {
       each?.()
-      robot.drive(at(gap))
-      world.step()
-      scrapes.look(1 / world.rate)
-      // An arm against a post holds the chassis back.
-      if (robot.shove) gap -= robot.shove.x * c + robot.shove.z * s
+      go(at(gap))
+      scrapes.look()
       watch?.(world, robot)
     }
   }
@@ -547,20 +581,24 @@ export function score(
     run(0.7)
     if (holds(robot, id)) break
   }
-  if (!holds(robot, id)) return { ok: false, world, robot, id, why: 'no preload' }
+  if (!holds(robot, id)) return { ok: false, sim, robot, id, why: 'no preload' }
   const raise = mover(world, robot, t)
   let up = false
   const lift = () => (up = raise(t.pose))
   lift()
   for (let i = 0; raised && !up && i < 480; i++) run(1 / 120, lift)
   run(raised ? 0.05 : 0.4, lift)
-  run(1.2, () => {
+  // Nobody brakes hard with the arm up.
+  const stop = t.reach - (t.snug ? press : 0)
+  let speed = 0
+  run(2, () => {
     lift()
-    gap = Math.max(t.reach, gap - 1.1 / 120)
+    speed = Math.min(1.1, speed + 3 / 120, 0.1 + 3 * (gap - stop))
+    gap = Math.max(stop, gap - speed / 120)
   })
   for (let i = 0; !up && i < 360; i++) run(1 / 120, lift)
   run(0.1)
-  if (!holds(robot, id)) return { ok: false, world, robot, id, why: 'dropped on the way' }
+  if (!holds(robot, id)) return { ok: false, sim, robot, id, why: 'dropped on the way' }
   robot.eject(t.eject, strokeOut(robot.spec, kind))
   // Then as Hand does it: pull clear, back off, and fold once that leaves the piece
   // where it is. A driver may take their time about leaving.
@@ -574,7 +612,7 @@ export function score(
     pace = 0
   run(wait + stay + 1.8, () => {
     since += 1 / world.rate
-    if (since > wait + 0.3 + stay) pace = Math.min(crawl, pace + 5 / world.rate)
+    if (since > wait + 0.3 + stay) pace = Math.min(crawl, pace + 2.5 / world.rate)
     gap += pace / world.rate
     if (folded === undefined && arm.leave(leaving, world.time)) {
       folded = since
@@ -596,7 +634,7 @@ export function score(
   const near = Math.hypot(px - goal[0], py - goal[1], pz - goal[2])
   const upright = rotate(world.get(id)!.rotation, [0, 1, 0])[1]
   const why = ok ? undefined : scored ? 'scraped' : 'missed'
-  return { ok, near, world, robot, id, why, scraped: scrapes.sum, upright, folded }
+  return { ok, near, sim, robot, id, why, scraped: scrapes.sum, upright, folded }
 }
 
 export function rate(run: (seed: number) => Result, count: number, first = 1) {
@@ -605,7 +643,7 @@ export function rate(run: (seed: number) => Result, count: number, first = 1) {
   const why: Record<string, number> = {}
   for (let seed = first; seed < first + count; seed++) {
     const r = run(seed)
-    r.world.free()
+    r.sim.free()
     // The robot never had the piece, so this says nothing about placing it.
     if (r.why === 'no preload') continue
     tries++

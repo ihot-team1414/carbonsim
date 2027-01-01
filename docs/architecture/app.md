@@ -4,7 +4,13 @@
 
 ## From URL to match
 
-Vite builds three entry documents. Each keeps its own metadata, favicon and React root. [Carbon](../../src/2023/ui/entry.tsx) serves `/`. [Encore](../../src/2024/ui/entry.tsx) serves `/2024/`. The [bench](bench.md) serves `/bench/` and is built differently, so the rest of this page is about the two games. A plain entry shows [Launch](../../shared/ui/Launch.tsx). Selecting a mode submits a GET form to the same document. Advanced controls use the same parameters as saved simulations. An empty seed requests a random run. An explicit zero is reproducible.
+The [season directory](../../shared/ui/seasons.json) drives navigation, Vite inputs and portable filenames. [Seasons](../../shared/ui/Seasons.tsx) resolves links from the current entry, including a subdirectory install or a local HTML file.
+
+The four practice games at `/2018/`, `/2019/`, `/2022/` and `/2026/` share a [React screen](../../shared/ui/game/Season.tsx), [runtime](../../shared/ui/game/runtime.ts) and [match viewer](../../shared/view/gameScene.ts). The [session](../../shared/game/session.ts) owns live time and recorded frames. The runtime runs physics in short tasks between frames, so a slow tick delays the match clock instead of the controls. [Add a season](new-season.md) covers this path. The [bench](bench.md) also includes [Atoll trials](../2025/atoll.md) for 2025.
+
+## Carbon and Encore
+
+Carbon and Encore retain their own entry documents. Each keeps its own metadata, favicon and React root. [Carbon](../../src/2023/ui/entry.tsx) serves `/`. [Encore](../../src/2024/ui/entry.tsx) serves `/2024/`. A plain entry shows [Launch](../../shared/ui/Launch.tsx). Selecting a mode submits a GET form to the same document. Advanced controls use the same parameters as saved simulations. An empty seed requests a random run. An explicit zero is reproducible.
 
 | URL | Screen |
 | --- | --- |

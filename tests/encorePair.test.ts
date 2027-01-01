@@ -1,10 +1,10 @@
 import { expect, test } from 'bun:test'
-import { Game2024 } from '../src/2024/game'
 import { AmpQueue } from '../src/2024/pair'
-import { ampDock, floorNote, solveShot } from '../src/2024/notes'
+import { ampDock, solveShot } from '../src/2024/notes'
 import { X, sides, NOTE_RADIUS } from '../src/2024/field'
 import { wingEdge } from '../src/2024/zones'
 import { trained } from '../src/2024/strategy'
+import { clearFloor, floorNote, Game2024, place } from './encoreSetup'
 
 test('either loaded cycler can win the Amp and its flight reserves the second charge', () => {
   for (const side of sides) {
@@ -252,13 +252,15 @@ test('a far-wing pass is picked up in midfield before entering the home wing on 
     const g = new Game2024({ side, role: 'cycler', homeDefense: 'steal', defense: 'double' })
     const { lead, cleanup } = g.home
     g.match.elapsed = g.away!.match.elapsed = 40
-    for (const n of g.notes) if (n.state === 'floor' || n === cleanup.held) n.state = 'scored'
-    cleanup.held = undefined
-    Object.assign(lead.body, { x: X(side, 12.93), z: 1.57 })
-    Object.assign(cleanup.body, { x: X(side, 6.62), z: 1.52 })
+    clearFloor(g)
+    // The rivals watch from their own end.
+    for (const [i, p] of g.away!.players.entries())
+      place(g, p, { x: X(side, 15.4), z: 3 + 1.1 * i }, false)
+    place(g, lead, { x: X(side, 12.93), z: 1.57 })
+    place(g, cleanup, { x: X(side, 6.62), z: 1.52 }, false)
     const id = lead.held!.id
     let pickup: number | undefined
-    for (let j = 0; j < 120; j++) {
+    for (let j = 0; j < 180; j++) {
       g.step(1 / 30)
       if (g.home.cleanup.held?.id === id) {
         // The intake can be over the tape while the chassis is behind it.
@@ -272,10 +274,10 @@ test('a far-wing pass is picked up in midfield before entering the home wing on 
     expect(pass?.zone).toBe('Opponent wing')
     expect(pass?.receivedBy).toBe('P1')
     expect(pickup! - NOTE_RADIUS).toBeGreaterThan(wingEdge)
-    expect(pickup).toBeLessThan(8)
+    expect(pickup).toBeLessThan(8.5)
     expect(g.referee.calls.filter((c) => c.rule === 'G414')).toEqual([])
   }
-})
+}, 60_000)
 
 test('two loaded midfield cyclers never call for simultaneous handoffs in any profile', () => {
   for (const coordination of [0, 1, 2] as const) {

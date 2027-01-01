@@ -9,6 +9,7 @@ import { FIELD_CENTER_X, FIELD_CENTER_Z, FIELD_MIN_Z, GRID } from '../../src/202
 import { carbon, chargedUp, nodeRegion, posts, seated, tray } from '../../src/2023/pieces'
 import { strokeFor } from '../../src/2023/pieces/play'
 import { field, inside, load, open, play, speed } from './setup'
+import { expectPose } from '../posed'
 
 test('our trigonometry agrees with the built in functions', () => {
   for (let i = -4000; i <= 4000; i++) {
@@ -69,7 +70,7 @@ test('joints respect their limits on the way and stop on the pose', () => {
     })
     last = now
   }
-  expect(robot.joints).toEqual([...carbon.poses['high cone']])
+  expectPose(robot, carbon.poses['high cone'])
   expect(world.time).toBeLessThan(2)
   world.free()
 })

@@ -1,9 +1,9 @@
-// What a screen needs to draw the pieces, at any time, from a solved run, a bare
-// plan or a field somebody is driving on.
-import type { Pose } from '../../shared/physics/rigid'
+// What a screen needs to draw the field, at any time, from a solved run, a bare plan
+// or a field somebody is driving on. Everything is where the engine had it.
+import type { Pose, TrackedRobot } from '../../shared/physics/rigid'
 import type { Plan } from './motion'
 import { grip, type Piece } from './kinematics'
-import type { Tape } from './pieceField'
+import { tiltsAt, type Tape } from './pieceField'
 
 /** One piece as the engine had it. `by` is set while the wheels have it. */
 export type PiecePose = {
@@ -15,17 +15,17 @@ export type PiecePose = {
 }
 export type FieldView = {
   pieces: PiecePose[]
-  /** Carbon as measured: joints in radians and the pose of every link. */
-  joints: number[]
-  links: Record<string, Pose>
+  /** Carbon first: chassis, joints in radians, and the pose of every link. */
+  robots: Pick<TrackedRobot, 'chassis' | 'joints' | 'links'>[]
+  /** How far the charge stations lean, blue first, radians. */
+  tilts: number[]
 }
 
 export function viewAt(tape: Tape, time: number): FieldView {
   const { pieces, robots } = tape.track.sample(time)
-  const { joints, links } = robots[0]
   return {
-    joints,
-    links,
+    robots: robots.slice(0, tape.seats),
+    tilts: tiltsAt(tape, time),
     pieces: pieces.map(({ id, kind, position, rotation, holder }) => ({
       id,
       piece: kind as Piece,

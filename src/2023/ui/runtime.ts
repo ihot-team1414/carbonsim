@@ -23,7 +23,10 @@ import {
   installChrome,
 } from '../../../shared/ui/chrome'
 import { runSeed, playbackRates, showStat, seasonLink } from '../../../shared/ui'
-import { type Continuation, LiveContact } from '../contacts'
+import { type Continuation, lineup, LiveContact, pressureOf } from '../contacts'
+import type { AllianceWorld } from '../alliance'
+import { reference } from '../chassis'
+import { attention } from '../opponents'
 import { checkRoute, rejoin, retryThrow, type Run } from '../rejoin'
 import { switchField } from '../switching'
 import { trackCube } from '../search'
@@ -43,7 +46,6 @@ import { nominalExit } from '../rollouts'
 import { Solo } from '../solo'
 import { onCarpet } from '../team/alignment'
 import { fieldView, viewAt } from '../pieceView'
-import { slice } from '../pieceField'
 import { lying, recoverPiece, resumeSource, retryMiss } from '../recovery'
 import { FrameRate } from '../renderer/camera'
 import { missedFeed, ReplayFields } from '../renderer/replayView'
@@ -71,7 +73,7 @@ import {
 } from '../match'
 import { terrainPose } from '../terrain'
 import { Driver, INCH, extent } from '../drive'
-import { swerve } from '../physics'
+import { slice, swerve } from '../physics'
 import {
   brakeTail,
   folded,
@@ -923,7 +925,6 @@ function change(partial: Partial<Config>, reset = false, exitSpeed = cycle.req.e
     if (reset) {
       driver.reset(config)
       if (live) startLive()
-      scene?.resetFlex()
       scene?.resetTracks()
       aim = { row: config.row, section: config.section, col: config.col }
     }
@@ -1101,9 +1102,16 @@ function startLive(memory?: Continuation) {
   liveStartedAt = game.timeAt(0)
   bumpers = new LiveContact(memory)
   solo?.free()
-  const { robots } = traffic
-  const peers = traffic.poses ?? []
-  solo = new Solo(config, driver.pose, memory?.field, traffic.enabled ? robots : undefined, peers)
+  // A recording that has just been chosen brings its robots along. Otherwise they
+  // carry on from where they are.
+  const { replay, robots, now } = traffic
+  const at: AllianceWorld = (t) => (traffic.enabled ? replay.at(now + t) : [])
+  at.robots = robots
+  const own = { ...driver.pose, ...driver.twist, mass: 0, half: BUMPER }
+  const peers = memory?.field && memory.peers.length ? undefined : lineup(at, 0, own)
+  solo = new Solo(config, driver.pose, memory?.field, peers)
+  driver.read(solo.body)
+  driver.moved = !!memory
   if (emptied) solo.pieces.clearGrid()
   emptied = false
   driver.held = !!solo.held
@@ -1206,7 +1214,6 @@ function rememberCycle() {
     clock()
     seek(0)
     rememberRobot()
-    scene?.resetFlex()
     scene?.resetTracks()
     scene?.resetPiece()
     setup()
@@ -1308,7 +1315,7 @@ function finish(overshoot: number) {
       const next = takeOverWhenFolded ? undefined : (ready ?? retryThrow(cycle))
       if (!next) {
         // A contact can cut a reach short. Finish only the empty withdrawal.
-        const { q } = cycle.sample(t)
+        const { q } = cycle.robot(t)
         if (folded(q[3], q[4]).every((v, i) => Math.abs(v - q[i]) < 1e-7)) return holdForDriver()
         const stop = trackCube(cycle)
         return run({ ...stop, req: { ...stop.req, mode: 'pickup' }, lostThrow: false }, overshoot)
@@ -2414,10 +2421,11 @@ function update() {
   if (tab === 'sim' && !manual() && displayedKey !== boardKey()) controls()
   // The teaching tabs pause the game and leave its last readings in view.
   if (tab === 'sim') updateGame()
-  const kin = tab === 'kin',
-    sample = cycle.sample(t),
-    q = kin ? lab : sample.q
+  const kin = tab === 'kin'
   const idle = manual() ? liveSample() : undefined
+  const replayed = idle ? undefined : cycle.sample(t)
+  const sample = idle ?? replayed!,
+    q = kin ? lab : sample.q
   const observed = idle ? undefined : cycle.observedAt?.(t)
   const command = observed?.plan ?? cycle
   const miss = missedFeed(cycle, t)
@@ -2479,11 +2487,12 @@ function update() {
   const played = tab === 'sim' && !idle ? replayFields.at(cycle, t) : undefined
   const field = played?.field ?? traffic
   if (tab === 'sim' && showRoster(field)) showTeammateTotals([...displayedBoard.scores.values()])
-  const recorded = tab === 'sim' ? (idle ? traffic.poses : traffic.sample(t)) : undefined
+  if (tab === 'sim' && !idle) traffic.sample(t)
+  const view3d = idle && solo ? viewAt(solo.field.tape, solo.displayTime) : fieldView(cycle, t)
   const physical = idle ? bumpers : impacts?.sample(t)
   const others =
-    tab === 'sim' && field.enabled
-      ? (physical?.peers ?? (played ? field.replay.at(played.epoch + t) : recorded))
+    tab === 'sim' && field.enabled && view3d.robots.length > 1
+      ? view3d.robots.slice(1).map(({ chassis }) => chassis)
       : undefined
   const allies =
     field.roster && others
@@ -2524,9 +2533,9 @@ function update() {
     tab === 'power',
     id,
     tab === 'sim' && !idle && !reducedMotion.matches,
-    others,
+    !!others,
     estimate,
-    idle && solo ? viewAt(solo.field.tape, liveTime()) : fieldView(cycle, t),
+    view3d,
   )
   if (tab === 'sim') scene?.teammates(allies)
   if (idle) {
@@ -2551,7 +2560,7 @@ function update() {
     if (ground.surface !== 'carpet')
       $('#driving').textContent =
         ground.surface === 'charge station'
-          ? 'Charge station · ' + degrees((ground.pitch * 180) / Math.PI)
+          ? 'Charge station · ' + degrees(((view3d.robots[0].chassis.pitch ?? 0) * 180) / Math.PI)
           : 'Cable bump'
     $('#driveSpeed').textContent = idle.speed.toFixed(2) + ' m/s'
     const dist = Math.max(0, GRID - pos.x - extent(pos.yaw))
@@ -2592,7 +2601,7 @@ function update() {
               ? 'Stowed'
               : terrainPose(q[3], q[4], sample.yaw).surface === 'cable bump'
                 ? 'Cable bump'
-                : sample.phase.name
+                : replayed!.phase.name
     const location =
       pickup &&
       config.source !== 'floor' &&
@@ -2611,7 +2620,7 @@ function update() {
       observed?.arm !== undefined &&
       observed.drive !== undefined &&
       observed.drive - observed.arm > 0.065 &&
-      ['Deploy', 'Approach', 'Intake', 'Place', 'Yield'].includes(sample.phase.name)
+      ['Deploy', 'Approach', 'Intake', 'Place', 'Yield'].includes(replayed!.phase.name)
     const changedTarget = sample.held && observed && observed.elapsed < 0.95 && rerouted(command)
     const route = changedTarget
       ? nodeTitle(command.c)
@@ -2658,12 +2667,11 @@ function update() {
       all('#playhead circle').forEach((b, i) => b.setAttribute('cy', String(54 - 0.28 * q[i])))
     }
     all('[data-phase]').forEach((b) =>
-      b.classList.toggle('on', cycle.phases[+b.dataset.phase!] === sample.phase),
+      b.classList.toggle('on', cycle.phases[+b.dataset.phase!] === replayed!.phase),
     )
   }
   dirty = false
 }
-const ownBody = () => ({ ...driver.pose, ...driver.twist, mass: 0, half: BUMPER })
 /** What multiplayer's alignment looks at. Shift asks for it, and slows down. */
 function driverInput(pad: ReturnType<SoloPad['poll']>): DriverInput {
   const key = (on: string, off: string) => Number(keys.has(on)) - Number(keys.has(off))
@@ -2679,20 +2687,19 @@ function driverInput(pad: ReturnType<SoloPad['poll']>): DriverInput {
     drop: false,
   }
 }
-/** Drawn a slice late, so that every frame lies between two that were solved. */
-const liveTime = () => (solo ? solo.field.time - slice + solo.pieces.behind : 0)
 function liveSample(): LiveSample {
   const { x, z } = driver.pose
-  const sample = driver.sample(solo?.joints(x, z))
   const held = solo?.hand.held
-  const piece = held && pieceAt(solo!.field.tape, held.kind as Piece, held.id, liveTime())
+  const piece = held && pieceAt(solo!.field.tape, held.kind as Piece, held.id, solo!.displayTime)
   return {
-    ...sample,
+    ...driver.sample(solo?.joints),
+    // Between two slices, like everything else on the screen.
+    ...solo?.shown,
     cargo: piece?.cargo ?? [x, 0, z],
     roll: piece?.roll ?? 0,
     cargoYaw: piece?.cargoYaw ?? 0,
     insertion: piece?.insertion ?? 0,
-    rollerAngle: solo ? turned(solo.field.tape, liveTime()) : 0,
+    rollerAngle: solo ? turned(solo.field.tape, solo.displayTime) : 0,
   }
 }
 let stirred = false
@@ -2742,40 +2749,49 @@ function frame(now: number) {
   if (manual() && !dialog.open) {
     if (onStop) controller.clear()
     const dt = last ? Math.min(0.06, (now - last) / 1000) : 0
-    // Keep the arm ringing after the last wheel stops, even on an empty
-    // field. A settled Live scene returns to idle rendering.
-    const settling = scene?.settling
     const previous = config
     const occupied = match.scores.size
     const { held } = driver
     const prediction = traffic.enabled ? bumpers.prediction(traffic.now) : undefined
     const drive = driverInput(pad)
     const target = drive.align ? selected() : undefined
-    const aid = drive.align && solo?.assist(ownBody(), drive, target && idOf(target))
-    const moving = driver.step(
-      config,
-      keys,
+    const end = traffic.now + dt
+    const before = { ...driver.pose }
+    let prior = solo?.body
+    solo?.advance(
       dt,
-      assist ? prediction : undefined,
-      (elapsed, h) => {
-        if (!solo) return
-        if (traffic.enabled) {
-          bumpers.advance(driver, config, traffic.replay.at, traffic.now + elapsed, h)
-          const now = traffic.now + elapsed
-          for (const c of bumpers.observeTeammates(traffic, now, match, idOf(config)))
-            solo.pieces.deliver(idOf(c), c.piece)
-        }
-        const own = ownBody()
-        if (solo.advance(h, own, (traffic.enabled && bumpers.peers) || [])) driver.bump(own)
-        driver.held = !!solo.held
-        driver.across = solo.across
-        const { x, z } = driver.pose
-        scene?.driveArm(solo.joints(x, z), driver, config, h)
+      (own) => {
+        prior = { ...own }
+        return driver.ask(config, keys, {
+          traffic: assist ? prediction : undefined,
+          pad:
+            pad && !onStop ? { ...pad, lock: gamepad.down(4), fine: gamepad.down(6) } : undefined,
+          aid: drive.align ? solo!.assist(own, drive, target && idOf(target)) : undefined,
+          ease: (goal) => solo!.easeIn(own, goal),
+        })
       },
-      pad && !onStop ? { ...pad, lock: gamepad.down(4), fine: gamepad.down(6) } : undefined,
-      aid || undefined,
-      solo && ((goal) => solo!.easeIn(ownBody(), goal)),
+      traffic.enabled
+        ? (ago) =>
+            reference(
+              traffic.replay.at,
+              end - ago,
+              solo!.field.tape.orders.length % attention === 1,
+            )
+        : undefined,
+      (ago) => {
+        driver.read(solo!.body, solo!.field.modules)
+        driver.held = !!solo!.held
+        driver.across = solo!.across
+        driver.out = solo!.hand.overhang > BUMPER
+        if (!traffic.enabled) return
+        const now = end - ago
+        bumpers.see(solo!.field, now)
+        driver.roll?.record(slice, pressureOf(prior!, solo!.field.bumps))
+        for (const c of bumpers.observeTeammates(traffic, now, match, idOf(config)))
+          solo!.pieces.deliver(idOf(c), c.piece)
+      },
     )
+    const moving = Math.hypot(before.x - driver.pose.x, before.z - driver.pose.z) > 1e-5
     const stirring = fieldNews()
     if (
       config !== previous ||
@@ -2785,7 +2801,7 @@ function frame(now: number) {
     )
       controls()
     stirred = stirring
-    if (moving || settling || stirring || scene?.settling) dirty = true
+    if (moving || driver.twist.omega || stirring) dirty = true
     if (traffic.enabled) dirty = true
     traffic.advance(dt)
     if (driver.moved || traffic.enabled) {
@@ -2895,7 +2911,7 @@ if (live) {
 }
 pause()
 update()
-createScene($('#scene'), seed)
+createScene($('#scene'))
   .then((s) => {
     scene = s
     s.roster(traffic.replay.teams)

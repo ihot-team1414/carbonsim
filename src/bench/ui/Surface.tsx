@@ -1,10 +1,38 @@
+import { Seasons, seasonUrl, benchUrl } from '../../../shared/ui/Seasons'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Button } from '../../../shared/ui/components'
-import { Check, ChevronDown, Close, Loop, Pause, Play, Restart } from '../../../shared/ui/icons'
-import { places, type FieldId } from '../fields'
+import { Button, Input } from '../../../shared/ui/components'
+import {
+  Chart,
+  Check,
+  ChevronDown,
+  Close,
+  Loop,
+  Pause,
+  Play,
+  Restart,
+} from '../../../shared/ui/icons'
+import {
+  handlingTrials,
+  loftTrials,
+  pickupTrials,
+  reefTrials,
+  springTrials,
+  targetTrials,
+} from '../trials'
+import { fieldOf, fieldIds } from '../fields'
+import type { Sample } from '../setup'
+import { physicsRates, rate } from '../../../shared/trial'
+import { Prototype } from './Prototype'
+import { CageTest } from './CageTest'
+import { FrameTest } from './FrameTest'
 import { Arm } from './Arm'
 import { speeds, type Bench, type Config } from './bench'
 import { PieceIcon, Pin, Step } from './icons'
+import { DropTest } from './DropTest'
+import { RollerLoads } from './RollerLoads'
+import { WheelLoads } from './WheelLoads'
+import { MountLoads } from './MountLoads'
+import { Flights } from './Flights'
 import { LoadRobot } from './LoadRobot'
 import { Menus } from './Menus'
 import { PieceEditor } from './PieceEditor'
@@ -57,9 +85,15 @@ export function Surface({ bench }: { bench: Bench }) {
 }
 
 // The three choices, as the title of the page. One list is open at a time.
-type Open = 'robot' | 'piece' | 'place' | undefined
+type Open = 'robot' | 'piece' | 'place' | 'trials' | undefined
 function Subject({ bench, config }: { bench: Bench; config: Config }) {
   const [open, setOpen] = useState<Open>()
+  const [testing, setTesting] = useState<
+    'drop' | 'rollers' | 'wheels' | 'mounts' | 'flights' | 'cage' | 'frame' | 'prototype'
+  >()
+  const fieldInput = useRef<HTMLInputElement>(null)
+  const trialButton = useRef<HTMLButtonElement>(null)
+  const controls = { bench, close: () => setTesting(undefined), trigger: trialButton }
   const [editing, setEditing] = useState(false)
   const { robot, robots, piece, pieces, place, spot } = config
   const root = useRef<HTMLElement>(null)
@@ -84,19 +118,104 @@ function Subject({ bench, config }: { bench: Bench; config: Config }) {
   return (
     <section className="subject" ref={root} aria-label="Setup">
       <nav aria-label="Season">
-        <a href="./">Carbon</a>
-        <a href="./2024/">Encore</a>
-        <a aria-current="page" href="./bench/">
+        <a href={seasonUrl('bench', 2023)}>Carbon</a>
+        <a href={seasonUrl('bench', 2024)}>Encore</a>
+        <a aria-current="page" href={benchUrl('bench')}>
           Bench
         </a>
+        <Seasons current="bench" />
+        <Button
+          ref={trialButton}
+          className="trialSwitch"
+          aria-expanded={open === 'trials'}
+          onClick={() => toggle('trials')}
+        >
+          Trials <ChevronDown size={13} />
+        </Button>
       </nav>
+      {open === 'trials' && (
+        <div className="choiceList trialList" role="group" aria-label="Robot trials">
+          <div>
+            <h3>Atoll · Reef placement</h3>
+            <div className="branchList">
+              {reefTrials.map(({ id, name }) => (
+                <Button key={id} onClick={choose(() => void bench.showTrial(id))}>
+                  {name}
+                </Button>
+              ))}
+            </div>
+            <h3>Spring intake · Loose Coral</h3>
+            <div className="branchList">
+              {springTrials.map(({ id, name }) => (
+                <Button key={id} onClick={choose(() => void bench.showTrial(id))}>
+                  {name}
+                </Button>
+              ))}
+            </div>
+            <h3>Atoll · Algae</h3>
+            {[...pickupTrials, ...targetTrials].map(({ id, name }) => (
+              <Button key={id} className="pick" onClick={choose(() => void bench.showTrial(id))}>
+                <Play size={13} />
+                {name}
+              </Button>
+            ))}
+            <h3>Atoll · Open carpet</h3>
+            {handlingTrials.map(({ id, name }) => (
+              <Button key={id} className="pick" onClick={choose(() => void bench.showTrial(id))}>
+                <Play size={13} />
+                {name}
+              </Button>
+            ))}
+            <h3>Loft · 2026 Hub</h3>
+            {loftTrials.map(({ id, name }) => (
+              <Button key={id} className="pick" onClick={choose(() => void bench.showTrial(id))}>
+                <Play size={13} />
+                {name}
+              </Button>
+            ))}
+            <SampleControl bench={bench} sample={config.sample} done={() => setOpen(undefined)} />
+            <h3>Measurements</h3>
+            <Button className="pick" onClick={choose(() => setTesting('flights'))}>
+              <Chart size={13} /> Flight paths
+            </Button>
+            <Button className="pick" onClick={choose(() => setTesting('frame'))}>
+              <Chart size={13} /> Flex test
+            </Button>
+            <Button className="pick" onClick={choose(() => setTesting('cage'))}>
+              <Chart size={13} /> Cage pull
+            </Button>
+            <Button className="pick" onClick={choose(() => setTesting('rollers'))}>
+              <Chart size={13} />
+              Roller loads
+            </Button>
+            <Button className="pick" onClick={choose(() => setTesting('wheels'))}>
+              <Chart size={13} />
+              Wheel loads
+            </Button>
+            <Button className="pick" onClick={choose(() => setTesting('mounts'))}>
+              <Chart size={13} /> Mount motion
+            </Button>
+            <Button className="pick" onClick={choose(() => setTesting('drop'))}>
+              <Chart size={13} />
+              Compare rebounds
+            </Button>
+          </div>
+        </div>
+      )}
       <Choice
         label="Robot"
         value={robot.spec.name}
         note={robot.from}
         open={open === 'robot'}
         toggle={() => toggle('robot')}
-        foot={<LoadRobot bench={bench} done={() => setOpen(undefined)} />}
+        foot={
+          <>
+            <Button className="listAction" onClick={choose(() => setTesting('prototype'))}>
+              Build a robot
+            </Button>
+            <LoadRobot bench={bench} done={() => setOpen(undefined)} />
+          </>
+        }
       >
         {robots.map((r) => (
           <Row
@@ -144,22 +263,41 @@ function Subject({ bench, config }: { bench: Bench; config: Config }) {
       </Choice>
       <Choice
         label="Field"
-        value={places[place].name}
+        value={fieldOf(place).name}
         open={open === 'place'}
         toggle={() => toggle('place')}
+        foot={
+          <>
+            <Button className="listAction" onClick={() => fieldInput.current?.click()}>
+              Load a field
+            </Button>
+            <input
+              type="file"
+              hidden
+              ref={fieldInput}
+              data-load="field"
+              accept=".json,application/json"
+              onChange={async (e) => {
+                const file = e.currentTarget.files?.[0]
+                e.currentTarget.value = ''
+                if (file && (await bench.loadField(file))) setOpen(undefined)
+              }}
+            />
+          </>
+        }
       >
-        {(['empty', '2023', '2024'] as FieldId[]).map((id) => (
-          <div key={id}>
+        {[...(config.local ? [config.local] : []), ...fieldIds].map((id) => (
+          <div key={fieldOf(id).id}>
             <Row
               on={id === place}
-              note={places[id].game}
+              note={fieldOf(id).game}
               onClick={choose(() => bench.setPlace(id))}
             >
-              {places[id].name}
+              {fieldOf(id).name}
             </Row>
-            {id === place && Object.keys(places[id].spots).length > 1 && (
+            {id === place && Object.keys(fieldOf(id).spots).length > 1 && (
               <div className="spots" role="group" aria-label="Starting place">
-                {Object.keys(places[id].spots).map((name) => (
+                {Object.keys(fieldOf(id).spots).map((name) => (
                   <Button
                     key={name}
                     aria-pressed={name === spot}
@@ -173,12 +311,106 @@ function Subject({ bench, config }: { bench: Bench; config: Config }) {
           </div>
         ))}
       </Choice>
+      {testing === 'prototype' && <Prototype bench={bench} close={controls.close} />}
+      {testing === 'frame' && <FrameTest {...controls} />}
+      {testing === 'cage' && <CageTest {...controls} />}
+      {testing === 'drop' && <DropTest {...controls} config={config} />}
+      {testing === 'rollers' && <RollerLoads {...controls} />}
+      {testing === 'wheels' && <WheelLoads {...controls} />}
+      {testing === 'mounts' && <MountLoads {...controls} />}
+      {testing === 'flights' && <Flights {...controls} />}
       {editing && piece.invented && !open && (
         <PieceEditor bench={bench} piece={piece} close={() => setEditing(false)} />
       )}
     </section>
   )
 }
+function SampleControl({
+  bench,
+  sample,
+  done,
+}: {
+  bench: Bench
+  sample?: Sample
+  done: () => void
+}) {
+  const [mode, setMode] = useState(sample?.mode ?? 'typical')
+  const [seed, setSeed] = useState(String(sample?.seed ?? 0))
+  const [hz, setHz] = useState<number>(sample?.physicsRate ?? rate)
+  const [refine, setRefine] = useState(!!sample?.sweptTreads)
+  const valid = /^\d+$/.test(seed) && Number(seed) <= 0xffffffff
+  function start(newSeed: boolean) {
+    bench.resample(mode, newSeed ? undefined : Number(seed), refine, hz)
+    done()
+  }
+  return (
+    <fieldset className="sampleControl">
+      <legend>Physical variation</legend>
+      <div>
+        <select
+          aria-label="Sample mode"
+          value={mode}
+          onChange={(e) => {
+            const next = e.currentTarget.value as Sample['mode']
+            if (next === 'nominal' && !valid) setSeed(String(sample?.seed ?? 0))
+            setMode(next)
+          }}
+        >
+          <option value="typical">Typical</option>
+          <option value="limits">Full range</option>
+          <option value="nominal">Nominal</option>
+        </select>
+        <Input
+          aria-label="Sample seed"
+          type="text"
+          inputMode="numeric"
+          value={seed}
+          maxLength={10}
+          disabled={mode === 'nominal'}
+          aria-invalid={!valid}
+          onChange={(e) => setSeed(e.currentTarget.value)}
+        />
+      </div>
+      <p>
+        {!valid
+          ? 'Enter a seed from 0 to 4294967295.'
+          : mode === 'nominal'
+            ? 'Use design dimensions and fixed materials.'
+            : 'The same seed repeats the same parts and pieces.'}
+      </p>
+      <select
+        aria-label="Physics rate"
+        value={hz}
+        onChange={(e) => setHz(Number(e.currentTarget.value))}
+      >
+        {physicsRates.map((value) => (
+          <option key={value} value={value}>
+            Physics · {value} Hz
+          </option>
+        ))}
+      </select>
+      {hz > rate && <p>Runs {hz / rate} physics steps per command. Playback can slow down.</p>}
+      <select
+        aria-label="Roller contact"
+        value={refine ? 'refined' : 'standard'}
+        onChange={(e) => setRefine(e.currentTarget.value === 'refined')}
+      >
+        <option value="standard">Robot roller settings</option>
+        <option value="refined">Refined roller contact</option>
+      </select>
+      {refine && <p>Use smaller steps at every roller for loose balls and motor spin-up.</p>}
+      <div>
+        <Button disabled={!valid} onClick={() => start(false)}>
+          Apply
+        </Button>
+        <Button disabled={mode === 'nominal'} onClick={() => start(true)}>
+          New sample
+        </Button>
+      </div>
+    </fieldset>
+  )
+}
+
 function Choice(props: {
   label: string
   value: string
@@ -234,6 +466,36 @@ function Row(props: {
 
 function Labels({ bench }: { bench: Bench }) {
   const labels = useValue(bench.labels)
+  const paths = useValue(bench.paths)
+  if (paths.length)
+    return (
+      <svg className="flightPaths" aria-hidden="true">
+        {paths.map(({ index, id, center: [x, y], radius, past, future }) => {
+          const other = paths.find((p) => p.id !== id)
+          const left = other && (x === other.center[0] ? !index : x < other.center[0])
+          const side = left ? -1 : 1
+          const up = other && (y === other.center[1] ? index : y > other.center[1]) ? 1 : -1
+          const elbow = x + side * (radius + 15)
+          const top = y + up * (radius + 12)
+          const width = 18 + String(id).length * 8
+          const label = elbow + side * (width / 2 + 8)
+          return (
+            <g key={id} className={index ? 'seriesB' : 'seriesA'}>
+              <polyline points={past.join(' ')} />
+              <polyline className="later" points={future.join(' ')} />
+              <circle cx={x} cy={y} r={radius} />
+              <path
+                d={`M${x + side * radius * 0.707},${y + up * radius * 0.707}L${elbow},${top}h${side * 9}`}
+              />
+              <rect x={label - width / 2} y={top - 10} width={width} height={20} rx={3} />
+              <text x={label} y={top + 4}>
+                #{id}
+              </text>
+            </g>
+          )
+        })}
+      </svg>
+    )
   const placed: [number, number][] = []
   return (
     <div className="forces" aria-hidden="true">

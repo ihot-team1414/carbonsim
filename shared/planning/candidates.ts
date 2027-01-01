@@ -9,7 +9,9 @@ export function rankByRate<T>(
     .map((candidate) => {
       const value = gain(candidate)
       const time = seconds(candidate)
-      return { candidate, value, time, rate: value / time }
+      if (!Number.isFinite(value) || !(time >= 0)) throw new RangeError('Invalid rate estimate.')
+      // A zero-cost no-op has zero rate. A positive instant gain still wins.
+      return { candidate, value, time, rate: value === 0 ? 0 : value / time }
     })
     .sort((a, b) => b.rate - a.rate || b.value - a.value || a.time - b.time)
     .map(({ candidate }) => candidate)

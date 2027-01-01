@@ -2,7 +2,9 @@
 import { readFileSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
 import { Quaternion, Vector3 } from 'three'
+import { add, identity, rotate } from '../../shared/physics/rigid/math'
 import type { RobotSpec } from '../../shared/robot'
+import { onTread, treadShape } from '../../shared/robot/treadGeometry'
 import { decodeAssembly } from '../../shared/view/assembly'
 
 const { abs, max, min, hypot } = Math
@@ -45,6 +47,15 @@ export function surfaces(spec: RobotSpec) {
 }
 /** How far a point on a link is from what the physics already knows about. */
 export function outside(spec: RobotSpec, link: string) {
+  const treads = spec.rollers.flatMap((r) => {
+    if (!r.treads || r.link !== link) return []
+    const axis = rotate(r.rotation ?? identity, r.axis)
+    return r.wheels.map((offset, i) => ({
+      hub: add(r.at, axis, offset),
+      axis,
+      shape: treadShape(r, i),
+    }))
+  })
   const parts = [
     ...[...spec.colliders, ...(spec.shell ?? [])].map((c) => {
       const { shape } = c
@@ -57,10 +68,12 @@ export function outside(spec: RobotSpec, link: string) {
             : [shape.radius, shape.radius, shape.radius]
       return { ...c, half }
     }),
-    ...spec.rollers.map((r) => {
-      const span = max(...r.wheels.map(abs)) + (r.width ?? 0.05) / 2
-      return { ...r, half: r.axis.map((a) => (abs(a) > 0.5 ? span : r.radius)) }
-    }),
+    ...spec.rollers
+      .filter((r) => !r.treads)
+      .map((r) => {
+        const span = max(...r.wheels.map(abs)) + (r.width ?? 0.05) / 2
+        return { ...r, half: r.axis.map((a) => (abs(a) > 0.5 ? span : r.radius)) }
+      }),
   ]
     .filter((p) => p.link === link)
     .map(({ at, rotation, half }) => ({
@@ -74,6 +87,10 @@ export function outside(spec: RobotSpec, link: string) {
       const q = p.clone().sub(at).applyQuaternion(turn)
       const [x, y, z] = [q.x, q.y, q.z].map((v, k) => max(0, abs(v) - half[k]))
       least = min(least, hypot(x, y, z))
+    }
+    for (const { hub, axis, shape } of treads) {
+      const [x, y, z] = onTread(hub, axis, shape, p.toArray())
+      least = min(least, hypot(x - p.x, y - p.y, z - p.z))
     }
     return least
   }

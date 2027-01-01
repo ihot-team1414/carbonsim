@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
-import { Game2024 } from '../src/2024/game'
 import { X, sign, sides, type Alliance } from '../src/2024/field'
+import { Game2024 } from './encoreSetup'
 
 function fixture(side: Alliance, loaded = false) {
   const g = new Game2024({ side, role: 'passer', homeDefense: 'double', defense: 'single' })

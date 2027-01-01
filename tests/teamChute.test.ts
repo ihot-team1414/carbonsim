@@ -41,7 +41,7 @@ test('both stations bring one cone each, which slides into the wheels by itself'
     expect(heights.has(game.world.robots[i].held[0].id)).toBe(true)
   }
   expect(sliding).toBeGreaterThan(20)
-}, 20000)
+}, 60000)
 
 test('if the hand is taken away the cone comes down to the carpet', () => {
   const { game, seats, tick, cones } = setup(0)
@@ -58,7 +58,7 @@ test('if the hand is taken away the cone comes down to the carpet', () => {
   expect(game.world.get(released!)!.holder).toBeUndefined()
   expect(game.world.get(released!)!.position[1]).toBeLessThan(0.3)
   expect(game.floor.map((p) => p.id)).toContain(released!)
-}, 20000)
+}, 60000)
 
 test('arm compliance responds to acceleration, freezes on pause, resets on seeks and leaves commands untouched', () => {
   const b = carbonGame().robots[1]

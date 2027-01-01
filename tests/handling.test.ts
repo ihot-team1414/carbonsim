@@ -4,7 +4,16 @@
 import { expect, test } from 'bun:test'
 import type { AllianceWorld } from '../src/2023/alliance'
 import { Driver } from '../src/2023/drive'
-import { flightOf, Handler, landings, passAt, Pieces, reloadInterval } from '../src/2023/handling'
+import { Steer } from '../src/2023/chassis'
+import {
+  flightOf,
+  Handler,
+  landings,
+  passAt,
+  Pieces,
+  reloadInterval,
+  startOf,
+} from '../src/2023/handling'
 import { fromBase, idOf, Match } from '../src/2023/match'
 import { BUMPER, defaults, GRID, laneZ, minReach, type Config, type Plan } from '../src/2023/motion'
 import { openingTime } from '../src/2023/opening'
@@ -16,6 +25,7 @@ import { throwFor } from '../src/2023/rollouts'
 import { Traffic } from '../src/2023/traffic'
 import { packContact, unpackContact } from '../src/2023/trafficWorker'
 import { zebraMatches } from '../src/2023/zebra'
+import { keeper } from './soloDrive'
 
 const { abs, hypot } = Math
 const alone = () => []
@@ -43,7 +53,10 @@ function follow(
   {
     hidden = () => [],
     seen = () => [],
-    pieces = new Pieces(),
+    pieces = new Pieces({
+      own: startOf(p, 0),
+      peers: [...hidden(0), ...seen(0)].map((at) => ({ at })),
+    }),
     from = 0,
   }: {
     /** Robots that are there. */
@@ -57,12 +70,28 @@ function follow(
   const handler = new Handler(pieces, p, from)
   const { record } = handler
   let news: { time: number; type: string } | undefined
-  const step = 1 / 180
+  const step = slice
+  const steer = new Steer()
+  let before = [...hidden(from), ...seen(from)]
   for (let i = 0; i * step < seconds && !news; i++) {
     const t = from + i * step
     const { q, yaw } = p.robot(t)
     const own = body(q[3], q[4], yaw)
-    handler.advance({ t, own, q, progress: t, peers: [...hidden(t), ...seen(t)] })
+    const others = [...hidden(t), ...seen(t)]
+    const moving = others.map((b, k) => ({
+      ...b,
+      vx: (b.x - before[k].x) / slice,
+      vz: (b.z - before[k].z) / slice,
+    }))
+    before = others
+    // The first look is at the field as it stands.
+    if (i) {
+      const [here, ...peers] = pieces.field.bodies
+      const last = p.robot(t - slice).q
+      const goal = { ...own, vx: (q[3] - last[3]) / slice, vz: (q[4] - last[4]) / slice }
+      const drive = steer.ask(here, goal)
+      handler.advance({ t, own: here, q, progress: t, peers, drive, others: moving })
+    }
     handler.watch(t, t, own, seen(t), t >= p.reachStart)
     if (handler.news) news = { time: t, type: handler.news.type }
   }
@@ -125,7 +154,8 @@ test('the player holds the cube while a robot covers the opening, and throws onc
     const blocker = (t: number) => [body(x, t < until ? z - 0.5 : z - 2.2)]
     const { released, news, record } = follow(p, p.grab, { hidden: blocker })
     // A wind-up after the way is clear.
-    expect(released).toBeWithin(until + 0.4, until + 0.6)
+    // The other robot has to speed up and get out of the way first.
+    expect(released).toBeWithin(until + 0.4, until + 1.2)
     // An empty spot is not news in itself. The player may just be waiting.
     if (news) expect(news.type).toBe('moved')
     const early = record.notes.filter(([t]) => t < until)
@@ -139,8 +169,8 @@ test('the player holds the cube while a robot covers the opening, and throws onc
 })
 
 test('the player needs time to reload, whatever the robot asks for', () => {
-  const pieces = new Pieces()
   const first = call(3)
+  const pieces = new Pieces({ own: startOf(first) })
   const one = follow(first, 1.2, { pieces })
   const again = call(23)
   const two = follow(again, 3, { pieces })
@@ -196,6 +226,7 @@ function until(world: AllianceWorld, cut: number): AllianceWorld {
 }
 
 test('nothing the robot does depends on what has not happened yet', () => {
+  let compared = 0
   for (const [seed, match, toss] of [
     [11, 4, false],
     [24, 2, true],
@@ -214,16 +245,27 @@ test('nothing the robot does depends on what has not happened yet', () => {
           .map((e) => [e.type, e.piece, +(e.time - piece.origin).toFixed(6)] as const)
           .filter(([, , t]) => t < cut - 0.02)
       }
-      for (let t = 0; t <= cut; t += 0.05) {
+      // The other drivers know where they are off to, and may turn for it before the cut.
+      // Ours has to see them do it first.
+      const places = (run: Run, t: number) =>
+        run.impacts!.sample(t)!.peers.map(({ x, z, yaw }) => [x, z, yaw])
+      let same = 0
+      const differs = (t: number) =>
+        JSON.stringify(places(whole, t)) !== JSON.stringify(places(other, t))
+      while (same <= cut && !differs(same)) same += slice
+      for (let t = 0; t < same; t += 0.05) {
         const a = whole.plan.robot(t),
           b = other.plan.robot(t)
         expect(b.q).toEqual(a.q)
         expect(b.yaw).toBe(a.yaw)
       }
-      expect(events(other)).toEqual(events(whole))
+      compared += same
+      const early = (run: Run) => events(run).filter(([, , t]) => t < same - 0.02)
+      expect(early(other)).toEqual(early(whole))
     }
   }
-}, 100_000)
+  expect(compared).toBeGreaterThan(15)
+}, 400_000)
 
 test('the same lap is the same to the last bit', () => {
   const start = lap(24, 2, true)
@@ -234,11 +276,15 @@ test('the same lap is the same to the last bit', () => {
     const [p, q] = [a, b].map((r) => r.plan.recorded(t))
     expect(q.tape.track.sample(q.time)).toEqual(p.tape.track.sample(p.time))
   }
-}, 100_000)
+}, 400_000)
 
 test('1414 and every replay robot shove cones as well as cubes, standing or fallen', () => {
   for (const pusher of ['own', 'peer'] as const) {
-    const { field } = new Pieces()
+    const parked = { x: -9, z: 2, yaw: 0 }
+    const begin = { x: -5.3, z: -1.2, yaw: 0 }
+    const [ours, theirs] = pusher === 'own' ? [begin, parked] : [parked, begin]
+    const { field } = new Pieces({ own: { at: ours }, peers: [{ at: theirs }] })
+    const keep = keeper(field)
     const spots = [
       { kind: 'cone' as const, position: [-4, 0, -1.2] as [number, number, number] },
       { kind: 'cube' as const, position: [-3.3, 0.121, -1.2] as [number, number, number] },
@@ -251,9 +297,8 @@ test('1414 and every replay robot shove cones as well as cubes, standing or fall
     const ids = spots.map(({ kind, ...at }) => field.world.add(kind, at))
     for (let i = 0; i < 90; i++) {
       const mover = { x: -5.3 + 0.035 * i, z: -1.2, yaw: 0 }
-      const parked = { x: -9, z: 2, yaw: 0 }
       const [own, peer] = pusher === 'own' ? [mover, parked] : [parked, mover]
-      field.step({ own, q: [106, -157, 142.5, own.x, own.z], wheels: 'stop', peers: [peer] })
+      keep(own, { q: [106, -157, 142.5, own.x, own.z], wheels: 'stop' }, [peer])
     }
     ids.forEach((id, i) => {
       const [x, y] = field.world.get(id)!.position
@@ -330,7 +375,7 @@ test('a change of plan keeps the measured motion, the camera clock and the piece
       expect(q.tape.track.sample(q.time)).toEqual(p.tape.track.sample(p.time))
     }
   }
-}, 60_000)
+}, 200_000)
 
 test('a tape gives back the exact world at any moment, in any order', () => {
   const run = checkRoute(call(3), alone, 0, true)
@@ -350,4 +395,4 @@ test('a tape gives back the exact world at any moment, in any order', () => {
   const there = PieceField.at(copy, piece.origin + 6.1)
   expect(there.world.hash()).toBe(first[1])
   there.free()
-}, 60_000)
+}, 200_000)

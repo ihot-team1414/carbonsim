@@ -2,13 +2,10 @@ import { colors } from './colors'
 export { colors } from './colors'
 import { fitViewport, orientAxes } from '../../../shared/view/camera'
 import { createStage } from '../../../shared/view/renderer'
-import { Compliance } from '../compliance'
-import { roadInput } from '../roadInput'
 import { FieldTour } from './camera'
 import { cameraSpeed, ThrowCamera } from './replayView'
 import { trafficModel } from './trafficModel'
 import { zebraTeams } from '../zebra'
-import type { Robot } from '../avoidance'
 import type { AllyState } from '../alliance'
 import { createReflections } from './reflections'
 import type { Placement } from '../match'
@@ -21,13 +18,12 @@ import { carried as movedWith, MatchPieces } from './team/pieces'
 import type { FieldView } from '../pieceView'
 import { carbon } from '../pieceField'
 import { gamePiece } from './gamePiece'
-import { grip, HAND, type Config, LOW_X, target, BUMPER, STEP, matches } from '../motion'
+import { HAND, LOW_X, target, BUMPER, STEP, matches } from '../motion'
 import * as T from 'three'
 import type { Station } from '../../../shared/view/stations'
 import { photos } from './photos'
 import { bindRayLighting } from './rayLighting'
 import { createTerrain } from './terrainModel'
-import { terrainPose } from '../terrain'
 import { FIELD_CENTER_X, FIELD_CENTER_Z, FIELD_MIN_Z } from '../fieldLayout'
 
 import { H, GRID, RAD, fk, clamp, type Pose, type Plan } from '../motion'
@@ -38,9 +34,7 @@ import { carbonRig, gridDetails, finishField } from './carbon'
 export type LiveSample = ReturnType<Driver['sample']> &
   Pick<ReturnType<Plan['sample']>, 'cargo' | 'roll' | 'cargoYaw' | 'rollerAngle' | 'insertion'>
 export type View = 'Perspective' | 'Side' | 'Top' | 'Front' | 'Intake' | 'Grid'
-export async function createScene(host: HTMLElement, runSeed = 0) {
-  const flex = new Compliance(runSeed)
-  let roadGain = 0
+export async function createScene(host: HTMLElement) {
   const {
     scene,
     camera,
@@ -66,8 +60,9 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
   const traffic = trafficModel(scene, zebraTeams)
   const predictions = new Predictions(scene, zebraTeams)
   let deckTilts: number[] = []
-  let otherTilts: number[] = []
-  const { base, mount, upper, lower, hand, field, high, low, robot } = carbonRig(scene)
+  /** How our chassis stands. */
+  let stance = { y: 0, pitch: 0, roll: 0 }
+  const { base, upper, lower, hand, field, high, low, robot } = carbonRig(scene)
   const cg = group(scene),
     loadPoint = group(scene)
   for (const [g, color] of [
@@ -221,7 +216,7 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
   let compare = false
   let watching: number | 'free' | 'roam' = -1
   let fieldTour: FieldTour | undefined
-  let othersNow: Robot[] | undefined
+  let othersNow: readonly { x: number; z: number }[] | undefined
   let onFree = () => {}
   const subject = new V()
   // Selecting Free holds the exact current pose, including a manual pan.
@@ -391,18 +386,9 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
       )
       camera.position.copy(control.target).addScaledVector(dir.normalize(), radius)
     }
-    const ground = terrainPose(focus ? FIELD_CENTER_X : q[3], q[4], yaw)
-    deckTilts = ground.tilts.map((a, i) => a || otherTilts[i] || 0)
     terrain.update(deckTilts)
-    const road = roadInput(q[3], q[4], yaw, focus ? 0 : runSeed)
-    base.rotation.set(
-      ground.roll + roadGain * road.roll,
-      -yaw,
-      ground.pitch + roadGain * road.pitch,
-      'YZX',
-    )
-    base.position.set(q[3], ground.height + roadGain * road.height, q[4])
-    mount.rotation.set(focus ? 0 : flex.sway, focus ? 0 : -flex.twist, 0, 'YXZ')
+    base.rotation.set(stance.roll, -yaw, stance.pitch, 'YZX')
+    base.position.set(q[3], stance.y, q[4])
     upper.rotation.z = q[0] * RAD
     lower.rotation.z = q[1] * RAD
     hand.rotation.z = q[2] * RAD
@@ -540,13 +526,18 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
     physics = false,
     active = -1,
     animate = false,
-    others?: Robot[],
+    crowded = false,
     estimate?: Estimate,
     view3d?: FieldView,
   ) {
-    othersNow = others
+    const others = crowded ? view3d?.robots.slice(1) : undefined
+    othersNow = others?.map(({ chassis }) => chassis)
     traffic.group.visible = !!others
-    otherTilts = others ? traffic.update(others) : []
+    if (others) traffic.update?.(others)
+    const { y = 0, pitch = 0, roll = 0 } = (!q && view3d?.robots[0].chassis) || {}
+    stance = { y, pitch, roll }
+    deckTilts = (!focus && view3d?.tilts) || [0, 0]
+    trails.tilts = deckTilts
     dynamicsOn = physics
     const viewPlan = live ? undefined : plan.observedAt?.(t)
     const aim = viewPlan?.plan ?? plan
@@ -648,9 +639,13 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
       t,
       animate,
     )
-    // Fixed-step response follows the corrected path, even when scrubbing.
-    pose = q ?? (live ? flex.step(data.q, data.yaw, data.held, plan.c, 0) : flex.at(plan, t, data))
-    roadGain = q ? 0 : flex.gain
+    const own = q ? undefined : view3d?.robots[0]
+    const yaw = own?.chassis.yaw ?? data.yaw
+    pose = q ?? data.q
+    if (own) {
+      const [a, b, w] = own.joints.map((v) => v / RAD)
+      pose = [a, b, w, own.chassis.x, own.chassis.z]
+    }
     const miss = missedFeed(plan, t)
     const releaseTime = miss?.drop ?? plan.drop
     const released = track && !q && t >= releaseTime ? plan.sample(t) : undefined
@@ -664,7 +659,7 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
         : undefined
     joints(
       pose,
-      q ? 0 : data.yaw,
+      q ? 0 : yaw,
       center,
       center
         ? T.MathUtils.smoothstep(t, releaseTime, miss ? releaseTime + 0.15 : plan.free + 0.08)
@@ -704,10 +699,10 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
   function showPieces(field?: FieldView) {
     cargo.cone.visible = cargo.cube.visible = shade.visible = false
     if (!field) return matchPieces.hide()
-    // A held piece leans, flexes and rides the ramps with the hand as drawn.
+    const { pieces, robots } = field
+    const [{ links, joints }] = robots
     hand.updateWorldMatrix(true, false)
-    const carry = movedWith(field.links.wrist, hand.matrixWorld)
-    const { pieces, links, joints } = field
+    const carry = movedWith(links.wrist, hand.matrixWorld)
     matchPieces.show({ pieces, robots: [{ joints }] }, [{ spec: carbon, links }], () => carry)
     const held = pieces.find((p) => p.by !== undefined)
     if (!held) return
@@ -754,16 +749,8 @@ export async function createScene(host: HTMLElement, runSeed = 0) {
   return {
     update,
     advanceTour,
-    resetFlex: () => flex.reset(),
     handoff: (previous: Plan, t: number, next: Plan) => {
-      flex.handoff(previous, t, next)
       throwCamera.handoff(previous, t, next)
-    },
-    get settling() {
-      return flex.settling
-    },
-    driveArm(q: Pose, { pose, held }: Driver, c: Config, dt: number) {
-      flex.step(q, pose.yaw, held, c, dt, 0)
     },
     onFree(fn: () => void) {
       onFree = fn

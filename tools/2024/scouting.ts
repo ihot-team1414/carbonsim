@@ -1,8 +1,11 @@
 // Matched full games. The evaluator reads ground truth after the pilots act.
+import { loadPhysics } from '../../shared/physics/rigid'
 import { Game2024 } from '../../src/2024/game'
 import { sides } from '../../src/2024/field'
 import { AUTO_SECONDS, ENDGAME_START, MATCH_SECONDS } from '../../src/2024/rules'
 import { rolesFor, strategies } from '../../src/2024/strategy'
+
+await loadPhysics()
 
 const [mode, color] = process.argv.slice(2)
 if ((mode !== 'adaptive' && mode !== 'double') || (color && !sides.some((s) => s === color)))

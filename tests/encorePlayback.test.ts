@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
-import { Game2024 } from '../src/2024/game'
 import { capture, Recording, interval } from '../src/2024/replay'
+import { Game2024, skipTo } from './encoreSetup'
 
 test('review keeps past scores, robot poses and choices independent of later frames', () => {
   const game = new Game2024({ seed: 51, homeDefense: 'adaptive', defense: 'random' })
@@ -26,7 +26,7 @@ test('review keeps past scores, robot poses and choices independent of later fra
   expect(tape.at(event.time).away?.match.score).toBe(event.away)
   expect(game.time).toBe(tape.head.time)
   expect(game.match.score).toBe(tape.head.match.score)
-})
+}, 120_000)
 
 test('solo replay retains the real manual drive input outcome', () => {
   const game = new Game2024({ mode: 'manual', traffic: false })
@@ -44,7 +44,8 @@ test('solo replay retains the real manual drive input outcome', () => {
 test('a completed recording remains seekable across the automatic loop', () => {
   const game = new Game2024({ seed: 51, mode: 'manual', traffic: false })
   const first = new Recording(capture(game, 'speaker', 1, '—'))
-  game.step(150)
+  skipTo(game, 148.5)
+  game.step(2)
   first.record(capture(game, 'speaker', 1, '—'))
   const next = game.nextMatch()
   const second = new Recording(capture(next, 'speaker', 2, 'Final'))

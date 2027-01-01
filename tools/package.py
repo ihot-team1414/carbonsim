@@ -1,7 +1,30 @@
-"""Create fresh static and source archives after running the production build."""
+"""Create fresh portable, static and source archives after running the production build."""
 
+import json
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
+
+
+years = [str(s['year']) for s in json.loads(Path('shared/ui/seasons.json').read_text()) if s['year'] != 2023]
+
+
+def offline():
+    root = Path("output")
+    paths = ["Arm Lab.html", "Arm Lab Bench.html", *(f"Arm Lab {y}.html" for y in years)]
+    # Bundle exactly the files linked by the season picker. Other experiments
+    # under output/ may contain local data or old versions of the game.
+    files = [root / name for name in paths]
+    for item in files:
+        if not item.is_file() or not item.stat().st_size:
+            raise FileNotFoundError(f"Missing {item}. Run bun run build first.")
+    output = root / "Arm Lab - Offline.zip"
+    with ZipFile(output, "w", ZIP_DEFLATED, compresslevel=7) as bundle:
+        for item in files:
+            bundle.write(item, item.name)
+    with ZipFile(output) as bundle:
+        assert bundle.testzip() is None
+        assert bundle.namelist() == paths
+        print(output, len(paths), "files", output.stat().st_size, "bytes")
 
 
 def archive(name, files, base):
@@ -13,7 +36,7 @@ def archive(name, files, base):
     with ZipFile(output) as bundle:
         assert bundle.testzip() is None
         entries = set(bundle.namelist())
-        assert {"index.html", "2024/index.html", "bench/index.html"} <= entries
+        assert {"index.html", "bench/index.html", *(f"{y}/index.html" for y in years)} <= entries
         if name == "source":
             assert {
                 "shared/package.json",
@@ -24,6 +47,8 @@ def archive(name, files, base):
                 "api/matches.ts",
                 "server/validate.ts",
                 "public/2024/robot.bin",
+                "public/robots/atoll.bin",
+                "shared/ui/seasons.json",
                 "shared/cad/step.py",
             } <= entries
         else:
@@ -37,6 +62,7 @@ def archive(name, files, base):
 
 
 if __name__ == "__main__":
+    offline()
     site = (p for p in Path("dist").rglob("*") if not p.is_relative_to("dist/fonts"))
     archive("static site", site, "dist")
     source = [
@@ -57,7 +83,7 @@ if __name__ == "__main__":
             "vercel.json",
         )
     ]
-    for folder in ["2024", "bench", "public", "src", "tests", "tools", "api", "server", "shared", "docs"]:
+    for folder in [*years, "bench", "public", "src", "tests", "tools", "api", "server", "shared", "docs"]:
         source.extend(
             p
             for p in Path(folder).rglob("*")

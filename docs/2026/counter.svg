@@ -1,0 +1,293 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1560" height="1600" viewBox="0 0 1560 1600"><title>REBUILT Hub sections after Team Update 15</title><desc>Longitudinal Hub section, deck plan, roller and sensor cross sections. All dimensions are nominal inches. Drawn from FIRST STEP geometry.</desc>
+<defs><marker id="ar" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L7 3.5 L0 7Z" fill="#51677a"/></marker>
+<marker id="eye" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L8 4 L0 8Z" fill="#904293"/></marker></defs>
+<rect width="100%" height="100%" fill="white"/>
+<g font-family="Helvetica Neue,Arial,sans-serif">
+<text x="44" y="52" font-size="34" fill="#142b40" text-anchor="start" font-weight="700" >REBUILT   /   Hub and Fuel counter</text>
+<text x="1516" y="50" font-size="17" fill="#51677a" text-anchor="end" font-weight="600" >FIRST   ·   GE-26300   /   GE-26400</text>
+<text x="44" y="88" font-size="19" fill="#51677a" text-anchor="start" font-weight="400" >Post–Week 0 configuration     •     Dimensions in inches     •     Nominal CAD geometry     •     Lane order viewed from midfield</text>
+<line x1="44" y1="111" x2="1516" y2="111" stroke="#142b40" stroke-width="1.5"  />
+<line x1="750" y1="135" x2="750" y2="759" stroke="#c8d5dd" stroke-width="1"  />
+<text x="44" y="153" font-size="20" fill="#126b91" text-anchor="start" font-weight="700" >A</text>
+<text x="78" y="153" font-size="23" fill="#142b40" text-anchor="start" font-weight="600" >Hub center section</text>
+<text x="710" y="151" font-size="16" fill="#51677a" text-anchor="end" font-weight="500" >x toward midfield →</text>
+<line x1="370" y1="197" x2="370" y2="667.25" stroke="#c8d5dd" stroke-width="1" stroke-dasharray="5 5" />
+<line x1="104.99645969147048" y1="208" x2="218.6631257682801" y2="378.5" stroke="#126b91" stroke-width="3.4"  />
+<line x1="223.54028" y1="379.14960629800004" x2="205" y2="379.14960629800004" stroke="#142b40" stroke-width="3.2"  />
+<line x1="112.60000000000002" y1="571" x2="112.60000000000002" y2="448.625" stroke="#51677a" stroke-width="3"  />
+<line x1="635.0035403085295" y1="208" x2="521.3368742317199" y2="378.5" stroke="#126b91" stroke-width="3.4"  />
+<line x1="516.4597200000001" y1="379.14960629800004" x2="535" y2="379.14960629800004" stroke="#142b40" stroke-width="3.2"  />
+<line x1="627.4" y1="571" x2="627.4" y2="448.625" stroke="#51677a" stroke-width="3"  />
+<line x1="112.60000000000002" y1="571" x2="112.60000000000002" y2="668.625" stroke="#51677a" stroke-width="3"  />
+<line x1="627.4" y1="668.625" x2="627.4" y2="696.4" stroke="#51677a" stroke-width="3"  />
+<line x1="213.09842" y1="505.64960629800004" x2="213.09842" y2="387.39960629800004" stroke="#142b40" stroke-width="3.3"  />
+<line x1="516.506999408" y1="501.75530397399996" x2="541.427003" y2="386.16094999999996" stroke="#142b40" stroke-width="3.3"  />
+<polygon points="158.91087720443093,488.2042603613119 432.75428938714913,593.3228975296367 431.76877752589957,595.890243702504 157.92536534318137,490.7716065341792" fill="#bdd2dd" stroke="#142b40" stroke-width="1.4"/>
+<polygon points="435.32163556001643,594.3084093908863 573.9583288948509,647.5260498983633 573.4655729642261,648.809722984797 434.8288796293916,595.59208247732" fill="#e6edef" stroke="#142b40" stroke-width="1.4"/>
+<polygon points="576.5256750677181,648.511561759613 625.3052523521969,667.2362871233549 624.3197404909474,669.8036332962222 575.5401632064686,651.0789079324802" fill="#bdd2dd" stroke="#142b40" stroke-width="1.4"/>
+<polygon points="500.7388096319486,542.8328427457047 599.5816372873398,580.7750494038135 600.0743932179646,579.4913763173797 501.23156556257345,541.5491696592711" fill="#e6edef" stroke="#142b40" stroke-width="1.4"/>
+<polygon points="500.7388096319486,542.8328427457047 502.02248271838226,543.3255986763295 517.7906724983754,502.24805991045264 516.5069994119418,501.7553039798279" fill="#e6edef" stroke="#142b40" stroke-width="1.4"/>
+<circle cx="484.52310213498725" cy="533.6625671024653" r="13.75" fill="#145f77" stroke="#145f77" stroke-width="0.65" />
+<circle cx="484.52310213498725" cy="533.6625671024653" r="12.375" fill="#fff" stroke="#145f77" stroke-width="0.65" />
+<circle cx="484.52310213498725" cy="533.6625671024653" r="7.557086613999999" fill="#51677a" stroke="#51677a" stroke-width="0.35" />
+<circle cx="484.52310213498725" cy="533.6625671024653" r="5.494586614" fill="#fff" stroke="#fff" stroke-width="0.35" />
+<line x1="503.356309141" y1="620.424473714" x2="528.979617533489" y2="553.6734732194502" stroke="#51677a" stroke-width="1.6" stroke-dasharray="4 3" />
+<line x1="103.80000000000001" y1="208" x2="636.2" y2="208" stroke="#c8d5dd" stroke-width="1" stroke-dasharray="4 5" />
+<text x="370" y="197" font-size="17" fill="#142b40" text-anchor="middle" font-weight="600" >72.000  rim</text>
+<text x="370" y="255" font-size="17" fill="#126b91" text-anchor="middle" font-weight="500" >41.727 across flats</text>
+<text x="370" y="280" font-size="16" fill="#51677a" text-anchor="middle" font-weight="400" >60° face to horizontal</text>
+<text x="370" y="334" font-size="16" fill="#142b40" text-anchor="middle" font-weight="600" >23.329 across base flats</text>
+<text x="370" y="355" font-size="15" fill="#51677a" text-anchor="middle" font-weight="400" >R1.000 corners</text>
+<text x="370" y="405" font-size="17" fill="#142b40" text-anchor="middle" font-weight="600" >56.441  cutout</text>
+<line x1="78" y1="208" x2="78" y2="379.14960629800004" stroke="#51677a" stroke-width="1.25"  marker-start="url(#ar)" marker-end="url(#ar)"/>
+<line x1="73" y1="208" x2="83" y2="208" stroke="#51677a" stroke-width="1"  />
+<line x1="73" y1="379.14960629800004" x2="83" y2="379.14960629800004" stroke="#51677a" stroke-width="1"  />
+<text x="70" y="293.574803149" font-size="16" fill="#51677a" text-anchor="middle" font-weight="500" transform="rotate(-90 70 293.574803149)">15.559</text>
+<line x1="78" y1="208" x2="103.80000000000001" y2="208" stroke="#c8d5dd" stroke-width="1.5"  />
+<line x1="78" y1="379.14960629800004" x2="205" y2="379.14960629800004" stroke="#c8d5dd" stroke-width="1.5"  />
+<text x="130" y="451" font-size="15" fill="#51677a" text-anchor="start" font-weight="400" >Wall</text>
+<line x1="169" y1="446" x2="182" y2="446" stroke="#51677a" stroke-width="1.2"  />
+<line x1="182" y1="446" x2="213.14000000000001" y2="485.20000000000005" stroke="#51677a" stroke-width="1.2"  />
+<text x="689" y="427" font-size="16" fill="#51677a" text-anchor="end" font-weight="400" >HDPE wall</text>
+<line x1="596" y1="422" x2="562" y2="422" stroke="#51677a" stroke-width="1.2"  />
+<line x1="562" y1="422" x2="528.62" y2="446.70000000000005" stroke="#51677a" stroke-width="1.2"  />
+<text x="356" y="467" font-size="17" fill="#51677a" text-anchor="middle" font-weight="400" >Open chamber</text>
+<text x="134" y="575" font-size="17" fill="#142b40" text-anchor="start" font-weight="600" >HDPE ramp</text>
+<line x1="237" y1="570" x2="251" y2="570" stroke="#51677a" stroke-width="1.2"  />
+<line x1="251" y1="570" x2="256.8910765457387" y2="525.8153350340408" stroke="#51677a" stroke-width="1.2"  />
+<line x1="359.58492346043096" y1="565.2358094840238" x2="442.58492346043096" y2="565.2358094840238" stroke="#c8d5dd" stroke-width="1.5"  />
+<text x="407" y="559" font-size="17" fill="#51677a" text-anchor="start" font-weight="400" >21°</text>
+<text x="310" y="635" font-size="17" fill="#145f77" text-anchor="middle" font-weight="600" >Ø2.500  inlet drum</text>
+<line x1="397" y1="629" x2="436" y2="629" stroke="#145f77" stroke-width="1.2"  />
+<line x1="436" y1="629" x2="479.52310213498725" y2="546.6625671024653" stroke="#145f77" stroke-width="1.2"  />
+<text x="435" y="683" font-size="16" fill="#142b40" text-anchor="middle" font-weight="600" >30.251  shelf edge</text>
+<line x1="517" y1="678" x2="599" y2="678" stroke="#51677a" stroke-width="1.2"  />
+<line x1="599" y1="678" x2="625.3052523521969" y2="667.2362871233549" stroke="#51677a" stroke-width="1.2"  />
+<line x1="670" y1="571" x2="670" y2="668.625" stroke="#51677a" stroke-width="1.25"  marker-start="url(#ar)" marker-end="url(#ar)"/>
+<line x1="665" y1="571" x2="675" y2="571" stroke="#51677a" stroke-width="1"  />
+<line x1="665" y1="668.625" x2="675" y2="668.625" stroke="#51677a" stroke-width="1"  />
+<text x="689" y="619.8125" font-size="16" fill="#51677a" text-anchor="middle" font-weight="500" transform="rotate(-90 689 619.8125)">8.875</text>
+<line x1="628.5" y1="668.625" x2="670" y2="668.625" stroke="#c8d5dd" stroke-width="1.5"  />
+<line x1="628.5" y1="571" x2="670" y2="571" stroke="#c8d5dd" stroke-width="1.5"  />
+<text x="44" y="727" font-size="16" fill="#51677a" text-anchor="start" font-weight="400" >Section through z = 0. Dashed line marks the wheel station.</text>
+<text x="44" y="751" font-size="16" fill="#51677a" text-anchor="start" font-weight="400" >Walls and ramp faces shown at nominal positions. Outer trim omitted.</text>
+<text x="776" y="153" font-size="20" fill="#126b91" text-anchor="start" font-weight="700" >B</text>
+<text x="810" y="153" font-size="23" fill="#142b40" text-anchor="start" font-weight="600" >Counter plan</text>
+<text x="1516" y="151" font-size="16" fill="#51677a" text-anchor="end" font-weight="500" >+z to left    /    +s downhill ↓</text>
+<rect x="854.5" y="241.4375" width="583" height="84.46875" fill="#f7fafb" stroke="#c8d5dd" stroke-width="1.4" rx="0"/>
+<rect x="871.0625" y="329.21875" width="549.875" height="178.875" fill="#eef4f6" stroke="#c8d5dd" stroke-width="1.4" rx="0"/>
+<rect x="864.254915" y="511.40625" width="563.49017" height="62.9375" fill="#f7fafb" stroke="#c8d5dd" stroke-width="1.4" rx="0"/>
+<line x1="907.5" y1="205" x2="1384.5" y2="205" stroke="#51677a" stroke-width="1.25"  marker-start="url(#ar)" marker-end="url(#ar)"/>
+<line x1="907.5" y1="199" x2="907.5" y2="211" stroke="#51677a" stroke-width="1"  />
+<line x1="1384.5" y1="199" x2="1384.5" y2="211" stroke="#51677a" stroke-width="1"  />
+<text x="1146" y="198" font-size="16" fill="#51677a" text-anchor="middle" font-weight="500" >36.000  polycarbonate tube</text>
+<text x="1146" y="264" font-size="17" fill="#51677a" text-anchor="middle" font-weight="500" >Fuel from funnel ↓</text>
+<line x1="1451.235109" y1="278.36010899999997" x2="1401.0625" y2="328.53270475" stroke="#142b40" stroke-width="3.2"  />
+<line x1="1401.0625" y1="328.53270475" x2="1401.0625" y2="390.5" stroke="#142b40" stroke-width="3.2"  />
+<line x1="1420.9375" y1="329.21875" x2="1420.9375" y2="508.09375" stroke="#142b40" stroke-width="2.7"  />
+<line x1="840.764891" y1="278.36010899999997" x2="890.9375" y2="328.53270475" stroke="#142b40" stroke-width="3.2"  />
+<line x1="890.9375" y1="328.53270475" x2="890.9375" y2="390.5" stroke="#142b40" stroke-width="3.2"  />
+<line x1="871.0625" y1="329.21875" x2="871.0625" y2="508.09375" stroke="#142b40" stroke-width="2.7"  />
+<rect x="907.94340551275" y="341.80625" width="476.9999999999999" height="33.125" fill="#145f77" stroke="#145f77" stroke-width="1" rx="3"/>
+<text x="1146" y="363.36875" font-size="16" fill="#fff" text-anchor="middle" font-weight="600" >Ø2.500   /   s = −4.425   /   h = 6.750</text>
+<line x1="1307.073625" y1="435.21875" x2="1307.073625" y2="508.09375" stroke="#142b40" stroke-width="2.5"  />
+<line x1="1264.011125" y1="435.21875" x2="1264.011125" y2="508.09375" stroke="#142b40" stroke-width="2.5"  />
+<line x1="1167.53125" y1="435.21875" x2="1167.53125" y2="508.09375" stroke="#142b40" stroke-width="2.5"  />
+<line x1="1124.46875" y1="435.21875" x2="1124.46875" y2="508.09375" stroke="#142b40" stroke-width="2.5"  />
+<line x1="1027.988875" y1="435.21875" x2="1027.988875" y2="508.09375" stroke="#142b40" stroke-width="2.5"  />
+<line x1="984.926375" y1="435.21875" x2="984.926375" y2="508.09375" stroke="#142b40" stroke-width="2.5"  />
+<circle cx="985.257625" cy="417" r="13.25" fill="#126b91" stroke="#126b91" stroke-width="1.4" />
+<circle cx="985.257625" cy="417" r="3" fill="#fff" stroke="#fff" stroke-width="1.4" />
+<circle cx="888.1152500000001" cy="417" r="13.25" fill="#ac5224" stroke="#ac5224" stroke-width="1.4" />
+<circle cx="888.1152500000001" cy="417" r="3" fill="#fff" stroke="#fff" stroke-width="1.4" />
+<line x1="979.27947675" y1="471.65625" x2="872.46982225" y2="471.65625" stroke="#904293" stroke-width="2.2" stroke-dasharray="5 3" marker-end="url(#eye)"/>
+<text x="927.9944375" y="549.2" font-size="17" fill="#142b40" text-anchor="middle" font-weight="600" >Lane 1</text>
+<circle cx="1124.8" cy="417" r="13.25" fill="#126b91" stroke="#126b91" stroke-width="1.4" />
+<circle cx="1124.8" cy="417" r="3" fill="#fff" stroke="#fff" stroke-width="1.4" />
+<circle cx="1027.657625" cy="417" r="13.25" fill="#ac5224" stroke="#ac5224" stroke-width="1.4" />
+<circle cx="1027.657625" cy="417" r="3" fill="#fff" stroke="#fff" stroke-width="1.4" />
+<line x1="1118.82185175" y1="471.65625" x2="1029.39619725" y2="471.65625" stroke="#904293" stroke-width="2.2" stroke-dasharray="5 3" marker-end="url(#eye)"/>
+<text x="1076.2288125" y="549.2" font-size="17" fill="#142b40" text-anchor="middle" font-weight="600" >Lane 2</text>
+<circle cx="1264.342375" cy="417" r="13.25" fill="#126b91" stroke="#126b91" stroke-width="1.4" />
+<circle cx="1264.342375" cy="417" r="3" fill="#fff" stroke="#fff" stroke-width="1.4" />
+<circle cx="1167.2" cy="417" r="13.25" fill="#ac5224" stroke="#ac5224" stroke-width="1.4" />
+<circle cx="1167.2" cy="417" r="3" fill="#fff" stroke="#fff" stroke-width="1.4" />
+<line x1="1258.36422675" y1="471.65625" x2="1168.93857225" y2="471.65625" stroke="#904293" stroke-width="2.2" stroke-dasharray="5 3" marker-end="url(#eye)"/>
+<text x="1215.7711875" y="549.2" font-size="17" fill="#142b40" text-anchor="middle" font-weight="600" >Lane 3</text>
+<circle cx="1403.88475" cy="417" r="13.25" fill="#126b91" stroke="#126b91" stroke-width="1.4" />
+<circle cx="1403.88475" cy="417" r="3" fill="#fff" stroke="#fff" stroke-width="1.4" />
+<circle cx="1306.742375" cy="417" r="13.25" fill="#ac5224" stroke="#ac5224" stroke-width="1.4" />
+<circle cx="1306.742375" cy="417" r="3" fill="#fff" stroke="#fff" stroke-width="1.4" />
+<line x1="1312.72052325" y1="471.65625" x2="1419.53017775" y2="471.65625" stroke="#904293" stroke-width="2.2" stroke-dasharray="5 3" marker-end="url(#eye)"/>
+<text x="1364.0055625" y="549.2" font-size="17" fill="#142b40" text-anchor="middle" font-weight="600" >Lane 4</text>
+<circle cx="1006.457625" cy="440.7023205615" r="16.695" fill="#51677a" stroke="#142b40" stroke-width="1.4" />
+<text x="1006.457625" y="445.7022625" font-size="14" fill="#fff" text-anchor="middle" font-weight="700" >M</text>
+<line x1="1447" y1="278.405" x2="1457" y2="278.405" stroke="#51677a" stroke-width="1.5"  />
+<text x="1462" y="283.405" font-size="15" fill="#51677a" text-anchor="start" font-weight="400" >−10.46</text>
+<line x1="1447" y1="417" x2="1457" y2="417" stroke="#51677a" stroke-width="1.5"  />
+<text x="1462" y="422" font-size="15" fill="#51677a" text-anchor="start" font-weight="400" >0</text>
+<line x1="1447" y1="471.65625" x2="1457" y2="471.65625" stroke="#51677a" stroke-width="1.5"  />
+<text x="1462" y="476.65625" font-size="15" fill="#51677a" text-anchor="start" font-weight="400" >4.125</text>
+<line x1="1447" y1="508.09375" x2="1457" y2="508.09375" stroke="#51677a" stroke-width="1.5"  />
+<text x="1462" y="513.09375" font-size="15" fill="#51677a" text-anchor="start" font-weight="400" >6.875</text>
+<line x1="1447" y1="574.34375" x2="1457" y2="574.34375" stroke="#51677a" stroke-width="1.5"  />
+<text x="1462" y="579.34375" font-size="15" fill="#51677a" text-anchor="start" font-weight="400" >11.875</text>
+<text x="1453" y="213" font-size="16" fill="#51677a" text-anchor="start" font-weight="600" >s</text>
+<text x="1146" y="620" font-size="17" fill="#142b40" text-anchor="middle" font-weight="500" >White HDPE shelf   ·   42.528 wide</text>
+<line x1="824" y1="650" x2="797" y2="650" stroke="#51677a" stroke-width="1.2"  />
+<line x1="797" y1="650" x2="797" y2="330" stroke="#51677a" stroke-width="1.2"  />
+<line x1="797" y1="330" x2="867.41875" y2="305.0375" stroke="#51677a" stroke-width="1.2"  />
+<text x="834" y="655" font-size="16" fill="#142b40" text-anchor="start" font-weight="400" >Two 45° inlet guides remain. The outer exit plates are removed.</text>
+<text x="776" y="705" font-size="16" fill="#51677a" text-anchor="start" font-weight="400" >M   Lane motor. Each pair of blue and orange wheels pulls Fuel downhill.</text>
+<text x="776" y="727" font-size="16" fill="#51677a" text-anchor="start" font-weight="400" >Arrows show the four separate nominal sight lines. The rightmost one is higher.</text>
+<text x="776" y="751" font-size="16" fill="#51677a" text-anchor="start" font-weight="400" >The plan projects the drum, wheels and sensors onto the running surface.</text>
+<line x1="44" y1="782" x2="1516" y2="782" stroke="#142b40" stroke-width="1.25"  />
+<text x="44" y="822" font-size="20" fill="#126b91" text-anchor="start" font-weight="700" >C</text>
+<text x="78" y="822" font-size="23" fill="#142b40" text-anchor="start" font-weight="600" >Roller cross-section   /   s = 0</text>
+<text x="1516" y="821" font-size="16" fill="#51677a" text-anchor="end" font-weight="500" >+z to left    /    h normal to deck ↑</text>
+<line x1="136.75" y1="1093" x2="1423.25" y2="1093" stroke="#142b40" stroke-width="2.7"  />
+<line x1="136.75" y1="891.5" x2="1423.25" y2="891.5" stroke="#142b40" stroke-width="2.7"  />
+<line x1="1423.25" y1="1093" x2="1423.25" y2="891.5" stroke="#142b40" stroke-width="2.7"  />
+<line x1="136.75" y1="1093" x2="136.75" y2="891.5" stroke="#142b40" stroke-width="2.7"  />
+<line x1="176.64699999999993" y1="869" x2="403.9235" y2="869" stroke="#51677a" stroke-width="1.25"  marker-start="url(#ar)" marker-end="url(#ar)"/>
+<line x1="176.64699999999993" y1="863" x2="176.64699999999993" y2="875" stroke="#51677a" stroke-width="1"  />
+<line x1="403.9235" y1="863" x2="403.9235" y2="875" stroke="#51677a" stroke-width="1"  />
+<text x="290.28524999999996" y="862" font-size="16" fill="#51677a" text-anchor="middle" font-weight="500" >7.3315</text>
+<rect x="390.361" y="895.22" width="27.125" height="193.75" fill="#bdcbd4" stroke="#51677a" stroke-width="1" rx="0"/>
+<polygon points="434.38223999999997,1026.97 434.9235,1011.47 434.38223999999997,995.97 373.46475999999996,995.97 372.9235,1011.47 373.46475999999996,1026.97" fill="#126b91" stroke="#fff" stroke-width="1"/>
+<polygon points="434.38223999999997,995.97 434.9235,980.47 434.38223999999997,964.97 373.46475999999996,964.97 372.9235,980.47 373.46475999999996,995.97" fill="#126b91" stroke="#fff" stroke-width="1"/>
+<line x1="403.9235" y1="1097.65" x2="403.9235" y2="886.85" stroke="#142b40" stroke-width="1" stroke-dasharray="3 4" />
+<text x="403.9235" y="1119" font-size="15" fill="#142b40" text-anchor="middle" font-weight="500" >+12.1315</text>
+<rect x="163.08449999999993" y="895.22" width="27.125" height="193.75" fill="#bdcbd4" stroke="#51677a" stroke-width="1" rx="0"/>
+<polygon points="207.10573999999997,1081.22 207.64699999999993,1065.72 207.10573999999997,1050.22 146.18826,1050.22 145.64699999999993,1065.72 146.18826,1081.22" fill="#ac5224" stroke="#fff" stroke-width="1"/>
+<polygon points="207.10573999999997,941.72 207.64699999999993,926.22 207.10573999999997,910.72 146.18826,910.72 145.64699999999993,926.22 146.18826,941.72" fill="#ac5224" stroke="#fff" stroke-width="1"/>
+<line x1="176.64699999999993" y1="1097.65" x2="176.64699999999993" y2="886.85" stroke="#142b40" stroke-width="1" stroke-dasharray="3 4" />
+<text x="176.64699999999993" y="1119" font-size="15" fill="#142b40" text-anchor="middle" font-weight="500" >+19.463</text>
+<text x="290.28524999999996" y="989" font-size="17" fill="#51677a" text-anchor="middle" font-weight="600" >Lane 1</text>
+<text x="290.28524999999996" y="1012" font-size="15" fill="#51677a" text-anchor="middle" font-weight="400" >z = 15.79725</text>
+<line x1="503.12350000000004" y1="869" x2="730.4" y2="869" stroke="#51677a" stroke-width="1.25"  marker-start="url(#ar)" marker-end="url(#ar)"/>
+<line x1="503.12350000000004" y1="863" x2="503.12350000000004" y2="875" stroke="#51677a" stroke-width="1"  />
+<line x1="730.4" y1="863" x2="730.4" y2="875" stroke="#51677a" stroke-width="1"  />
+<text x="616.76175" y="862" font-size="16" fill="#51677a" text-anchor="middle" font-weight="500" >7.3315</text>
+<rect x="716.8375" y="895.22" width="27.125" height="193.75" fill="#bdcbd4" stroke="#51677a" stroke-width="1" rx="0"/>
+<polygon points="760.85874,1026.97 761.4,1011.47 760.85874,995.97 699.94126,995.97 699.4,1011.47 699.94126,1026.97" fill="#126b91" stroke="#fff" stroke-width="1"/>
+<polygon points="760.85874,995.97 761.4,980.47 760.85874,964.97 699.94126,964.97 699.4,980.47 699.94126,995.97" fill="#126b91" stroke="#fff" stroke-width="1"/>
+<line x1="730.4" y1="1097.65" x2="730.4" y2="886.85" stroke="#142b40" stroke-width="1" stroke-dasharray="3 4" />
+<text x="730.4" y="1119" font-size="15" fill="#142b40" text-anchor="middle" font-weight="500" >+1.6</text>
+<rect x="489.56100000000004" y="895.22" width="27.125" height="193.75" fill="#bdcbd4" stroke="#51677a" stroke-width="1" rx="0"/>
+<polygon points="533.58224,1081.22 534.1235,1065.72 533.58224,1050.22 472.66476,1050.22 472.12350000000004,1065.72 472.66476,1081.22" fill="#ac5224" stroke="#fff" stroke-width="1"/>
+<polygon points="533.58224,941.72 534.1235,926.22 533.58224,910.72 472.66476,910.72 472.12350000000004,926.22 472.66476,941.72" fill="#ac5224" stroke="#fff" stroke-width="1"/>
+<line x1="503.12350000000004" y1="1097.65" x2="503.12350000000004" y2="886.85" stroke="#142b40" stroke-width="1" stroke-dasharray="3 4" />
+<text x="503.12350000000004" y="1119" font-size="15" fill="#142b40" text-anchor="middle" font-weight="500" >+8.9315</text>
+<text x="616.76175" y="989" font-size="17" fill="#51677a" text-anchor="middle" font-weight="600" >Lane 2</text>
+<text x="616.76175" y="1012" font-size="15" fill="#51677a" text-anchor="middle" font-weight="400" >z = 5.26575</text>
+<line x1="829.6" y1="869" x2="1056.8764999999999" y2="869" stroke="#51677a" stroke-width="1.25"  marker-start="url(#ar)" marker-end="url(#ar)"/>
+<line x1="829.6" y1="863" x2="829.6" y2="875" stroke="#51677a" stroke-width="1"  />
+<line x1="1056.8764999999999" y1="863" x2="1056.8764999999999" y2="875" stroke="#51677a" stroke-width="1"  />
+<text x="943.2382499999999" y="862" font-size="16" fill="#51677a" text-anchor="middle" font-weight="500" >7.3315</text>
+<rect x="1043.3139999999999" y="895.22" width="27.125" height="193.75" fill="#bdcbd4" stroke="#51677a" stroke-width="1" rx="0"/>
+<polygon points="1087.3352399999999,1026.97 1087.8764999999999,1011.47 1087.3352399999999,995.97 1026.41776,995.97 1025.8765,1011.47 1026.41776,1026.97" fill="#126b91" stroke="#fff" stroke-width="1"/>
+<polygon points="1087.3352399999999,995.97 1087.8764999999999,980.47 1087.3352399999999,964.97 1026.41776,964.97 1025.8765,980.47 1026.41776,995.97" fill="#126b91" stroke="#fff" stroke-width="1"/>
+<line x1="1056.8764999999999" y1="1097.65" x2="1056.8764999999999" y2="886.85" stroke="#142b40" stroke-width="1" stroke-dasharray="3 4" />
+<text x="1056.8764999999999" y="1119" font-size="15" fill="#142b40" text-anchor="middle" font-weight="500" >-8.9315</text>
+<rect x="816.0375" y="895.22" width="27.125" height="193.75" fill="#bdcbd4" stroke="#51677a" stroke-width="1" rx="0"/>
+<polygon points="860.05874,1081.22 860.6,1065.72 860.05874,1050.22 799.14126,1050.22 798.6,1065.72 799.14126,1081.22" fill="#ac5224" stroke="#fff" stroke-width="1"/>
+<polygon points="860.05874,941.72 860.6,926.22 860.05874,910.72 799.14126,910.72 798.6,926.22 799.14126,941.72" fill="#ac5224" stroke="#fff" stroke-width="1"/>
+<line x1="829.6" y1="1097.65" x2="829.6" y2="886.85" stroke="#142b40" stroke-width="1" stroke-dasharray="3 4" />
+<text x="829.6" y="1119" font-size="15" fill="#142b40" text-anchor="middle" font-weight="500" >-1.6</text>
+<text x="943.23825" y="989" font-size="17" fill="#51677a" text-anchor="middle" font-weight="600" >Lane 3</text>
+<text x="943.23825" y="1012" font-size="15" fill="#51677a" text-anchor="middle" font-weight="400" >z = -5.26575</text>
+<line x1="1156.0765000000001" y1="869" x2="1383.353" y2="869" stroke="#51677a" stroke-width="1.25"  marker-start="url(#ar)" marker-end="url(#ar)"/>
+<line x1="1156.0765000000001" y1="863" x2="1156.0765000000001" y2="875" stroke="#51677a" stroke-width="1"  />
+<line x1="1383.353" y1="863" x2="1383.353" y2="875" stroke="#51677a" stroke-width="1"  />
+<text x="1269.71475" y="862" font-size="16" fill="#51677a" text-anchor="middle" font-weight="500" >7.3315</text>
+<rect x="1369.7905" y="895.22" width="27.125" height="193.75" fill="#bdcbd4" stroke="#51677a" stroke-width="1" rx="0"/>
+<polygon points="1413.81174,1026.97 1414.353,1011.47 1413.81174,995.97 1352.89426,995.97 1352.353,1011.47 1352.89426,1026.97" fill="#126b91" stroke="#fff" stroke-width="1"/>
+<polygon points="1413.81174,995.97 1414.353,980.47 1413.81174,964.97 1352.89426,964.97 1352.353,980.47 1352.89426,995.97" fill="#126b91" stroke="#fff" stroke-width="1"/>
+<line x1="1383.353" y1="1097.65" x2="1383.353" y2="886.85" stroke="#142b40" stroke-width="1" stroke-dasharray="3 4" />
+<text x="1383.353" y="1119" font-size="15" fill="#142b40" text-anchor="middle" font-weight="500" >-19.463</text>
+<rect x="1142.5140000000001" y="895.22" width="27.125" height="193.75" fill="#bdcbd4" stroke="#51677a" stroke-width="1" rx="0"/>
+<polygon points="1186.5352400000002,1081.22 1187.0765000000001,1065.72 1186.5352400000002,1050.22 1125.61776,1050.22 1125.0765000000001,1065.72 1125.61776,1081.22" fill="#ac5224" stroke="#fff" stroke-width="1"/>
+<polygon points="1186.5352400000002,941.72 1187.0765000000001,926.22 1186.5352400000002,910.72 1125.61776,910.72 1125.0765000000001,926.22 1125.61776,941.72" fill="#ac5224" stroke="#fff" stroke-width="1"/>
+<line x1="1156.0765000000001" y1="1097.65" x2="1156.0765000000001" y2="886.85" stroke="#142b40" stroke-width="1" stroke-dasharray="3 4" />
+<text x="1156.0765000000001" y="1119" font-size="15" fill="#142b40" text-anchor="middle" font-weight="500" >-12.1315</text>
+<text x="1269.71475" y="989" font-size="17" fill="#51677a" text-anchor="middle" font-weight="600" >Lane 4</text>
+<text x="1269.71475" y="1012" font-size="15" fill="#51677a" text-anchor="middle" font-weight="400" >z = -15.79725</text>
+<line x1="111" y1="891.5" x2="111" y2="1093" stroke="#51677a" stroke-width="1.25"  marker-start="url(#ar)" marker-end="url(#ar)"/>
+<line x1="106" y1="891.5" x2="116" y2="891.5" stroke="#51677a" stroke-width="1"  />
+<line x1="106" y1="1093" x2="116" y2="1093" stroke="#51677a" stroke-width="1"  />
+<text x="103" y="992.25" font-size="16" fill="#51677a" text-anchor="middle" font-weight="500" transform="rotate(-90 103 992.25)">6.500</text>
+<line x1="1428" y1="1065.72" x2="1440" y2="1065.72" stroke="#51677a" stroke-width="1.5"  />
+<text x="1447" y="1070.72" font-size="15" fill="#51677a" text-anchor="start" font-weight="400" >0.88</text>
+<line x1="1428" y1="1011.47" x2="1440" y2="1011.47" stroke="#51677a" stroke-width="1.5"  />
+<text x="1447" y="1016.47" font-size="15" fill="#51677a" text-anchor="start" font-weight="400" >2.63</text>
+<line x1="1428" y1="980.47" x2="1440" y2="980.47" stroke="#51677a" stroke-width="1.5"  />
+<text x="1447" y="985.47" font-size="15" fill="#51677a" text-anchor="start" font-weight="400" >3.63</text>
+<line x1="1428" y1="926.22" x2="1440" y2="926.22" stroke="#51677a" stroke-width="1.5"  />
+<text x="1447" y="931.22" font-size="15" fill="#51677a" text-anchor="start" font-weight="400" >5.38</text>
+<text x="1447" y="877" font-size="16" fill="#51677a" text-anchor="start" font-weight="600" >h</text>
+<rect x="125" y="1152" width="16" height="16" fill="#126b91" stroke="#126b91" stroke-width="1.4" rx="0"/>
+<text x="151" y="1166" font-size="17" fill="#126b91" text-anchor="start" font-weight="600" >Lower z   /   +1⁄5 motor RPM</text>
+<rect x="530" y="1152" width="16" height="16" fill="#ac5224" stroke="#ac5224" stroke-width="1.4" rx="0"/>
+<text x="556" y="1166" font-size="17" fill="#ac5224" text-anchor="start" font-weight="600" >Higher z   /   −1⁄3 motor RPM</text>
+<text x="1426" y="1166" font-size="17" fill="#142b40" text-anchor="end" font-weight="400" >Treads Ø2 × 1 wide    •    Spacers Ø0.875</text>
+<line x1="44" y1="1193" x2="1516" y2="1193" stroke="#c8d5dd" stroke-width="1.5"  />
+<text x="44" y="1227" font-size="20" fill="#126b91" text-anchor="start" font-weight="700" >D</text>
+<text x="78" y="1227" font-size="23" fill="#142b40" text-anchor="start" font-weight="600" >Sensor cross-section   /   s = 4.125</text>
+<text x="1516" y="1227" font-size="16" fill="#51677a" text-anchor="end" font-weight="500" >Clear widths between the metal faces</text>
+<line x1="136.75" y1="1460" x2="1423.25" y2="1460" stroke="#142b40" stroke-width="2.7"  />
+<line x1="136.75" y1="1258.5" x2="1423.25" y2="1258.5" stroke="#142b40" stroke-width="2.7"  />
+<line x1="1423.25" y1="1460" x2="1423.25" y2="1258.5" stroke="#142b40" stroke-width="2.7"  />
+<line x1="136.75" y1="1460" x2="136.75" y2="1258.5" stroke="#142b40" stroke-width="2.7"  />
+<rect x="1056.1015" y="1258.5" width="100.75" height="201.5" fill="#eef4f6" stroke="#c8d5dd" stroke-width="0" rx="0"/>
+<rect x="1152.9765" y="1258.5" width="3.875" height="201.5" fill="#142b40" stroke="#142b40" stroke-width="0" rx="0"/>
+<rect x="1056.1015" y="1258.5" width="3.875" height="201.5" fill="#142b40" stroke="#142b40" stroke-width="0" rx="0"/>
+<rect x="729.625" y="1258.5" width="100.75" height="201.5" fill="#eef4f6" stroke="#c8d5dd" stroke-width="0" rx="0"/>
+<rect x="826.5" y="1258.5" width="3.875" height="201.5" fill="#142b40" stroke="#142b40" stroke-width="0" rx="0"/>
+<rect x="729.625" y="1258.5" width="3.875" height="201.5" fill="#142b40" stroke="#142b40" stroke-width="0" rx="0"/>
+<rect x="403.1485" y="1258.5" width="100.75" height="201.5" fill="#eef4f6" stroke="#c8d5dd" stroke-width="0" rx="0"/>
+<rect x="500.0235" y="1258.5" width="3.875" height="201.5" fill="#142b40" stroke="#142b40" stroke-width="0" rx="0"/>
+<rect x="403.1485" y="1258.5" width="3.875" height="201.5" fill="#142b40" stroke="#142b40" stroke-width="0" rx="0"/>
+<rect x="394.89688900000004" y="1403.89" width="32.23999999999995" height="29.75999999999999" fill="#142b40" stroke="#142b40" stroke-width="1" rx="3"/>
+<rect x="389.936889" y="1408.23" width="13.949999999999989" height="21.079999999999927" fill="#904293" stroke="#904293" stroke-width="1" rx="0"/>
+<rect x="135.392603" y="1364.83" width="4.649999999999977" height="76.88000000000011" fill="#51677a" stroke="#142b40" stroke-width="1" rx="0"/>
+<line x1="389.936889" y1="1418.77" x2="140.04260299999999" y2="1418.77" stroke="#904293" stroke-width="2.4" stroke-dasharray="8 4" marker-end="url(#eye)"/>
+<text x="269.94925" y="1317.4" font-size="18" fill="#142b40" text-anchor="middle" font-weight="600" >Lane 1</text>
+<text x="269.94925" y="1346.85" font-size="17" fill="#904293" text-anchor="middle" font-weight="500" >h = 1.33</text>
+<line x1="136.75" y1="1482" x2="403.1485" y2="1482" stroke="#51677a" stroke-width="1.25"  marker-start="url(#ar)" marker-end="url(#ar)"/>
+<line x1="136.75" y1="1476" x2="136.75" y2="1488" stroke="#51677a" stroke-width="1"  />
+<line x1="403.1485" y1="1476" x2="403.1485" y2="1488" stroke="#51677a" stroke-width="1"  />
+<text x="269.94925" y="1503" font-size="16" fill="#51677a" text-anchor="middle" font-weight="500" >8.5935</text>
+<rect x="721.373389" y="1403.89" width="32.24000000000001" height="29.75999999999999" fill="#142b40" stroke="#142b40" stroke-width="1" rx="3"/>
+<rect x="716.413389" y="1408.23" width="13.949999999999932" height="21.079999999999927" fill="#904293" stroke="#904293" stroke-width="1" rx="0"/>
+<rect x="502.54110299999996" y="1364.83" width="4.650000000000034" height="76.88000000000011" fill="#51677a" stroke="#142b40" stroke-width="1" rx="0"/>
+<line x1="716.413389" y1="1418.77" x2="507.191103" y2="1418.77" stroke="#904293" stroke-width="2.4" stroke-dasharray="8 4" marker-end="url(#eye)"/>
+<text x="616.76175" y="1317.4" font-size="18" fill="#142b40" text-anchor="middle" font-weight="600" >Lane 2</text>
+<text x="616.76175" y="1346.85" font-size="17" fill="#904293" text-anchor="middle" font-weight="500" >h = 1.33</text>
+<line x1="503.8985" y1="1482" x2="729.625" y2="1482" stroke="#51677a" stroke-width="1.25"  marker-start="url(#ar)" marker-end="url(#ar)"/>
+<line x1="503.8985" y1="1476" x2="503.8985" y2="1488" stroke="#51677a" stroke-width="1"  />
+<line x1="729.625" y1="1476" x2="729.625" y2="1488" stroke="#51677a" stroke-width="1"  />
+<text x="616.76175" y="1503" font-size="16" fill="#51677a" text-anchor="middle" font-weight="500" >7.2815</text>
+<rect x="1047.849889" y="1403.89" width="32.23999999999978" height="29.75999999999999" fill="#142b40" stroke="#142b40" stroke-width="1" rx="3"/>
+<rect x="1042.889889" y="1408.23" width="13.949999999999818" height="21.079999999999927" fill="#904293" stroke="#904293" stroke-width="1" rx="0"/>
+<rect x="829.017603" y="1364.83" width="4.649999999999977" height="76.88000000000011" fill="#51677a" stroke="#142b40" stroke-width="1" rx="0"/>
+<line x1="1042.889889" y1="1418.77" x2="833.667603" y2="1418.77" stroke="#904293" stroke-width="2.4" stroke-dasharray="8 4" marker-end="url(#eye)"/>
+<text x="943.23825" y="1317.4" font-size="18" fill="#142b40" text-anchor="middle" font-weight="600" >Lane 3</text>
+<text x="943.23825" y="1346.85" font-size="17" fill="#904293" text-anchor="middle" font-weight="500" >h = 1.33</text>
+<line x1="830.375" y1="1482" x2="1056.1015" y2="1482" stroke="#51677a" stroke-width="1.25"  marker-start="url(#ar)" marker-end="url(#ar)"/>
+<line x1="830.375" y1="1476" x2="830.375" y2="1488" stroke="#51677a" stroke-width="1"  />
+<line x1="1056.1015" y1="1476" x2="1056.1015" y2="1488" stroke="#51677a" stroke-width="1"  />
+<text x="943.23825" y="1503" font-size="16" fill="#51677a" text-anchor="middle" font-weight="500" >7.2815</text>
+<rect x="1132.8631110000001" y="1284.85" width="32.23999999999978" height="29.76000000000022" fill="#142b40" stroke="#142b40" stroke-width="1" rx="3"/>
+<rect x="1156.1131110000001" y="1289.19" width="13.949999999999818" height="21.079999999999927" fill="#904293" stroke="#904293" stroke-width="1" rx="0"/>
+<rect x="1419.9573970000001" y="1276.79" width="4.649999999999864" height="76.88000000000011" fill="#51677a" stroke="#142b40" stroke-width="1" rx="0"/>
+<line x1="1170.063111" y1="1299.73" x2="1419.9573970000001" y2="1299.73" stroke="#904293" stroke-width="2.4" stroke-dasharray="8 4" marker-end="url(#eye)"/>
+<text x="1290.0507499999999" y="1370.1" font-size="18" fill="#142b40" text-anchor="middle" font-weight="600" >Lane 4</text>
+<text x="1290.0507499999999" y="1398" font-size="17" fill="#904293" text-anchor="middle" font-weight="500" >h = 5.17</text>
+<line x1="1156.8515" y1="1482" x2="1423.25" y2="1482" stroke="#51677a" stroke-width="1.25"  marker-start="url(#ar)" marker-end="url(#ar)"/>
+<line x1="1156.8515" y1="1476" x2="1156.8515" y2="1488" stroke="#51677a" stroke-width="1"  />
+<line x1="1423.25" y1="1476" x2="1423.25" y2="1488" stroke="#51677a" stroke-width="1"  />
+<text x="1290.0507499999999" y="1503" font-size="16" fill="#51677a" text-anchor="middle" font-weight="500" >8.5935</text>
+<text x="44" y="1542" font-size="16" fill="#51677a" text-anchor="start" font-weight="400" >Nominal barrel axes shown. Reflector centers are displaced 0.500 from the bore lines. The sources give no optical calibration or loaded RPM.</text>
+<text x="44" y="1571" font-size="15" fill="#51677a" text-anchor="start" font-weight="500" >Sources    FIRST FE-2026 STEP · GE-26300 and GE-26400 drawings · 2026 Field Manual v6, pp. 83–87 and 227–228 · Team Update 15</text>
+</g></svg>

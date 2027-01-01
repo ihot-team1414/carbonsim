@@ -50,7 +50,7 @@ The [SF8 loading test](../../tests/loading.test.ts) replaces 148 alongside [reco
 
 ## Which command reaches the wheels?
 
-In [`observedDrive`](../../src/2023/contacts.ts), each 1/180 s step samples the active route on the drive clock, scales velocity by progress rate and adds the passing offset. **A new trial can exist while recovery still steers.** If another robot pins 1414 with the arm tucked, [`ContactEscape`](../../src/2023/contactTracking.ts) can supply a waypoint. It takes precedence over backing out to turn, holding an exposed arm near a ramp and ordinary `DockTracker` correction.
+In [`observedDrive`](../../src/2023/contacts.ts), each 1/60 s slice samples the active route on the drive clock, scales velocity by progress rate and adds the passing offset. **A new trial can exist while recovery still steers.** If another robot pins 1414 with the arm tucked, [`ContactEscape`](../../src/2023/contactTracking.ts) can supply a waypoint. It takes precedence over backing out to turn, holding an exposed arm near a ramp and ordinary `DockTracker` correction.
 
 `World.advance` normally uses the route target directly. After displacement, `follow` adds position correction to target velocity and corrects yaw separately. When `follow` is active, a waypoint replaces the target position and sets the target’s translational velocity to zero. The position error still commands motion. A guide can further change the request. On eligible tucked drives without a waypoint, [`BumperRoll`](../../src/2023/glance.ts) can steer along and away from sustained glancing pressure after 20 ms. It expires after 80 ms clear or 300 ms total. [Contact tests](../../tests/glance.test.ts) show the wheels responding before a camera frame arrives.
 

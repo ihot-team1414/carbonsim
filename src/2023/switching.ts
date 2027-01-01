@@ -4,7 +4,7 @@ import { timedThrow, type Phase, type Plan } from './motion'
 import { Match, sameAgreement, type AutoTargets } from './match'
 import { BUMPER } from './kinematics'
 import { passAt } from './handling'
-import { weights } from './physics'
+import { onSlice, slice, weights } from './physics'
 import { Perception } from './perception'
 import { checkRoute, playback, type Run } from './rejoin'
 
@@ -115,6 +115,7 @@ export function switchField(
   targets?: AutoTargets,
 ): Run {
   if (!(cursor > 0 && cursor < p.total)) throw Error('Choose a point inside the current delivery.')
+  if (p.pieces) cursor = Math.max(slice, onSlice(cursor))
   const base = remaining(p, cursor, replacement)
   const memory = p.historyAt?.(cursor)
   const prior = sameRecording ? memory : undefined

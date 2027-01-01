@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { afterEach, expect, test } from 'bun:test'
 import {
   Match,
   departure,
@@ -23,9 +23,11 @@ import {
   matches,
   type Config,
 } from '../src/2023/motion'
-import { stations, terrainPose } from '../src/2023/terrain'
+import { stations } from '../src/2023/terrain'
 import { fieldClear } from '../src/2023/navigation'
-import { Driver } from '../src/2023/drive'
+import { live, release } from './soloDrive'
+
+afterEach(release)
 
 test('links can span sections but cannot share a piece or wrap rows', () => {
   for (const [nodes, n] of [
@@ -79,7 +81,7 @@ for (const [source, side] of [
         const expected = m.points + m.gain(p.c).total
         if (source === 'low' && n < 3) expect(idOf(p.c)).toBe(8 - n)
         for (let t = 0; t < p.total; t += 0.045) {
-          const s = p.sample(t)
+          const s = p.robot(t)
           const issue = blocked(s.q, p.c, s.held)
           if (issue || !fieldClear(s.q[3], s.q[4], extent(s.yaw)))
             throw Error(JSON.stringify({ issue, t, id: idOf(p.c) }))
@@ -145,17 +147,15 @@ test('finish a carried piece before swapping pickups, allow compatible in-flight
 })
 test('both decks permit end-on climbs, block sideways crossing and allow a planned exit', () => {
   for (const s of stations) {
-    const d = new Driver()
-    d.pose = { x: s.x + 1.45, z: s.z, yaw: 0 }
+    const { solo, driver, hold } = live({ x: s.x + 1.9, z: s.z, yaw: 0 })
     let rise = 0
-    for (let i = 0; i < 74; i++) {
-      d.step(defaults, new Set(['KeyA']), 0.01)
-      rise = Math.max(rise, terrainPose(d.pose.x, d.pose.z, 0).height)
-    }
-    expect(rise).toBeGreaterThan(0.2)
-    d.halt()
-    d.step(defaults, new Set(['KeyW']), 1)
-    expect(d.pose.z).toBeGreaterThan(s.z - s.halfWidth + BUMPER)
+    hold(['KeyA'], 0.9, () => {
+      rise = Math.max(rise, solo.field.robot.chassis.y!)
+    })
+    expect(rise).toBeGreaterThan(0.15)
+    // Sideways, the edge of the deck stops the bumper.
+    hold(['KeyW', 'ShiftLeft'], 1)
+    expect(driver.pose.z).toBeGreaterThan(s.z - s.halfWidth + BUMPER - 0.05)
     const exit = fromBase(defaults, { x: s.x, z: s.z, yaw: 0 })
     for (let i = 0; i < exit.grab; i += 0.02) {
       const f = exit.sample(i)

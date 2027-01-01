@@ -6,13 +6,14 @@ import {
   turn,
   type Feeder,
   type Fixture,
+  type Linkage,
   type Material,
   type Pose,
   type Region,
   type Vec3,
 } from '../../../shared/physics/rigid'
 import { FIELD_CENTER_X, FIELD_CENTER_Z, LOW_X, stations } from '../fieldLayout'
-import { cable, deckHeight, stationProfile } from '../terrain'
+import { cable, deckHeight, maxTilt, stationProfile } from '../terrain'
 import { cone, cube } from './pieces'
 
 export type Alliance = 'blue' | 'red'
@@ -131,7 +132,8 @@ function grid(side: 1 | -1, name: Alliance): Fixture[] {
   parts.push(
     box('clear', [6.896, 8.264], [0, 1.227], [1.486, 1.492]),
     box('clear', [4.911, 6.893], [0, 0.313], [1.479, 1.492]),
-    box('metal', [4.988, 6.816], [0, 0.084], [1.403, 1.568]),
+    box('metal', [4.988, 6.816], [0, 0.015], [1.403, 1.568]), // a flange on the carpet
+    box('metal', [4.988, 6.816], [0.015, 0.084], [1.473, 1.498]),
   )
   const web = outline([
     [0.598, 0.18],
@@ -168,6 +170,9 @@ const chute = Math.abs(LOW_X - FIELD_CENTER_X) // 5.9555
 export const slide = { lip: 0.6886, front: 4.0885, back: 4.7617, slope: 0.7 }
 /** Double substation tray: top surface and half size. */
 export const tray = { top: 0.9477, x: 8.144, half: [0.2143, 0.1778], z: [1.9144, 3.5686] } as const
+
+/** How far behind the front edge of the trays their frame stops a bumper, metres. */
+export const trayStop = 0.024
 
 function substations(side: 1 | -1, name: Alliance): Fixture[] {
   const { box, across, along } = builder(side)
@@ -232,6 +237,11 @@ function substations(side: 1 | -1, name: Alliance): Fixture[] {
           ),
         ),
         box('metal', [7.915, 8.4], [0.565, 0.933], [1.5257, 3.961]),
+        // The frame stands on these. A bumper meets them under the shelf.
+        ...[1.526, 3.9].map((z) => box('metal', [7.918, 7.96], [0, 0.565], [z, z + 0.058])),
+        ...[1.999, 2.48, 2.961, 3.442].map((z) =>
+          box('metal', [7.938, 7.974], [0, 0.565], [z, z + 0.042]),
+        ),
         across(
           'clear',
           [
@@ -320,6 +330,31 @@ function chargeStation(name: Alliance): Fixture[] {
     parts: [parts[id.slice(name.length + 1)]],
   }))
 }
+// Estimates for the station's own weight. Tilting raises the deck on the pin of
+// the loaded side, so this weight is what holds it level and brings it back.
+const deckMass = 85 // kg
+const rampMass = 9
+export const stationJoint = (name: Alliance) => `${name} station`
+export const linkages: Linkage[] = alliances.map((name) => ({
+  id: stationJoint(name),
+  parts: Object.fromEntries(
+    stationPoses(name, 0).map(({ id }, i) => [
+      id,
+      (tilt: number) => stationPoses(name, tilt)[i].pose,
+    ]),
+  ),
+  masses: [
+    { part: `${name} deck`, mass: deckMass, at: [0, -0.05, 0] },
+    { part: `${name} near ramp`, mass: rampMass, at: [-0.2, -0.03, 0] },
+    { part: `${name} far ramp`, mass: rampMass, at: [0.2, -0.03, 0] },
+  ],
+  inertia: 22, // kg m² about the hinge
+  damping: 40, // N m s/rad
+  friction: 5, // N m
+  min: -maxTilt,
+  max: maxTilt,
+  restitution: 0.15,
+}))
 function cableBump(side: 1 | -1): Part {
   return builder(side).across(
     'plastic',

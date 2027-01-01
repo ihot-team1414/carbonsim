@@ -16,6 +16,7 @@ export class CameraClock {
   ) {
     this.period = timing.framePeriod ?? framePeriod
     this.latency = timing.latency ?? latency
+    if (!Number.isFinite(elapsed)) throw new RangeError('Expected a finite camera origin')
     if (!Number.isFinite(this.period) || this.period <= 0)
       throw new RangeError('Expected a positive camera frame period')
     if (!Number.isFinite(this.latency) || this.latency < 0)
@@ -23,11 +24,17 @@ export class CameraClock {
   }
 
   tick(time: number, delay = 0) {
-    return Math.floor((time + this.elapsed - delay) / this.period + 1e-9)
+    // A sensor with no previous exposure can compare against -Infinity.
+    if (time === -Infinity) return -Infinity
+    const tick = Math.floor((time + this.elapsed - delay) / this.period + 1e-9)
+    if (!Number.isSafeInteger(tick)) throw new RangeError('Invalid camera tick')
+    return tick
   }
 
-  delivered(time: number, now: number) {
-    return time <= now - this.latency + 1e-9
+  delivered(time: number, now: number, delay = this.latency) {
+    // Scale the rounding tolerance to the timestamps so short delays remain causal.
+    const scale = Math.max(Math.abs(time), Math.abs(now), Math.abs(this.elapsed), delay)
+    return time <= now - delay + 4 * Number.EPSILON * scale
   }
 }
 

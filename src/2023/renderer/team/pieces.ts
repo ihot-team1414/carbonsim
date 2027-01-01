@@ -15,13 +15,20 @@ import { gamePiece } from '../gamePiece'
 type Kind = FramePiece['piece']
 const half = 0.121 // from a cube's middle to the base its model stands on
 
+/** How a robot sits. Recordings from before robots could tip do not say, and
+ *  they always stood on the ground below them. */
+export function leanOf(b: Robot, tilts?: number[]) {
+  const { y: height, pitch = 0, roll = 0 } = b
+  return height === undefined ? terrainPose(b.x, b.z, b.yaw, tilts) : { height, pitch, roll }
+}
+
 const mechanisms = new WeakMap<RobotSpec, Mechanism>()
 /** World pose of every link of a robot, as the engine had them. */
 export function linksOf(b: Robot, tilts?: number[]) {
   const spec = designOf(b.design)
   let mechanism = mechanisms.get(spec)
   if (!mechanism) mechanisms.set(spec, (mechanism = new Mechanism(spec)))
-  const { height, pitch, roll } = terrainPose(b.x, b.z, b.yaw, tilts)
+  const { height, pitch, roll } = leanOf(b, tilts)
   const poses = mechanism.solve({ x: b.x, z: b.z, yaw: b.yaw, y: height, pitch, roll }, b.joints)
   const links: Record<string, Pose> = {}
   mechanism.links.forEach((id, i) => (links[id] = poses[i]))

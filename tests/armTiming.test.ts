@@ -35,11 +35,10 @@ for (const cube of [false, true]) {
     expect(p.sample(0).q.slice(3)).toEqual(baseline.sample(0).q.slice(3))
     expect(p.pick).toEqual(baseline.pick)
     expect(p.dock).toEqual(baseline.dock)
-    for (const [i, v] of p.sample(p.feedStart).cargo.entries())
-      expect(v).toBeCloseTo(baseline.sample(baseline.feedStart).cargo[i], 2)
-    // The same pickup and release, give or take how the piece happens to bounce.
+    // The same feed, pickup and release, give or take how the piece happens to bounce.
     const apart = (a: number, b: number) =>
       Math.hypot(...p.sample(a).cargo.map((v, i) => v - baseline.sample(b).cargo[i]))
+    expect(apart(p.feedStart, baseline.feedStart)).toBeLessThan(0.03)
     expect(apart(p.grab, baseline.grab)).toBeLessThan(0.02)
     expect(apart(p.settled, baseline.settled)).toBeLessThan(cube ? 0.3 : 0.08)
 
@@ -106,4 +105,4 @@ test('driving during real roller travel saves time on both legs of every matched
   const cubes = pairs.filter(({ piece }) => piece === 'cube')
   expect(cubes.length).toBe(24)
   expect(cubes.filter((p) => p.concurrent.arm.Lift.moving > 0.02).length).toBeGreaterThan(12)
-}, 30000)
+}, 100_000)

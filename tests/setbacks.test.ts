@@ -2,7 +2,7 @@
 // with the match after each of them.
 import { expect, test } from 'bun:test'
 import { brakeFrom } from '../src/2023/braking'
-import { idOf, Match } from '../src/2023/match'
+import { endBase, idOf, Match } from '../src/2023/match'
 import {
   blocked,
   defaults,
@@ -75,10 +75,18 @@ test('a robot pushed against a wall or the divider still finds a cube to call fo
     if (fieldClear(x, z, half) || !fieldClear(x, z, half - 0.03)) continue
     const next = replacementCube(p, { mode: 'cycle', x, z, yaw })
     expect(next.c.piece).toBe('cube')
-    const { brake } = next.req
-    if (!brake) continue
-    // It slides out sideways first and only then turns.
     aside++
+    const { brake } = next.req
+    if (!brake) {
+      // It backs straight out first and only then turns.
+      const [first] = next.phases
+      expect(first.name).toBe('Turn space')
+      expect(next.robot(0).q.slice(3)).toEqual([x, z])
+      for (let u = 0; u <= 1; u += 0.1) expect(first.yaw(u * first.end)).toBeCloseTo(yaw, 9)
+      const [, , , ex, ez] = first.at(first.end)
+      expect(fieldClear(ex, ez, half)).toBeTrue()
+      continue
+    }
     expect(fieldClear(brake.final[3], brake.final[4], half)).toBeTrue()
     expect(brake.final[3]).toBeCloseTo(x, 6)
     for (let u = 0; u <= 1; u += 0.1) expect(brake.phase.yaw(u * brake.phase.end)).toBe(yaw)
@@ -157,17 +165,19 @@ function moment(name: string, team: number, now: number, seed: number) {
 }
 
 test('a piece that settled in another node, or fell, does not reserve the one it was meant for', () => {
-  // A cone tips off its post into the low row, and one falls to the carpet.
-  const tipped = moment('sf5m1', 59, 33.96, 619515912)
-  const fallen = moment('sf12m1', 2075, 117.27, 186024060)
+  // A cone is knocked out of the hand into the low row, and one falls to the carpet.
+  const tipped = moment('sf10m1', 870, 10.9, 712537085)
+  const fallen = moment('sf10m1', 870, 84.33, 871453172)
   for (const { board, run } of [tipped, fallen]) {
     const p = run.plan
     const id = idOf(p.c)
-    // On its way it has the node to itself. Nobody knows yet how it will end.
-    expect(board.projected(p, p.free + 0.02).scores.has(id)).toBeTrue()
+    // Once let go it has the node to itself. Nobody knows yet how it will end.
+    if (!p.missed) expect(board.projected(p, p.free + 0.02).scores.has(id)).toBeTrue()
     const after = board.projected(p)
     expect(after.scores.has(id)).toBeFalse()
-    expect([...after.scores.keys()]).toEqual(p.landed === undefined ? [] : [p.landed])
+    // Somebody may have pushed a loose cube into another low node meanwhile.
+    const cones = [...after.scores].filter(([, c]) => c.piece === 'cone').map(([node]) => node)
+    expect(cones).toEqual(p.landed === undefined ? [] : [p.landed])
     // So the next plan may go for the same node again.
     expect(after.canScore(id)).toBeTrue()
     expect(idOf(after.next(p.c)!)).toBe(id)
@@ -178,7 +188,7 @@ test('a piece that settled in another node, or fell, does not reserve the one it
 })
 
 test('a robot that catches a slipped piece again goes on to the grid with it', () => {
-  for (const [name, team, now, seed] of [['sf10m1', 5460, 54.52, 319381364]] as const) {
+  for (const [name, team, now, seed] of [['sf9m1', 3184, 65.5, 624714646]] as const) {
     const { first, run, data } = moment(name, team, now, seed)
     const again = data.findIndex((r) => r.caught)
     expect(data[again - 1].missed).toBeTrue()
@@ -194,5 +204,41 @@ test('a robot that catches a slipped piece again goes on to the grid with it', (
     expect(copy.stages.map((s) => s.start)).toEqual(run.stages.map((s) => s.start))
     const { free } = run.plan
     expect(copy.plan.sample(free).cargo).toEqual(run.plan.sample(free).cargo)
+  }
+})
+
+test('a robot that finds its hand empty on the way to the grid collects a piece first', () => {
+  for (const c of [cube, cone]) {
+    const aim = { ...c, source: 'low' as const, seed: 1414 }
+    const wide = { ...aim, feedError: 0.32 }
+    const { plan: miss } = checkRoute(
+      plan(wide, { mode: 'cycle', ...startingBase(wide) }),
+      () => [],
+      0,
+      true,
+    )
+    expect(miss.missed).toBeTrue()
+    // It is sent to score all the same, as after a fall that shook the piece out.
+    const score = plan(aim, { mode: 'score', ...endBase(miss) })
+    const { plan: empty } = checkRoute(
+      score,
+      () => [],
+      0,
+      true,
+      undefined,
+      miss.historyAt!(miss.total),
+    )
+    expect(empty.missed).toBeTrue()
+    const next = retryMiss(empty)
+    expect(next.req.mode).toBe('cycle')
+    const { plan: done } = checkRoute(
+      next,
+      () => [],
+      0,
+      true,
+      undefined,
+      empty.historyAt!(empty.total),
+    )
+    expect(done.flight.scored).toBeTrue()
   }
 })

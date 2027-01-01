@@ -18,7 +18,7 @@ import { npcTeams } from '../../team/session'
 import { ArmFlex } from './armFlex'
 import { practiceModels } from './fleet'
 import { Handoff, type Spot } from './handoff'
-import { carried, linksOf, MatchPieces } from './pieces'
+import { carried, leanOf, linksOf, MatchPieces } from './pieces'
 import { robots as designs } from '../../robots'
 
 export async function teamView(host: HTMLElement) {
@@ -218,7 +218,7 @@ export async function teamView(host: HTMLElement) {
       // Only the sightline moves. Keep the same eye behind the glass
       // even when crossing the charging station or switching direction.
       controls.target.copy(target)
-      controls.target.y += terrainPose(robot.x, robot.z, robot.yaw, frame.tilts).height
+      controls.target.y += leanOf(robot, frame.tilts).height
       camera.lookAt(controls.target)
     }
     prev.copy(target)
@@ -228,10 +228,12 @@ export async function teamView(host: HTMLElement) {
       const { carbon, npc, parts, cargo, identify, sway, arm, handoff } = bots[i]
       identify(teams[i], b.design)
       const base = carbon.visible ? carbon : npc.base
-      const ground = terrainPose(b.x, b.z, b.yaw, frame.tilts)
-      if (!frame.tilts) ground.tilts.forEach((angle, j) => (tilts[j] += angle))
+      const ground = leanOf(b, frame.tilts)
+      if (!frame.tilts)
+        terrainPose(b.x, b.z, b.yaw).tilts.forEach((angle, j) => (tilts[j] += angle))
       base.position.set(b.x, ground.height, b.z)
-      const { pitch, roll } = sway.update(frame.time, b)
+      // Only an old recording needs a guess at how the chassis leaned.
+      const { pitch, roll } = b.y === undefined ? sway.update(frame.time, b) : { pitch: 0, roll: 0 }
       base.rotation.set(ground.roll + roll, -b.yaw, ground.pitch + pitch, 'YZX')
       // Pieces have poses of their own now. Only an old recording puts one in
       // the hand by name.
